@@ -15,7 +15,7 @@ pub use rules::{
     validate_chunk_size, validate_find_result,
 };
 pub use secrets::{Credentials, UploadToken, CREDENTIALS_MAX_LEN, UPLOAD_TOKEN_MAX_LEN};
-pub use unifs_types::{ProviderChecksumAlg, ProviderHash, ProviderTimestamp};
+pub use unifs_types::{ErrorKind, ProviderChecksumAlg, ProviderHash, ProviderTimestamp};
 pub use validate::{
     validate_browser_url, validate_capabilities, validate_credentials, validate_display_identifier,
     validate_list_page, validate_mime_type, validate_object_info, validate_object_name,

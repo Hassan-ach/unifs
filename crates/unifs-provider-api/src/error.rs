@@ -135,6 +135,47 @@ error_catalog! {
         "provider.download.range_empty", "range_empty", Bug, with_start_offset(start);
     download_chunk_size(supplied: u64) => DownloadChunkSize,
         "provider.download.chunk_size", "chunk_size", Bug, with_chunk_size(supplied);
+    download_short() => DownloadShort,
+        "provider.download.short", "short", Integrity, identity();
+    credentials_rejected() => CredentialsRejected,
+        "provider.credentials.rejected", "rejected", AuthExpired, identity();
+    auth_expired() => AuthExpired,
+        "provider.auth.expired", "expired", AuthExpired, identity();
+    authorize_browser_failed() => AuthorizeBrowserFailed,
+        "provider.authorize.browser_failed", "browser_failed", UserActionRequired, identity();
+    cancelled() => Cancelled,
+        "provider.cancelled", "cancelled", UserActionRequired, identity();
+    rate_limited(retry_after_ms: Option<u64>) => RateLimited,
+        "provider.rate_limited",
+        if retry_after_ms.is_some() { "retry_after" } else { "none" },
+        RateLimited, with_retry_after(retry_after_ms);
+    quota_exceeded(retry_after_ms: Option<u64>) => QuotaExceeded,
+        "provider.quota_exceeded",
+        if retry_after_ms.is_some() { "retry_after" } else { "none" },
+        QuotaExceeded, with_retry_after(retry_after_ms);
+    upload_session_missing() => UploadSessionMissing,
+        "provider.upload.session_missing", "session_missing", NotFound, identity();
+    stat_not_found() => StatNotFound,
+        "provider.stat.not_found", "not_found", NotFound, identity();
+    delete_not_found() => DeleteNotFound,
+        "provider.delete.not_found", "not_found", NotFound, identity();
+    download_not_found() => DownloadNotFound,
+        "provider.download.not_found", "not_found", NotFound, identity();
+    location_not_found() => LocationNotFound,
+        "provider.location.not_found", "not_found", NotFound, identity();
+    transient() => Transient,
+        "provider.transient", "transient", Transient, identity();
+    upload_offset_mismatch(confirmed_offset: u64, supplied_offset: u64)
+        => UploadOffsetMismatch,
+        "provider.upload.offset_mismatch", "offset_mismatch", Bug,
+        with_offsets(confirmed_offset, supplied_offset);
+    upload_incomplete(confirmed_offset: u64, total_size: u64) => UploadIncomplete,
+        "provider.upload.incomplete", "incomplete", Bug,
+        with_incomplete_context(confirmed_offset, total_size);
+    upload_session_busy() => UploadSessionBusy,
+        "provider.upload.session_busy", "session_busy", Bug, identity();
+    internal() => Internal,
+        "provider.internal", "internal", Bug, identity();
 }
 
 /// Safe context for one provider error (specs/unifs-provider-api.md §7.1).
@@ -227,6 +268,20 @@ impl ErrorContext {
     #[must_use]
     pub fn with_supplied_offset(self, supplied_offset: u64) -> Self {
         Self { supplied_offset: Some(supplied_offset), ..self }
+    }
+
+    #[must_use]
+    pub fn with_offsets(self, confirmed_offset: u64, supplied_offset: u64) -> Self {
+        Self {
+            confirmed_offset: Some(confirmed_offset),
+            supplied_offset: Some(supplied_offset),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn with_incomplete_context(self, confirmed_offset: u64, total_size: u64) -> Self {
+        Self { confirmed_offset: Some(confirmed_offset), total_size: Some(total_size), ..self }
     }
 
     #[must_use]
