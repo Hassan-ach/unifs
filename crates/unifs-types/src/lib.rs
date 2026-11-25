@@ -13,6 +13,7 @@ mod records;
 mod scalar;
 mod serde_byte_vec;
 mod serde_uuid;
+mod text;
 mod time;
 mod validate;
 mod vault_op;

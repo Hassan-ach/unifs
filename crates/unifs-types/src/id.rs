@@ -83,7 +83,7 @@ pub type FileId = NodeId;
 pub type PendingOpId = Uuid;
 
 macro_rules! define_hex16_id {
-    ($name:ident, $prefix:literal) => {
+    ($name:ident, $prefix:literal, $len_detail:ident, $hex_detail:ident) => {
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         pub struct $name(#[serde(with = "serde_bytes")] [u8; 16]);
 
@@ -104,14 +104,14 @@ macro_rules! define_hex16_id {
                     return Err(Error::parse_hex(
                         stringify!($name),
                         concat!("types.parse.", $prefix, ".invalid_length"),
-                        ErrorDetail::ParseLookupIdInvalidLength,
+                        ErrorDetail::$len_detail,
                     ));
                 }
                 if !s.is_ascii() || !s.chars().all(|c| c.is_ascii_hexdigit()) {
                     return Err(Error::parse_hex(
                         stringify!($name),
                         concat!("types.parse.", $prefix, ".invalid_hex"),
-                        ErrorDetail::ParseLookupIdInvalidHex,
+                        ErrorDetail::$hex_detail,
                     ));
                 }
                 let mut out = [0u8; 16];
@@ -121,21 +121,21 @@ macro_rules! define_hex16_id {
                         Error::parse_hex(
                             stringify!($name),
                             concat!("types.parse.", $prefix, ".invalid_length"),
-                            ErrorDetail::ParseLookupIdInvalidLength,
+                            ErrorDetail::$len_detail,
                         )
                     })?;
                     let byte = u8::from_str_radix(pair, 16).map_err(|_| {
                         Error::parse_hex(
                             stringify!($name),
                             concat!("types.parse.", $prefix, ".invalid_hex"),
-                            ErrorDetail::ParseLookupIdInvalidHex,
+                            ErrorDetail::$hex_detail,
                         )
                     })?;
                     let slot = out.get_mut(i).ok_or_else(|| {
                         Error::parse_hex(
                             stringify!($name),
                             concat!("types.parse.", $prefix, ".invalid_length"),
-                            ErrorDetail::ParseLookupIdInvalidLength,
+                            ErrorDetail::$len_detail,
                         )
                     })?;
                     *slot = byte;
@@ -205,8 +205,14 @@ mod serde_bytes {
         where
             A: SeqAccess<'de>,
         {
-            let mut bytes = Vec::with_capacity(16);
+            const FIXED: usize = 16;
+            let mut bytes = Vec::with_capacity(FIXED);
             while let Some(byte) = seq.next_element()? {
+                if bytes.len() >= FIXED {
+                    return Err(de::Error::custom(
+                        "fixed 16-byte value exceeds maximum allowed length",
+                    ));
+                }
                 bytes.push(byte);
             }
             bytes.try_into().map_err(|_| de::Error::custom("expected 16 bytes"))
@@ -218,8 +224,8 @@ mod serde_bytes {
     }
 }
 
-define_hex16_id!(LookupId, "lookup_id");
-define_hex16_id!(BindingId, "binding_id");
+define_hex16_id!(LookupId, "lookup_id", ParseLookupIdInvalidLength, ParseLookupIdInvalidHex);
+define_hex16_id!(BindingId, "binding_id", ParseBindingIdInvalidLength, ParseBindingIdInvalidHex);
 
 /// 128-bit part cloud name as 32 hex digits (spec §3 vocabulary).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -325,6 +331,11 @@ impl ProviderObjectId {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_decoded_string(s: String) -> Self {
+        Self(s)
     }
 }
 

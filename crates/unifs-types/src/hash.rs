@@ -9,13 +9,13 @@ use crate::validate::ValidateShape;
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ProviderHash {
     pub algorithm: ProviderChecksumAlg,
-    #[serde(with = "crate::serde_byte_vec")]
+    #[serde(with = "crate::serde_byte_vec::digest")]
     pub digest: Vec<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct AppHash {
-    #[serde(with = "crate::serde_byte_vec")]
+    #[serde(with = "crate::serde_byte_vec::digest")]
     pub digest: Vec<u8>,
 }
 

@@ -2,9 +2,18 @@
 
 use uuid::Uuid;
 
-use crate::error::ErrorKind;
-use crate::id::{BindingId, CloudObjectName, LookupId};
-use crate::*;
+use crate::enums::{NodeKind, NodeStatus, PartStatus};
+use crate::error::{ErrorDetail, ErrorKind};
+use crate::id::{
+    AccountId, BindingId, CloudObjectName, FileId, LookupId, NodeId, ProviderObjectId,
+};
+use crate::records::{AccountRecord, AccountRecordPatch, NodeRecord, PartRecord};
+use crate::time::ProviderTimestamp;
+use crate::{
+    AccountRole, AccountStatus, EncryptionMode, EnvelopeRevision, KeyVersion, PartIndex,
+    ProviderId, StorageConfig, Timestamp, ValidateShape, VaultId, VaultOp, VaultRevision,
+    THUMBNAIL_MAX_BYTES,
+};
 
 #[test]
 fn error_kind_has_nine_variants() {
@@ -132,4 +141,99 @@ fn vault_op_account_removed_cbor_round_trip() {
 fn binding_id_parses() {
     let hex = "000102030405060708090a0b0c0d0e0f";
     assert!(BindingId::parse_hex(hex).is_ok());
+}
+
+#[test]
+fn binding_id_uses_binding_error_detail() {
+    let err = BindingId::parse_hex("short").unwrap_err();
+    assert_eq!(err.detail, ErrorDetail::ParseBindingIdInvalidLength);
+}
+
+#[test]
+fn node_name_rejects_non_nfc() {
+    let nfd = "e\u{0301}";
+    let mut node = NodeRecord {
+        node_id: NodeId::from_uuid(Uuid::new_v4()),
+        parent_id: Some(NodeId::from_uuid(Uuid::new_v4())),
+        kind: NodeKind::File,
+        name: nfd.to_owned(),
+        created_at: Timestamp { unix_ms: 1_700_000_000_000 },
+        modified_at: Timestamp { unix_ms: 1_700_000_000_000 },
+        mime_type: Some("text/plain".into()),
+        size_bytes: Some(1),
+        stored_size_bytes: Some(1),
+        encryption_mode: EncryptionMode::Plain,
+        key_version: KeyVersion(1),
+        provider_hash: None,
+        app_hash: None,
+        status: NodeStatus::Complete,
+        media_metadata: None,
+        inline_thumbnail: None,
+    };
+    assert!(node.validate_shape().is_err());
+    node.name = "é".to_owned();
+    assert!(node.validate_shape().is_ok());
+}
+
+#[test]
+fn folder_rejects_mime_type() {
+    let ts = Timestamp { unix_ms: 1_700_000_000_000 };
+    let node = NodeRecord {
+        node_id: NodeId::from_uuid(Uuid::new_v4()),
+        parent_id: None,
+        kind: NodeKind::Folder,
+        name: "root".into(),
+        created_at: ts,
+        modified_at: ts,
+        mime_type: Some("inode/directory".into()),
+        size_bytes: None,
+        stored_size_bytes: None,
+        encryption_mode: EncryptionMode::Plain,
+        key_version: KeyVersion(1),
+        provider_hash: None,
+        app_hash: None,
+        status: NodeStatus::Complete,
+        media_metadata: None,
+        inline_thumbnail: None,
+    };
+    assert!(node.validate_shape().is_err());
+}
+
+#[test]
+fn vault_op_thumbnail_rejects_oversize() {
+    let op = VaultOp::ThumbnailSet {
+        node_id: NodeId::from_uuid(Uuid::new_v4()),
+        inline_thumbnail: Some(vec![0u8; THUMBNAIL_MAX_BYTES + 1]),
+    };
+    assert!(op.validate_shape().is_err());
+}
+
+#[test]
+fn account_patch_rejects_oversized_provider_refs() {
+    let mut patch = AccountRecordPatch {
+        provider_references: Some(std::collections::HashMap::from([("k".repeat(65), "v".into())])),
+        ..Default::default()
+    };
+    assert!(patch.validate_shape().is_err());
+    patch.provider_references = Some(Default::default());
+    assert!(patch.validate_shape().is_ok());
+}
+
+#[test]
+fn part_provider_object_id_max_len() {
+    let long_id = "x".repeat(257);
+    let rec = PartRecord {
+        file_id: FileId::from_uuid(Uuid::new_v4()),
+        part_index: crate::PartIndex(0),
+        byte_offset: 0,
+        byte_length: 1,
+        account_id: AccountId::from_uuid(Uuid::new_v4()),
+        provider_object_id: ProviderObjectId::from_decoded_string(long_id),
+        cloud_object_name: CloudObjectName::parse_hex("00000000000000000000000000000000").unwrap(),
+        provider_hash: None,
+        app_hash: None,
+        provider_modified_at: ProviderTimestamp::from_provider_string("t".into()),
+        status: PartStatus::Complete,
+    };
+    assert!(rec.validate_shape().is_err());
 }

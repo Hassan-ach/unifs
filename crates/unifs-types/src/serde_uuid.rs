@@ -6,12 +6,7 @@ use serde::de::{self, SeqAccess, Visitor};
 use serde::{Deserializer, Serializer};
 use uuid::Uuid;
 
-pub fn serialize<S>(uuid: &Uuid, serializer: S) -> Result<S::Ok, S::Error>
-where
-    S: Serializer,
-{
-    serializer.serialize_bytes(uuid.as_bytes())
-}
+const UUID_LEN: usize = 16;
 
 struct UuidBytes;
 
@@ -40,8 +35,11 @@ impl<'de> Visitor<'de> for UuidBytes {
     where
         A: SeqAccess<'de>,
     {
-        let mut bytes = Vec::with_capacity(16);
+        let mut bytes = Vec::with_capacity(UUID_LEN);
         while let Some(byte) = seq.next_element()? {
+            if bytes.len() >= UUID_LEN {
+                return Err(de::Error::custom("uuid byte sequence exceeds maximum allowed length"));
+            }
             bytes.push(byte);
         }
         bytes_to_uuid(&bytes).map_err(de::Error::custom)
@@ -58,4 +56,11 @@ where
     D: Deserializer<'de>,
 {
     deserializer.deserialize_any(UuidBytes)
+}
+
+pub fn serialize<S>(uuid: &Uuid, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    serializer.serialize_bytes(uuid.as_bytes())
 }

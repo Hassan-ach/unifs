@@ -93,6 +93,7 @@ Companion to the *Project Specification & Architecture Blueprint v2.1*. The blue
 | Media | `image`, `kamadak-exif`, `mime_guess`/`infer`; ffmpeg (external) for video frames |
 | Paths | `directories` |
 | IDs, time | `uuid`, `time` or `chrono` |
+| Unicode text (NFC validate) | `unicode-normalization` |
 | Testing | `proptest`, `wiremock`, `cargo-nextest`, `cargo-fuzz`, `cargo-llvm-cov` |
 
 ---

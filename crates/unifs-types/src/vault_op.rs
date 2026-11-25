@@ -124,11 +124,7 @@ impl ValidateShape for VaultOp {
                 if !patch.has_change() {
                     return Err(Error::validate("vault_op", "account_updated"));
                 }
-                if let Some(ref s) = patch.display_identifier {
-                    if s.is_empty() || s.len() > 320 {
-                        return Err(Error::validate("vault_op", "display_identifier"));
-                    }
-                }
+                patch.validate_shape()?;
                 Ok(())
             }
             VaultOp::AccountRemoved { .. } => Ok(()),
@@ -137,11 +133,7 @@ impl ValidateShape for VaultOp {
                 if !patch.has_change() {
                     return Err(Error::validate("vault_op", "node_updated"));
                 }
-                if let Some(ref name) = patch.name {
-                    if name.is_empty() || name.chars().count() > crate::records::NAME_MAX_SCALARS {
-                        return Err(Error::validate("vault_op", "name"));
-                    }
-                }
+                patch.validate_shape()?;
                 Ok(())
             }
             VaultOp::NodeMoved { new_parent_id, .. } => {

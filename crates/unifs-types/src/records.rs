@@ -16,10 +16,11 @@ use crate::id::PendingOpId;
 use crate::id::{AccountId, CloudObjectName, DeviceId, FileId, NodeId, ProviderObjectId, VaultId};
 use crate::scalar::{KeyVersion, PartIndex, VaultFormatVersion, VaultRevision};
 use crate::serde_uuid;
+use crate::text::require_nfc;
 use crate::time::{ProviderTimestamp, Timestamp};
 use crate::validate::ValidateShape;
 
-pub const THUMBNAIL_MAX_BYTES: usize = 8192;
+pub const THUMBNAIL_MAX_BYTES: usize = crate::serde_byte_vec::THUMBNAIL_DECODE_MAX;
 pub const NAME_MAX_SCALARS: usize = 255;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,19 +71,41 @@ impl AccountRecordPatch {
     }
 }
 
-impl ValidateShape for AccountRecord {
-    fn validate_shape(&self) -> Result<(), Error> {
-        if self.display_identifier.is_empty() || self.display_identifier.len() > 320 {
-            return Err(Error::validate("account", "display_identifier"));
-        }
-        if self.provider_references.len() > 16 {
+fn validate_provider_references(map: &HashMap<String, String>) -> Result<(), Error> {
+    if map.len() > 16 {
+        return Err(Error::validate("account", "provider_references"));
+    }
+    for (k, v) in map {
+        if k.len() > 64 || v.len() > 256 {
             return Err(Error::validate("account", "provider_references"));
         }
-        for (k, v) in &self.provider_references {
-            if k.len() > 64 || v.len() > 256 {
-                return Err(Error::validate("account", "provider_references"));
-            }
+    }
+    Ok(())
+}
+
+fn validate_display_identifier(s: &str) -> Result<(), Error> {
+    if s.is_empty() || s.len() > 320 {
+        return Err(Error::validate("account", "display_identifier"));
+    }
+    require_nfc(s, "account", "display_identifier")
+}
+
+impl ValidateShape for AccountRecordPatch {
+    fn validate_shape(&self) -> Result<(), Error> {
+        if let Some(ref s) = self.display_identifier {
+            validate_display_identifier(s)?;
         }
+        if let Some(ref refs) = self.provider_references {
+            validate_provider_references(refs)?;
+        }
+        Ok(())
+    }
+}
+
+impl ValidateShape for AccountRecord {
+    fn validate_shape(&self) -> Result<(), Error> {
+        validate_display_identifier(&self.display_identifier)?;
+        validate_provider_references(&self.provider_references)?;
         Ok(())
     }
 }
@@ -184,7 +207,42 @@ fn validate_node_name(name: &str) -> Result<(), Error> {
     if scalar_count == 0 || scalar_count > NAME_MAX_SCALARS {
         return Err(Error::validate("node", "name"));
     }
-    Ok(())
+    require_nfc(name, "node", "name")
+}
+
+impl ValidateShape for NodeRecordPatch {
+    fn validate_shape(&self) -> Result<(), Error> {
+        if let Some(ref name) = self.name {
+            validate_node_name(name)?;
+        }
+        if let Some(ref modified) = self.modified_at {
+            modified.validate_shape()?;
+        }
+        if let Some(Some(ref mime)) = self.mime_type {
+            if mime.is_empty() || mime.len() > 255 {
+                return Err(Error::validate("node", "mime_type"));
+            }
+            require_nfc(mime, "node", "mime_type")?;
+        }
+        if let Some(ref inner) = self.key_version {
+            inner.validate_shape()?;
+        }
+        if let Some(Some(ref h)) = self.provider_hash {
+            h.validate_shape()?;
+        }
+        if let Some(Some(ref h)) = self.app_hash {
+            h.validate_shape()?;
+        }
+        if let Some(Some(ref media)) = self.media_metadata {
+            media.validate_shape()?;
+        }
+        if let Some(Some(ref bytes)) = self.inline_thumbnail {
+            if bytes.len() > THUMBNAIL_MAX_BYTES {
+                return Err(Error::validate("node", "inline_thumbnail"));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl ValidateShape for NodeRecord {
@@ -197,7 +255,12 @@ impl ValidateShape for NodeRecord {
         }
         match self.kind {
             NodeKind::File => {
-                if self.mime_type.is_none() {
+                if let Some(ref mime) = self.mime_type {
+                    if mime.is_empty() || mime.len() > 255 {
+                        return Err(Error::validate("node", "mime_type"));
+                    }
+                    require_nfc(mime, "node", "mime_type")?;
+                } else {
                     return Err(Error::validate("node", "mime_type"));
                 }
                 self.key_version.validate_shape()?;
@@ -208,6 +271,9 @@ impl ValidateShape for NodeRecord {
                 }
             }
             NodeKind::Folder => {
+                if self.mime_type.is_some() {
+                    return Err(Error::validate("node", "mime_type"));
+                }
                 if !matches!(self.status, NodeStatus::Complete) {
                     return Err(Error::validate("node", "status"));
                 }
@@ -250,6 +316,9 @@ impl ValidateShape for PartRecord {
     fn validate_shape(&self) -> Result<(), Error> {
         if self.byte_length == 0 {
             return Err(Error::validate("part", "byte_length"));
+        }
+        if self.provider_object_id.as_str().len() > ProviderObjectId::MAX_LEN {
+            return Err(Error::validate("part", "provider_object_id"));
         }
         self.provider_modified_at.validate_shape()?;
         if let Some(ref h) = self.provider_hash {
@@ -343,8 +412,12 @@ impl ValidateShape for SnapshotPayload {
             p.validate_shape()?;
         }
 
+        let mut seen_pending = std::collections::HashSet::new();
         for po in &self.pending_ops {
             po.validate_shape()?;
+            if !seen_pending.insert(po.op_id) {
+                return Err(Error::validate("snapshot", "pending_ops"));
+            }
         }
 
         Ok(())
