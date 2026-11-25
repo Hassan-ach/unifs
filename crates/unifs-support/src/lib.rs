@@ -4,6 +4,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 mod clock;
+mod config;
 mod error;
 mod error_kind;
 mod rng;
@@ -12,6 +13,7 @@ mod rng;
 pub mod test_util;
 
 pub use clock::{validate_timestamp, Clock};
+pub use config::{argon2_bounds, build_config, AppConfig, BoundedU32, ConfigValue};
 pub use error::{Error, ErrorContext, ErrorDetail};
 pub use error_kind::ErrorKindOf;
 pub use rng::Rng;

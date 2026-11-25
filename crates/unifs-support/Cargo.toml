@@ -16,5 +16,6 @@ name = "unifs_support"
 test-util = []
 
 [dependencies]
+serde = { version = "1.0.228", features = ["derive"] }
 thiserror = "2.0.17"
 unifs-types = { path = "../unifs-types" }
