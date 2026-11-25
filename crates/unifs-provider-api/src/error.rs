@@ -117,6 +117,10 @@ error_catalog! {
         => ConfirmedOffset,
         "provider.upload.confirmed_offset", detail, Bug,
         with_offset_context(alignment, total_size, offset);
+    find_unsorted() => FindUnsorted,
+        "provider.find.unsorted", "unsorted", Bug, identity();
+    find_duplicate_id() => FindDuplicateId,
+        "provider.find.duplicate_id", "duplicate_id", Bug, identity();
 }
 
 /// Safe context for one provider error (specs/unifs-provider-api.md §7.1).

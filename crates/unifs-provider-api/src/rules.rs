@@ -1,7 +1,10 @@
 //! Pure provider rules shared by implementations (specs/unifs-provider-api.md §6).
 
+use std::collections::HashSet;
+
 use crate::error::Error;
-use crate::values::QuotaState;
+use crate::validate::validate_object_info;
+use crate::values::{ObjectInfo, QuotaState};
 
 /// Maps quota state to the optional account-record fields (spec §6.8).
 #[must_use = "vault quota fields are derived from QuotaState"]
@@ -69,4 +72,62 @@ pub fn confirmed_offset_accepted(
         return Err(Error::confirmed_offset("unaligned", alignment, total_size, offset));
     }
     Ok(())
+}
+
+/// Keeps every item tied at the earliest provider creation time (spec §6.4).
+#[must_use = "the ordered subsequence is the result"]
+pub fn earliest_objects(items: &[ObjectInfo]) -> Vec<ObjectInfo> {
+    let Some(first) = items.first() else {
+        return Vec::new();
+    };
+    let mut earliest = &first.created_at;
+    for item in items.iter().skip(1) {
+        if &item.created_at < earliest {
+            earliest = &item.created_at;
+        }
+    }
+
+    let mut selected: Vec<&ObjectInfo> =
+        items.iter().filter(|item| item.created_at.cmp(earliest).is_eq()).collect();
+    selected.sort_by(|left, right| name_then_id(left, right));
+    selected.into_iter().cloned().collect()
+}
+
+/// Validates item shape, unique ids, and strict full-key order (spec §4.1, §6.4).
+#[must_use = "find-result errors must be handled"]
+pub fn validate_find_result(items: &[ObjectInfo]) -> Result<Vec<ObjectInfo>, Error> {
+    for item in items {
+        validate_object_info(item)?;
+    }
+
+    let mut seen = HashSet::new();
+    for item in items {
+        if !seen.insert(item.provider_object_id.as_slice()) {
+            return Err(Error::find_duplicate_id());
+        }
+    }
+
+    let mut previous = items.first();
+    for current in items.iter().skip(1) {
+        if let Some(previous) = previous {
+            if sort_key(previous) >= sort_key(current) {
+                return Err(Error::find_unsorted());
+            }
+        }
+        previous = Some(current);
+    }
+    Ok(items.to_vec())
+}
+
+fn sort_key(info: &ObjectInfo) -> (&crate::ProviderTimestamp, &[u8], &[u8]) {
+    let id = std::str::from_utf8(&info.provider_object_id).unwrap_or_default();
+    (&info.created_at, info.name.as_slice(), id.as_bytes())
+}
+
+fn name_then_id(left: &ObjectInfo, right: &ObjectInfo) -> std::cmp::Ordering {
+    left.name.cmp(&right.name).then_with(|| {
+        let left_id = std::str::from_utf8(&left.provider_object_id).unwrap_or_default();
+        let right_id = std::str::from_utf8(&right.provider_object_id).unwrap_or_default();
+        left_id.as_bytes().cmp(right_id.as_bytes())
+    })
 }

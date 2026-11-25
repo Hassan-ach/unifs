@@ -1,0 +1,7 @@
+# specs/unifs-provider-api.md §12: created|id|name|earliest rank (- means not in subsequence)
+2026-01-01T00:00:00Z|id-a|a.bin|1
+2026-01-01T00:00:00Z|id-b|b.bin|2
+2026-01-01T00:00:00Z|id-2|same.bin|4
+2026-01-01T00:00:00Z|id-1|same.bin|3
+2026-01-02T00:00:00Z|id-c|c.bin|-
+unparsed-z|id-d|d.bin|-
