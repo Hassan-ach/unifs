@@ -53,6 +53,19 @@ fn upload_tokens_accept_only_lengths_one_through_8192() {
 }
 
 #[test]
+fn length_errors_use_the_length_detail_token() {
+    // specs/unifs-provider-api.md §7.1: all four length codes use `length`.
+    for error in [
+        Error::credentials_empty(0, 4096),
+        Error::credentials_too_long(4097, 4096),
+        Error::upload_token_empty(0, 8192),
+        Error::upload_token_too_long(8193, 8192),
+    ] {
+        assert_eq!(error.detail(), "length");
+    }
+}
+
+#[test]
 fn secrets_are_redacted_and_wipe_to_same_length_of_zeroes() {
     let credentials = Credentials::from_bytes(&[7, 8, 9]).unwrap();
     assert_eq!(format!("{credentials:?}"), "[redacted]");

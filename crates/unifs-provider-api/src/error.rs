@@ -81,11 +81,11 @@ macro_rules! error_catalog {
 
 error_catalog! {
     credentials_empty(actual: u64, maximum: u64) => CredentialsEmpty,
-        "provider.credentials.empty", "empty", Integrity, with_length(actual, maximum);
+        "provider.credentials.empty", "length", Integrity, with_length(actual, maximum);
     credentials_too_long(actual: u64, maximum: u64) => CredentialsTooLong,
         "provider.credentials.too_long", "length", Integrity, with_length(actual, maximum);
     upload_token_empty(actual: u64, maximum: u64) => UploadTokenEmpty,
-        "provider.upload_token.empty", "empty", Integrity, with_length(actual, maximum);
+        "provider.upload_token.empty", "length", Integrity, with_length(actual, maximum);
     upload_token_too_long(actual: u64, maximum: u64) => UploadTokenTooLong,
         "provider.upload_token.too_long", "length", Integrity, with_length(actual, maximum);
 }
