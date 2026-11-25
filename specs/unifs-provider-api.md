@@ -89,7 +89,7 @@ Each row rejects the input with the listed error and otherwise returns the accep
 | validate_upload_token | Byte sequence | Accepted token | — | Length is 1 to 8192 inclusive | provider.upload_token.empty, provider.upload_token.too_long |
 | validate_object_name | Byte sequence | Accepted name | — | 1 to 255 bytes, each an ASCII letter, digit, `.`, `_`, or `-` | provider.object_name.invalid |
 | validate_mime_type | Byte sequence | Accepted type | — | Section 5.1 MIME rule | provider.mime_type.invalid |
-| validate_browser_url | Byte sequence | Accepted URL | — | Section 5.1 URL rule. The error carries the length only | provider.authorize.url_invalid |
+| validate_browser_url | Byte sequence | Accepted URL | — | Section 5.1 URL rule. The error carries no URL text and no numeric context (section 7.1) | provider.authorize.url_invalid |
 | validate_display_identifier | Text | Accepted text | — | Meets specs/unifs-types.md 5.5: non-empty, at most 320 characters | provider.display_identifier.invalid |
 | validate_capabilities | Alignment, checksum algorithm, range-read flag | Accepted capabilities | — | Alignment is at least 1; algorithm is `md5` | provider.capabilities.alignment |
 | validate_object_info | Object information | Accepted value | — | Section 5.4 checks, first failure wins, in the field order given there | provider.object_id.invalid, provider.object_name.invalid, provider.object_info.timestamp, provider.checksum.invalid |
@@ -588,6 +588,7 @@ The in-crate stub from micro-feature 11 is test-only. The deterministic provider
 | List | Caller-supplied page size 1 to 1000. Order is not significant. Find order is significant | default, not overruled |
 | Cancellation | Same flag on authorize (through the host), send piece, download read, and list. Every abort returns provider.cancelled. Browser failure stays provider.authorize.browser_failed | technical-spec.md 6.1; user Q2 B |
 | Browser URL | `https`, or `http` limited to loopback, length at most 4096, URL omitted from the error | default, not overruled |
+| Browser URL error context | `provider.authorize.url_invalid` carries no numeric context; section 4.1 previously said "length only", which conflicted with section 7.1. Section 7.1 wins | user decision on spec conflict |
 | Revoke | Idempotent remote authorization removal. Objects remain. App decides when disconnect calls it | technical-spec.md 6.1, 12.1 |
 | Concurrency | Shared provider. One caller per session. Overlap is provider.upload.session_busy | technical-spec.md 4.5 concurrency; default, not overruled |
 | Async shape | Object-safe traits. Futures are standard-library trait objects. No tokio type | technical-spec.md 4.6; default, not overruled |
