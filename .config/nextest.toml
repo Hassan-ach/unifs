@@ -1,0 +1,6 @@
+[profile.default]
+failure-output = "final"
+
+[[profile.default.overrides]]
+filter = 'package(unifs-support)'
+args = ["--features", "test-util"]

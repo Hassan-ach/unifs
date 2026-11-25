@@ -22,3 +22,6 @@ pub use retry::{
     RetryPolicy,
 };
 pub use rng::Rng;
+
+#[cfg(test)]
+mod unit_tests;

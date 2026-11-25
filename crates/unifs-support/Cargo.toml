@@ -19,3 +19,16 @@ test-util = []
 serde = { version = "1.0.228", features = ["derive"] }
 thiserror = "2.0.17"
 unifs-types = { path = "../unifs-types" }
+
+[dev-dependencies]
+proptest = "1.9.0"
+# Test-only log capture. Library code must not depend on tracing
+# (specs/unifs-support.md §10).
+tracing = "0.1.41"
+tracing-subscriber = { version = "0.3.20", features = ["fmt"] }
+
+[[test]]
+name = "support_micro_features"
+path = "tests/support_micro_features.rs"
+required-features = ["test-util"]
+

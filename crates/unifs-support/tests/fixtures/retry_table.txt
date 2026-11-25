@@ -1,0 +1,30 @@
+# specs/unifs-support.md §6.2 and §12
+# attempt is prior failures. Default transport.max_retries is 5:
+# attempts 0..=4 are below the cap; attempt 5 is the boundary.
+# Columns: kind attempt retry_after expected
+# retry_after is "-" when absent, otherwise milliseconds.
+Transient 0 - Retry
+Transient 4 - Retry
+Transient 5 - Fail
+Transient 6 - Fail
+RateLimited 0 - Retry
+RateLimited 4 - Retry
+RateLimited 5 - Fail
+RateLimited 6 - Fail
+AuthExpired 0 - UserActionRequired
+AuthExpired 5 - UserActionRequired
+UserActionRequired 0 - UserActionRequired
+UserActionRequired 5 - UserActionRequired
+QuotaExceeded 0 1500 Wait
+QuotaExceeded 4 1500 Wait
+QuotaExceeded 5 1500 Fail
+QuotaExceeded 0 - Fail
+QuotaExceeded 4 - Fail
+NotFound 0 - Fail
+NotFound 5 1000 Fail
+Integrity 0 - Fail
+Integrity 5 - Fail
+Conflict 0 - Fail
+Conflict 5 - Fail
+Bug 0 - Fail
+Bug 5 - Fail
