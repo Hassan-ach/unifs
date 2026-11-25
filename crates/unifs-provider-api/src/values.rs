@@ -2,9 +2,52 @@
 
 use std::fmt;
 
+use unifs_types::{ProviderChecksumAlg, ProviderHash, ProviderTimestamp};
+
 pub const OBJECT_NAME_MAX_LEN: usize = 255;
 pub const MIME_TYPE_MAX_LEN: usize = 255;
 pub const BROWSER_URL_MAX_LEN: usize = 4096;
+pub const DISPLAY_IDENTIFIER_MAX_CHARS: usize = 320;
+
+/// Non-secret account label (specs/unifs-types.md §5.5, user decision).
+#[derive(Clone, PartialEq, Eq)]
+pub struct DisplayIdentifier(String);
+
+impl DisplayIdentifier {
+    pub(crate) fn new(text: String) -> Self {
+        Self(text)
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for DisplayIdentifier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("display_identifier:[redacted]")
+    }
+}
+
+/// Capabilities a provider reports for one connected account (spec §5.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capabilities {
+    pub piece_alignment: u64,
+    pub checksum_algorithm: ProviderChecksumAlg,
+    pub range_reads: bool,
+}
+
+/// Remote object metadata (spec §5.4). Byte fields arrive untrusted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObjectInfo {
+    pub provider_object_id: Vec<u8>,
+    pub name: Vec<u8>,
+    pub size: u64,
+    pub created_at: ProviderTimestamp,
+    pub modified_at: ProviderTimestamp,
+    pub checksum: Option<ProviderHash>,
+}
 
 /// A validated object name (spec §5.1).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

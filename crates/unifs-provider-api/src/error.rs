@@ -94,6 +94,16 @@ error_catalog! {
         "provider.mime_type.invalid", "invalid", Integrity, identity();
     authorize_url_invalid() => AuthorizeUrlInvalid,
         "provider.authorize.url_invalid", "url_invalid", Bug, identity();
+    display_identifier_invalid() => DisplayIdentifierInvalid,
+        "provider.display_identifier.invalid", "invalid", Integrity, identity();
+    object_id_invalid() => ObjectIdInvalid,
+        "provider.object_id.invalid", "invalid", Integrity, identity();
+    object_info_timestamp() => ObjectInfoTimestamp,
+        "provider.object_info.timestamp", "timestamp", Integrity, identity();
+    checksum_invalid() => ChecksumInvalid,
+        "provider.checksum.invalid", "invalid", Integrity, identity();
+    capabilities_alignment() => CapabilitiesAlignment,
+        "provider.capabilities.alignment", "alignment", Bug, identity();
 }
 
 /// Safe context for one provider error (specs/unifs-provider-api.md §7.1).
