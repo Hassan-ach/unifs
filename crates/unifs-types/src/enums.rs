@@ -2,76 +2,96 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ProviderId {
-    Gdrive,
+use crate::error::Error;
+
+macro_rules! wire_enum {
+    (
+        $(#[$meta:meta])*
+        $name:ident { $($variant:ident => $wire:literal),+ $(,)? }
+    ) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        pub enum $name {
+            $(
+                #[serde(rename = $wire)]
+                $variant,
+            )+
+        }
+
+        impl TryFrom<String> for $name {
+            type Error = Error;
+
+            fn try_from(value: String) -> Result<Self, Self::Error> {
+                match value.as_str() {
+                    $($wire => Ok(Self::$variant),)+
+                    _ => Err(Error::internal_invalid_enum()),
+                }
+            }
+        }
+    };
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AccountRole {
-    Master,
-    Secondary,
-    Backup,
+wire_enum! {
+    /// Cloud provider identifier. v1 allows `gdrive` only.
+    ProviderId { Gdrive => "gdrive" }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AccountStatus {
-    Active,
-    Disconnected,
+wire_enum! {
+    /// Role of an account inside the vault.
+    AccountRole { Master => "master", Secondary => "secondary", Backup => "backup" }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum NodeKind {
-    File,
-    Folder,
+wire_enum! {
+    /// Whether the account can currently be used.
+    AccountStatus { Active => "active", Disconnected => "disconnected" }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum NodeStatus {
-    Complete,
-    Flagged,
-    Deleting,
-    Pending,
+wire_enum! {
+    /// File or folder.
+    NodeKind { File => "file", Folder => "folder" }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PartStatus {
-    Pending,
-    Complete,
-    Verified,
-    Deleting,
+wire_enum! {
+    /// Lifecycle of a node.
+    NodeStatus {
+        Complete => "complete",
+        Flagged => "flagged",
+        Deleting => "deleting",
+        Pending => "pending",
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum EncryptionMode {
-    Encrypted,
-    Plain,
+wire_enum! {
+    /// Lifecycle of one file part.
+    PartStatus {
+        Pending => "pending",
+        Complete => "complete",
+        Verified => "verified",
+        Deleting => "deleting",
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ProviderChecksumAlg {
-    Md5,
+wire_enum! {
+    /// How file bytes are stored.
+    EncryptionMode { Encrypted => "encrypted", Plain => "plain" }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PendingVaultOpKind {
-    Migration,
-    VaultKeyRotation,
-    RecoverySetReplacement,
-    MasterAccountMove,
+wire_enum! {
+    /// Provider checksum algorithm.
+    ProviderChecksumAlg { Md5 => "md5" }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RotationScope {
-    VaultKey,
+wire_enum! {
+    /// Kind of operation recorded as pending in a snapshot.
+    PendingVaultOpKind {
+        Migration => "migration",
+        VaultKeyRotation => "vault_key_rotation",
+        RecoverySetReplacement => "recovery_set_replacement",
+        MasterAccountMove => "master_account_move",
+    }
+}
+
+wire_enum! {
+    /// Scope of a key rotation. v1 is vault key only.
+    RotationScope { VaultKey => "vault_key" }
 }

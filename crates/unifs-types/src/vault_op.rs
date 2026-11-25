@@ -1,5 +1,8 @@
 //! Vault operation variants (specs/unifs-types.md §5.12).
 
+use std::collections::HashSet;
+use std::hash::Hash;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -14,6 +17,7 @@ use crate::records::{
 use crate::serde_uuid;
 use crate::validate::ValidateShape;
 
+/// One mutation applied while replaying a change record (spec §5.12).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "PascalCase")]
 pub enum VaultOp {
@@ -69,116 +73,137 @@ pub enum VaultOp {
     },
 }
 
+fn push_first<T>(seen: &mut HashSet<T>, out: &mut Vec<T>, id: T)
+where
+    T: Copy + Eq + Hash,
+{
+    if seen.insert(id) {
+        out.push(id);
+    }
+}
+
 impl VaultOp {
+    /// Node ids touched by this op, first-seen order, duplicates removed (spec §4.5).
+    #[must_use]
     pub fn affected_node_ids(&self) -> Vec<NodeId> {
         let mut out = Vec::new();
-        let mut push = |id: NodeId| {
-            if !out.contains(&id) {
-                out.push(id);
-            }
-        };
+        let mut seen = HashSet::new();
         match self {
-            VaultOp::NodeCreated { record } => push(record.node_id),
-            VaultOp::NodeUpdated { node_id, .. } => push(*node_id),
-            VaultOp::NodeMoved { node_id, .. } => push(*node_id),
-            VaultOp::NodeDeleted { node_id } => push(*node_id),
-            VaultOp::PartsSet { file_id, .. } => push(*file_id),
-            VaultOp::ThumbnailSet { node_id, .. } => push(*node_id),
-            _ => {}
+            VaultOp::AccountAdded { .. }
+            | VaultOp::AccountUpdated { .. }
+            | VaultOp::AccountRemoved { .. }
+            | VaultOp::ConfigChanged { .. }
+            | VaultOp::PendingOpSet { .. }
+            | VaultOp::PendingOpCleared { .. }
+            | VaultOp::RotationStarted { .. }
+            | VaultOp::RotationFinished { .. } => {}
+            VaultOp::NodeCreated { record } => push_first(&mut seen, &mut out, record.node_id),
+            VaultOp::NodeUpdated { node_id, .. }
+            | VaultOp::NodeMoved { node_id, .. }
+            | VaultOp::NodeDeleted { node_id }
+            | VaultOp::ThumbnailSet { node_id, .. } => push_first(&mut seen, &mut out, *node_id),
+            VaultOp::PartsSet { file_id, .. } => push_first(&mut seen, &mut out, *file_id),
         }
         out
     }
 
+    /// Account ids touched by this op, first-seen order, duplicates removed (spec §4.5).
+    #[must_use]
     pub fn affected_account_ids(&self) -> Vec<AccountId> {
         let mut out = Vec::new();
-        let mut push = |id: AccountId| {
-            if !out.contains(&id) {
-                out.push(id);
-            }
-        };
+        let mut seen = HashSet::new();
         match self {
-            VaultOp::AccountAdded { record } => push(record.account_id),
-            VaultOp::AccountUpdated { account_id, .. } => push(*account_id),
-            VaultOp::AccountRemoved { account_id } => push(*account_id),
+            VaultOp::NodeCreated { .. }
+            | VaultOp::NodeUpdated { .. }
+            | VaultOp::NodeMoved { .. }
+            | VaultOp::NodeDeleted { .. }
+            | VaultOp::ThumbnailSet { .. }
+            | VaultOp::ConfigChanged { .. }
+            | VaultOp::PendingOpCleared { .. }
+            | VaultOp::RotationStarted { .. }
+            | VaultOp::RotationFinished { .. } => {}
+            VaultOp::AccountAdded { record } => {
+                push_first(&mut seen, &mut out, record.account_id);
+            }
+            VaultOp::AccountUpdated { account_id, .. } | VaultOp::AccountRemoved { account_id } => {
+                push_first(&mut seen, &mut out, *account_id);
+            }
             VaultOp::PartsSet { parts, .. } => {
-                for p in parts {
-                    push(p.account_id);
+                for part in parts {
+                    push_first(&mut seen, &mut out, part.account_id);
                 }
             }
             VaultOp::PendingOpSet { summary } => {
                 if let Some(id) = summary.subject_account_id {
-                    push(id);
+                    push_first(&mut seen, &mut out, id);
                 }
             }
-            _ => {}
         }
         out
     }
+}
+
+fn validate_nonempty_patch<T: ValidateShape>(
+    has_change: bool,
+    field: &'static str,
+    patch: &T,
+) -> Result<(), Error> {
+    if !has_change {
+        return Err(Error::validate("vault_op", field));
+    }
+    patch.validate_shape()
+}
+
+fn validate_parts(parts: &[PartRecord]) -> Result<(), Error> {
+    for part in parts {
+        part.validate_shape()?;
+    }
+    Ok(())
+}
+
+fn validate_thumbnail(inline_thumbnail: &Option<Vec<u8>>) -> Result<(), Error> {
+    if let Some(bytes) = inline_thumbnail {
+        if bytes.len() > THUMBNAIL_MAX_BYTES {
+            return Err(Error::validate("vault_op", "inline_thumbnail"));
+        }
+    }
+    Ok(())
+}
+
+fn validate_config_patch(patch: &StorageConfigPatch) -> Result<(), Error> {
+    if patch.is_empty() {
+        return Err(Error::validate("vault_op", "config_changed"));
+    }
+    if let Some(version) = patch.vault_format_version {
+        version.validate_shape()?;
+    }
+    if let Some(size) = patch.container_segment_size_bytes {
+        if size == 0 || size > 16_777_216 {
+            return Err(Error::validate("vault_op", "container_segment_size_bytes"));
+        }
+    }
+    Ok(())
 }
 
 impl ValidateShape for VaultOp {
     fn validate_shape(&self) -> Result<(), Error> {
         match self {
             VaultOp::AccountAdded { record } => record.validate_shape(),
-            VaultOp::AccountUpdated { account_id: _, patch } => {
-                if !patch.has_change() {
-                    return Err(Error::validate("vault_op", "account_updated"));
-                }
-                patch.validate_shape()?;
-                Ok(())
+            VaultOp::AccountUpdated { patch, .. } => {
+                validate_nonempty_patch(patch.has_change(), "account_updated", patch)
             }
-            VaultOp::AccountRemoved { .. } => Ok(()),
+            VaultOp::AccountRemoved { .. } | VaultOp::NodeDeleted { .. } => Ok(()),
             VaultOp::NodeCreated { record } => record.validate_shape(),
-            VaultOp::NodeUpdated { node_id: _, patch } => {
-                if !patch.has_change() {
-                    return Err(Error::validate("vault_op", "node_updated"));
-                }
-                patch.validate_shape()?;
-                Ok(())
+            VaultOp::NodeUpdated { patch, .. } => {
+                validate_nonempty_patch(patch.has_change(), "node_updated", patch)
             }
-            VaultOp::NodeMoved { new_parent_id, .. } => {
-                let _ = new_parent_id;
-                Ok(())
-            }
-            VaultOp::NodeDeleted { .. } => Ok(()),
-            VaultOp::PartsSet { parts, .. } => {
-                for p in parts {
-                    p.validate_shape()?;
-                }
-                Ok(())
-            }
-            VaultOp::ThumbnailSet { inline_thumbnail, .. } => {
-                if let Some(ref bytes) = inline_thumbnail {
-                    if bytes.len() > THUMBNAIL_MAX_BYTES {
-                        return Err(Error::validate("vault_op", "inline_thumbnail"));
-                    }
-                }
-                Ok(())
-            }
-            VaultOp::ConfigChanged { patch } => {
-                if patch.is_empty() {
-                    return Err(Error::validate("vault_op", "config_changed"));
-                }
-                if let Some(v) = patch.vault_format_version {
-                    v.validate_shape()?;
-                }
-                if let Some(size) = patch.container_segment_size_bytes {
-                    if size == 0 || size > 16_777_216 {
-                        return Err(Error::validate("vault_op", "container_segment_size_bytes"));
-                    }
-                }
-                Ok(())
-            }
+            VaultOp::NodeMoved { .. } => Ok(()),
+            VaultOp::PartsSet { parts, .. } => validate_parts(parts),
+            VaultOp::ThumbnailSet { inline_thumbnail, .. } => validate_thumbnail(inline_thumbnail),
+            VaultOp::ConfigChanged { patch } => validate_config_patch(patch),
             VaultOp::PendingOpSet { summary } => summary.validate_shape(),
             VaultOp::PendingOpCleared { .. } => Ok(()),
-            VaultOp::RotationStarted { scope, .. } => {
-                let _ = scope;
-                Ok(())
-            }
-            VaultOp::RotationFinished { scope } => {
-                let _ = scope;
-                Ok(())
-            }
+            VaultOp::RotationStarted { .. } | VaultOp::RotationFinished { .. } => Ok(()),
         }
     }
 }

@@ -2,8 +2,9 @@
 
 use uuid::Uuid;
 
-use crate::enums::{NodeKind, NodeStatus, PartStatus};
+use crate::enums::{NodeKind, NodeStatus, PartStatus, ProviderChecksumAlg};
 use crate::error::{ErrorDetail, ErrorKind};
+use crate::hash::{AppHash, ProviderHash};
 use crate::id::{
     AccountId, BindingId, CloudObjectName, FileId, LookupId, NodeId, ProviderObjectId,
 };
@@ -176,6 +177,118 @@ fn node_name_rejects_non_nfc() {
 }
 
 #[test]
+fn validate_codes_name_record_and_field() {
+    // specs/unifs-types.md §7.3 — types.validate.<record>.<field>
+    let err = folder_with_mime().validate_shape().unwrap_err();
+    assert_eq!(err.error_kind(), ErrorKind::Integrity);
+    assert_eq!(err.error_code(), "types.validate.node.mime_type");
+    assert_eq!(err.field, Some("mime_type"));
+}
+
+#[test]
+fn node_provider_hash_uses_node_record_code() {
+    let mut node = sample_file("notes.txt");
+    node.provider_hash =
+        Some(ProviderHash { algorithm: ProviderChecksumAlg::Md5, digest: vec![0; 15] });
+    let err = node.validate_shape().unwrap_err();
+    assert_eq!(err.error_code(), "types.validate.node.provider_hash");
+    assert_eq!(err.field, Some("provider_hash"));
+}
+
+#[test]
+fn part_app_hash_uses_part_record_code() {
+    let mut rec = sample_part(1);
+    rec.app_hash = Some(AppHash { digest: vec![0; 31] });
+    let err = rec.validate_shape().unwrap_err();
+    assert_eq!(err.error_code(), "types.validate.part.app_hash");
+}
+
+#[test]
+fn snapshot_key_version_uses_snapshot_field_code() {
+    let snap = crate::SnapshotPayload {
+        vault_id: VaultId::from_uuid(Uuid::new_v4()),
+        format_version: crate::VaultFormatVersion(1),
+        revision: VaultRevision(0),
+        vault_key_version: KeyVersion(0),
+        created_at: Timestamp { unix_ms: 0 },
+        accounts: Vec::new(),
+        nodes: Vec::new(),
+        parts: Vec::new(),
+        storage_config: StorageConfig::new_vault_default(EncryptionMode::Plain),
+        pending_ops: Vec::new(),
+    };
+    let err = snap.validate_shape().unwrap_err();
+    assert_eq!(err.error_code(), "types.validate.snapshot.vault_key_version");
+    assert_eq!(err.field, Some("vault_key_version"));
+}
+
+#[test]
+fn part_record_rejects_zero_length_with_field_code() {
+    let err = sample_part(0).validate_shape().unwrap_err();
+    assert_eq!(err.error_code(), "types.validate.part.byte_length");
+}
+
+fn sample_file(name: &str) -> NodeRecord {
+    let ts = Timestamp { unix_ms: 1_700_000_000_000 };
+    NodeRecord {
+        node_id: NodeId::from_uuid(Uuid::new_v4()),
+        parent_id: Some(NodeId::from_uuid(Uuid::new_v4())),
+        kind: NodeKind::File,
+        name: name.to_owned(),
+        created_at: ts,
+        modified_at: ts,
+        mime_type: Some("text/plain".into()),
+        size_bytes: Some(1),
+        stored_size_bytes: Some(1),
+        encryption_mode: EncryptionMode::Plain,
+        key_version: KeyVersion(1),
+        provider_hash: None,
+        app_hash: None,
+        status: NodeStatus::Complete,
+        media_metadata: None,
+        inline_thumbnail: None,
+    }
+}
+
+fn sample_part(byte_length: u64) -> PartRecord {
+    PartRecord {
+        file_id: FileId::from_uuid(Uuid::new_v4()),
+        part_index: PartIndex(0),
+        byte_offset: 0,
+        byte_length,
+        account_id: AccountId::from_uuid(Uuid::new_v4()),
+        provider_object_id: ProviderObjectId::new("id".to_owned()).unwrap(),
+        cloud_object_name: CloudObjectName::parse_hex("00000000000000000000000000000000").unwrap(),
+        provider_hash: None,
+        app_hash: None,
+        provider_modified_at: ProviderTimestamp::from_provider_string("t".to_owned()),
+        status: PartStatus::Pending,
+    }
+}
+
+fn folder_with_mime() -> NodeRecord {
+    let ts = Timestamp { unix_ms: 1_700_000_000_000 };
+    NodeRecord {
+        node_id: NodeId::from_uuid(Uuid::new_v4()),
+        parent_id: None,
+        kind: NodeKind::Folder,
+        name: "root".into(),
+        created_at: ts,
+        modified_at: ts,
+        mime_type: Some("inode/directory".into()),
+        size_bytes: None,
+        stored_size_bytes: None,
+        encryption_mode: EncryptionMode::Plain,
+        key_version: KeyVersion(1),
+        provider_hash: None,
+        app_hash: None,
+        status: NodeStatus::Complete,
+        media_metadata: None,
+        inline_thumbnail: None,
+    }
+}
+
+#[test]
 fn folder_rejects_mime_type() {
     let ts = Timestamp { unix_ms: 1_700_000_000_000 };
     let node = NodeRecord {
@@ -236,4 +349,41 @@ fn part_provider_object_id_max_len() {
         status: PartStatus::Complete,
     };
     assert!(rec.validate_shape().is_err());
+}
+
+#[test]
+fn provider_object_id_rejects_invalid_utf8_bytes() {
+    // specs/unifs-types.md §4.2 — invalid UTF-8 at the byte boundary
+    let err = ProviderObjectId::parse_bytes(&[0xff]).unwrap_err();
+    assert_eq!(err.detail, ErrorDetail::ParseProviderObjectIdInvalidUtf8);
+    assert_eq!(err.error_code(), "types.parse.provider_object_id.invalid_utf8");
+}
+
+#[test]
+fn unknown_enum_wire_value_is_bug() {
+    // specs/unifs-types.md §7.3 — types.internal.invalid_enum
+    let err = AccountRole::try_from("owner".to_owned()).unwrap_err();
+    assert_eq!(err.error_kind(), ErrorKind::Bug);
+    assert_eq!(err.error_code(), "types.internal.invalid_enum");
+    assert_eq!(err.detail, ErrorDetail::InternalInvalidEnum);
+}
+
+#[test]
+fn affected_ids_keep_first_seen_order_and_skip_unrelated_ops() {
+    let account_a = AccountId::from_uuid(Uuid::new_v4());
+    let account_b = AccountId::from_uuid(Uuid::new_v4());
+    let mut first = sample_part(1);
+    let mut second = sample_part(1);
+    let mut third = sample_part(1);
+    first.account_id = account_a;
+    second.account_id = account_b;
+    third.account_id = account_a;
+    let file_id = FileId::from_uuid(Uuid::new_v4());
+    let op = VaultOp::PartsSet { file_id, parts: vec![first, second, third] };
+    assert_eq!(op.affected_account_ids(), vec![account_a, account_b]);
+    assert_eq!(op.affected_node_ids(), vec![file_id]);
+
+    let rotation = VaultOp::RotationFinished { scope: crate::RotationScope::VaultKey };
+    assert!(rotation.affected_node_ids().is_empty());
+    assert!(rotation.affected_account_ids().is_empty());
 }

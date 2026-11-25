@@ -11,22 +11,27 @@ use crate::error::{Error, ErrorDetail};
 
 macro_rules! define_uuid_id {
     ($name:ident) => {
+        #[doc = concat!(stringify!($name), " identity (specs/unifs-types.md §5.2).")]
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         pub struct $name(#[serde(with = "crate::serde_uuid")] Uuid);
 
         impl $name {
+            #[must_use]
             pub fn from_uuid(uuid: Uuid) -> Self {
                 Self(uuid)
             }
 
+            #[must_use]
             pub fn as_uuid(&self) -> Uuid {
                 self.0
             }
 
+            #[must_use]
             pub fn wire_bytes(&self) -> [u8; 16] {
                 *self.0.as_bytes()
             }
 
+            #[must_use = "parse errors must be handled"]
             pub fn parse_str(s: &str) -> Result<Self, Error> {
                 if s.len() != 36 {
                     return Err(Error::parse_uuid_invalid());
@@ -84,6 +89,7 @@ pub type PendingOpId = Uuid;
 
 macro_rules! define_hex16_id {
     ($name:ident, $prefix:literal, $len_detail:ident, $hex_detail:ident) => {
+        #[doc = concat!(stringify!($name), " as 16 wire bytes (specs/unifs-types.md §5.2).")]
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         pub struct $name(#[serde(with = "serde_bytes")] [u8; 16]);
 
@@ -91,14 +97,17 @@ macro_rules! define_hex16_id {
             pub const BYTE_LEN: usize = 16;
             pub const HEX_LEN: usize = 32;
 
+            #[must_use]
             pub fn from_bytes(bytes: [u8; 16]) -> Self {
                 Self(bytes)
             }
 
+            #[must_use]
             pub fn as_bytes(&self) -> &[u8; 16] {
                 &self.0
             }
 
+            #[must_use = "parse errors must be handled"]
             pub fn parse_hex(s: &str) -> Result<Self, Error> {
                 if s.len() != Self::HEX_LEN {
                     return Err(Error::parse_hex(
@@ -143,6 +152,7 @@ macro_rules! define_hex16_id {
                 Ok(Self(out))
             }
 
+            #[must_use]
             pub fn to_lower_hex(&self) -> String {
                 self.0.iter().map(|b| format!("{b:02x}")).collect()
             }
@@ -226,82 +236,12 @@ mod serde_bytes {
 
 define_hex16_id!(LookupId, "lookup_id", ParseLookupIdInvalidLength, ParseLookupIdInvalidHex);
 define_hex16_id!(BindingId, "binding_id", ParseBindingIdInvalidLength, ParseBindingIdInvalidHex);
-
-/// 128-bit part cloud name as 32 hex digits (spec §3 vocabulary).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct CloudObjectName(#[serde(with = "serde_bytes")] [u8; 16]);
-
-impl CloudObjectName {
-    pub const BYTE_LEN: usize = 16;
-    pub const HEX_LEN: usize = 32;
-
-    pub fn parse_hex(s: &str) -> Result<Self, Error> {
-        if s.len() != Self::HEX_LEN {
-            return Err(Error::parse_hex(
-                "CloudObjectName",
-                "types.parse.cloud_object_name.invalid_length",
-                ErrorDetail::ParseCloudObjectNameInvalidLength,
-            ));
-        }
-        if !s.is_ascii() || !s.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err(Error::parse_hex(
-                "CloudObjectName",
-                "types.parse.cloud_object_name.invalid_hex",
-                ErrorDetail::ParseCloudObjectNameInvalidHex,
-            ));
-        }
-        let mut out = [0u8; 16];
-        for i in 0..16 {
-            let start = i * 2;
-            let pair = s.get(start..start + 2).ok_or_else(|| {
-                Error::parse_hex(
-                    "CloudObjectName",
-                    "types.parse.cloud_object_name.invalid_length",
-                    ErrorDetail::ParseCloudObjectNameInvalidLength,
-                )
-            })?;
-            let byte = u8::from_str_radix(pair, 16).map_err(|_| {
-                Error::parse_hex(
-                    "CloudObjectName",
-                    "types.parse.cloud_object_name.invalid_hex",
-                    ErrorDetail::ParseCloudObjectNameInvalidHex,
-                )
-            })?;
-            let slot = out.get_mut(i).ok_or_else(|| {
-                Error::parse_hex(
-                    "CloudObjectName",
-                    "types.parse.cloud_object_name.invalid_length",
-                    ErrorDetail::ParseCloudObjectNameInvalidLength,
-                )
-            })?;
-            *slot = byte;
-        }
-        Ok(Self(out))
-    }
-
-    pub fn as_bytes(&self) -> &[u8; 16] {
-        &self.0
-    }
-}
-
-impl PartialOrd for CloudObjectName {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for CloudObjectName {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.0.cmp(&other.0)
-    }
-}
-
-impl fmt::Debug for CloudObjectName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let hex: String = self.0.iter().map(|b| format!("{b:02x}")).collect();
-        write!(f, "CloudObjectName({hex})")
-    }
-}
+define_hex16_id!(
+    CloudObjectName,
+    "cloud_object_name",
+    ParseCloudObjectNameInvalidLength,
+    ParseCloudObjectNameInvalidHex
+);
 
 /// Opaque provider object id (spec §5.2 parse table).
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -311,24 +251,40 @@ pub struct ProviderObjectId(String);
 impl ProviderObjectId {
     pub const MAX_LEN: usize = 256;
 
+    /// Accepts a UTF-8 string of at most [`Self::MAX_LEN`] bytes.
+    #[must_use = "parse errors must be handled"]
     pub fn new(s: String) -> Result<Self, Error> {
         if s.len() > Self::MAX_LEN {
-            return Err(Error::parse_hex(
-                "ProviderObjectId",
-                "types.parse.provider_object_id.too_long",
-                ErrorDetail::ParseProviderObjectIdTooLong,
-            ));
-        }
-        if std::str::from_utf8(s.as_bytes()).is_err() {
-            return Err(Error::parse_hex(
-                "ProviderObjectId",
-                "types.parse.provider_object_id.invalid_utf8",
-                ErrorDetail::ParseProviderObjectIdInvalidUtf8,
-            ));
+            return Err(Self::too_long());
         }
         Ok(Self(s))
     }
 
+    /// Decodes provider bytes. Rejects non-UTF-8 and lengths above [`Self::MAX_LEN`].
+    #[must_use = "parse errors must be handled"]
+    pub fn parse_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() > Self::MAX_LEN {
+            return Err(Self::too_long());
+        }
+        let text = std::str::from_utf8(bytes).map_err(|_| {
+            Error::parse_hex(
+                "ProviderObjectId",
+                "types.parse.provider_object_id.invalid_utf8",
+                ErrorDetail::ParseProviderObjectIdInvalidUtf8,
+            )
+        })?;
+        Self::new(text.to_owned())
+    }
+
+    fn too_long() -> Error {
+        Error::parse_hex(
+            "ProviderObjectId",
+            "types.parse.provider_object_id.too_long",
+            ErrorDetail::ParseProviderObjectIdTooLong,
+        )
+    }
+
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }

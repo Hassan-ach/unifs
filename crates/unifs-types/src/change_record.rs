@@ -9,6 +9,7 @@ use crate::time::Timestamp;
 use crate::validate::ValidateShape;
 use crate::vault_op::VaultOp;
 
+/// Header of one vault change record (spec §5.11).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangeRecordHeader {
     pub vault_id: VaultId,
@@ -21,7 +22,7 @@ pub struct ChangeRecordHeader {
 
 impl ValidateShape for ChangeRecordHeader {
     fn validate_shape(&self) -> Result<(), Error> {
-        self.created_at.validate_shape()?;
+        self.created_at.validate_in("change_record", "created_at")?;
         if self.base_revision.0 >= self.revision.0 {
             return Err(Error::validate("change_record", "base_revision"));
         }

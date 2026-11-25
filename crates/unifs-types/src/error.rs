@@ -1,5 +1,7 @@
 //! Stable error kinds and crate-local errors (specs/unifs-types.md §7).
 
+use std::borrow::Cow;
+
 /// Cross-cutting error kinds (technical-spec.md §4.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -36,60 +38,64 @@ pub enum ErrorDetail {
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{code}")]
 pub struct Error {
-    pub code: &'static str,
+    pub code: Cow<'static, str>,
     pub kind: ErrorKind,
     pub detail: ErrorDetail,
     pub field: Option<&'static str>,
 }
 
 impl Error {
+    /// Stable bus code. Validate failures use `types.validate.<record>.<field>`.
+    #[must_use]
     pub fn error_kind(&self) -> ErrorKind {
         self.kind
     }
 
-    pub fn error_code(&self) -> &'static str {
-        self.code
+    /// Stable code string for the bus envelope.
+    #[must_use]
+    pub fn error_code(&self) -> &str {
+        &self.code
     }
 
     pub(crate) fn parse_uuid_invalid() -> Self {
-        Self {
-            code: "types.parse.uuid.invalid_format",
-            kind: ErrorKind::Integrity,
-            detail: ErrorDetail::ParseUuidInvalidFormat,
-            field: None,
-        }
+        Self::borrowed(
+            "types.parse.uuid.invalid_format",
+            ErrorKind::Integrity,
+            ErrorDetail::ParseUuidInvalidFormat,
+            None,
+        )
     }
 
     pub(crate) fn parse_hex(field: &'static str, code: &'static str, detail: ErrorDetail) -> Self {
-        Self { code, kind: ErrorKind::Integrity, detail, field: Some(field) }
+        Self::borrowed(code, ErrorKind::Integrity, detail, Some(field))
     }
 
+    /// Shape failure. `code` is `types.validate.<record>.<field>` (spec §7.3).
     pub(crate) fn validate(record: &'static str, field: &'static str) -> Self {
         Self {
-            code: match record {
-                "account" => "types.validate.account",
-                "node" => "types.validate.node",
-                "part" => "types.validate.part",
-                "snapshot" => "types.validate.snapshot",
-                "change_record" => "types.validate.change_record",
-                "storage_config" => "types.validate.storage_config",
-                "vault_op" => "types.validate.vault_op",
-                "pending" => "types.validate.pending",
-                _ => "types.validate.field",
-            },
+            code: Cow::Owned(format!("types.validate.{record}.{field}")),
             kind: ErrorKind::Integrity,
             detail: ErrorDetail::ValidateField,
             field: Some(field),
         }
     }
 
-    #[allow(dead_code)]
+    /// Unknown enum wire value (spec §7.3 `types.internal.invalid_enum`).
     pub(crate) fn internal_invalid_enum() -> Self {
-        Self {
-            code: "types.internal.invalid_enum",
-            kind: ErrorKind::Bug,
-            detail: ErrorDetail::InternalInvalidEnum,
-            field: None,
-        }
+        Self::borrowed(
+            "types.internal.invalid_enum",
+            ErrorKind::Bug,
+            ErrorDetail::InternalInvalidEnum,
+            None,
+        )
+    }
+
+    fn borrowed(
+        code: &'static str,
+        kind: ErrorKind,
+        detail: ErrorDetail,
+        field: Option<&'static str>,
+    ) -> Self {
+        Self { code: Cow::Borrowed(code), kind, detail, field }
     }
 }

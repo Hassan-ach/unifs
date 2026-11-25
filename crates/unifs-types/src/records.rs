@@ -23,6 +23,7 @@ use crate::validate::ValidateShape;
 pub const THUMBNAIL_MAX_BYTES: usize = crate::serde_byte_vec::THUMBNAIL_DECODE_MAX;
 pub const NAME_MAX_SCALARS: usize = 255;
 
+/// Connected storage account row (spec §5.5).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountRecord {
     pub account_id: AccountId,
@@ -50,6 +51,7 @@ impl fmt::Debug for AccountRecord {
     }
 }
 
+/// Partial update of an [`AccountRecord`]. At least one field must be set.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountRecordPatch {
     pub display_identifier: Option<String>,
@@ -61,6 +63,8 @@ pub struct AccountRecordPatch {
 }
 
 impl AccountRecordPatch {
+    /// True when the patch sets at least one account field.
+    #[must_use]
     pub fn has_change(&self) -> bool {
         self.display_identifier.is_some()
             || self.status.is_some()
@@ -110,6 +114,7 @@ impl ValidateShape for AccountRecord {
     }
 }
 
+/// Optional image or media dimensions stored on a node.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaMetadata {
     pub width_pixels: Option<u32>,
@@ -123,6 +128,7 @@ impl ValidateShape for MediaMetadata {
     }
 }
 
+/// File or folder row (spec §5.6).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeRecord {
     pub node_id: NodeId,
@@ -166,6 +172,7 @@ impl fmt::Debug for NodeRecord {
     }
 }
 
+/// Partial update of a [`NodeRecord`]. At least one field must be set.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeRecordPatch {
     pub name: Option<String>,
@@ -183,6 +190,8 @@ pub struct NodeRecordPatch {
 }
 
 impl NodeRecordPatch {
+    /// True when the patch sets at least one node field.
+    #[must_use]
     pub fn has_change(&self) -> bool {
         self.name.is_some()
             || self.modified_at.is_some()
@@ -216,7 +225,7 @@ impl ValidateShape for NodeRecordPatch {
             validate_node_name(name)?;
         }
         if let Some(ref modified) = self.modified_at {
-            modified.validate_shape()?;
+            modified.validate_in("node", "modified_at")?;
         }
         if let Some(Some(ref mime)) = self.mime_type {
             if mime.is_empty() || mime.len() > 255 {
@@ -225,13 +234,13 @@ impl ValidateShape for NodeRecordPatch {
             require_nfc(mime, "node", "mime_type")?;
         }
         if let Some(ref inner) = self.key_version {
-            inner.validate_shape()?;
+            inner.validate_in("node", "key_version")?;
         }
         if let Some(Some(ref h)) = self.provider_hash {
-            h.validate_shape()?;
+            h.validate_in("node")?;
         }
         if let Some(Some(ref h)) = self.app_hash {
-            h.validate_shape()?;
+            h.validate_in("node")?;
         }
         if let Some(Some(ref media)) = self.media_metadata {
             media.validate_shape()?;
@@ -245,45 +254,50 @@ impl ValidateShape for NodeRecordPatch {
     }
 }
 
+fn validate_node_kind(node: &NodeRecord) -> Result<(), Error> {
+    match node.kind {
+        NodeKind::File => {
+            if let Some(ref mime) = node.mime_type {
+                if mime.is_empty() || mime.len() > 255 {
+                    return Err(Error::validate("node", "mime_type"));
+                }
+                require_nfc(mime, "node", "mime_type")?;
+            } else {
+                return Err(Error::validate("node", "mime_type"));
+            }
+            node.key_version.validate_in("node", "key_version")?;
+            if matches!(node.status, NodeStatus::Complete | NodeStatus::Flagged)
+                && node.stored_size_bytes.is_none()
+            {
+                return Err(Error::validate("node", "stored_size_bytes"));
+            }
+        }
+        NodeKind::Folder => {
+            if node.mime_type.is_some() {
+                return Err(Error::validate("node", "mime_type"));
+            }
+            if !matches!(node.status, NodeStatus::Complete) {
+                return Err(Error::validate("node", "status"));
+            }
+        }
+    }
+    Ok(())
+}
+
 impl ValidateShape for NodeRecord {
     fn validate_shape(&self) -> Result<(), Error> {
         validate_node_name(&self.name)?;
-        self.created_at.validate_shape()?;
-        self.modified_at.validate_shape()?;
+        self.created_at.validate_in("node", "created_at")?;
+        self.modified_at.validate_in("node", "modified_at")?;
         if self.modified_at.unix_ms < self.created_at.unix_ms {
             return Err(Error::validate("node", "modified_at"));
         }
-        match self.kind {
-            NodeKind::File => {
-                if let Some(ref mime) = self.mime_type {
-                    if mime.is_empty() || mime.len() > 255 {
-                        return Err(Error::validate("node", "mime_type"));
-                    }
-                    require_nfc(mime, "node", "mime_type")?;
-                } else {
-                    return Err(Error::validate("node", "mime_type"));
-                }
-                self.key_version.validate_shape()?;
-                if matches!(self.status, NodeStatus::Complete | NodeStatus::Flagged)
-                    && self.stored_size_bytes.is_none()
-                {
-                    return Err(Error::validate("node", "stored_size_bytes"));
-                }
-            }
-            NodeKind::Folder => {
-                if self.mime_type.is_some() {
-                    return Err(Error::validate("node", "mime_type"));
-                }
-                if !matches!(self.status, NodeStatus::Complete) {
-                    return Err(Error::validate("node", "status"));
-                }
-            }
-        }
+        validate_node_kind(self)?;
         if let Some(ref h) = self.provider_hash {
-            h.validate_shape()?;
+            h.validate_in("node")?;
         }
         if let Some(ref h) = self.app_hash {
-            h.validate_shape()?;
+            h.validate_in("node")?;
         }
         if let Some(ref media) = self.media_metadata {
             media.validate_shape()?;
@@ -297,6 +311,7 @@ impl ValidateShape for NodeRecord {
     }
 }
 
+/// One byte range of a file stored on a provider (spec §5.8).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartRecord {
     pub file_id: FileId,
@@ -320,17 +335,18 @@ impl ValidateShape for PartRecord {
         if self.provider_object_id.as_str().len() > ProviderObjectId::MAX_LEN {
             return Err(Error::validate("part", "provider_object_id"));
         }
-        self.provider_modified_at.validate_shape()?;
+        self.provider_modified_at.validate_in("part", "provider_modified_at")?;
         if let Some(ref h) = self.provider_hash {
-            h.validate_shape()?;
+            h.validate_in("part")?;
         }
         if let Some(ref h) = self.app_hash {
-            h.validate_shape()?;
+            h.validate_in("part")?;
         }
         Ok(())
     }
 }
 
+/// In-progress vault operation recorded in the snapshot (spec §5.9).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingVaultOpSummary {
     #[serde(with = "serde_uuid")]
@@ -344,7 +360,7 @@ pub struct PendingVaultOpSummary {
 
 impl ValidateShape for PendingVaultOpSummary {
     fn validate_shape(&self) -> Result<(), Error> {
-        self.started_at.validate_shape()?;
+        self.started_at.validate_in("pending", "started_at")?;
         if let Some(ref note) = self.note {
             if note.len() > 128 {
                 return Err(Error::validate("pending", "note"));
@@ -354,6 +370,7 @@ impl ValidateShape for PendingVaultOpSummary {
     }
 }
 
+/// Full vault snapshot body (spec §5.10).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotPayload {
     pub vault_id: VaultId,
@@ -368,58 +385,67 @@ pub struct SnapshotPayload {
     pub pending_ops: Vec<PendingVaultOpSummary>,
 }
 
-impl ValidateShape for SnapshotPayload {
-    fn validate_shape(&self) -> Result<(), Error> {
-        self.format_version.validate_shape()?;
-        self.vault_key_version.validate_shape()?;
-        self.created_at.validate_shape()?;
-        self.storage_config.validate_shape()?;
-
-        let mut masters = 0u32;
-        let mut seen_accounts = std::collections::HashSet::new();
-        for a in &self.accounts {
-            a.validate_shape()?;
-            if !seen_accounts.insert(a.account_id) {
-                return Err(Error::validate("snapshot", "accounts"));
-            }
-            if a.role == AccountRole::Master {
-                masters += 1;
-            }
-        }
-        if masters != 1 {
+fn validate_snapshot_accounts(accounts: &[AccountRecord]) -> Result<(), Error> {
+    let mut masters = 0u32;
+    let mut seen_accounts = std::collections::HashSet::new();
+    for account in accounts {
+        account.validate_shape()?;
+        if !seen_accounts.insert(account.account_id) {
             return Err(Error::validate("snapshot", "accounts"));
         }
-
-        let mut roots = 0u32;
-        let mut seen_nodes = std::collections::HashSet::new();
-        for n in &self.nodes {
-            n.validate_shape()?;
-            if !seen_nodes.insert(n.node_id) {
-                return Err(Error::validate("snapshot", "nodes"));
-            }
-            if n.parent_id.is_none() {
-                roots += 1;
-                if n.kind != NodeKind::Folder {
-                    return Err(Error::validate("snapshot", "nodes"));
-                }
-            }
+        if account.role == AccountRole::Master {
+            masters += 1;
         }
-        if roots != 1 {
+    }
+    if masters != 1 {
+        return Err(Error::validate("snapshot", "accounts"));
+    }
+    Ok(())
+}
+
+fn validate_snapshot_nodes(nodes: &[NodeRecord]) -> Result<(), Error> {
+    let mut roots = 0u32;
+    let mut seen_nodes = std::collections::HashSet::new();
+    for node in nodes {
+        node.validate_shape()?;
+        if !seen_nodes.insert(node.node_id) {
             return Err(Error::validate("snapshot", "nodes"));
         }
-
-        for p in &self.parts {
-            p.validate_shape()?;
-        }
-
-        let mut seen_pending = std::collections::HashSet::new();
-        for po in &self.pending_ops {
-            po.validate_shape()?;
-            if !seen_pending.insert(po.op_id) {
-                return Err(Error::validate("snapshot", "pending_ops"));
+        if node.parent_id.is_none() {
+            roots += 1;
+            if node.kind != NodeKind::Folder {
+                return Err(Error::validate("snapshot", "nodes"));
             }
         }
+    }
+    if roots != 1 {
+        return Err(Error::validate("snapshot", "nodes"));
+    }
+    Ok(())
+}
 
-        Ok(())
+fn validate_snapshot_pending(pending_ops: &[PendingVaultOpSummary]) -> Result<(), Error> {
+    let mut seen_pending = std::collections::HashSet::new();
+    for pending in pending_ops {
+        pending.validate_shape()?;
+        if !seen_pending.insert(pending.op_id) {
+            return Err(Error::validate("snapshot", "pending_ops"));
+        }
+    }
+    Ok(())
+}
+
+impl ValidateShape for SnapshotPayload {
+    fn validate_shape(&self) -> Result<(), Error> {
+        self.format_version.validate_in("snapshot", "format_version")?;
+        self.vault_key_version.validate_in("snapshot", "vault_key_version")?;
+        self.created_at.validate_in("snapshot", "created_at")?;
+        self.storage_config.validate_shape()?;
+        validate_snapshot_accounts(&self.accounts)?;
+        validate_snapshot_nodes(&self.nodes)?;
+        for part in &self.parts {
+            part.validate_shape()?;
+        }
+        validate_snapshot_pending(&self.pending_ops)
     }
 }
