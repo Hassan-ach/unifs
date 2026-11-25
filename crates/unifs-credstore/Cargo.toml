@@ -1,0 +1,16 @@
+[package]
+name = "unifs-credstore"
+description = "CredStore trait and OS implementation (keyring)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "unifs_credstore"
+
+[dependencies]
+unifs-support = { path = "../unifs-support" }

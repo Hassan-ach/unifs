@@ -1,0 +1,31 @@
+# Rust
+/target/
+**/*.rs.bk
+*.pdb
+
+# Coverage and fuzz
+/coverage/
+fuzz/artifacts/
+fuzz/corpus/
+fuzz/target/
+
+# IDE
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local config and secrets (never commit)
+.env
+.env.*
+*.credentials.json
+config.local.toml
+
+# Editor / agent harness (not application source)
+.cursor/
+.claude/
+.vscode/

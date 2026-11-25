@@ -1,0 +1,16 @@
+[package]
+name = "unifs-oauth-kit"
+description = "Generic PKCE, state, loopback listener, default browser launcher."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "unifs_oauth_kit"
+
+[dependencies]
+unifs-support = { path = "../unifs-support" }

@@ -1,0 +1,17 @@
+[package]
+name = "unifs-provider-gdrive"
+description = "Google Drive implementation and its complete OAuth flow."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "unifs_provider_gdrive"
+
+[dependencies]
+unifs-provider-api = { path = "../unifs-provider-api" }
+unifs-oauth-kit = { path = "../unifs-oauth-kit" }

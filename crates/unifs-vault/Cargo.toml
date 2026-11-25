@@ -1,0 +1,18 @@
+[package]
+name = "unifs-vault"
+description = "Vault encoding and decoding, snapshots, change records, compaction logic."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "unifs_vault"
+
+[dependencies]
+unifs-types = { path = "../unifs-types" }
+unifs-support = { path = "../unifs-support" }
+unifs-crypto = { path = "../unifs-crypto" }

@@ -1,0 +1,30 @@
+[package]
+name = "unifs-app"
+description = "Core runtime: wires everything, runs the tokio runtime, serves the bus."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "unifs_app"
+
+[dependencies]
+unifs-types = { path = "../unifs-types" }
+unifs-support = { path = "../unifs-support" }
+unifs-protocol = { path = "../unifs-protocol" }
+unifs-provider-api = { path = "../unifs-provider-api" }
+unifs-oauth-kit = { path = "../unifs-oauth-kit" }
+unifs-provider-gdrive = { path = "../unifs-provider-gdrive" }
+unifs-provider-mock = { path = "../unifs-provider-mock" }
+unifs-credstore = { path = "../unifs-credstore" }
+unifs-crypto = { path = "../unifs-crypto" }
+unifs-vault = { path = "../unifs-vault" }
+unifs-db = { path = "../unifs-db" }
+unifs-media = { path = "../unifs-media" }
+unifs-storage = { path = "../unifs-storage" }
+unifs-sync = { path = "../unifs-sync" }
+unifs-vfs = { path = "../unifs-vfs" }
