@@ -1,5 +1,6 @@
 # Rust
 /target/
+/rust_out
 **/*.rs.bk
 *.pdb
 
@@ -24,6 +25,9 @@ Thumbs.db
 .env.*
 *.credentials.json
 config.local.toml
+
+# Local planning notes
+/order.md
 
 # Editor / agent harness (not application source)
 .cursor/
