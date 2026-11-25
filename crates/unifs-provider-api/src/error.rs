@@ -113,6 +113,10 @@ error_catalog! {
     ) => PieceRule,
         "provider.upload.piece_rule", detail, Bug,
         with_piece_context(alignment, total_size, offset, piece_length);
+    confirmed_offset(detail: &'static str, alignment: u64, total_size: u64, offset: u64)
+        => ConfirmedOffset,
+        "provider.upload.confirmed_offset", detail, Bug,
+        with_offset_context(alignment, total_size, offset);
 }
 
 /// Safe context for one provider error (specs/unifs-provider-api.md §7.1).
@@ -189,6 +193,16 @@ impl ErrorContext {
     #[must_use]
     pub fn with_confirmed_offset(self, confirmed_offset: u64) -> Self {
         Self { confirmed_offset: Some(confirmed_offset), ..self }
+    }
+
+    #[must_use]
+    pub fn with_offset_context(self, alignment: u64, total_size: u64, offset: u64) -> Self {
+        Self {
+            alignment: Some(alignment),
+            total_size: Some(total_size),
+            offset: Some(offset),
+            ..self
+        }
     }
 
     #[must_use]

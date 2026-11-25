@@ -10,7 +10,7 @@ mod validate;
 mod values;
 
 pub use error::{error_kind_of, retry_after_ms, Error, ErrorContext};
-pub use rules::{piece_accepted, quota_vault_fields};
+pub use rules::{confirmed_offset_accepted, piece_accepted, quota_vault_fields};
 pub use secrets::{Credentials, UploadToken, CREDENTIALS_MAX_LEN, UPLOAD_TOKEN_MAX_LEN};
 pub use unifs_types::{ProviderChecksumAlg, ProviderHash, ProviderTimestamp};
 pub use validate::{

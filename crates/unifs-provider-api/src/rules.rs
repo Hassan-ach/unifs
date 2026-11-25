@@ -48,3 +48,25 @@ fn piece_error(
 ) -> Error {
     Error::piece_rule(detail, alignment, total_size, offset, piece_length)
 }
+
+/// Applies the ordered confirmed-offset checks of spec §6.2.
+#[must_use = "confirmed-offset errors must be handled"]
+pub fn confirmed_offset_accepted(
+    alignment: u64,
+    total_size: u64,
+    offset: u64,
+) -> Result<(), Error> {
+    if alignment == 0 {
+        return Err(Error::capabilities_alignment());
+    }
+    if offset > total_size {
+        return Err(Error::confirmed_offset("past_end", alignment, total_size, offset));
+    }
+    if offset == total_size {
+        return Ok(());
+    }
+    if !offset.is_multiple_of(alignment) {
+        return Err(Error::confirmed_offset("unaligned", alignment, total_size, offset));
+    }
+    Ok(())
+}
