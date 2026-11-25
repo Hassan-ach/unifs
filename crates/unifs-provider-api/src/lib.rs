@@ -6,7 +6,14 @@
 mod error;
 mod secrets;
 mod validate;
+mod values;
 
 pub use error::{error_kind_of, retry_after_ms, Error, ErrorContext};
 pub use secrets::{Credentials, UploadToken, CREDENTIALS_MAX_LEN, UPLOAD_TOKEN_MAX_LEN};
-pub use validate::{validate_credentials, validate_upload_token};
+pub use validate::{
+    validate_browser_url, validate_credentials, validate_mime_type, validate_object_name,
+    validate_upload_token,
+};
+pub use values::{
+    BrowserUrl, MimeType, ObjectName, BROWSER_URL_MAX_LEN, MIME_TYPE_MAX_LEN, OBJECT_NAME_MAX_LEN,
+};

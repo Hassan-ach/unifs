@@ -2,6 +2,9 @@
 
 use crate::error::Error;
 use crate::secrets::{Credentials, UploadToken};
+use crate::values::{
+    BrowserUrl, MimeType, ObjectName, BROWSER_URL_MAX_LEN, MIME_TYPE_MAX_LEN, OBJECT_NAME_MAX_LEN,
+};
 
 /// Accepts 1 to 4096 opaque credential bytes (spec §4.1).
 #[must_use = "parse errors must be handled"]
@@ -13,4 +16,42 @@ pub fn validate_credentials(bytes: &[u8]) -> Result<Credentials, Error> {
 #[must_use = "parse errors must be handled"]
 pub fn validate_upload_token(bytes: &[u8]) -> Result<UploadToken, Error> {
     UploadToken::from_bytes(bytes)
+}
+
+/// Accepts 1 to 255 bytes of ASCII letters, digits, `.`, `_`, or `-` (spec §4.1).
+#[must_use = "parse errors must be handled"]
+pub fn validate_object_name(bytes: &[u8]) -> Result<ObjectName, Error> {
+    let valid_char =
+        |byte: &u8| byte.is_ascii_alphanumeric() || matches!(*byte, b'.' | b'_' | b'-');
+    if bytes.is_empty() || bytes.len() > OBJECT_NAME_MAX_LEN || !bytes.iter().all(valid_char) {
+        return Err(Error::object_name_invalid());
+    }
+    Ok(ObjectName::new(bytes.to_vec()))
+}
+
+/// Accepts one printable `type/subtype` of at most 255 bytes (spec §4.1).
+#[must_use = "parse errors must be handled"]
+pub fn validate_mime_type(bytes: &[u8]) -> Result<MimeType, Error> {
+    let printable = bytes.iter().all(|byte| (33..=126).contains(byte));
+    let separator = bytes.iter().position(|byte| *byte == b'/');
+    let valid = !bytes.is_empty()
+        && bytes.len() <= MIME_TYPE_MAX_LEN
+        && printable
+        && separator.is_some_and(|index| index > 0 && index + 1 < bytes.len())
+        && bytes.iter().filter(|byte| **byte == b'/').count() == 1;
+    if !valid {
+        return Err(Error::mime_type_invalid());
+    }
+    Ok(MimeType::new(bytes.to_vec()))
+}
+
+/// Accepts HTTPS URLs and loopback HTTP URLs of at most 4096 bytes (spec §4.1).
+#[must_use = "parse errors must be handled"]
+pub fn validate_browser_url(bytes: &[u8]) -> Result<BrowserUrl, Error> {
+    let https = bytes.starts_with(b"https://");
+    let loopback = bytes.starts_with(b"http://127.0.0.1") || bytes.starts_with(b"http://localhost");
+    if bytes.is_empty() || bytes.len() > BROWSER_URL_MAX_LEN || !(https || loopback) {
+        return Err(Error::authorize_url_invalid());
+    }
+    Ok(BrowserUrl::new(bytes.to_vec()))
 }

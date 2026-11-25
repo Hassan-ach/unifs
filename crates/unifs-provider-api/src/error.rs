@@ -88,6 +88,12 @@ error_catalog! {
         "provider.upload_token.empty", "length", Integrity, with_length(actual, maximum);
     upload_token_too_long(actual: u64, maximum: u64) => UploadTokenTooLong,
         "provider.upload_token.too_long", "length", Integrity, with_length(actual, maximum);
+    object_name_invalid() => ObjectNameInvalid,
+        "provider.object_name.invalid", "invalid", Integrity, identity();
+    mime_type_invalid() => MimeTypeInvalid,
+        "provider.mime_type.invalid", "invalid", Integrity, identity();
+    authorize_url_invalid() => AuthorizeUrlInvalid,
+        "provider.authorize.url_invalid", "url_invalid", Bug, identity();
 }
 
 /// Safe context for one provider error (specs/unifs-provider-api.md §7.1).
