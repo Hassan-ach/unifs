@@ -12,5 +12,9 @@ workspace = true
 [lib]
 name = "unifs_support"
 
+[features]
+test-util = []
+
 [dependencies]
+thiserror = "2.0.17"
 unifs-types = { path = "../unifs-types" }

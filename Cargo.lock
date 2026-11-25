@@ -711,6 +711,7 @@ dependencies = [
 name = "unifs-support"
 version = "0.1.0"
 dependencies = [
+ "thiserror",
  "unifs-types",
 ]
 
