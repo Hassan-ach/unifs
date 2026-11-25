@@ -1,0 +1,9 @@
+# specs/unifs-provider-api.md §12: alignment|total|offset|piece|accepted|detail
+16|100|0|16|accepted|-
+16|100|0|8|rejected|misaligned
+16|24|16|8|accepted|-
+16|32|16|16|accepted|-
+16|100|96|8|rejected|past_end
+16|100|0|0|rejected|empty_piece
+1|18446744073709551615|18446744073709551615|1|rejected|overflow
+0|100|0|0|rejected|alignment

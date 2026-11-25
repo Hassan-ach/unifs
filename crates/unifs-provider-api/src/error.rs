@@ -104,6 +104,15 @@ error_catalog! {
         "provider.checksum.invalid", "invalid", Integrity, identity();
     capabilities_alignment() => CapabilitiesAlignment,
         "provider.capabilities.alignment", "alignment", Bug, identity();
+    piece_rule(
+        detail: &'static str,
+        alignment: u64,
+        total_size: u64,
+        offset: u64,
+        piece_length: u64
+    ) => PieceRule,
+        "provider.upload.piece_rule", detail, Bug,
+        with_piece_context(alignment, total_size, offset, piece_length);
 }
 
 /// Safe context for one provider error (specs/unifs-provider-api.md §7.1).
@@ -158,6 +167,23 @@ impl ErrorContext {
     #[must_use]
     pub fn with_piece_length(self, piece_length: u64) -> Self {
         Self { piece_length: Some(piece_length), ..self }
+    }
+
+    #[must_use]
+    pub fn with_piece_context(
+        self,
+        alignment: u64,
+        total_size: u64,
+        offset: u64,
+        piece_length: u64,
+    ) -> Self {
+        Self {
+            alignment: Some(alignment),
+            total_size: Some(total_size),
+            offset: Some(offset),
+            piece_length: Some(piece_length),
+            ..self
+        }
     }
 
     #[must_use]
