@@ -162,12 +162,12 @@ Non-master accounts use only Data as a caller rule (technical-spec.md 6.1). The 
 
 ### 4.7 Upload session
 
-A session is `Send`. Mutating calls on one session do not overlap (section 6.9). The token operation is synchronous and returns the same bytes for the life of the session. The confirmed-offset operation is asynchronous, returns the durable count, and does not take a cancel flag.
+A session is `Send`. `send_piece` takes exclusive mutable access to the session and `finish` consumes it, so overlapping mutating calls are impossible by construction (section 6.9). The token operation is synchronous and returns the same bytes for the life of the session. The confirmed-offset operation is asynchronous, returns the durable count, and does not take a cancel flag.
 
 | Operation | Input | Output | Preconditions | Postconditions | Errors | Side effects |
 | --- | --- | --- | --- | --- | --- | --- |
-| send_piece | Offset, piece bytes, cancel flag | New confirmed offset | piece_accepted holds for this alignment, total size, offset, and piece length. Offset equals the confirmed offset observed for this call | Section 6.6 and section 6.7 | provider.cancelled, provider.upload.piece_rule, provider.upload.offset_mismatch, provider.upload.session_busy, provider.upload.session_missing, provider.auth.expired, provider.rate_limited, provider.quota_exceeded, provider.transient | Asynchronous. On success the entire piece is durable and the new offset equals the previous offset plus the piece length |
-| finish | — | Object information | Confirmed offset equals the total size, which includes the zero-length upload | Object information passes validate_object_info. Size equals the total size. Name equals the name given to begin. The checksum is present only when the provider has one. Further use of the session returns provider.upload.session_missing | provider.upload.incomplete, provider.upload.session_busy, provider.upload.session_missing, provider.checksum.invalid, provider.auth.expired, provider.rate_limited, provider.transient, plus section 4.1 object-info errors | Asynchronous. Makes the object visible to stat, find, and list |
+| send_piece | Exclusive session, offset, piece bytes, cancel flag | New confirmed offset | piece_accepted holds for this alignment, total size, offset, and piece length. Offset equals the confirmed offset observed for this call | Section 6.6 and section 6.7 | provider.cancelled, provider.upload.piece_rule, provider.upload.offset_mismatch, provider.upload.session_missing, provider.auth.expired, provider.rate_limited, provider.quota_exceeded, provider.transient | Asynchronous. On success the entire piece is durable and the new offset equals the previous offset plus the piece length |
+| finish | Owned session | Object information | Confirmed offset equals the total size, which includes the zero-length upload | Object information passes validate_object_info. Size equals the total size. Name equals the name given to begin. The checksum is present only when the provider has one. The session is consumed | provider.upload.incomplete, provider.upload.session_missing, provider.checksum.invalid, provider.auth.expired, provider.rate_limited, provider.transient, plus section 4.1 object-info errors | Asynchronous. Makes the object visible to stat, find, and list |
 
 Calling finish when the confirmed offset is not the total size returns provider.upload.incomplete and leaves the session open. A zero-length upload is begin, then finish, with no send.
 
@@ -339,7 +339,7 @@ The call returns the kind folder's provider object id. A later call, with the sa
 5. On an error other than provider.upload.offset_mismatch and other than provider.upload.piece_rule, a following confirmed-offset read returns a count greater than or equal to the offset at the start of the failed call, and less than or equal to that offset plus the piece length. It never moves backward and never counts bytes the caller did not supply. The caller reads the confirmed offset before sending again.
 6. Finish is legal only when the confirmed offset equals the total size. It then returns object information and the session no longer accepts send or finish.
 7. Abandoning a session without finish does not produce a listed object. Cleanup of a finished object is `delete_object` on the returned id. Session expiry is reported as provider.upload.session_missing so the caller starts a new begin (technical-spec.md 6.3). This crate does not define the expiry duration.
-8. Overlapping send or finish on one session returns provider.upload.session_busy for the overlapping call and does not change the durable offset.
+8. Overlapping send or finish on one session cannot be expressed through the typed surface: send takes exclusive mutable access and finish consumes the session. `provider.upload.session_busy` stays in the closed catalog but is never produced by a conforming implementation of these traits.
 
 There is no credential-update channel. Implementations refresh short-lived access material in memory. When the stored blob can no longer authorize the account, the operation returns provider.auth.expired and the user authorizes again (technical-spec.md 6.1, 10.4).
 
@@ -373,7 +373,7 @@ Unlimited and unknown are different in memory and the same in the vault record: 
 
 ### 6.9 Concurrency
 
-`ProviderFactory`, `StorageProvider`, `AuthHost`, and `CancelFlag` are safe to share. An upload session and a download body are `Send` and are used by one caller at a time. Pure values in section 5 are immutable. Confirmed offset is the session's only changing observable, and it changes only by the rules in section 6.6.
+`ProviderFactory`, `StorageProvider`, `AuthHost`, and `CancelFlag` are safe to share. An upload session and a download body are `Send`. An upload session is exclusively borrowed by send and consumed by finish; a download body is exclusively borrowed by read. Pure values in section 5 are immutable. Confirmed offset is the session's only changing observable, and it changes only by the rules in section 6.6.
 
 ### 6.10 Freshness and visibility
 
@@ -458,6 +458,8 @@ The catalog is closed. `error_kind_of` returns the kind in this table and no oth
 | provider.find.duplicate_id | Bug |
 | provider.authorize.url_invalid | Bug |
 | provider.internal | Bug |
+
+`provider.upload.session_busy` remains in the closed catalog for code stability, but the typed session surface makes overlap impossible, so a conforming implementation never produces it.
 
 Caller mistakes and broken implementation invariants use `Bug`. Untrusted bytes and remote metadata that fail a bound use `Integrity`. A user abort or a browser that will not open uses `UserActionRequired`, so support's retry rule does not repeat the call (specs/unifs-support.md 6.2). `NotFound` is likewise not retried; a missing upload session means the caller begins a new upload (technical-spec.md 6.3, 10.4).
 
@@ -590,7 +592,7 @@ The in-crate stub from micro-feature 11 is test-only. The deterministic provider
 | Browser URL | `https`, or `http` limited to loopback, length at most 4096, URL omitted from the error | default, not overruled |
 | Browser URL error context | `provider.authorize.url_invalid` carries no numeric context; section 4.1 previously said "length only", which conflicted with section 7.1. Section 7.1 wins | user decision on spec conflict |
 | Revoke | Idempotent remote authorization removal. Objects remain. App decides when disconnect calls it | technical-spec.md 6.1, 12.1 |
-| Concurrency | Shared provider. One caller per session. Overlap is provider.upload.session_busy | technical-spec.md 4.5 concurrency; default, not overruled |
+| Concurrency | Shared provider. Send borrows one session exclusively; finish consumes it; overlap is unrepresentable and provider.upload.session_busy is never produced. Download read borrows one body exclusively | technical-spec.md 4.5 concurrency; user decision on §6.6/§6.9 conflict |
 | Async shape | Object-safe traits. Futures are standard-library trait objects. No tokio type | technical-spec.md 4.6; default, not overruled |
 | Secret handling | `zeroize` on credentials and tokens. No `secrecy` dependency | technical-spec.md 3.3, 4.4; default, not overruled |
 | Error catalog | Section 7.2 is closed. No provider response text. Retry-after is optional transport only | technical-spec.md 4.3; specs/unifs-support.md 6.2 |
