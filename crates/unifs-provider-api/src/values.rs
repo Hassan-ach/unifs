@@ -8,6 +8,9 @@ pub const OBJECT_NAME_MAX_LEN: usize = 255;
 pub const MIME_TYPE_MAX_LEN: usize = 255;
 pub const BROWSER_URL_MAX_LEN: usize = 4096;
 pub const DISPLAY_IDENTIFIER_MAX_CHARS: usize = 320;
+pub const PAGE_SIZE_MAX: u64 = 1000;
+pub const PAGE_TOKEN_MAX_LEN: usize = 1024;
+pub const DOWNLOAD_CHUNK_MAX: u64 = 16_777_216;
 
 /// Non-secret account label (specs/unifs-types.md §5.5, user decision).
 #[derive(Clone, PartialEq, Eq)]
@@ -36,6 +39,34 @@ pub enum QuotaState {
     Finite { total_bytes: u64, used_bytes: u64 },
     Unlimited { used_bytes: u64 },
     Unknown { used_bytes: Option<u64> },
+}
+
+/// A validated list request (spec §5.5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageRequest {
+    pub page_size: u64,
+    pub page_token: Option<String>,
+}
+
+/// One validated list result (spec §5.5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListPage {
+    pub items: Vec<ObjectInfo>,
+    pub next_token: Option<String>,
+}
+
+/// An optional download window requested by the caller (spec §5.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ByteRange {
+    pub start: u64,
+    pub max_len: u64,
+}
+
+/// The resolved download body contract (spec §5.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadPlan {
+    Empty,
+    Window { start: u64, max_len: u64 },
 }
 
 /// Capabilities a provider reports for one connected account (spec §5.3).

@@ -121,6 +121,20 @@ error_catalog! {
         "provider.find.unsorted", "unsorted", Bug, identity();
     find_duplicate_id() => FindDuplicateId,
         "provider.find.duplicate_id", "duplicate_id", Bug, identity();
+    list_page_size(page_size: u64) => ListPageSize,
+        "provider.list.page_size", "page_size", Bug, with_page_size(page_size);
+    list_page_token_too_long(actual: u64, maximum: u64) => ListPageTokenTooLong,
+        "provider.list.page_token.too_long", "length", Integrity, with_length(actual, maximum);
+    list_page_too_large() => ListPageTooLarge,
+        "provider.list.page_too_large", "too_large", Bug, identity();
+    list_duplicate_id() => ListDuplicateId,
+        "provider.list.duplicate_id", "duplicate_id", Bug, identity();
+    download_range_unsupported() => DownloadRangeUnsupported,
+        "provider.download.range_unsupported", "unsupported", Bug, identity();
+    download_range_empty(start: u64) => DownloadRangeEmpty,
+        "provider.download.range_empty", "range_empty", Bug, with_start_offset(start);
+    download_chunk_size(supplied: u64) => DownloadChunkSize,
+        "provider.download.chunk_size", "chunk_size", Bug, with_chunk_size(supplied);
 }
 
 /// Safe context for one provider error (specs/unifs-provider-api.md §7.1).
@@ -137,6 +151,7 @@ pub struct ErrorContext {
     confirmed_offset: Option<u64>,
     supplied_offset: Option<u64>,
     page_size: Option<u64>,
+    chunk_size: Option<u64>,
     start_offset: Option<u64>,
     retry_after_ms: Option<u64>,
     location_kind: Option<&'static str>,
@@ -220,6 +235,11 @@ impl ErrorContext {
     }
 
     #[must_use]
+    pub fn with_chunk_size(self, supplied: u64) -> Self {
+        Self { chunk_size: Some(supplied), ..self }
+    }
+
+    #[must_use]
     pub fn with_start_offset(self, start_offset: u64) -> Self {
         Self { start_offset: Some(start_offset), ..self }
     }
@@ -280,6 +300,11 @@ impl ErrorContext {
     }
 
     #[must_use]
+    pub fn chunk_size(&self) -> Option<u64> {
+        self.chunk_size
+    }
+
+    #[must_use]
     pub fn start_offset(&self) -> Option<u64> {
         self.start_offset
     }
@@ -308,6 +333,7 @@ impl fmt::Display for ErrorContext {
             ("confirmed_offset", self.confirmed_offset),
             ("supplied_offset", self.supplied_offset),
             ("page_size", self.page_size),
+            ("chunk_size", self.chunk_size),
             ("start_offset", self.start_offset),
             ("retry_after_ms", self.retry_after_ms),
         ] {

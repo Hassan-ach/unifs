@@ -4,7 +4,9 @@ use std::collections::HashSet;
 
 use crate::error::Error;
 use crate::validate::validate_object_info;
-use crate::values::{ObjectInfo, QuotaState};
+use crate::values::{
+    ByteRange, Capabilities, DownloadPlan, ObjectInfo, QuotaState, DOWNLOAD_CHUNK_MAX,
+};
 
 /// Maps quota state to the optional account-record fields (spec §6.8).
 #[must_use = "vault quota fields are derived from QuotaState"]
@@ -72,6 +74,38 @@ pub fn confirmed_offset_accepted(
         return Err(Error::confirmed_offset("unaligned", alignment, total_size, offset));
     }
     Ok(())
+}
+
+/// Applies the ordered download-plan checks of spec §6.3.
+#[must_use = "download-plan errors must be handled"]
+pub fn download_plan(
+    capabilities: &Capabilities,
+    object_size: u64,
+    range: Option<ByteRange>,
+) -> Result<DownloadPlan, Error> {
+    let Some(range) = range else {
+        return Ok(DownloadPlan::Window { start: 0, max_len: object_size });
+    };
+    if !capabilities.range_reads {
+        return Err(Error::download_range_unsupported());
+    }
+    if range.max_len == 0 {
+        return Err(Error::download_range_empty(range.start));
+    }
+    if range.start >= object_size {
+        return Ok(DownloadPlan::Empty);
+    }
+    Ok(DownloadPlan::Window { start: range.start, max_len: range.max_len })
+}
+
+/// Accepts a read-chunk maximum of 1 to 16777216 bytes (spec §4.8, §5.1).
+#[must_use = "chunk-size errors must be handled"]
+pub fn validate_chunk_size(supplied: u64) -> Result<(), Error> {
+    if supplied == 0 || supplied > DOWNLOAD_CHUNK_MAX {
+        Err(Error::download_chunk_size(supplied))
+    } else {
+        Ok(())
+    }
 }
 
 /// Keeps every item tied at the earliest provider creation time (spec §6.4).
