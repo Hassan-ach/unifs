@@ -9,7 +9,10 @@ metadata() {
   cargo metadata --format-version=1 "$@"
 }
 
-mapfile -t PACKAGES < <(metadata | jq -r '.packages[].name' | sort -u)
+PACKAGES=()
+while IFS= read -r package; do
+  PACKAGES+=("$package")
+done < <(metadata | jq -r '.packages[].name' | sort -u)
 
 has_dependency() {
   local from="$1"
@@ -66,7 +69,10 @@ done
 
 # Rule 2: unifs-ui-* may depend only on unifs-protocol and unifs-types.
 for ui in "${UI_CRATES[@]}"; do
-  mapfile -t deps < <(direct_workspace_deps "$ui")
+  deps=()
+  while IFS= read -r dep; do
+    deps+=("$dep")
+  done < <(direct_workspace_deps "$ui")
   for dep in "${deps[@]}"; do
     if [[ "$dep" != "unifs-protocol" && "$dep" != "unifs-types" ]]; then
       fail "rule 2 — \`$ui\` has forbidden workspace dependency \`$dep\`"
