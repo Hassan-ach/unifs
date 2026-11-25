@@ -93,7 +93,7 @@ Each row rejects the input with the listed error and otherwise returns the accep
 | validate_display_identifier | Text | Accepted text | — | Meets specs/unifs-types.md 5.5: non-empty, at most 320 characters | provider.display_identifier.invalid |
 | validate_capabilities | Alignment, checksum algorithm, range-read flag | Accepted capabilities | — | Alignment is at least 1; algorithm is `md5` | provider.capabilities.alignment |
 | validate_object_info | Object information | Accepted value | — | Section 5.4 checks, first failure wins, in the field order given there | provider.object_id.invalid, provider.object_name.invalid, provider.object_info.timestamp, provider.checksum.invalid |
-| validate_page_request | Page size, optional token | Accepted request | — | Page size is 1 to 1000 inclusive. An absent token and an empty token both mean the first page. A present token is 1 to 1024 bytes of UTF-8 | provider.list.page_size, provider.list.page_token.too_long |
+| validate_page_request | Page size, optional text token | Accepted request | — | Page size is 1 to 1000 inclusive. An absent token and an empty token both mean the first page. A present token is text, so UTF-8 is an input-type invariant; only its 1 to 1024 byte length is checked | provider.list.page_size, provider.list.page_token.too_long |
 | validate_list_page | Requested page size and a page | Accepted page | Request already validated | Every item passes validate_object_info; item count is at most the page size; ids are unique inside the page; a next token passes the token rule. An empty next token is treated as absent | That item's error, or provider.list.page_too_large, provider.list.duplicate_id, provider.list.page_token.too_long |
 | validate_find_result | Sequence of object information | Accepted sequence | — | Every item passes validate_object_info; ids are unique; the sequence is strictly increasing in the sort key of section 6.4 | That item's error, or provider.find.duplicate_id, provider.find.unsorted |
 
@@ -197,7 +197,7 @@ This crate owns no vault encoding, no credential-store layout, and no on-disk sc
 | MIME type | 1 to 255 bytes; each byte is in the inclusive range 33 to 126; exactly one `/`; at least one byte on each side of it |
 | Browser URL | 1 to 4096 bytes. Either it begins with `https://`, or it begins with `http://127.0.0.1` or `http://localhost`. No other form is accepted |
 | Page size | 1 to 1000 items |
-| Page token | Absent, or 1 to 1024 bytes of UTF-8. Empty is the same as absent on input and on a returned next token |
+| Page token | Text input, absent, or 1 to 1024 bytes. UTF-8 is guaranteed by the text type, so invalid UTF-8 cannot be represented. Empty is the same as absent on input and on a returned next token |
 | Read chunk maximum | 1 to 16777216 bytes |
 | Provider object id | specs/unifs-types.md 4.2: UTF-8, at most 256 bytes |
 | Display identifier | specs/unifs-types.md 5.5 |
@@ -489,7 +489,7 @@ This crate reads no `AppConfig` key.
 | Rule | Detail |
 | --- | --- |
 | Opaque secrets | Credentials and upload tokens are wiped on drop, redacted in `Debug`, and never placed in errors or log events (technical-spec.md 4.4, 7.7) |
-| Authorization material | Codes, redirect URLs, and browser URLs are not returned, not stored in errors, and not logged. A rejected URL error carries its length only |
+| Authorization material | Codes, redirect URLs, and browser URLs are not returned, not stored in errors, and not logged. A rejected browser URL error carries no numeric context |
 | File bytes | Piece and download bytes are not logged and are not copied into error values. Plaintext versus ciphertext is the caller's concern (blueprint.md 5.2) |
 | Display identifier | Allowed on account info and redacted in `Debug`, consistent with specs/unifs-types.md 9 |
 | Visible in `Debug` | Object names, provider object ids, sizes, quota numbers, capabilities, location kind, stable codes |
@@ -596,3 +596,5 @@ The in-crate stub from micro-feature 11 is test-only. The deterministic provider
 | Error catalog | Section 7.2 is closed. No provider response text. Retry-after is optional transport only | technical-spec.md 4.3; specs/unifs-support.md 6.2 |
 | Tests | 11 micro-features for pure rules, catalog, and a trait stub. Contract suite stays in testkit | technical-spec.md 6.4, 14, 17 phase 1 |
 | Caps chosen here | Credentials 4096, upload token 8192, page token 1024, page size 1000, chunk 16777216 | default, not overruled |
+| Page token UTF-8 | The token is a text type; invalid UTF-8 cannot be constructed. Section 7.2 stays closed and only the 1 to 1024 byte length is validated | user decision on spec conflict |
+| URL error context cleanup | Section 9 had a stale "length only" phrase; sections 4.1 and 7.1 and the earlier decision remain authoritative | user decision on spec conflict |
