@@ -1,0 +1,269 @@
+//! Closed provider error catalog (specs/unifs-provider-api.md §7).
+
+use std::fmt;
+
+use unifs_support::ErrorKindOf;
+use unifs_types::ErrorKind;
+
+macro_rules! error_catalog {
+    ($(
+        $constructor:ident ( $($arg:ident : $arg_ty:ty),* ) => $variant:ident,
+            $code:literal, $detail:expr, $kind:ident, $context:ident ( $($context_arg:expr),* );
+    )+) => {
+        /// One error value per provider failure. Context holds numbers and static
+        /// tokens only; it never holds bytes, URLs, identifiers, or provider text.
+        #[derive(Clone, PartialEq, Eq, thiserror::Error)]
+        pub enum Error {
+            $(
+                #[error("{context}")]
+                $variant { context: Box<ErrorContext> },
+            )+
+        }
+
+        impl Error {
+            $(
+                #[must_use]
+                pub fn $constructor($($arg: $arg_ty),*) -> Self {
+                    Self::$variant {
+                        context: Box::new(
+                            ErrorContext::new($code, $detail).$context($($context_arg),*),
+                        ),
+                    }
+                }
+            )+
+        }
+
+        impl Error {
+            /// Stable bus code (specs/unifs-provider-api.md §7.2).
+            #[must_use]
+            pub fn code(&self) -> &'static str {
+                match self {
+                    $( Self::$variant { .. } => $code, )+
+                }
+            }
+
+            /// Static detail token (specs/unifs-provider-api.md §7.1).
+            #[must_use]
+            pub fn detail(&self) -> &'static str {
+                self.context().detail
+            }
+
+            /// Numeric and static-token context, safe for the bus.
+            #[must_use]
+            pub fn context(&self) -> &ErrorContext {
+                match self {
+                    $( Self::$variant { context } => context.as_ref(), )+
+                }
+            }
+        }
+
+        /// Cross-crate kind, derived only from the closed catalog.
+        #[must_use]
+        pub fn error_kind_of(error: &Error) -> ErrorKind {
+            match error {
+                $( Error::$variant { .. } => ErrorKind::$kind, )+
+            }
+        }
+
+        impl ErrorKindOf for Error {
+            fn error_kind_of(&self) -> ErrorKind {
+                error_kind_of(self)
+            }
+        }
+
+        /// Optional retry-after, transported from a rate or quota response.
+        #[must_use]
+        pub fn retry_after_ms(error: &Error) -> Option<u64> {
+            error.context().retry_after_ms
+        }
+    };
+}
+
+error_catalog! {
+    credentials_empty(actual: u64, maximum: u64) => CredentialsEmpty,
+        "provider.credentials.empty", "empty", Integrity, with_length(actual, maximum);
+    credentials_too_long(actual: u64, maximum: u64) => CredentialsTooLong,
+        "provider.credentials.too_long", "length", Integrity, with_length(actual, maximum);
+    upload_token_empty(actual: u64, maximum: u64) => UploadTokenEmpty,
+        "provider.upload_token.empty", "empty", Integrity, with_length(actual, maximum);
+    upload_token_too_long(actual: u64, maximum: u64) => UploadTokenTooLong,
+        "provider.upload_token.too_long", "length", Integrity, with_length(actual, maximum);
+}
+
+/// Safe context for one provider error (specs/unifs-provider-api.md §7.1).
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub struct ErrorContext {
+    code: &'static str,
+    detail: &'static str,
+    actual: Option<u64>,
+    maximum: Option<u64>,
+    alignment: Option<u64>,
+    total_size: Option<u64>,
+    offset: Option<u64>,
+    piece_length: Option<u64>,
+    confirmed_offset: Option<u64>,
+    supplied_offset: Option<u64>,
+    page_size: Option<u64>,
+    start_offset: Option<u64>,
+    retry_after_ms: Option<u64>,
+    location_kind: Option<&'static str>,
+}
+
+impl ErrorContext {
+    fn new(code: &'static str, detail: &'static str) -> Self {
+        Self { code, detail, ..Self::default() }
+    }
+
+    #[must_use]
+    pub fn identity(self) -> Self {
+        self
+    }
+
+    #[must_use]
+    pub fn with_length(self, actual: u64, maximum: u64) -> Self {
+        Self { actual: Some(actual), maximum: Some(maximum), ..self }
+    }
+
+    #[must_use]
+    pub fn with_alignment(self, alignment: u64) -> Self {
+        Self { alignment: Some(alignment), ..self }
+    }
+
+    #[must_use]
+    pub fn with_total_size(self, total_size: u64) -> Self {
+        Self { total_size: Some(total_size), ..self }
+    }
+
+    #[must_use]
+    pub fn with_offset(self, offset: u64) -> Self {
+        Self { offset: Some(offset), ..self }
+    }
+
+    #[must_use]
+    pub fn with_piece_length(self, piece_length: u64) -> Self {
+        Self { piece_length: Some(piece_length), ..self }
+    }
+
+    #[must_use]
+    pub fn with_confirmed_offset(self, confirmed_offset: u64) -> Self {
+        Self { confirmed_offset: Some(confirmed_offset), ..self }
+    }
+
+    #[must_use]
+    pub fn with_supplied_offset(self, supplied_offset: u64) -> Self {
+        Self { supplied_offset: Some(supplied_offset), ..self }
+    }
+
+    #[must_use]
+    pub fn with_page_size(self, page_size: u64) -> Self {
+        Self { page_size: Some(page_size), ..self }
+    }
+
+    #[must_use]
+    pub fn with_start_offset(self, start_offset: u64) -> Self {
+        Self { start_offset: Some(start_offset), ..self }
+    }
+
+    #[must_use]
+    pub fn with_retry_after(self, retry_after_ms: Option<u64>) -> Self {
+        Self { retry_after_ms, ..self }
+    }
+
+    #[must_use]
+    pub fn with_location_kind(self, location_kind: &'static str) -> Self {
+        Self { location_kind: Some(location_kind), ..self }
+    }
+
+    #[must_use]
+    pub fn actual(&self) -> Option<u64> {
+        self.actual
+    }
+
+    #[must_use]
+    pub fn maximum(&self) -> Option<u64> {
+        self.maximum
+    }
+
+    #[must_use]
+    pub fn alignment(&self) -> Option<u64> {
+        self.alignment
+    }
+
+    #[must_use]
+    pub fn total_size(&self) -> Option<u64> {
+        self.total_size
+    }
+
+    #[must_use]
+    pub fn offset(&self) -> Option<u64> {
+        self.offset
+    }
+
+    #[must_use]
+    pub fn piece_length(&self) -> Option<u64> {
+        self.piece_length
+    }
+
+    #[must_use]
+    pub fn confirmed_offset(&self) -> Option<u64> {
+        self.confirmed_offset
+    }
+
+    #[must_use]
+    pub fn supplied_offset(&self) -> Option<u64> {
+        self.supplied_offset
+    }
+
+    #[must_use]
+    pub fn page_size(&self) -> Option<u64> {
+        self.page_size
+    }
+
+    #[must_use]
+    pub fn start_offset(&self) -> Option<u64> {
+        self.start_offset
+    }
+
+    #[must_use]
+    pub fn retry_after_ms(&self) -> Option<u64> {
+        self.retry_after_ms
+    }
+
+    #[must_use]
+    pub fn location_kind(&self) -> Option<&'static str> {
+        self.location_kind
+    }
+}
+
+impl fmt::Display for ErrorContext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.code, self.detail)?;
+        for (key, value) in [
+            ("actual", self.actual),
+            ("maximum", self.maximum),
+            ("alignment", self.alignment),
+            ("total_size", self.total_size),
+            ("offset", self.offset),
+            ("piece_length", self.piece_length),
+            ("confirmed_offset", self.confirmed_offset),
+            ("supplied_offset", self.supplied_offset),
+            ("page_size", self.page_size),
+            ("start_offset", self.start_offset),
+            ("retry_after_ms", self.retry_after_ms),
+        ] {
+            if let Some(value) = value {
+                write!(f, " {key}={value}")?;
+            }
+        }
+        if let Some(kind) = self.location_kind {
+            write!(f, " location_kind={kind}")?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Debug for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}

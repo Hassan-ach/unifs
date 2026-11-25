@@ -13,5 +13,10 @@ workspace = true
 name = "unifs_provider_api"
 
 [dependencies]
+thiserror = "2.0.17"
+zeroize = "1.8.1"
 unifs-types = { path = "../unifs-types" }
 unifs-support = { path = "../unifs-support" }
+
+[dev-dependencies]
+proptest = "1.9.0"
