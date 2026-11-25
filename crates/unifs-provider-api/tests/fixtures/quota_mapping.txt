@@ -1,0 +1,7 @@
+# specs/unifs-provider-api.md §12: state|ignored|used|expected total|expected used
+finite|100|80|100|80
+finite|100|100|100|100
+finite|100|120|100|120
+unlimited|-|7|-|7
+unknown|-|9|-|9
+unknown|-|-|-|-

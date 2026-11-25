@@ -30,6 +30,14 @@ impl fmt::Debug for DisplayIdentifier {
     }
 }
 
+/// In-memory quota limit and known usage (spec §5.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuotaState {
+    Finite { total_bytes: u64, used_bytes: u64 },
+    Unlimited { used_bytes: u64 },
+    Unknown { used_bytes: Option<u64> },
+}
+
 /// Capabilities a provider reports for one connected account (spec §5.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capabilities {
