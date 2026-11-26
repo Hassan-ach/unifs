@@ -56,7 +56,7 @@ impl LoopbackSession {
     /// port + the redirect path (§4.3, §5.3).
     #[must_use]
     pub fn redirect_uri(&self) -> String {
-        format!("http://127.0.0.1:{}{}", self.port_number, self.redirect_path)
+        crate::redirect::redirect_uri_text(self.port_number, &self.redirect_path)
     }
 
     /// The OS-assigned port of the bound socket (§4.6).

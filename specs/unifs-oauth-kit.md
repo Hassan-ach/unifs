@@ -36,7 +36,7 @@ Status of this spec: items marked **provisional** depend on document amendments 
 
 | Direction | Crate | What crosses the boundary |
 | --- | --- | --- |
-| Depends on (workspace) | `unifs-support` | `Clock`, `Rng`, the two support errors that are wrapped (technical-spec.md 3.1; specs/unifs-support.md 2.1, 4.1, 4.2) |
+| Depends on (workspace) | `unifs-support` | `Clock`, `Rng`, the support errors that are wrapped (technical-spec.md 3.1; specs/unifs-support.md 2.1, 4.1, 4.2) |
 | Depends on (workspace) | `unifs-types` | `ErrorKind` for the kind mapping, and `Timestamp` for deadlines (technical-spec.md 4.3; specs/unifs-types.md 5.3, 7.1). **Provisional:** added by approved Q3; technical-spec.md 3.1 does not yet list it |
 | Depended on by | `unifs-provider-gdrive` | Uses the PKCE, state, redirect, wait, page and launcher operations as a library (technical-spec.md 3.1; order.md row 7) |
 | Depended on by | `unifs-app` | Uses the default `BrowserLauncher` to build the `AuthHost` it lends to providers (specs/unifs-provider-api.md 4.4). **Provisional:** technical-spec.md 3.1 does not yet list this edge |
@@ -112,9 +112,11 @@ A length difference returns false. Both values are fixed at 43 characters on the
 
 | Operation | Input | Output | Preconditions | Postconditions | Errors | Side effects |
 | --- | --- | --- | --- | --- | --- | --- |
-| begin_loopback | Redirect path, cancellation check, loopback port, clock | Loopback session | Path passes section 5.3. Cancellation check is not set | Socket bound to 127.0.0.1 with OS-assigned port 1 to 65535. Redirect URI is available from the session | `oauth.redirect.path_invalid`, `oauth.listener.bind_failed`, `oauth.wait.cancelled` | Binds a listening socket |
-| redirect_uri | Session | Redirect URI text | Session is open | Passes section 5.3 and uses the bound port | None | None |
-| await_callback | Session (consumed), expected state, consent timeout, cancellation check, clock | Authorization code (secret value) | Consent timeout passes section 8. Expected state passes section 5.1 | Returns the code only when a callback passes section 6.2 with the expected state. The listener is closed before the operation returns, in every outcome | `oauth.wait.timeout`, `oauth.wait.cancelled`, `oauth.redirect.denied`, `oauth.redirect.state_mismatch`, `oauth.redirect.malformed`, `oauth.listener.io_failed`, support clock error, wrapped | Accepts connections, reads and writes bytes on them, closes the listener |
+| begin_loopback | Redirect path, cancellation check, loopback port | Loopback session | Path passes section 5.3. Cancellation check is not set | Socket bound to 127.0.0.1 with OS-assigned port 1 to 65535. Redirect URI is available from the session | `oauth.redirect.path_invalid`, `oauth.listener.bind_failed`, `oauth.wait.cancelled` | Binds a listening socket |
+| redirect_uri | Session | Redirect URI text | Session is open | Passes section 5.3, uses the bound port, and is the same text `build_redirect_uri` returns for that port and path | None | None |
+| build_redirect_uri | Port, redirect path | Redirect URI text | Port is 1 to 65535. Path passes section 5.3 | Passes section 5.3. The host is always 127.0.0.1 | `oauth.redirect.path_invalid` | None |
+| validate_cancel_poll_interval | Interval in milliseconds | The same interval | Value passes section 8 | Returns the input unchanged | `support.config.out_of_range` (wrapped) | None |
+| await_callback | Session (consumed), expected state, consent timeout, cancellation check, clock | Authorization code (secret value) | Consent timeout passes section 8. Expected state passes section 5.1 | Returns the code only when a callback passes section 6.2 with the expected state. The listener is closed before the operation returns, in every outcome | `oauth.wait.timeout`, `oauth.wait.cancelled`, `oauth.redirect.denied`, `oauth.redirect.state_mismatch`, `oauth.redirect.malformed`, `oauth.listener.io_failed`, `support.clock.invalid_timestamp` (wrapped), `support.config.out_of_range` (wrapped) | Accepts connections, reads and writes bytes on them, closes the listener |
 | close_session | Session | None | None | Listener closed. Idempotent. Dropping an open session closes it the same way | None | Closes the listening socket |
 
 Callers that fail after begin_loopback and before await_callback (for example when the browser cannot open) call close_session or drop the session. The redirect URI and the state are never reused by a second session.
@@ -295,7 +297,7 @@ After End no event is processed and no further bytes are read or written. The li
 
 One `thiserror` enum belongs to this crate (technical-spec.md 4.3). It is not a contract implementation, so it defines its own codes. Its context is numeric or a static detail token only. Display and Debug show the code, the detail token and the numeric context, never a code value, verifier, state, URL, path or provider text.
 
-Support errors are wrapped as variants that keep their own codes (`support.rng.entropy_unavailable`, `support.clock.invalid_timestamp`). The kit does not rename or re-kind them.
+Support errors are wrapped as variants that keep their own codes (`support.rng.entropy_unavailable`, `support.clock.invalid_timestamp`, `support.config.out_of_range`). The kit does not rename or re-kind them.
 
 ### 7.2 Kind mapping
 
@@ -313,6 +315,7 @@ Support errors are wrapped as variants that keep their own codes (`support.rng.e
 | oauth.redirect.malformed | `malformed` | None | Integrity |
 | support.rng.entropy_unavailable (wrapped) | support's token | None | Bug |
 | support.clock.invalid_timestamp (wrapped) | support's token | None | Bug |
+| support.config.out_of_range (wrapped) | support's token | None | UserActionRequired |
 
 Transient for a bind or accept failure lets the caller retry the whole flow. Timeout, cancellation, browser failure and denial are user actions and are never retried blindly (technical-spec.md 4.3, 10.4). Integrity covers a callback that fails a check, following the untrusted-input rule of specs/unifs-types.md 7.3. Bug covers caller mistakes and broken randomness or clocks.
 
@@ -334,6 +337,8 @@ This crate does not assemble the bus envelope. `unifs-provider-gdrive` maps thes
 | config.toml file | `unifs-app` | Reads the two keys; no parser in this crate |
 
 The two keys are provisional because the other documents do not yet list them. The required amendments are in section 14. Until those amendments exist, the spec's values are the defaults above, and no code may read them from anywhere else.
+
+A value supplied to this crate is validated against the bounds above, and an out-of-range value produces `support.config.out_of_range` (wrapped, section 7.2). `validate_cancel_poll_interval` exposes the cancel-poll check; the consent-timeout check runs inside `await_callback`. Validation is not configuration reading: the kit never reads `config.toml`.
 
 ---
 

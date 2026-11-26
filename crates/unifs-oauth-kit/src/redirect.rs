@@ -28,5 +28,12 @@ pub fn validate_redirect_path(path: &str) -> Result<(), Error> {
 /// is never 0 because the type cannot represent 0.
 pub fn build_redirect_uri(port: NonZeroU16, redirect_path: &str) -> Result<String, Error> {
     validate_redirect_path(redirect_path)?;
-    Ok(format!("http://127.0.0.1:{port}{redirect_path}"))
+    Ok(redirect_uri_text(port, redirect_path))
+}
+
+/// The one format of §5.3 for an already-validated path. Both
+/// `build_redirect_uri` and the open session use it, so the text has a
+/// single source of truth.
+pub(crate) fn redirect_uri_text(port: NonZeroU16, redirect_path: &str) -> String {
+    format!("http://127.0.0.1:{port}{redirect_path}")
 }
