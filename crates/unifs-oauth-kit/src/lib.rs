@@ -7,6 +7,7 @@
 mod base64url;
 mod error;
 mod pkce;
+mod query;
 mod redirect;
 mod secret;
 mod state;
@@ -14,6 +15,7 @@ mod state;
 pub use base64url::base64url_no_pad;
 pub use error::{Error, ErrorDetail, REDIRECT_PATH_MAX};
 pub use pkce::{challenge_of, generate_pkce};
+pub use query::{decode_form_component, MalformedComponent};
 pub use redirect::{build_redirect_uri, validate_redirect_path};
 pub use secret::SecretValue;
 pub use state::{generate_state, states_match};
