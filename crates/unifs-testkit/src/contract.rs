@@ -49,7 +49,7 @@ const CASE_NAMES: [&str; 27] = [
 ];
 
 /// The first case a later micro-feature still implements (spec §11).
-const NEXT_CASE: usize = 11;
+const NEXT_CASE: usize = 14;
 /// State one run carries from case to case (spec §6.2).
 struct Ctx {
     factory: Arc<dyn ProviderFactory>,
@@ -65,6 +65,10 @@ struct Ctx {
     recovery_id: Option<ProviderObjectId>,
     /// The objects this run finished, by suite name (spec §6.2.4, §6.2.6).
     finished: Vec<(&'static str, ProviderObjectId)>,
+    /// Case 2's reported piece alignment (spec §6.2.1, used by cases 11–13).
+    alignment: Option<u64>,
+    /// Case 4's restored provider (spec §6.2, used by cases 11–13).
+    restored: Option<Box<dyn StorageProvider>>,
 }
 
 /// Runs the 26 contract cases in order (spec §4.3, §6.2). The prefix and the
@@ -83,6 +87,8 @@ pub async fn run_provider_contract(input: ContractInput) -> Result<ContractRepor
         vault_id: None,
         recovery_id: None,
         finished: Vec::new(),
+        alignment: None,
+        restored: None,
     };
     let mut rows: Vec<CaseRow> = Vec::new();
 
@@ -103,7 +109,7 @@ pub async fn run_provider_contract(input: ContractInput) -> Result<ContractRepor
     }
 
     step!(1, [], case_identify(ctx.factory.as_ref()));
-    step!(2, [], case_capabilities(ctx.provider.as_ref()));
+    step!(2, [], case_capabilities(&mut ctx).await);
     step!(3, [], case_account_info(&mut ctx).await);
     step!(4, [], case_restore(&mut ctx).await);
     step!(5, [], {
@@ -146,6 +152,9 @@ pub async fn run_provider_contract(input: ContractInput) -> Result<ContractRepor
             None => CaseRow::skipped("upload_hidden"),
         }
     });
+    step!(11, [5, 4, 2], case_resume_partial(&mut ctx).await);
+    step!(12, [5, 2], case_resume_bad_offset(&mut ctx).await);
+    step!(13, [5], case_finish_incomplete(&mut ctx).await);
 
     rows.extend(CASE_NAMES.iter().skip(NEXT_CASE).map(|&name| CaseRow::skipped(name)));
     Ok(ContractReport { rows })
@@ -162,9 +171,10 @@ fn case_identify(factory: &dyn ProviderFactory) -> CaseRow {
 }
 
 /// Case 2: `validate_capabilities` accepts the value, the alignment is at least
-/// 1, and the checksum algorithm is `md5`; read-only (spec §6.2.1).
-fn case_capabilities(provider: &dyn StorageProvider) -> CaseRow {
-    let caps = match provider.capabilities() {
+/// 1, and the checksum algorithm is `md5`; read-only (spec §6.2.1). Later cases
+/// take the piece alignment and the range-read flag from the reported value.
+async fn case_capabilities(ctx: &mut Ctx) -> CaseRow {
+    let caps = match ctx.provider.capabilities() {
         Ok(caps) => caps,
         Err(error) => {
             return CaseRow::failed("capabilities", "code", Token::Ok, Token::Code(error.code()))
@@ -178,7 +188,7 @@ fn case_capabilities(provider: &dyn StorageProvider) -> CaseRow {
     if caps.piece_alignment == 0 || caps.checksum_algorithm != ProviderChecksumAlg::Md5 {
         return CaseRow::failed("capabilities", "capabilities", Token::Equal, Token::Differ);
     }
-    // The range-read flag is recorded by later cases and never checked here.
+    ctx.alignment = Some(caps.piece_alignment);
     CaseRow::passed("capabilities")
 }
 
@@ -222,6 +232,7 @@ async fn case_restore(ctx: &mut Ctx) -> CaseRow {
     if Some(&info.display_identifier) != ctx.display.as_ref() {
         return CaseRow::failed("restore", "display", Token::Equal, Token::Differ);
     }
+    ctx.restored = Some(restored);
     CaseRow::passed("restore")
 }
 
@@ -471,5 +482,244 @@ async fn case_upload_hidden(ctx: &mut Ctx, data_id: &ProviderObjectId) -> CaseRo
         }
         Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
     }
+    CaseRow::passed(case)
+}
+
+/// The resume payload of section 5.3: byte at index i is the remainder of i
+/// divided by 251.
+fn resume_piece(from: u64, len: u64) -> Vec<u8> {
+    (from..from + len).map(|index| (index % 251) as u8).collect()
+}
+
+/// Case 11 (spec §6.2.2): the two-piece resume. The first send is at offset 0
+/// with length equal to the alignment; both the original and the case-4 restored
+/// provider report that confirmed offset; the last byte lands at that offset;
+/// finish, stat, checksum, and a full read all match the payload.
+async fn case_resume_partial(ctx: &mut Ctx) -> CaseRow {
+    let case = "resume_partial";
+    let (Some(data_id), Some(alignment)) = (ctx.data_id.clone(), ctx.alignment) else {
+        return CaseRow::skipped(case);
+    };
+    let Some(name) = suite_name(&ctx.prefix, "resume") else {
+        return build_row(case, "provider.object_name.invalid");
+    };
+    let Some(mime) = octet_stream() else {
+        return build_row(case, "provider.mime_type.invalid");
+    };
+
+    // Length is the reported alignment plus 1 (spec §5.3).
+    let mut payload = resume_piece(0, alignment);
+    let last_byte = (alignment % 251) as u8;
+    payload.push(last_byte);
+    let total = payload.len() as u64;
+
+    let mut session = match ctx.provider.begin_upload(&data_id, &name, total, &mime).await {
+        Ok(session) => session,
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    };
+    // The first send is at offset 0 with length equal to the alignment: a
+    // non-final piece. The confirmed offset becomes the alignment.
+    let first_piece = resume_piece(0, alignment);
+    if let Err(error) = session.send_piece(0, &first_piece, &CancelFlag::new()).await {
+        return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code()));
+    }
+    let token = session.token().clone();
+
+    // resume_upload of the token on the original provider returns that offset.
+    let mut resumed = match ctx.provider.resume_upload(&token).await {
+        Ok(session) => session,
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    };
+    match resumed.confirmed_offset().await {
+        Ok(offset) => {
+            if offset != alignment {
+                return CaseRow::failed(case, "bytes", Token::Equal, Token::Differ);
+            }
+        }
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    }
+    // resume_upload of the same token on the provider from case 4 returns it too.
+    let Some(restored) = ctx.restored.as_ref() else {
+        return CaseRow::skipped(case);
+    };
+    let restored_session = match restored.resume_upload(&token).await {
+        Ok(session) => session,
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    };
+    match restored_session.confirmed_offset().await {
+        Ok(offset) => {
+            if offset != alignment {
+                return CaseRow::failed(case, "bytes", Token::Equal, Token::Differ);
+            }
+        }
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    }
+    drop(restored_session);
+
+    // The second send is the last byte at that offset.
+    if let Err(error) = resumed.send_piece(alignment, &[last_byte], &CancelFlag::new()).await {
+        return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code()));
+    }
+    let info = match resumed.finish().await {
+        Ok(info) => info,
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    };
+    let id = match stat_after_finish(ctx.provider.as_ref(), &info, &name, total, case).await {
+        Ok(id) => id,
+        Err(row) => return row,
+    };
+    match read_full(ctx.provider.as_ref(), &id).await {
+        Ok(bytes) => {
+            if bytes != payload {
+                return CaseRow::failed(case, "bytes", Token::Equal, Token::Differ);
+            }
+        }
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    }
+    if let Err(row) = checksum_row(case, info.checksum.as_ref(), &payload) {
+        return row;
+    }
+    ctx.finished.push(("resume", id));
+    CaseRow::passed(case)
+}
+
+/// Case 12 (spec §6.2.2): before any successful send, a legal final piece at the
+/// wrong offset is rejected with `provider.upload.offset_mismatch`, confirmed
+/// offset 0 and supplied offset equal to the alignment; a following
+/// confirmed-offset read returns 0; the session is never finished and `badoff`
+/// stays invisible to find.
+async fn case_resume_bad_offset(ctx: &mut Ctx) -> CaseRow {
+    let case = "resume_bad_offset";
+    let (Some(data_id), Some(alignment)) = (ctx.data_id.clone(), ctx.alignment) else {
+        return CaseRow::skipped(case);
+    };
+    let Some(name) = suite_name(&ctx.prefix, "badoff") else {
+        return build_row(case, "provider.object_name.invalid");
+    };
+    let Some(mime) = octet_stream() else {
+        return build_row(case, "provider.mime_type.invalid");
+    };
+
+    // The bad-offset upload's length is twice the alignment (spec §5.3).
+    let total = alignment.saturating_mul(2);
+    let mut session = match ctx.provider.begin_upload(&data_id, &name, total, &mime).await {
+        Ok(session) => session,
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    };
+    let piece = resume_piece(alignment, alignment);
+    match session.send_piece(alignment, &piece, &CancelFlag::new()).await {
+        Ok(_) => {
+            return CaseRow::failed(
+                case,
+                "code",
+                Token::Code("provider.upload.offset_mismatch"),
+                Token::Ok,
+            )
+        }
+        Err(error) => {
+            if error.code() != "provider.upload.offset_mismatch" {
+                return CaseRow::failed(
+                    case,
+                    "code",
+                    Token::Code("provider.upload.offset_mismatch"),
+                    Token::Code(error.code()),
+                );
+            }
+            let context = error.context();
+            if context.confirmed_offset() != Some(0) || context.supplied_offset() != Some(alignment)
+            {
+                return CaseRow::failed(case, "context", Token::Equal, Token::Differ);
+            }
+        }
+    }
+    match session.confirmed_offset().await {
+        Ok(offset) => {
+            if offset != 0 {
+                return CaseRow::failed(case, "context", Token::Equal, Token::Differ);
+            }
+        }
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    }
+    // The suite does not finish this session (spec §6.2.2).
+    drop(session);
+
+    match ctx.provider.find_by_name(&data_id, &name).await {
+        Ok(found) => {
+            if let Err(error) = validate_find_result(&found) {
+                return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code()));
+            }
+            // The unfinished name is invisible; a visible one is a context failure,
+            // the only value token section 6.2 lists for this case.
+            if !found.is_empty() {
+                return CaseRow::failed(case, "context", Token::Equal, Token::Differ);
+            }
+        }
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    }
+    CaseRow::passed(case)
+}
+
+/// Case 13 (spec §6.2): a finish before any byte returns
+/// `provider.upload.incomplete` with confirmed offset 0 and total 1, the session
+/// stays open, and a send of byte `f` then completes it.
+async fn case_finish_incomplete(ctx: &mut Ctx) -> CaseRow {
+    let case = "finish_incomplete";
+    let Some(data_id) = ctx.data_id.clone() else {
+        return CaseRow::skipped(case);
+    };
+    let Some(name) = suite_name(&ctx.prefix, "early") else {
+        return build_row(case, "provider.object_name.invalid");
+    };
+    let Some(mime) = octet_stream() else {
+        return build_row(case, "provider.mime_type.invalid");
+    };
+
+    let session = match ctx.provider.begin_upload(&data_id, &name, 1, &mime).await {
+        Ok(session) => session,
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    };
+    let token = session.token().clone();
+    match session.finish().await {
+        Ok(_) => {
+            return CaseRow::failed(
+                case,
+                "code",
+                Token::Code("provider.upload.incomplete"),
+                Token::Ok,
+            )
+        }
+        Err(error) => {
+            if error.code() != "provider.upload.incomplete" {
+                return CaseRow::failed(
+                    case,
+                    "code",
+                    Token::Code("provider.upload.incomplete"),
+                    Token::Code(error.code()),
+                );
+            }
+            let context = error.context();
+            if context.confirmed_offset() != Some(0) || context.total_size() != Some(1) {
+                return CaseRow::failed(case, "context", Token::Equal, Token::Differ);
+            }
+        }
+    }
+
+    // The session stays open: the suite resumes it and sends byte `f` (spec §6.2).
+    let mut session = match ctx.provider.resume_upload(&token).await {
+        Ok(session) => session,
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    };
+    if let Err(error) = session.send_piece(0, b"f", &CancelFlag::new()).await {
+        return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code()));
+    }
+    let info = match session.finish().await {
+        Ok(info) => info,
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    };
+    let id = match stat_after_finish(ctx.provider.as_ref(), &info, &name, 1, case).await {
+        Ok(id) => id,
+        Err(row) => return row,
+    };
+    ctx.finished.push(("early", id));
     CaseRow::passed(case)
 }
