@@ -111,11 +111,6 @@ impl WaitMachine {
         self.state
     }
 
-    #[must_use]
-    pub fn context(&self) -> &WaitContext {
-        &self.ctx
-    }
-
     /// Processes one event in arrival order (§6.3). Returns `None` after the
     /// wait has ended: no event is processed and no further bytes are read
     /// or written.
@@ -209,13 +204,4 @@ fn keep_waiting_none() -> (Option<WaitState>, StepResult) {
         Some(WaitState::Listening),
         StepResult::Continue { state: WaitState::Listening, response: None },
     )
-}
-
-/// The authorization code of a success outcome, if any (§6.2 rule 8).
-#[must_use]
-pub fn code_of(outcome: &WaitOutcome) -> Option<&SecretValue> {
-    match outcome {
-        WaitOutcome::Success(code) => Some(code),
-        _ => None,
-    }
 }

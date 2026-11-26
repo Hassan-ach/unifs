@@ -105,8 +105,13 @@ fn outcomes_map_to_responses() {
         let response = Response::for_outcome(&classify_request(&request, REDIRECT_PATH, STATE));
         assert_eq!(response.kind(), *expected, "target {target}");
     }
-    // A denied callback serves the failure page.
-    let request = get("/oauth/callback?error=x&state=abc");
+    // A denied callback serves the failure page (§6.2 rule 6: the state
+    // must match for the denial to be a callback).
+    let request = get(&format!("/oauth/callback?error=x&state={STATE}"));
+    let response = Response::for_outcome(&classify_request(&request, REDIRECT_PATH, STATE));
+    assert_eq!(response.kind(), ResponseKind::FailurePage);
+    // A state-mismatch callback serves the failure page too (§6.2 rule 7).
+    let request = get("/oauth/callback?code=x&state=wrong");
     let response = Response::for_outcome(&classify_request(&request, REDIRECT_PATH, STATE));
     assert_eq!(response.kind(), ResponseKind::FailurePage);
     // A malformed callback serves the failure page.

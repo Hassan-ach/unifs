@@ -200,6 +200,55 @@ fn after_cancelled_end_events_are_ignored() {
     assert!(machine.step(WaitEvent::Deadline).is_none());
 }
 
+/// The defensive rows: events the driver never generates are ignored with
+/// the state unchanged (§6.3).
+#[test]
+fn listening_ignores_request_bytes_and_drops() {
+    let mut machine = WaitMachine::new(REDIRECT_PATH, STATE);
+    let step = machine.step(WaitEvent::RequestBytesComplete(valid_request())).unwrap();
+    match step {
+        unifs_oauth_kit::StepResult::Continue { state, response } => {
+            assert_eq!(state, WaitState::Listening);
+            assert!(response.is_none());
+        }
+        _ => panic!("must continue"),
+    }
+    let step = machine.step(WaitEvent::ConnectionDropped).unwrap();
+    match step {
+        unifs_oauth_kit::StepResult::Continue { state, response } => {
+            assert_eq!(state, WaitState::Listening);
+            assert!(response.is_none());
+        }
+        _ => panic!("must continue"),
+    }
+}
+
+/// The defensive rows while Reading: an accept I/O failure keeps the state,
+/// and a second accept stays in Reading (§6.3; the driver never generates
+/// these events).
+#[test]
+fn reading_keeps_state_on_driver_impossible_events() {
+    let mut machine = WaitMachine::new(REDIRECT_PATH, STATE);
+    machine.step(WaitEvent::Accepted);
+    let step = machine.step(WaitEvent::AcceptIoFailed).unwrap();
+    match step {
+        unifs_oauth_kit::StepResult::Continue { state, response } => {
+            assert_eq!(state, WaitState::Listening);
+            assert!(response.is_none());
+        }
+        _ => panic!("must continue"),
+    }
+    machine.step(WaitEvent::Accepted);
+    let step = machine.step(WaitEvent::Accepted).unwrap();
+    match step {
+        unifs_oauth_kit::StepResult::Continue { state, response } => {
+            assert_eq!(state, WaitState::Reading);
+            assert!(response.is_none());
+        }
+        _ => panic!("must continue"),
+    }
+}
+
 /// The classification result the machine consults matches classify_request
 /// for the same bytes (§4.4, §6.3).
 #[test]

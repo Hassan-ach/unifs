@@ -170,6 +170,54 @@ fn header_block_without_blank_line_is_malformed() {
     assert!(matches!(outcome, RequestOutcome::Malformed));
 }
 
+/// Rule 1: request bytes that are not valid UTF-8 are malformed (§5.4).
+#[test]
+fn non_utf8_request_is_malformed() {
+    let mut request = get("/oauth/callback?code=x&state=abc");
+    if let Some(byte) = request.get_mut(10) {
+        *byte = 0xFF;
+    }
+    let outcome = classify_request(&request, REDIRECT_PATH, STATE);
+    assert!(matches!(outcome, RequestOutcome::Malformed), "got {outcome:?}");
+}
+
+/// Rule 1: a blank line beyond the whole-request read limit is malformed
+/// (§5.4).
+#[test]
+fn blank_line_beyond_read_limit_is_malformed() {
+    let junk = vec![b'a'; 8200];
+    let request = "GET /oauth/callback HTTP/1.1\r\nX: "
+        .to_owned()
+        .into_bytes()
+        .into_iter()
+        .chain(junk)
+        .chain(b"\r\n\r\n".to_vec())
+        .collect::<Vec<u8>>();
+    assert!(request.len() > 8192);
+    let outcome = classify_request(&request, REDIRECT_PATH, STATE);
+    assert!(matches!(outcome, RequestOutcome::Malformed), "got {outcome:?}");
+}
+
+/// Rule 1: exactly at the read limit, with the blank line inside, the
+/// request still classifies by its line (§5.4).
+#[test]
+fn blank_line_inside_read_limit_classifies() {
+    let junk_len = 8000;
+    let junk = vec![b'a'; junk_len];
+    let request = "GET /oauth/callback HTTP/1.1\r\nX: "
+        .to_owned()
+        .into_bytes()
+        .into_iter()
+        .chain(junk)
+        .chain(b"\r\n\r\n".to_vec())
+        .collect::<Vec<u8>>();
+    assert!(request.len() <= 8192);
+    // The path matches, so the callback rules apply: no query is rule 4
+    // malformed and ends the wait with the failure page (§6.2).
+    let outcome = classify_request(&request, REDIRECT_PATH, STATE);
+    assert!(matches!(outcome, RequestOutcome::Callback(CallbackOutcome::Malformed)));
+}
+
 /// HTTP/1.0 is accepted like HTTP/1.1 (§5.4).
 #[test]
 fn http_1_0_is_accepted() {

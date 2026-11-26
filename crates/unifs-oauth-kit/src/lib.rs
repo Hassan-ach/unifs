@@ -37,4 +37,4 @@ pub use session::{
 };
 pub use state::{generate_state, states_match};
 pub use unifs_support::ErrorKindOf;
-pub use wait::{code_of, StepResult, WaitContext, WaitEvent, WaitMachine, WaitOutcome, WaitState};
+pub use wait::{StepResult, WaitContext, WaitEvent, WaitMachine, WaitOutcome, WaitState};

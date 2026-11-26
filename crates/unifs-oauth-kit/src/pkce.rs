@@ -16,13 +16,11 @@ pub fn generate_pkce(rng: &mut impl unifs_support::Rng) -> Result<(SecretValue, 
     rng.fill_bytes(&mut bytes).map_err(Error::from)?;
     // The verifier secret is the 43-character base64url text (§3, §5.1);
     // that text is what the provider sends in the token request and what
-    // the S256 challenge digests.
-    let verifier = SecretValue::from_bytes(base64url_no_pad(&bytes).into_bytes());
-    let challenge = challenge_of(
-        std::str::from_utf8(verifier.bytes())
-            .map_err(|_| Error::pkce_verifier_invalid(ErrorDetail::Alphabet, verifier.len()))?,
-    )?;
-    Ok((verifier, challenge))
+    // the S256 challenge digests. Base64url of 32 bytes is always 43 valid
+    // characters, so no validation is needed here.
+    let verifier_text = base64url_no_pad(&bytes);
+    let challenge = s256_of(&verifier_text);
+    Ok((SecretValue::from_bytes(verifier_text.into_bytes()), challenge))
 }
 
 /// Length of the verifier and state text: ceil(32 × 8 / 6) = 43 (§5.1).
@@ -43,5 +41,10 @@ pub(crate) fn validate_verifier(verifier_text: &str) -> Result<(), Error> {
 /// padding (§5.2, RFC 7636 section 4.2). Rejects a verifier that fails §5.1.
 pub fn challenge_of(verifier_text: &str) -> Result<String, Error> {
     validate_verifier(verifier_text)?;
-    Ok(base64url_no_pad(&Sha256::digest(verifier_text.as_bytes())))
+    Ok(s256_of(verifier_text))
+}
+
+/// The S256 transform of §5.2 on already-validated text.
+fn s256_of(verifier_text: &str) -> String {
+    base64url_no_pad(&Sha256::digest(verifier_text.as_bytes()))
 }
