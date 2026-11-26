@@ -5,13 +5,18 @@
 //! this repository's own tree, and fails closed when it cannot inspect a
 //! package.
 
+#[cfg(unix)]
 use std::ffi::OsStr;
+#[cfg(unix)]
 use std::fs;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::Command;
 
 /// Copies the real dependency script into a fresh fake workspace and writes
 /// one crate per member. Returns the workspace directory (spec §11).
+#[cfg(unix)]
 fn make_workspace(members: &[(&str, &str)]) -> PathBuf {
     let unique = format!(
         "{}-{}",
@@ -51,6 +56,7 @@ fn make_workspace(members: &[(&str, &str)]) -> PathBuf {
 /// Runs the script inside `workspace`. `path` replaces `PATH` when given, so a
 /// test can put a fake `cargo` in front of the real one. Returns
 /// `(succeeded, combined_output)` (spec §11).
+#[cfg(unix)]
 fn run_script_at(workspace: &Path, path: Option<&OsStr>) -> (bool, String) {
     let mut command = Command::new("bash");
     command
@@ -78,6 +84,7 @@ fn run_script_at(workspace: &Path, path: Option<&OsStr>) -> (bool, String) {
 }
 
 /// Runs the script in a fresh workspace that is removed afterwards.
+#[cfg(unix)]
 fn run_script(members: &[(&str, &str)]) -> (bool, String) {
     let workspace = make_workspace(members);
     let result = run_script_at(&workspace, None);
@@ -85,10 +92,12 @@ fn run_script(members: &[(&str, &str)]) -> (bool, String) {
     result
 }
 
+#[cfg(unix)]
 fn testkit_manifest() -> &'static str {
     "[package]\nname = \"unifs-testkit\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[lib]\npath = \"lib.rs\"\n"
 }
 
+#[cfg(unix)]
 #[test]
 fn a_normal_edge_to_testkit_fails_the_script() {
     let consumer = concat!(
@@ -102,6 +111,7 @@ fn a_normal_edge_to_testkit_fails_the_script() {
     assert!(output.contains("unifs-testkit"), "the failure names the crate: {output}");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_dev_edge_to_testkit_is_accepted() {
     let consumer = concat!(
@@ -115,6 +125,7 @@ fn a_dev_edge_to_testkit_is_accepted() {
 
 /// A manifest `cargo metadata` cannot read must fail the script instead of
 /// leaving it with no packages to check (§3.2 rule 5).
+#[cfg(unix)]
 #[test]
 fn a_manifest_cargo_cannot_read_fails_the_script() {
     let workspace = make_workspace(&[("unifs-testkit", testkit_manifest())]);
@@ -159,6 +170,7 @@ fn an_uninspectable_package_fails_the_script() {
     assert!(output.contains("cannot verify"), "the failure names the cause: {output}");
 }
 
+#[cfg(unix)]
 #[test]
 fn this_repositorys_own_tree_is_accepted() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
