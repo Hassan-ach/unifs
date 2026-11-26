@@ -799,7 +799,12 @@ dependencies = [
 name = "unifs-provider-mock"
 version = "0.1.0"
 dependencies = [
+ "proptest",
+ "tracing",
+ "tracing-subscriber",
  "unifs-provider-api",
+ "unifs-support",
+ "unifs-types",
 ]
 
 [[package]]
