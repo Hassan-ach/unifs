@@ -93,6 +93,8 @@ pub(crate) struct Account {
     pub(crate) fail_after_download: Option<u64>,
     /// Page-token texts this account issued (§5.2: `0` is never issued).
     pub(crate) issued_page_tokens: Vec<String>,
+    /// Set by the first revoke; refuses later trait calls (spec §6.10).
+    pub(crate) revoked: bool,
 }
 
 impl Account {

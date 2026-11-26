@@ -253,6 +253,7 @@ impl MockFactory {
             fail_after_upload: None,
             fail_after_download: None,
             issued_page_tokens: Vec::new(),
+            revoked: false,
         });
         state.account_counter = number;
         Ok(ConnectedAccount {

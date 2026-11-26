@@ -57,6 +57,9 @@ impl UploadSession for MockUploadSession {
             // Cancel observation joins here (spec §11 item 22).
             let alignment = state.alignment;
             let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
+            if account.revoked {
+                return Err(Error::auth_expired());
+            }
             let (total_size, confirmed) = {
                 let session = account
                     .session(self.token.bytes())
@@ -113,6 +116,9 @@ impl MockUploadSession {
         let mut state = self.factory.lock()?;
         let (index, total_size, location, name, buffer) = {
             let account = state.account(self.account).ok_or_else(Error::internal)?;
+            if account.revoked {
+                return Err(Error::auth_expired());
+            }
             let index = account
                 .sessions
                 .iter()

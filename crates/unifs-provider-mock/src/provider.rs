@@ -55,8 +55,10 @@ fn ensure_named(
 impl StorageProvider for MockProvider {
     fn capabilities(&self) -> Result<Capabilities, Error> {
         let state = self.factory.lock()?;
-        if state.account(self.account).is_none() {
-            return Err(Error::internal());
+        let account = state.account(self.account).ok_or_else(Error::internal)?;
+        // Section 6.1 step 2: a revoked account refuses every operation but revoke.
+        if account.revoked {
+            return Err(Error::auth_expired());
         }
         Ok(Capabilities {
             piece_alignment: state.alignment,
@@ -68,6 +70,9 @@ impl StorageProvider for MockProvider {
     fn account_info(&self) -> ProviderFuture<'_, AccountInfo> {
         let result = self.factory.lock().and_then(|state| {
             let account = state.account(self.account).ok_or_else(Error::internal)?;
+            if account.revoked {
+                return Err(Error::auth_expired());
+            }
             Ok(AccountInfo {
                 display_identifier: account.display_identifier.clone(),
                 quota: account.reported_quota(),
@@ -80,6 +85,9 @@ impl StorageProvider for MockProvider {
         let result = self.factory.lock().and_then(|mut state| {
             let stamp = stamp_from_clock(state.clock.as_ref())?;
             let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
+            if account.revoked {
+                return Err(Error::auth_expired());
+            }
             let root = ensure_named(account, None, ROOT_NAME, &stamp)?;
             ensure_named(account, Some(root.as_str().to_owned()), location_name(kind), &stamp)
         });
@@ -94,10 +102,13 @@ impl StorageProvider for MockProvider {
         mime: &'a MimeType,
     ) -> ProviderFuture<'a, Box<dyn UploadSession>> {
         let result = self.factory.lock().and_then(|mut state| {
+            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
+            if account.revoked {
+                return Err(Error::auth_expired());
+            }
             // Section 6.6: name and MIME validation, then the location check.
             validate_object_name(name.as_bytes())?;
             validate_mime_type(mime.as_bytes())?;
-            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             if !account.is_folder(location_id.as_str()) {
                 return Err(Error::location_not_found());
             }
@@ -121,6 +132,9 @@ impl StorageProvider for MockProvider {
     fn resume_upload(&self, token: &UploadToken) -> ProviderFuture<'_, Box<dyn UploadSession>> {
         let result = self.factory.lock().and_then(|state| {
             let account = state.account(self.account).ok_or_else(Error::internal)?;
+            if account.revoked {
+                return Err(Error::auth_expired());
+            }
             if account.session(token.bytes()).is_none() {
                 return Err(Error::upload_session_missing());
             }
@@ -142,6 +156,9 @@ impl StorageProvider for MockProvider {
                 range_reads: state.range_reads,
             };
             let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
+            if account.revoked {
+                return Err(Error::auth_expired());
+            }
             let stored = account
                 .objects
                 .iter()
@@ -160,6 +177,7 @@ impl StorageProvider for MockProvider {
                 plan,
                 position: 0,
                 limit,
+                short: false,
             }) as Box<dyn DownloadBody>)
         });
         ready(result)
@@ -168,6 +186,9 @@ impl StorageProvider for MockProvider {
     fn stat(&self, object_id: &ProviderObjectId) -> ProviderFuture<'_, ObjectInfo> {
         let result = self.factory.lock().and_then(|state| {
             let account = state.account(self.account).ok_or_else(Error::internal)?;
+            if account.revoked {
+                return Err(Error::auth_expired());
+            }
             let info =
                 account.object_info(object_id.as_str()).ok_or_else(Error::stat_not_found)?.clone();
             validate_object_info(&info)
@@ -182,6 +203,9 @@ impl StorageProvider for MockProvider {
     ) -> ProviderFuture<'_, Vec<ObjectInfo>> {
         let result = self.factory.lock().and_then(|state| {
             let account = state.account(self.account).ok_or_else(Error::internal)?;
+            if account.revoked {
+                return Err(Error::auth_expired());
+            }
             if !account.is_folder(location_id.as_str()) {
                 return Err(Error::location_not_found());
             }
@@ -211,9 +235,12 @@ impl StorageProvider for MockProvider {
             if cancel.is_cancelled() {
                 return Err(Error::cancelled());
             }
+            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
+            if account.revoked {
+                return Err(Error::auth_expired());
+            }
             // Section 6.1 step 3: page-request checks run unchanged.
             let request = validate_page_request(request.page_size, request.page_token.as_deref())?;
-            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             if !account.is_folder(location_id.as_str()) {
                 return Err(Error::location_not_found());
             }
@@ -263,6 +290,9 @@ impl StorageProvider for MockProvider {
     fn delete_object(&self, object_id: &ProviderObjectId) -> ProviderFuture<'_, ()> {
         let result = self.factory.lock().and_then(|mut state| {
             let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
+            if account.revoked {
+                return Err(Error::auth_expired());
+            }
             let index = account
                 .objects
                 .iter()
@@ -277,6 +307,12 @@ impl StorageProvider for MockProvider {
     }
 
     fn revoke(&self) -> ProviderFuture<'_, ()> {
-        ready(Err(Error::internal()))
+        let result = self.factory.lock().and_then(|mut state| {
+            // Sections 6.1 step 2 and 6.10: revoke never refuses a revoked account.
+            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
+            account.revoked = true;
+            Ok(())
+        });
+        ready(result)
     }
 }
