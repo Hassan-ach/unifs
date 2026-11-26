@@ -6,6 +6,7 @@
 
 mod base64url;
 mod classify;
+mod default_port;
 mod error;
 mod launcher;
 mod pages;
@@ -20,6 +21,7 @@ mod wait;
 
 pub use base64url::base64url_no_pad;
 pub use classify::{classify_request, CallbackOutcome, RequestOutcome};
+pub use default_port::{default_loopback_port, TokioLoopbackPort};
 pub use error::{Error, ErrorDetail, REDIRECT_PATH_MAX};
 pub use launcher::{close_session, BrowserLauncher, DefaultBrowserLauncher};
 pub use pages::{failure_page, success_page, Response, ResponseKind};

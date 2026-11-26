@@ -19,6 +19,7 @@ percent-encoding = "2.3.2"
 sha2 = "0.10.9"
 subtle = "2.6.1"
 thiserror = "2.0.17"
+tokio = { version = "1.49.0", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
 unifs-support = { path = "../unifs-support" }
 unifs-types = { path = "../unifs-types" }
 zeroize = "1.8.2"
