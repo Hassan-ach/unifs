@@ -7,6 +7,7 @@
 mod base64url;
 mod classify;
 mod error;
+mod pages;
 mod pkce;
 mod query;
 mod redirect;
@@ -16,6 +17,7 @@ mod state;
 pub use base64url::base64url_no_pad;
 pub use classify::{classify_request, CallbackOutcome, RequestOutcome};
 pub use error::{Error, ErrorDetail, REDIRECT_PATH_MAX};
+pub use pages::{failure_page, success_page, Response, ResponseKind};
 pub use pkce::{challenge_of, generate_pkce};
 pub use query::{decode_form_component, MalformedComponent};
 pub use redirect::{build_redirect_uri, validate_redirect_path};
