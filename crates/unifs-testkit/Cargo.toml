@@ -15,3 +15,11 @@ name = "unifs_testkit"
 [dependencies]
 unifs-support = { path = "../unifs-support" }
 unifs-types = { path = "../unifs-types" }
+
+[features]
+test-util = ["unifs-support/test-util"]
+
+[[test]]
+name = "fixed_rng"
+path = "tests/fixed_rng.rs"
+required-features = ["test-util"]
