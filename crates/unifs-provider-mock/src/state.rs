@@ -77,6 +77,10 @@ pub(crate) struct Account {
     pub(crate) session_counter: u64,
     pub(crate) objects: Vec<StoredObject>,
     pub(crate) sessions: Vec<StoredSession>,
+    /// The unspent upload fail-after limit (spec §6.7).
+    pub(crate) fail_after_upload: Option<u64>,
+    /// The unspent download limit, attached at the next open (spec §6.8).
+    pub(crate) fail_after_download: Option<u64>,
 }
 
 impl Account {

@@ -16,6 +16,8 @@ pub(crate) struct MockDownloadBody {
     pub(crate) plan: DownloadPlan,
     /// Bytes of the window already returned.
     pub(crate) position: u64,
+    /// The fail-after limit attached at open; spent by one transient read (spec §6.8).
+    pub(crate) limit: Option<u64>,
 }
 
 impl DownloadBody for MockDownloadBody {
@@ -39,11 +41,21 @@ impl DownloadBody for MockDownloadBody {
                 })
                 .ok_or_else(Error::download_not_found)?;
 
+            // Section 6.8: a read starting at or past the attached limit fails once
+            // and spends it; later reads continue at the next plan byte.
+            if let Some(limit) = self.limit {
+                if self.position >= limit {
+                    self.limit = None;
+                    return Err(Error::transient());
+                }
+            }
+            let window_cap = self.limit.map(|limit| limit.saturating_sub(self.position));
+
             let DownloadPlan::Window { start, max_len: plan_len } = self.plan else {
                 return Ok(Vec::new()); // an empty plan reads succeed with no bytes
             };
             let remaining = plan_len.saturating_sub(self.position);
-            let wanted = max_len.min(remaining);
+            let wanted = max_len.min(remaining).min(window_cap.unwrap_or(u64::MAX));
             let from = start.saturating_add(self.position);
             let end = from.saturating_add(wanted);
             let bytes = &stored.bytes[..];

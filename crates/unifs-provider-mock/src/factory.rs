@@ -77,6 +77,28 @@ impl MockFactory {
         account.create_folder(Some(parent_id), name.as_bytes(), stamp)
     }
 
+    /// Arms the upload fail-after limit; a later arm replaces an unspent one (spec §4.4).
+    pub fn arm_fail_after_upload(&self, credentials: &[u8], limit: u64) -> Result<(), Error> {
+        validate_credentials(credentials)?;
+        let mut state = self.lock()?;
+        let account = state
+            .account_mut_by_credentials(credentials)
+            .ok_or_else(Error::credentials_rejected)?;
+        account.fail_after_upload = Some(limit);
+        Ok(())
+    }
+
+    /// Arms the download fail-after limit for the next opened body (spec §4.4, §6.8).
+    pub fn arm_fail_after_download(&self, credentials: &[u8], limit: u64) -> Result<(), Error> {
+        validate_credentials(credentials)?;
+        let mut state = self.lock()?;
+        let account = state
+            .account_mut_by_credentials(credentials)
+            .ok_or_else(Error::credentials_rejected)?;
+        account.fail_after_download = Some(limit);
+        Ok(())
+    }
+
     /// Replaces one visible object's creation time (spec §4.4, §6.11).
     pub fn set_created_at(
         &self,
@@ -175,6 +197,8 @@ impl MockFactory {
             session_counter: 0,
             objects: Vec::new(),
             sessions: Vec::new(),
+            fail_after_upload: None,
+            fail_after_download: None,
         });
         state.account_counter = number;
         Ok(ConnectedAccount {

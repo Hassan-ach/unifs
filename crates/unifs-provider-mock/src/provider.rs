@@ -135,8 +135,13 @@ impl StorageProvider for MockProvider {
         object_id: &ProviderObjectId,
         range: Option<ByteRange>,
     ) -> ProviderFuture<'_, Box<dyn DownloadBody>> {
-        let result = self.factory.lock().and_then(|state| {
-            let account = state.account(self.account).ok_or_else(Error::internal)?;
+        let result = self.factory.lock().and_then(|mut state| {
+            let capabilities = Capabilities {
+                piece_alignment: state.alignment,
+                checksum_algorithm: ProviderChecksumAlg::Md5,
+                range_reads: state.range_reads,
+            };
+            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             let stored = account
                 .objects
                 .iter()
@@ -145,18 +150,16 @@ impl StorageProvider for MockProvider {
                 })
                 .ok_or_else(Error::download_not_found)?;
             // A rejected plan opens no body (spec §6.8).
-            let capabilities = Capabilities {
-                piece_alignment: state.alignment,
-                checksum_algorithm: ProviderChecksumAlg::Md5,
-                range_reads: state.range_reads,
-            };
             let plan = download_plan(&capabilities, stored.info.size, range)?;
+            // Opening spends the assignment; the limit attaches to this body (§6.8).
+            let limit = account.fail_after_download.take();
             Ok(Box::new(MockDownloadBody {
                 factory: self.factory.clone(),
                 account: self.account,
                 object_id: object_id.as_str().to_owned(),
                 plan,
                 position: 0,
+                limit,
             }) as Box<dyn DownloadBody>)
         });
         ready(result)

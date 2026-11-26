@@ -11,6 +11,16 @@ use crate::clock::stamp_from_clock;
 use crate::factory::MockFactory;
 use crate::support::ready;
 
+/// The greatest alignment multiple at or below `cap`, or `start` when none is greater (§6.7).
+fn fail_after_offset(alignment: u64, start: u64, cap: u64) -> u64 {
+    let multiple = (cap / alignment) * alignment;
+    if multiple > start {
+        multiple
+    } else {
+        start
+    }
+}
+
 /// One live upload session over the factory state (spec §6.6).
 pub(crate) struct MockUploadSession {
     pub(crate) factory: MockFactory,
@@ -64,6 +74,26 @@ impl UploadSession for MockUploadSession {
             // Armed one-shot faults and the fail-after limit join here (§6.1 steps 5–6).
             // Section 6.5: the send re-checks the current quota and stores nothing.
             account.quota_allows(total_size)?;
+            // Section 6.7: the first send whose accepted end is greater than the
+            // limit fails with the greatest accepted offset inside the piece.
+            if let Some(limit) = account.fail_after_upload {
+                let end = confirmed.saturating_add(piece.len() as u64);
+                if end > limit {
+                    account.fail_after_upload = None; // the arm is spent by this send
+                    let new_offset = fail_after_offset(alignment, confirmed, limit.min(end));
+                    if new_offset > confirmed {
+                        let added = usize::try_from(new_offset - confirmed)
+                            .map_err(|_| Error::internal())?;
+                        let prefix = piece.get(..added).ok_or_else(Error::internal)?;
+                        let session = account
+                            .session_mut(self.token.bytes())
+                            .ok_or_else(Error::upload_session_missing)?;
+                        session.buffer.extend_from_slice(prefix);
+                        session.confirmed = new_offset;
+                    }
+                    return Err(Error::transient());
+                }
+            }
             let session = account
                 .session_mut(self.token.bytes())
                 .ok_or_else(Error::upload_session_missing)?;
