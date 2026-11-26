@@ -52,7 +52,7 @@ jobs:
         run: cargo install cargo-audit --locked
 
       - name: cargo audit
-        run: cargo audit
+        run: cargo audit --db "${{ runner.temp }}/cargo-audit-advisory-db"
 
       - name: Dependency rules (technical-spec 3.2)
         run: bash scripts/check-dependency-rules.sh
