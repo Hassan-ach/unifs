@@ -51,10 +51,13 @@ impl UploadSession for MockUploadSession {
         &'a mut self,
         offset: u64,
         piece: &'a [u8],
-        _cancel: &'a CancelFlag,
+        cancel: &'a CancelFlag,
     ) -> ProviderFuture<'a, u64> {
         let result = self.factory.lock().and_then(|mut state| {
-            // Cancel observation joins here (spec §11 item 22).
+            // Section 6.1 step 1: an already-set flag cancels before any change.
+            if cancel.is_cancelled() {
+                return Err(Error::cancelled());
+            }
             let alignment = state.alignment;
             let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             if account.revoked {

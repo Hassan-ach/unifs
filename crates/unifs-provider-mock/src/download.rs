@@ -26,14 +26,17 @@ impl DownloadBody for MockDownloadBody {
     fn read_chunk<'a>(
         &'a mut self,
         max_len: u64,
-        _cancel: &'a CancelFlag,
+        cancel: &'a CancelFlag,
     ) -> ProviderFuture<'a, Vec<u8>> {
         let result = self.factory.lock().and_then(|state| {
+            // Section 6.1 step 1: an already-set flag cancels before any change.
+            if cancel.is_cancelled() {
+                return Err(Error::cancelled());
+            }
             // Once the plan cannot be delivered, no further read succeeds (§6.8).
             if self.short {
                 return Err(Error::download_short());
             }
-            // Cancel observation joins here (spec §11 item 22).
             // Section 6.8: the provider-api chunk-size rule runs first.
             validate_chunk_size(max_len)?;
             let account = state.account(self.account).ok_or_else(Error::internal)?;
