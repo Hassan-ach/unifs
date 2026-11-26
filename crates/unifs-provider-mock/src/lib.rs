@@ -3,6 +3,7 @@
 //! Behavior: [specs/unifs-provider-mock.md](../../specs/unifs-provider-mock.md).
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+mod clock;
 mod factory;
 mod provider;
 mod state;

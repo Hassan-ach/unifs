@@ -3,12 +3,15 @@
 //! Micro-features fill one operation at a time in the order of spec §11.
 
 use unifs_provider_api::{
-    AccountInfo, ByteRange, CancelFlag, Capabilities, DownloadBody, Error, ListPage, LocationKind,
-    MimeType, ObjectInfo, ObjectName, PageRequest, ProviderChecksumAlg, ProviderFuture,
-    ProviderObjectId, StorageProvider, UploadSession, UploadToken,
+    earliest_objects, validate_object_info, AccountInfo, ByteRange, CancelFlag, Capabilities,
+    DownloadBody, Error, ListPage, LocationKind, MimeType, ObjectInfo, ObjectName, PageRequest,
+    ProviderChecksumAlg, ProviderFuture, ProviderObjectId, ProviderTimestamp, StorageProvider,
+    UploadSession, UploadToken,
 };
 
+use crate::clock::stamp_from_clock;
 use crate::factory::MockFactory;
+use crate::state::{location_name, Account, ROOT_NAME};
 use crate::support::ready;
 
 /// A provider bound to one authorized account (spec §6.1).
@@ -21,6 +24,29 @@ impl MockProvider {
     pub(crate) fn new(factory: MockFactory, account: u64) -> Self {
         Self { factory, account }
     }
+}
+
+/// The first folder in the provider-api earliest subsequence (spec §6.4).
+fn winner_id(children: Vec<ObjectInfo>) -> Result<ProviderObjectId, Error> {
+    let winners = earliest_objects(&children);
+    let winner = winners.first().ok_or_else(Error::object_id_invalid)?;
+    ProviderObjectId::parse_bytes(&winner.provider_object_id)
+        .map_err(|_| Error::object_id_invalid())
+}
+
+/// Lists, creates when empty, relists, and keeps the earliest folder (spec §6.4).
+fn ensure_named(
+    account: &mut Account,
+    parent: Option<String>,
+    name: &[u8],
+    stamp: &ProviderTimestamp,
+) -> Result<ProviderObjectId, Error> {
+    let existing = account.children(parent.as_deref(), name);
+    if !existing.is_empty() {
+        return winner_id(existing);
+    }
+    account.create_folder(parent.clone(), name, stamp.clone())?;
+    winner_id(account.children(parent.as_deref(), name))
 }
 
 impl StorageProvider for MockProvider {
@@ -47,8 +73,14 @@ impl StorageProvider for MockProvider {
         ready(result)
     }
 
-    fn ensure_location(&self, _kind: LocationKind) -> ProviderFuture<'_, ProviderObjectId> {
-        ready(Err(Error::internal()))
+    fn ensure_location(&self, kind: LocationKind) -> ProviderFuture<'_, ProviderObjectId> {
+        let result = self.factory.lock().and_then(|mut state| {
+            let stamp = stamp_from_clock(state.clock.as_ref())?;
+            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
+            let root = ensure_named(account, None, ROOT_NAME, &stamp)?;
+            ensure_named(account, Some(root.as_str().to_owned()), location_name(kind), &stamp)
+        });
+        ready(result)
     }
 
     fn begin_upload<'a>(
@@ -73,8 +105,14 @@ impl StorageProvider for MockProvider {
         ready(Err(Error::internal()))
     }
 
-    fn stat(&self, _object_id: &ProviderObjectId) -> ProviderFuture<'_, ObjectInfo> {
-        ready(Err(Error::internal()))
+    fn stat(&self, object_id: &ProviderObjectId) -> ProviderFuture<'_, ObjectInfo> {
+        let result = self.factory.lock().and_then(|state| {
+            let account = state.account(self.account).ok_or_else(Error::internal)?;
+            let info =
+                account.object_info(object_id.as_str()).ok_or_else(Error::stat_not_found)?.clone();
+            validate_object_info(&info)
+        });
+        ready(result)
     }
 
     fn find_by_name(

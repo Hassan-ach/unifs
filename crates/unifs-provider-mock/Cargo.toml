@@ -13,6 +13,7 @@ workspace = true
 name = "unifs_provider_mock"
 
 [dependencies]
+time = { version = "0.3.44", features = ["macros", "formatting"] }
 unifs-provider-api = { path = "../unifs-provider-api" }
 
 [dev-dependencies]

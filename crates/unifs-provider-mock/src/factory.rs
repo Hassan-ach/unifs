@@ -3,13 +3,14 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use unifs_provider_api::{
-    validate_capabilities, validate_credentials, validate_display_identifier, AuthHost, Clock,
-    ConnectedAccount, Error, ProviderChecksumAlg, ProviderFactory, ProviderFuture, ProviderId,
-    QuotaState, StorageProvider,
+    earliest_objects, validate_capabilities, validate_credentials, validate_display_identifier,
+    validate_object_name, AuthHost, Clock, ConnectedAccount, Error, ObjectName,
+    ProviderChecksumAlg, ProviderFactory, ProviderFuture, ProviderId, ProviderObjectId,
+    ProviderTimestamp, QuotaState, StorageProvider,
 };
 
 use crate::provider::MockProvider;
-use crate::state::{credential_bytes, parse_credential, Account, FactoryState};
+use crate::state::{credential_bytes, parse_credential, Account, FactoryState, ROOT_NAME};
 use crate::support::ready;
 
 /// One in-memory factory. Two factories share no state (spec §1.2, §6.1).
@@ -42,6 +43,38 @@ pub fn build_factory(
 impl MockFactory {
     pub(crate) fn lock(&self) -> Result<MutexGuard<'_, FactoryState>, Error> {
         self.state.lock().map_err(|_| Error::internal())
+    }
+
+    /// Inserts one visible folder (spec §4.4, §6.4). `None` selects the managed root.
+    pub fn insert_folder(
+        &self,
+        credentials: &[u8],
+        parent: Option<&ProviderObjectId>,
+        name: &ObjectName,
+        created_at: &str,
+    ) -> Result<ProviderObjectId, Error> {
+        validate_credentials(credentials)?;
+        validate_object_name(name.as_bytes())?;
+        if created_at.len() > ProviderTimestamp::MAX_ORIGINAL_LEN {
+            return Err(Error::object_info_timestamp());
+        }
+
+        let mut state = self.lock()?;
+        let account = state
+            .account_mut_by_credentials(credentials)
+            .ok_or_else(Error::credentials_rejected)?;
+        let parent_id = match parent {
+            None => earliest_objects(&account.children(None, ROOT_NAME))
+                .first()
+                .map(|root| String::from_utf8_lossy(&root.provider_object_id).into_owned())
+                .ok_or_else(Error::stat_not_found)?,
+            Some(id) => account
+                .object_info(id.as_str())
+                .map(|_| id.as_str().to_owned())
+                .ok_or_else(Error::stat_not_found)?,
+        };
+        let stamp = ProviderTimestamp::from_provider_string(created_at.to_owned());
+        account.create_folder(Some(parent_id), name.as_bytes(), stamp)
     }
 }
 
@@ -84,6 +117,8 @@ impl MockFactory {
             display_identifier: display_identifier.clone(),
             credentials: bytes,
             quota,
+            object_counter: 0,
+            objects: Vec::new(),
         });
         state.account_counter = number;
         Ok(ConnectedAccount {
