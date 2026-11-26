@@ -5,20 +5,17 @@
 use std::sync::Arc;
 
 use unifs_provider_api::{
-    validate_capabilities, validate_display_identifier, DisplayIdentifier, ProviderChecksumAlg,
-    ProviderFactory, ProviderId, StorageProvider,
+    validate_capabilities, validate_display_identifier, DisplayIdentifier, LocationKind,
+    ProviderChecksumAlg, ProviderFactory, ProviderId, ProviderObjectId, StorageProvider,
 };
 
 use crate::error::Error;
 use crate::input::{validate_input, ContractInput};
 use crate::report::{CaseRow, ContractReport, Token};
 
-/// Cases 5 through 26 land with later micro-features (spec §11). Each reports
+/// Cases 8 through 26 land with later micro-features (spec §11). Each reports
 /// `skipped_dependency` until then, keeping the report at all 26 rows.
 const NOT_YET_IMPLEMENTED: &[&str] = &[
-    "ensure_data",
-    "ensure_vault",
-    "ensure_recovery",
     "upload_empty",
     "upload_short",
     "upload_hidden",
@@ -47,6 +44,10 @@ struct Ctx {
     credentials: Vec<u8>,
     /// Case 3's display identifier, which case 4's restore must match.
     display: Option<DisplayIdentifier>,
+    /// The managed folder ids from cases 5 through 7 (spec §6.2).
+    data_id: Option<ProviderObjectId>,
+    vault_id: Option<ProviderObjectId>,
+    recovery_id: Option<ProviderObjectId>,
 }
 
 /// Runs the 26 contract cases in order (spec §4.3, §6.2). The prefix and the
@@ -60,6 +61,9 @@ pub async fn run_provider_contract(input: ContractInput) -> Result<ContractRepor
         provider: input.provider,
         credentials: input.credentials,
         display: None,
+        data_id: None,
+        vault_id: None,
+        recovery_id: None,
     };
 
     let mut rows = Vec::new();
@@ -67,6 +71,25 @@ pub async fn run_provider_contract(input: ContractInput) -> Result<ContractRepor
     rows.push(case_capabilities(ctx.provider.as_ref()));
     rows.push(case_account_info(&mut ctx).await);
     rows.push(case_restore(&mut ctx).await);
+
+    let (row, id) =
+        case_ensure(ctx.provider.as_ref(), LocationKind::Data, "ensure_data", &[]).await;
+    ctx.data_id = id;
+    rows.push(row);
+
+    let others: Vec<&ProviderObjectId> = ctx.data_id.iter().collect();
+    let (row, id) =
+        case_ensure(ctx.provider.as_ref(), LocationKind::Vault, "ensure_vault", &others).await;
+    ctx.vault_id = id;
+    rows.push(row);
+
+    let others: Vec<&ProviderObjectId> = ctx.data_id.iter().chain(ctx.vault_id.iter()).collect();
+    let (row, id) =
+        case_ensure(ctx.provider.as_ref(), LocationKind::Recovery, "ensure_recovery", &others)
+            .await;
+    ctx.recovery_id = id;
+    rows.push(row);
+
     rows.extend(NOT_YET_IMPLEMENTED.iter().map(|&name| CaseRow::skipped(name)));
     Ok(ContractReport { rows })
 }
@@ -143,4 +166,34 @@ async fn case_restore(ctx: &mut Ctx) -> CaseRow {
         return CaseRow::failed("restore", "display", Token::Equal, Token::Differ);
     }
     CaseRow::passed("restore")
+}
+
+/// Cases 5–7: two ensures of one managed kind return one id that differs from
+/// the ids of the kinds checked before (spec §6.2). The call changes no remote
+/// state beyond the folder the first ensure creates.
+async fn case_ensure(
+    provider: &dyn StorageProvider,
+    kind: LocationKind,
+    case: &'static str,
+    distinct_from: &[&ProviderObjectId],
+) -> (CaseRow, Option<ProviderObjectId>) {
+    let first = match provider.ensure_location(kind).await {
+        Ok(id) => id,
+        Err(error) => {
+            return (CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())), None)
+        }
+    };
+    let second = match provider.ensure_location(kind).await {
+        Ok(id) => id,
+        Err(error) => {
+            return (CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())), None)
+        }
+    };
+    if first != second {
+        return (CaseRow::failed(case, "id", Token::Equal, Token::Differ), None);
+    }
+    if distinct_from.contains(&&first) {
+        return (CaseRow::failed(case, "id", Token::Equal, Token::Differ), None);
+    }
+    (CaseRow::passed(case), Some(first))
 }
