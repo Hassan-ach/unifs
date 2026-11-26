@@ -54,11 +54,14 @@ fn ensure_named(
 
 impl StorageProvider for MockProvider {
     fn capabilities(&self) -> Result<Capabilities, Error> {
-        let state = self.factory.lock()?;
-        let account = state.account(self.account).ok_or_else(Error::internal)?;
+        let mut state = self.factory.lock()?;
+        let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
         // Section 6.1 step 2: a revoked account refuses every operation but revoke.
         if account.revoked {
             return Err(Error::auth_expired());
+        }
+        if let Some(arm) = account.armed.take_if(|arm| arm.operation == "capabilities") {
+            return Err(arm.error);
         }
         Ok(Capabilities {
             piece_alignment: state.alignment,
@@ -68,10 +71,13 @@ impl StorageProvider for MockProvider {
     }
 
     fn account_info(&self) -> ProviderFuture<'_, AccountInfo> {
-        let result = self.factory.lock().and_then(|state| {
-            let account = state.account(self.account).ok_or_else(Error::internal)?;
+        let result = self.factory.lock().and_then(|mut state| {
+            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             if account.revoked {
                 return Err(Error::auth_expired());
+            }
+            if let Some(arm) = account.armed.take_if(|arm| arm.operation == "account_info") {
+                return Err(arm.error);
             }
             Ok(AccountInfo {
                 display_identifier: account.display_identifier.clone(),
@@ -87,6 +93,9 @@ impl StorageProvider for MockProvider {
             let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             if account.revoked {
                 return Err(Error::auth_expired());
+            }
+            if let Some(arm) = account.armed.take_if(|arm| arm.operation == "ensure_location") {
+                return Err(arm.error);
             }
             let root = ensure_named(account, None, ROOT_NAME, &stamp)?;
             ensure_named(account, Some(root.as_str().to_owned()), location_name(kind), &stamp)
@@ -112,6 +121,9 @@ impl StorageProvider for MockProvider {
             if !account.is_folder(location_id.as_str()) {
                 return Err(Error::location_not_found());
             }
+            if let Some(arm) = account.armed.take_if(|arm| arm.operation == "begin_upload") {
+                return Err(arm.error);
+            }
             // Finite-total rejection before the session exists (spec §6.5).
             account.quota_allows(total_size)?;
             let token = account.next_session_token()?;
@@ -130,10 +142,13 @@ impl StorageProvider for MockProvider {
     }
 
     fn resume_upload(&self, token: &UploadToken) -> ProviderFuture<'_, Box<dyn UploadSession>> {
-        let result = self.factory.lock().and_then(|state| {
-            let account = state.account(self.account).ok_or_else(Error::internal)?;
+        let result = self.factory.lock().and_then(|mut state| {
+            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             if account.revoked {
                 return Err(Error::auth_expired());
+            }
+            if let Some(arm) = account.armed.take_if(|arm| arm.operation == "resume_upload") {
+                return Err(arm.error);
             }
             if account.session(token.bytes()).is_none() {
                 return Err(Error::upload_session_missing());
@@ -158,6 +173,9 @@ impl StorageProvider for MockProvider {
             let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             if account.revoked {
                 return Err(Error::auth_expired());
+            }
+            if let Some(arm) = account.armed.take_if(|arm| arm.operation == "open_download") {
+                return Err(arm.error);
             }
             let stored = account
                 .objects
@@ -184,10 +202,13 @@ impl StorageProvider for MockProvider {
     }
 
     fn stat(&self, object_id: &ProviderObjectId) -> ProviderFuture<'_, ObjectInfo> {
-        let result = self.factory.lock().and_then(|state| {
-            let account = state.account(self.account).ok_or_else(Error::internal)?;
+        let result = self.factory.lock().and_then(|mut state| {
+            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             if account.revoked {
                 return Err(Error::auth_expired());
+            }
+            if let Some(arm) = account.armed.take_if(|arm| arm.operation == "stat") {
+                return Err(arm.error);
             }
             let info =
                 account.object_info(object_id.as_str()).ok_or_else(Error::stat_not_found)?.clone();
@@ -201,13 +222,16 @@ impl StorageProvider for MockProvider {
         location_id: &ProviderObjectId,
         name: &ObjectName,
     ) -> ProviderFuture<'_, Vec<ObjectInfo>> {
-        let result = self.factory.lock().and_then(|state| {
-            let account = state.account(self.account).ok_or_else(Error::internal)?;
+        let result = self.factory.lock().and_then(|mut state| {
+            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             if account.revoked {
                 return Err(Error::auth_expired());
             }
             if !account.is_folder(location_id.as_str()) {
                 return Err(Error::location_not_found());
+            }
+            if let Some(arm) = account.armed.take_if(|arm| arm.operation == "find_by_name") {
+                return Err(arm.error);
             }
             // Every visible child with that name, in the provider-api sort key
             // of creation time, name bytes, then id bytes (spec §4.3, §6.9).
@@ -243,6 +267,9 @@ impl StorageProvider for MockProvider {
             let request = validate_page_request(request.page_size, request.page_token.as_deref())?;
             if !account.is_folder(location_id.as_str()) {
                 return Err(Error::location_not_found());
+            }
+            if let Some(arm) = account.armed.take_if(|arm| arm.operation == "list_page") {
+                return Err(arm.error);
             }
 
             // Children in the provider-api sort key (spec §6.9).
@@ -293,6 +320,9 @@ impl StorageProvider for MockProvider {
             if account.revoked {
                 return Err(Error::auth_expired());
             }
+            if let Some(arm) = account.armed.take_if(|arm| arm.operation == "delete_object") {
+                return Err(arm.error);
+            }
             let index = account
                 .objects
                 .iter()
@@ -310,6 +340,9 @@ impl StorageProvider for MockProvider {
         let result = self.factory.lock().and_then(|mut state| {
             // Sections 6.1 step 2 and 6.10: revoke never refuses a revoked account.
             let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
+            if let Some(arm) = account.armed.take_if(|arm| arm.operation == "revoke") {
+                return Err(arm.error);
+            }
             account.revoked = true;
             Ok(())
         });

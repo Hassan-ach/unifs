@@ -6,6 +6,7 @@
 mod clock;
 mod download;
 mod factory;
+mod faults;
 mod provider;
 mod session;
 mod state;

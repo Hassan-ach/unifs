@@ -8,6 +8,8 @@ use unifs_provider_api::{
     UploadToken,
 };
 
+use crate::faults::Arm;
+
 /// The section 5.4 checksum of stored bytes: MD5 under the provider algorithm.
 pub(crate) fn md5_checksum(bytes: &[u8]) -> ProviderHash {
     use md5::{Digest, Md5};
@@ -95,6 +97,8 @@ pub(crate) struct Account {
     pub(crate) issued_page_tokens: Vec<String>,
     /// Set by the first revoke; refuses later trait calls (spec §6.10).
     pub(crate) revoked: bool,
+    /// The one unspent armed one-shot fault (spec §4.4).
+    pub(crate) armed: Option<Arm>,
 }
 
 impl Account {
@@ -262,6 +266,8 @@ pub(crate) struct FactoryState {
     pub(crate) initial_quota: QuotaState,
     pub(crate) account_counter: u64,
     pub(crate) accounts: Vec<Account>,
+    /// The factory-level authorize arm (spec §6.2).
+    pub(crate) authorize_arm: Option<Arm>,
 }
 
 impl FactoryState {

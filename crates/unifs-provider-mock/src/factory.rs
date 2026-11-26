@@ -10,6 +10,7 @@ use unifs_provider_api::{
 };
 
 use crate::clock::stamp_from_clock;
+use crate::faults::Arm;
 use crate::provider::MockProvider;
 use crate::state::{
     credential_bytes, md5_checksum, parse_credential, Account, FactoryState, ROOT_NAME,
@@ -39,6 +40,7 @@ pub fn build_factory(
             initial_quota,
             account_counter: 0,
             accounts: Vec::new(),
+            authorize_arm: None,
         })),
     })
 }
@@ -46,6 +48,12 @@ pub fn build_factory(
 impl MockFactory {
     pub(crate) fn lock(&self) -> Result<MutexGuard<'_, FactoryState>, Error> {
         self.state.lock().map_err(|_| Error::internal())
+    }
+
+    /// Takes the factory-level authorize arm, if armed (spec §6.2).
+    pub(crate) fn take_authorize_arm(&self) -> Result<Option<Arm>, Error> {
+        let mut state = self.lock()?;
+        Ok(state.authorize_arm.take())
     }
 
     /// Inserts one visible folder (spec §4.4, §6.4). `None` selects the managed root.
@@ -78,6 +86,30 @@ impl MockFactory {
         };
         let stamp = ProviderTimestamp::from_provider_string(created_at.to_owned());
         account.create_folder(Some(parent_id), name.as_bytes(), stamp)
+    }
+
+    /// Arms one one-shot fault for the next matching operation (spec §4.4, §7.3).
+    pub fn arm_failure(
+        &self,
+        credentials: &[u8],
+        operation: &str,
+        code: &str,
+        retry_after_ms: Option<u64>,
+    ) -> Result<(), Error> {
+        validate_credentials(credentials)?;
+        // A disallowed pair leaves the queue unchanged (spec §4.4).
+        let arm = Arm::build(operation, code, retry_after_ms)?;
+        let mut state = self.lock()?;
+        // Authorize runs before an account exists: its arm is factory-level (§6.2).
+        if operation == "authorize" {
+            state.authorize_arm = Some(arm);
+            return Ok(());
+        }
+        let account = state
+            .account_mut_by_credentials(credentials)
+            .ok_or_else(Error::credentials_rejected)?;
+        account.armed = Some(arm);
+        Ok(())
     }
 
     /// Arms the upload fail-after limit; a later arm replaces an unspent one (spec §4.4).
@@ -232,6 +264,10 @@ impl MockFactory {
         if host.cancel_flag().is_cancelled() {
             return Err(Error::cancelled());
         }
+        // Section 6.2 step 2: an armed authorize failure returns that code.
+        if let Some(arm) = self.take_authorize_arm()? {
+            return Err(arm.error);
+        }
         host.clock().now().map_err(|_| Error::internal())?;
 
         let mut state = self.lock()?;
@@ -254,6 +290,7 @@ impl MockFactory {
             fail_after_download: None,
             issued_page_tokens: Vec::new(),
             revoked: false,
+            armed: None,
         });
         state.account_counter = number;
         Ok(ConnectedAccount {

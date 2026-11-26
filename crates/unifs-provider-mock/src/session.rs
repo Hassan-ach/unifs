@@ -115,9 +115,12 @@ impl MockUploadSession {
     fn finish_impl(self) -> Result<ObjectInfo, Error> {
         let mut state = self.factory.lock()?;
         let (index, total_size, location, name, buffer) = {
-            let account = state.account(self.account).ok_or_else(Error::internal)?;
+            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             if account.revoked {
                 return Err(Error::auth_expired());
+            }
+            if let Some(arm) = account.armed.take_if(|arm| arm.operation == "finish") {
+                return Err(arm.error);
             }
             let index = account
                 .sessions
