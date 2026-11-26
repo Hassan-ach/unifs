@@ -4,8 +4,10 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 #![forbid(unsafe_code)]
 
+mod base64url;
 mod error;
 mod secret;
 
+pub use base64url::base64url_no_pad;
 pub use error::{Error, ErrorDetail, REDIRECT_PATH_MAX};
 pub use secret::SecretValue;

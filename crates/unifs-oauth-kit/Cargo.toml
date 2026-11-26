@@ -13,6 +13,7 @@ workspace = true
 name = "unifs_oauth_kit"
 
 [dependencies]
+base64 = "0.22.1"
 thiserror = "2.0.17"
 unifs-support = { path = "../unifs-support" }
 unifs-types = { path = "../unifs-types" }
