@@ -7,6 +7,15 @@ pub enum Error {
     /// A provider future was not ready on the first, single poll.
     #[error("testkit.contract.pending pending")]
     Pending,
+    /// A rejected prefix. The context is only the detail token (spec §7.1).
+    #[error("testkit.input.invalid prefix")]
+    InputPrefix,
+    /// A rejected page cap. The context carries the rejected number (spec §7.1).
+    #[error("testkit.input.invalid page_cap {page_cap}")]
+    InputPageCap {
+        /// The rejected page cap.
+        page_cap: u64,
+    },
 }
 
 impl Error {
@@ -15,6 +24,7 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Error::Pending => "testkit.contract.pending",
+            Error::InputPrefix | Error::InputPageCap { .. } => "testkit.input.invalid",
         }
     }
 
@@ -23,14 +33,21 @@ impl Error {
     pub fn detail(&self) -> &'static str {
         match self {
             Error::Pending => "pending",
+            Error::InputPrefix => "prefix",
+            Error::InputPageCap { .. } => "page_cap",
         }
     }
 }
 
 impl std::fmt::Debug for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // The stable code and the detail token only (spec §7.1).
-        write!(f, "{} {}", self.code(), self.detail())
+        // The stable code, the detail token, and the numeric context only (spec §7.1).
+        match self {
+            Error::InputPageCap { page_cap } => {
+                write!(f, "{} {} {page_cap}", self.code(), self.detail())
+            }
+            other => write!(f, "{} {}", other.code(), other.detail()),
+        }
     }
 }
 

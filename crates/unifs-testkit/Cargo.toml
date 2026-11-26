@@ -14,8 +14,12 @@ name = "unifs_testkit"
 
 [dependencies]
 thiserror = "2.0.17"
+unifs-provider-api = { path = "../unifs-provider-api" }
 unifs-support = { path = "../unifs-support" }
 unifs-types = { path = "../unifs-types" }
+
+[dev-dependencies]
+unifs-provider-mock = { path = "../unifs-provider-mock" }
 
 [features]
 test-util = ["unifs-support/test-util"]

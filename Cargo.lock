@@ -901,6 +901,8 @@ name = "unifs-testkit"
 version = "0.1.0"
 dependencies = [
  "thiserror",
+ "unifs-provider-api",
+ "unifs-provider-mock",
  "unifs-support",
  "unifs-types",
 ]
