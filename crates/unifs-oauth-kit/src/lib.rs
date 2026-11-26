@@ -9,9 +9,11 @@ mod classify;
 mod error;
 mod pages;
 mod pkce;
+mod port;
 mod query;
 mod redirect;
 mod secret;
+mod session;
 mod state;
 mod wait;
 
@@ -20,9 +22,14 @@ pub use classify::{classify_request, CallbackOutcome, RequestOutcome};
 pub use error::{Error, ErrorDetail, REDIRECT_PATH_MAX};
 pub use pages::{failure_page, success_page, Response, ResponseKind};
 pub use pkce::{challenge_of, generate_pkce};
+pub use port::{Accepted, LoopbackPort, ReadOutcome, ResponseWritten};
 pub use query::{decode_form_component, MalformedComponent};
 pub use redirect::{build_redirect_uri, validate_redirect_path};
 pub use secret::SecretValue;
+pub use session::{
+    await_callback, begin_loopback, LoopbackSession, CONSENT_TIMEOUT_DEFAULT_MS,
+    CONSENT_TIMEOUT_MAX_MS, CONSENT_TIMEOUT_MIN_MS,
+};
 pub use state::{generate_state, states_match};
 pub use unifs_support::ErrorKindOf;
 pub use wait::{code_of, StepResult, WaitContext, WaitEvent, WaitMachine, WaitOutcome, WaitState};
