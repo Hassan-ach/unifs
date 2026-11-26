@@ -13,7 +13,9 @@ workspace = true
 name = "unifs_oauth_kit"
 
 [dependencies]
+thiserror = "2.0.17"
 unifs-support = { path = "../unifs-support" }
+unifs-types = { path = "../unifs-types" }
 zeroize = "1.8.2"
 
 [dev-dependencies]
