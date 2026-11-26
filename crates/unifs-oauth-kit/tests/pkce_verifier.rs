@@ -3,6 +3,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::fs;
+
 use unifs_oauth_kit::{generate_pkce, ErrorKindOf, SecretValue};
 use unifs_support::{Error as SupportError, Rng};
 use unifs_types::ErrorKind;
@@ -24,6 +26,31 @@ impl Rng for FailingRng {
     fn fill_bytes(&mut self, _dest: &mut [u8]) -> Result<(), SupportError> {
         Err(SupportError::entropy_unavailable())
     }
+}
+
+/// The two 32-byte known answers come from the §12 fixture (§11 item 4).
+#[test]
+fn fixture_byte_vectors() {
+    let text = fs::read_to_string("tests/fixtures/pkce_vectors.txt").unwrap();
+    let mut rows = 0;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut fields = line.split('|');
+        if fields.next().unwrap() != "bytes" {
+            continue;
+        }
+        let byte_hex = fields.next().unwrap();
+        let expected = fields.next().unwrap();
+        assert!(fields.next().is_none(), "extra field in {line}");
+        let byte = u8::from_str_radix(byte_hex, 16).unwrap();
+        let (verifier, _challenge) = generate_pkce(&mut ConstantRng(byte)).unwrap();
+        assert_eq!(verifier.bytes(), expected.as_bytes(), "byte {byte_hex}");
+        rows += 1;
+    }
+    assert_eq!(rows, 2, "the fixture must hold both constant-byte vectors");
 }
 
 /// 32 zero bytes give 43 `A` (§12 fixture; §5.1).

@@ -3,7 +3,32 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::fs;
+
 use unifs_oauth_kit::{challenge_of, Error, ErrorDetail};
+
+/// The RFC 7636 Appendix B pair comes from the §12 fixture (§11 item 5).
+#[test]
+fn fixture_rfc7636_pair() {
+    let text = fs::read_to_string("tests/fixtures/pkce_vectors.txt").unwrap();
+    let mut rows = 0;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut fields = line.split('|');
+        if fields.next().unwrap() != "rfc7636" {
+            continue;
+        }
+        let verifier = fields.next().unwrap();
+        let expected = fields.next().unwrap();
+        assert!(fields.next().is_none(), "extra field in {line}");
+        assert_eq!(challenge_of(verifier).unwrap(), expected);
+        rows += 1;
+    }
+    assert_eq!(rows, 1, "the fixture must hold the RFC 7636 pair");
+}
 
 /// RFC 7636 Appendix B vector (§12 fixture).
 #[test]

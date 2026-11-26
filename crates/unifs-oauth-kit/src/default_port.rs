@@ -4,17 +4,25 @@
 //! The adapter is the only place where sockets, time-based waiting and
 //! cancellation polling happen. No tokio type appears in any public
 //! signature; the adapter captures the current runtime handle at
-//! construction, so it must be built inside a tokio context (unifs-app owns
-//! the runtime; technical-spec.md §4.6). The cancellation check is observed
-//! at the cancel-poll interval, so a set check is seen within one interval.
+//! construction. It requires a multi-thread runtime (unifs-app owns one;
+//! technical-spec.md §4.6) and is driven from synchronous code: either a
+//! blocking thread or async code on that runtime, where `block_in_place`
+//! keeps the worker available. The cancellation check is observed at the
+//! cancel-poll interval, so a set check is seen within one interval.
+//!
+//! The wall-clock anchor for the injected-clock deadline comes from the
+//! injected `Clock`; the adapter never reads the operating-system wall
+//! clock (§1.2).
 
+use std::future::Future;
 use std::num::NonZeroU16;
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::runtime::Handle;
+use tokio::runtime::{Handle, RuntimeFlavor};
 use tokio::time::Instant;
+use unifs_support::Clock;
 
 use crate::error::Error;
 use crate::port::{Accepted, LoopbackPort, ReadOutcome, ResponseWritten};
@@ -25,31 +33,39 @@ const REQUEST_MAX: usize = 8192;
 
 /// The default loopback port on the current tokio runtime.
 ///
+/// The §4.6 trait is synchronous, so the adapter drives the runtime with
+/// `Handle::block_on`. Construct it inside the target runtime's context
+/// (`Runtime::enter` or `block_on`) with the IO and time drivers enabled,
+/// then call its methods from a blocking thread, or from async code on a
+/// multi-thread runtime: the adapter then uses `block_in_place`, so the
+/// worker thread is replaced while it waits. A `current_thread` runtime is
+/// rejected at construction because it cannot drive IO or timers while the
+/// only runtime thread is blocked. Pass the same clock the caller gives to
+/// `await_callback`, so the deadline anchor and the wait agree.
+///
 /// # Errors
 ///
-/// A cancel-poll interval outside the §8 bounds.
-pub fn default_loopback_port(cancel_poll_ms: u64) -> Result<TokioLoopbackPort, Error> {
+/// A cancel-poll interval outside the §8 bounds, no current tokio runtime,
+/// a `current_thread` runtime, or a failing injected clock.
+pub fn default_loopback_port(
+    cancel_poll_ms: u64,
+    clock: &dyn Clock,
+) -> Result<TokioLoopbackPort, Error> {
     let cancel_poll =
         Duration::from_millis(validate_cancel_poll_interval(cancel_poll_ms).map_err(Error::from)?);
+    let handle = Handle::try_current().map_err(|_| Error::listener_bind_failed())?;
+    if handle.runtime_flavor() != RuntimeFlavor::MultiThread {
+        return Err(Error::listener_bind_failed());
+    }
+    let anchor_unix_ms = clock.now().map_err(Error::from)?.unix_ms;
     Ok(TokioLoopbackPort {
-        handle: Handle::current(),
+        handle,
         cancel_poll,
         anchor_instant: Instant::now(),
-        anchor_unix_ms: unix_now_ms(),
+        anchor_unix_ms,
         listener: None,
         connection: None,
     })
-}
-
-/// Wall-clock milliseconds since the Unix epoch, for anchoring the deadline
-/// timestamps of the injected clock onto the adapter's monotonic timer.
-/// Anchored once at construction; skew inside one wait is bounded by the
-/// wait length, and the integration deadlines are generous (§11 item 15).
-fn unix_now_ms() -> i64 {
-    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-        Ok(delta) => i64::try_from(delta.as_millis()).unwrap_or(0),
-        Err(_) => 0,
-    }
 }
 
 /// The default loopback port (§4.6): one listener plus one current
@@ -72,10 +88,27 @@ impl TokioLoopbackPort {
     }
 }
 
+/// Drives a future on the captured runtime from synchronous code.
+///
+/// Returns `None` when the adapter is called from async code on a
+/// `current_thread` runtime, where blocking would stop the only driver.
+/// Callers map `None` to their operation's failure outcome.
+fn drive<F: Future>(handle: &Handle, future: F) -> Option<F::Output> {
+    match Handle::try_current() {
+        Ok(current) if current.runtime_flavor() == RuntimeFlavor::MultiThread => {
+            Some(tokio::task::block_in_place(|| handle.block_on(future)))
+        }
+        Ok(_) => None,
+        Err(_) => Some(handle.block_on(future)),
+    }
+}
+
 impl LoopbackPort for TokioLoopbackPort {
     fn bind_loopback(&mut self) -> Result<NonZeroU16, Error> {
         let handle = self.handle.clone();
-        let bound = handle.block_on(async { TcpListener::bind("127.0.0.1:0").await });
+        let Some(bound) = drive(&handle, async { TcpListener::bind("127.0.0.1:0").await }) else {
+            return Err(Error::listener_bind_failed());
+        };
         let listener = bound.map_err(|_| Error::listener_bind_failed())?;
         let port = listener.local_addr().map_err(|_| Error::listener_bind_failed())?.port();
         self.listener = Some(listener);
@@ -90,37 +123,42 @@ impl LoopbackPort for TokioLoopbackPort {
         let handle = self.handle.clone();
         let deadline_instant = self.deadline_instant(deadline);
         let cancel_poll = self.cancel_poll;
-        let Some(listener) = self.listener.as_ref() else {
-            return Accepted::IoFailed;
-        };
-        // The async block captures only locals; the accepted stream comes
-        // back and is stored afterwards.
-        let wait = handle.block_on(async move {
-            let mut poll = {
-                let mut poll = tokio::time::interval(cancel_poll);
-                poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                poll
+        let wait = {
+            let Some(listener) = self.listener.as_ref() else {
+                return Accepted::IoFailed;
             };
-            poll.tick().await; // the first tick fires immediately
-            loop {
-                tokio::select! {
-                    result = listener.accept() => {
-                        return match result {
-                            Ok((stream, _addr)) => Ok(stream),
-                            Err(_) => Err(Accepted::IoFailed),
-                        };
-                    }
-                    _ = poll.tick() => {
-                        if cancel() {
-                            return Err(Accepted::Cancelled);
+            // The async block captures only locals; the accepted stream comes
+            // back and is stored afterwards.
+            drive(&handle, async move {
+                let mut poll = {
+                    let mut poll = tokio::time::interval(cancel_poll);
+                    poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    poll
+                };
+                poll.tick().await; // the first tick fires immediately
+                loop {
+                    tokio::select! {
+                        result = listener.accept() => {
+                            return match result {
+                                Ok((stream, _addr)) => Ok(stream),
+                                Err(_) => Err(Accepted::IoFailed),
+                            };
                         }
-                        if Instant::now() >= deadline_instant {
-                            return Err(Accepted::Deadline);
+                        _ = poll.tick() => {
+                            if cancel() {
+                                return Err(Accepted::Cancelled);
+                            }
+                            if Instant::now() >= deadline_instant {
+                                return Err(Accepted::Deadline);
+                            }
                         }
                     }
                 }
-            }
-        });
+            })
+        };
+        let Some(wait) = wait else {
+            return Accepted::IoFailed;
+        };
         match wait {
             Ok(stream) => {
                 self.connection = Some(stream);
@@ -141,7 +179,7 @@ impl LoopbackPort for TokioLoopbackPort {
         let Some(stream) = self.connection.as_mut() else {
             return ReadOutcome::Dropped;
         };
-        handle.block_on(async move {
+        let outcome = drive(&handle, async move {
             let mut poll = {
                 let mut poll = tokio::time::interval(cancel_poll);
                 poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -160,16 +198,9 @@ impl LoopbackPort for TokioLoopbackPort {
                 tokio::select! {
                     result = stream.read(&mut chunk) => {
                         match result {
-                            Ok(0) => {
-                                // EOF: a connection that reached EOF is
-                                // dropped (§4.6), but partial bytes still
-                                // classify.
-                                return if buffer.is_empty() {
-                                    ReadOutcome::Dropped
-                                } else {
-                                    ReadOutcome::Complete(buffer)
-                                };
-                            }
+                            // EOF drops the connection (§4.6); partial bytes
+                            // are not a complete request.
+                            Ok(0) => return ReadOutcome::Dropped,
                             Ok(n) => {
                                 let room = REQUEST_MAX - buffer.len();
                                 let take = n.min(room);
@@ -185,7 +216,8 @@ impl LoopbackPort for TokioLoopbackPort {
                     }
                 }
             }
-        })
+        });
+        outcome.unwrap_or(ReadOutcome::Dropped)
     }
 
     fn write_response(&mut self, bytes: &[u8]) -> ResponseWritten {
@@ -194,7 +226,7 @@ impl LoopbackPort for TokioLoopbackPort {
             return ResponseWritten::Failed;
         };
         let bytes = bytes.to_vec();
-        handle.block_on(async move {
+        let outcome = drive(&handle, async move {
             match stream.write_all(&bytes).await {
                 Ok(()) => match stream.flush().await {
                     Ok(()) => ResponseWritten::Sent,
@@ -202,7 +234,8 @@ impl LoopbackPort for TokioLoopbackPort {
                 },
                 Err(_) => ResponseWritten::Failed,
             }
-        })
+        });
+        outcome.unwrap_or(ResponseWritten::Failed)
     }
 
     fn close_connection(&mut self) {

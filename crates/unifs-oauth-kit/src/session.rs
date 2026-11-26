@@ -142,33 +142,34 @@ impl LoopbackSession {
         let deadline = compute_deadline(start, consent_timeout_ms)?;
 
         let mut machine = WaitMachine::new(&self.redirect_path, expected_state);
-        let mut outcome: Option<WaitOutcome> = None;
-        while machine.state().is_some() {
-            let Some(state) = machine.state() else { break };
+        let mut state = WaitState::Listening;
+        let outcome = loop {
             match state {
                 WaitState::Listening => match self.port.accept_until(deadline, cancel) {
-                    Accepted::Connection => {
-                        machine.step(WaitEvent::Accepted);
-                    }
+                    Accepted::Connection => match machine.step_live(WaitEvent::Accepted) {
+                        StepResult::Continue { state: next, .. } => state = next,
+                        StepResult::End { outcome, .. } => break outcome,
+                    },
+                    // Rows 2 to 4 of §6.3: these port outcomes end the wait.
                     Accepted::Deadline => {
-                        outcome = end_of(&mut machine, WaitEvent::Deadline);
+                        machine.step_live(WaitEvent::Deadline);
+                        break WaitOutcome::Timeout;
                     }
                     Accepted::Cancelled => {
-                        outcome = end_of(&mut machine, WaitEvent::Cancelled);
+                        machine.step_live(WaitEvent::Cancelled);
+                        break WaitOutcome::Cancelled;
                     }
                     Accepted::IoFailed => {
-                        outcome = end_of(&mut machine, WaitEvent::AcceptIoFailed);
+                        machine.step_live(WaitEvent::AcceptIoFailed);
+                        break WaitOutcome::ListenerIoFailed;
                     }
                 },
                 WaitState::Reading => match self.port.read_request(deadline, cancel) {
                     ReadOutcome::Complete(bytes) => {
-                        let Some(step) = machine.step(WaitEvent::RequestBytesComplete(bytes))
-                        else {
-                            break;
-                        };
-                        match step {
-                            StepResult::Continue { response, .. } => {
+                        match machine.step_live(WaitEvent::RequestBytesComplete(bytes)) {
+                            StepResult::Continue { state: next, response } => {
                                 write_and_close(self.port.as_mut(), response);
+                                state = next;
                             }
                             StepResult::End { outcome: end, response } => {
                                 // The response is written, or the write
@@ -176,44 +177,34 @@ impl LoopbackSession {
                                 if let Some(response) = response {
                                     let _ = self.port.write_response(&response.to_bytes());
                                 }
-                                outcome = Some(end);
+                                break end;
                             }
                         }
                     }
                     ReadOutcome::Dropped => {
                         self.port.close_connection();
-                        machine.step(WaitEvent::ConnectionDropped);
+                        match machine.step_live(WaitEvent::ConnectionDropped) {
+                            StepResult::Continue { state: next, .. } => state = next,
+                            StepResult::End { outcome, .. } => break outcome,
+                        }
                     }
                 },
             }
-            if outcome.is_some() {
-                break;
-            }
-        }
+        };
 
         // The listener is closed before the operation returns, in every
         // outcome (§4.3, §6.3); the session drop closes anything left open.
         drop(self);
 
         match outcome {
-            Some(WaitOutcome::Success(code)) => Ok(code),
-            Some(WaitOutcome::Timeout) => Err(Error::wait_timeout()),
-            Some(WaitOutcome::Cancelled) => Err(Error::wait_cancelled()),
-            Some(WaitOutcome::ListenerIoFailed) => Err(Error::listener_io_failed()),
-            Some(WaitOutcome::Denied) => Err(Error::redirect_denied()),
-            Some(WaitOutcome::StateMismatch) => Err(Error::state_mismatch()),
-            Some(WaitOutcome::Malformed) => Err(Error::redirect_malformed()),
-            None => Err(Error::listener_io_failed()),
+            WaitOutcome::Success(code) => Ok(code),
+            WaitOutcome::Timeout => Err(Error::wait_timeout()),
+            WaitOutcome::Cancelled => Err(Error::wait_cancelled()),
+            WaitOutcome::ListenerIoFailed => Err(Error::listener_io_failed()),
+            WaitOutcome::Denied => Err(Error::redirect_denied()),
+            WaitOutcome::StateMismatch => Err(Error::state_mismatch()),
+            WaitOutcome::Malformed => Err(Error::redirect_malformed()),
         }
-    }
-}
-
-/// Steps the machine once with the port-level end event and returns the
-/// wait outcome. End events carry no response (§6.3).
-fn end_of(machine: &mut WaitMachine, event: WaitEvent) -> Option<WaitOutcome> {
-    match machine.step(event) {
-        Some(StepResult::End { outcome, .. }) => Some(outcome),
-        _ => None,
     }
 }
 

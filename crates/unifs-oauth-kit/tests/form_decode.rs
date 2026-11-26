@@ -3,7 +3,30 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::fs;
+
 use unifs_oauth_kit::decode_form_component;
+
+/// The §12 fixture holds one row per micro-feature 8 case (§11 item 8).
+#[test]
+fn fixture_cases() {
+    let text = fs::read_to_string("tests/fixtures/form_decode.txt").unwrap();
+    let mut rows = 0;
+    for line in text.lines() {
+        let line = line.trim_end();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (input, expected) = line.split_once('|').unwrap();
+        if expected == "!malformed" {
+            assert!(decode_form_component(input).is_err(), "input {input:?}");
+        } else {
+            assert_eq!(decode_form_component(input).unwrap(), expected, "input {input:?}");
+        }
+        rows += 1;
+    }
+    assert_eq!(rows, 11, "the fixture must hold every micro-feature 8 case");
+}
 
 /// `a+b%20c` gives `a b c` (§12 fixture).
 #[test]

@@ -52,3 +52,20 @@ fn clone_and_drop() {
     drop(copy);
     drop(secret);
 }
+
+/// Equality is length-checked and byte-wise; `ct_eq` is the explicit
+/// constant-time form (§4.2, §9).
+#[test]
+fn equality_matches_bytes() {
+    let a = SecretValue::from_bytes(b"secret".to_vec());
+    let b = SecretValue::from_bytes(b"secret".to_vec());
+    let c = SecretValue::from_bytes(b"secreu".to_vec());
+    let d = SecretValue::from_bytes(b"secret!".to_vec());
+    assert!(a == b);
+    assert!(a.ct_eq(&b));
+    assert!(a != c);
+    assert!(!a.ct_eq(&c));
+    assert!(a != d);
+    assert!(!a.ct_eq(&d));
+    assert!(SecretValue::from_bytes(Vec::new()) == SecretValue::from_bytes(Vec::new()));
+}

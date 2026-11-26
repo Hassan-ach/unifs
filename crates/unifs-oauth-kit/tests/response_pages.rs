@@ -5,7 +5,7 @@
 
 use std::fs;
 
-use unifs_oauth_kit::{classify_request, Response, ResponseKind};
+use unifs_oauth_kit::{classify_request, Response};
 
 const REDIRECT_PATH: &str = "/oauth/callback";
 const STATE: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -32,7 +32,7 @@ fn failure_page_equals_fixture() {
 /// Content-Length equal to the body length (§5.7).
 #[test]
 fn success_response_headers() {
-    let bytes = ResponseKind::SuccessPage.to_bytes();
+    let bytes = Response::SuccessPage.to_bytes();
     let text = String::from_utf8(bytes.clone()).unwrap();
     assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "status: {text:?}");
     assert!(text.contains("Content-Type: text/html; charset=utf-8\r\n"));
@@ -46,7 +46,7 @@ fn success_response_headers() {
 /// body (§5.7).
 #[test]
 fn failure_response_headers() {
-    let bytes = ResponseKind::FailurePage.to_bytes();
+    let bytes = Response::FailurePage.to_bytes();
     let text = String::from_utf8(bytes.clone()).unwrap();
     assert!(text.starts_with("HTTP/1.1 400 Bad Request\r\n"), "status: {text:?}");
     let body = unifs_oauth_kit::failure_page();
@@ -58,17 +58,17 @@ fn failure_response_headers() {
 /// `Content-Length: 0`; the 405 carries `Allow: GET` (§5.7).
 #[test]
 fn empty_responses_have_exact_status_lines() {
-    let not_found = ResponseKind::NotFound.to_bytes();
+    let not_found = Response::NotFound.to_bytes();
     assert_eq!(
         not_found,
         b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".as_slice()
     );
-    let not_allowed = ResponseKind::MethodNotAllowed.to_bytes();
+    let not_allowed = Response::MethodNotAllowed.to_bytes();
     assert_eq!(
         not_allowed,
         b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\nAllow: GET\r\n\r\n".as_slice()
     );
-    let bad_request = ResponseKind::BadRequest.to_bytes();
+    let bad_request = Response::BadRequest.to_bytes();
     assert_eq!(
         bad_request,
         b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".as_slice()
@@ -95,35 +95,35 @@ fn pages_reflect_no_request_data() {
 /// Every classification outcome maps to the response §5.7 prescribes.
 #[test]
 fn outcomes_map_to_responses() {
-    let cases: &[(&str, &str, ResponseKind)] = &[
-        ("GET", &format!("/oauth/callback?code=x&state={STATE}"), ResponseKind::SuccessPage),
-        ("GET", "/other", ResponseKind::NotFound),
-        ("GET", "", ResponseKind::NotFound),
+    let cases: &[(&str, &str, Response)] = &[
+        ("GET", &format!("/oauth/callback?code=x&state={STATE}"), Response::SuccessPage),
+        ("GET", "/other", Response::NotFound),
+        ("GET", "", Response::NotFound),
     ];
     for (method, target, expected) in cases {
         let request = format!("{method} {target} HTTP/1.1\r\n\r\n").into_bytes();
         let response = Response::for_outcome(&classify_request(&request, REDIRECT_PATH, STATE));
-        assert_eq!(response.kind(), *expected, "target {target}");
+        assert_eq!(response, *expected, "target {target}");
     }
     // A denied callback serves the failure page (§6.2 rule 6: the state
     // must match for the denial to be a callback).
     let request = get(&format!("/oauth/callback?error=x&state={STATE}"));
     let response = Response::for_outcome(&classify_request(&request, REDIRECT_PATH, STATE));
-    assert_eq!(response.kind(), ResponseKind::FailurePage);
+    assert_eq!(response, Response::FailurePage);
     // A state-mismatch callback serves the failure page too (§6.2 rule 7).
     let request = get("/oauth/callback?code=x&state=wrong");
     let response = Response::for_outcome(&classify_request(&request, REDIRECT_PATH, STATE));
-    assert_eq!(response.kind(), ResponseKind::FailurePage);
+    assert_eq!(response, Response::FailurePage);
     // A malformed callback serves the failure page.
     let request = get("/oauth/callback?code=x");
     let response = Response::for_outcome(&classify_request(&request, REDIRECT_PATH, STATE));
-    assert_eq!(response.kind(), ResponseKind::FailurePage);
+    assert_eq!(response, Response::FailurePage);
     // A malformed request line serves the empty 400.
     let request = b"BROKEN\r\n\r\n".to_vec();
     let response = Response::for_outcome(&classify_request(&request, REDIRECT_PATH, STATE));
-    assert_eq!(response.kind(), ResponseKind::BadRequest);
+    assert_eq!(response, Response::BadRequest);
     // A non-GET request serves the empty 405.
     let request = b"PUT /oauth/callback HTTP/1.1\r\n\r\n".to_vec();
     let response = Response::for_outcome(&classify_request(&request, REDIRECT_PATH, STATE));
-    assert_eq!(response.kind(), ResponseKind::MethodNotAllowed);
+    assert_eq!(response, Response::MethodNotAllowed);
 }

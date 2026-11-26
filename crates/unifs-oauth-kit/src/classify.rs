@@ -155,7 +155,7 @@ fn classify_callback(query: &str, expected_state: &str) -> Option<CallbackOutcom
 
 /// True when the block contains an LF that no CR precedes (§5.4).
 fn has_bare_lf(block: &str) -> bool {
-    let mut previous = b'\r';
+    let mut previous = 0_u8;
     for byte in block.as_bytes() {
         if *byte == b'\n' && previous != b'\r' {
             return true;

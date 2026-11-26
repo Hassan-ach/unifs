@@ -3,13 +3,70 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use unifs_oauth_kit::{classify_request, CallbackOutcome, RequestOutcome};
+use std::fs;
+
+use unifs_oauth_kit::{classify_request, CallbackOutcome, RequestOutcome, SecretValue};
 
 const REDIRECT_PATH: &str = "/oauth/callback";
 const STATE: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 
 fn get(target: &str) -> Vec<u8> {
     format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").into_bytes()
+}
+
+/// Maps a fixture expected token to the classification result.
+fn expected_outcome(token: &str) -> RequestOutcome {
+    if let Some(code) = token.strip_prefix("success:") {
+        return RequestOutcome::Callback(CallbackOutcome::Success(SecretValue::from_bytes(
+            code.as_bytes().to_vec(),
+        )));
+    }
+    match token {
+        "malformed" => RequestOutcome::Malformed,
+        "not-get" => RequestOutcome::NotGet,
+        "wrong-path" => RequestOutcome::WrongPath,
+        "callback-malformed" => RequestOutcome::Callback(CallbackOutcome::Malformed),
+        "denied" => RequestOutcome::Callback(CallbackOutcome::Denied),
+        "state-mismatch" => RequestOutcome::Callback(CallbackOutcome::StateMismatch),
+        other => panic!("unknown expected token {other}"),
+    }
+}
+
+/// The §12 fixture holds one row per §6.2 rule (§11 item 9).
+#[test]
+fn fixture_cases() {
+    let text = fs::read_to_string("tests/fixtures/callback_cases.txt").unwrap();
+    let mut rows = 0;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut fields = line.split('|');
+        let method = fields.next().unwrap();
+        let target = fields.next().unwrap();
+        let version = fields.next().unwrap();
+        let headers = fields.next().unwrap();
+        let expected = fields.next().unwrap();
+        assert!(fields.next().is_none(), "extra field in {line}");
+        let target = if target == "@long" {
+            // 1 + 4081 bytes plus "GET " and " HTTP/1.1" is a 4097-byte
+            // request line including the CRLF, one past the §5.4 bound.
+            format!("/{}", "a".repeat(4081))
+        } else {
+            target.replace("@STATE", STATE)
+        };
+        let mut request = format!("{method} {target} {version}\r\n");
+        match headers {
+            "ok" => request.push_str("Host: x\r\n\r\n"),
+            "bare-lf" => request.push_str("Host: x\n\r\n"),
+            other => panic!("unknown header marker {other}"),
+        }
+        let outcome = classify_request(request.as_bytes(), REDIRECT_PATH, STATE);
+        assert_eq!(expected_outcome(expected), outcome, "row: {line}");
+        rows += 1;
+    }
+    assert_eq!(rows, 14, "the fixture must cover every §6.2 rule");
 }
 
 /// Rule 8: GET to the right path with a valid query gives the success
@@ -160,6 +217,15 @@ fn bare_lf_is_malformed() {
     let request = b"GET /oauth/callback HTTP/1.1\nHost: x\r\n\r\n".to_vec();
     let outcome = classify_request(&request, REDIRECT_PATH, STATE);
     assert!(matches!(outcome, RequestOutcome::Malformed));
+}
+
+/// Rule 1: a bare LF at the very start of the header block ends no line
+/// either, so it is malformed rather than a non-GET method (§5.4).
+#[test]
+fn leading_bare_lf_is_malformed() {
+    let request = b"\nGET /oauth/callback HTTP/1.1\r\n\r\n".to_vec();
+    let outcome = classify_request(&request, REDIRECT_PATH, STATE);
+    assert!(matches!(outcome, RequestOutcome::Malformed), "got {outcome:?}");
 }
 
 /// Rule 1: no blank line inside the read limit is malformed (§5.4).

@@ -5,6 +5,7 @@
 
 use std::fmt::Debug;
 use std::fs;
+use std::path::Path;
 
 use unifs_oauth_kit::{Error, ErrorDetail, SecretValue};
 
@@ -109,20 +110,32 @@ fn test_util_is_dev_only() {
     assert!(manifest.contains("features = [\"test-util\"]"), "test-util gate missing");
 }
 
-/// No `unsafe` code anywhere in the crate sources (§1.2; workspace lints
-/// forbid it, the text gate guards the whole tree including tests). The
-/// `forbid(unsafe_code)` attribute itself is not unsafe code.
+/// No `unsafe` code anywhere in the crate sources or tests (§1.2; workspace
+/// lints forbid it, this text gate guards the whole tree). The needles are
+/// built at compile time so this gate never matches its own source.
 #[test]
 fn no_unsafe_in_sources() {
-    for entry in fs::read_dir("src").unwrap() {
+    let spaced = concat!("unsa", "fe ");
+    let braced = concat!("unsa", "fe{");
+    for root in ["src", "tests"] {
+        scan_rust_files(Path::new(root), &[spaced, braced]);
+    }
+}
+
+/// Recursively scans one tree for the forbidden needles.
+fn scan_rust_files(dir: &Path, needles: &[&str]) {
+    for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
-        if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-            let text = fs::read_to_string(&path).unwrap();
-            assert!(
-                !text.contains("unsafe ") && !text.contains("unsafe{"),
-                "unsafe in {}",
-                path.display()
-            );
+        if path.is_dir() {
+            scan_rust_files(&path, needles);
+            continue;
+        }
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap();
+        for needle in needles {
+            assert!(!text.contains(needle), "forbidden construct in {}", path.display());
         }
     }
 }

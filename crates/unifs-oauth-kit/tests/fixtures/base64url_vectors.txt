@@ -1,0 +1,13 @@
+# base64url without padding: known answers (spec §11 item 3, §12).
+#
+# Format: input-hex|expected
+# An empty input-hex column is the empty byte string. RFC 4648 section 10
+# vectors with '-' and '_' substitution, plus FB FF which gives -_8.
+|
+66|Zg
+666f|Zm8
+666f6f|Zm9v
+666f6f62|Zm9vYg
+666f6f6261|Zm9vYmE
+666f6f626172|Zm9vYmFy
+fbff|-_8

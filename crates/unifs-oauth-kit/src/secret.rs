@@ -7,10 +7,11 @@
 
 use std::fmt;
 
+use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
 
 /// Bytes that are wiped on drop and on explicit request. No `Display`.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct SecretValue(Zeroizing<Vec<u8>>);
 
 impl SecretValue {
@@ -41,7 +42,24 @@ impl SecretValue {
             byte.zeroize();
         }
     }
+
+    /// Constant-time equality of two secrets of equal length (§4.2, §9).
+    ///
+    /// A length difference returns false; the fixed-length success path of
+    /// the protocol reveals nothing secret through that check.
+    #[must_use]
+    pub fn ct_eq(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len() && bool::from(self.0.as_slice().ct_eq(other.0.as_slice()))
+    }
 }
+
+impl PartialEq for SecretValue {
+    fn eq(&self, other: &Self) -> bool {
+        self.ct_eq(other)
+    }
+}
+
+impl Eq for SecretValue {}
 
 impl fmt::Debug for SecretValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

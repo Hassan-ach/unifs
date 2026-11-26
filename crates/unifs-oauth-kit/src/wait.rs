@@ -93,7 +93,8 @@ impl WaitContext {
 #[derive(Debug, Clone)]
 pub struct WaitMachine {
     ctx: WaitContext,
-    state: Option<WaitState>,
+    state: WaitState,
+    ended: bool,
 }
 
 impl WaitMachine {
@@ -101,24 +102,41 @@ impl WaitMachine {
     pub fn new(redirect_path: &str, expected_state: &str) -> Self {
         Self {
             ctx: WaitContext::new(redirect_path, expected_state),
-            state: Some(WaitState::Listening),
+            state: WaitState::Listening,
+            ended: false,
         }
     }
 
     /// Current live state, or `None` once the wait has ended (§6.3).
     #[must_use]
     pub fn state(&self) -> Option<WaitState> {
-        self.state
+        if self.ended {
+            None
+        } else {
+            Some(self.state)
+        }
     }
 
     /// Processes one event in arrival order (§6.3). Returns `None` after the
     /// wait has ended: no event is processed and no further bytes are read
     /// or written.
     pub fn step(&mut self, event: WaitEvent) -> Option<StepResult> {
-        let state = self.state.take()?;
-        let (next, result) = self.transition(state, event);
-        self.state = next;
-        Some(result)
+        if self.ended {
+            return None;
+        }
+        Some(self.step_live(event))
+    }
+
+    /// Processes one event in a live state (§6.3). The driver calls this
+    /// only while `state()` is `Some`; every call returns a result, so the
+    /// driver always has an outcome to end the loop with.
+    pub(crate) fn step_live(&mut self, event: WaitEvent) -> StepResult {
+        let (next, result) = self.transition(self.state, event);
+        match next {
+            Some(next) => self.state = next,
+            None => self.ended = true,
+        }
+        result
     }
 
     fn transition(
@@ -152,22 +170,20 @@ impl WaitMachine {
             (WaitState::Reading, WaitEvent::RequestBytesComplete(bytes)) => {
                 let outcome =
                     classify_request(&bytes, self.ctx.redirect_path(), self.ctx.expected_state());
+                // One mapping from classification to response (§5.7, §6.2).
+                let response = Response::for_outcome(&outcome);
                 match outcome {
-                    RequestOutcome::Malformed => keep_waiting(Response::BadRequest),
-                    RequestOutcome::NotGet => keep_waiting(Response::MethodNotAllowed),
-                    RequestOutcome::WrongPath => keep_waiting(Response::NotFound),
+                    RequestOutcome::Malformed
+                    | RequestOutcome::NotGet
+                    | RequestOutcome::WrongPath => keep_waiting(response),
                     RequestOutcome::Callback(callback) => match callback {
-                        CallbackOutcome::Malformed => {
-                            end(WaitOutcome::Malformed, Some(Response::FailurePage))
-                        }
-                        CallbackOutcome::Denied => {
-                            end(WaitOutcome::Denied, Some(Response::FailurePage))
-                        }
+                        CallbackOutcome::Malformed => end(WaitOutcome::Malformed, Some(response)),
+                        CallbackOutcome::Denied => end(WaitOutcome::Denied, Some(response)),
                         CallbackOutcome::StateMismatch => {
-                            end(WaitOutcome::StateMismatch, Some(Response::FailurePage))
+                            end(WaitOutcome::StateMismatch, Some(response))
                         }
                         CallbackOutcome::Success(code) => {
-                            end(WaitOutcome::Success(code), Some(Response::SuccessPage))
+                            end(WaitOutcome::Success(code), Some(response))
                         }
                     },
                 }

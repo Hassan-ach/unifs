@@ -3,7 +3,40 @@
 //! RFC 4648 section 10 vectors with `-` and `_` substitution, plus the
 //! `FB FF` case which gives `-_8`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::fs;
+
 use unifs_oauth_kit::base64url_no_pad;
+
+/// Decodes a hex column of the fixture; an empty string is no bytes.
+fn hex_bytes(hex: &str) -> Vec<u8> {
+    hex.as_bytes()
+        .chunks(2)
+        .map(|pair| {
+            let text = std::str::from_utf8(pair).unwrap();
+            u8::from_str_radix(text, 16).unwrap()
+        })
+        .collect()
+}
+
+/// The §12 fixture holds the RFC 4648 vectors and `FB FF` (§11 item 3).
+#[test]
+fn fixture_vectors() {
+    let text = fs::read_to_string("tests/fixtures/base64url_vectors.txt").unwrap();
+    let mut rows = 0;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (input_hex, expected) = line.split_once('|').unwrap();
+        let input = hex_bytes(input_hex);
+        assert_eq!(base64url_no_pad(&input), expected, "input {input_hex}");
+        rows += 1;
+    }
+    assert_eq!(rows, 8, "the fixture must hold every RFC 4648 vector");
+}
 
 #[test]
 fn rfc_4648_vectors() {

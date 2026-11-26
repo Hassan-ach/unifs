@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use unifs_oauth_kit::{
-    CallbackOutcome, RequestOutcome, ResponseKind, WaitEvent, WaitMachine, WaitOutcome, WaitState,
+    CallbackOutcome, RequestOutcome, Response, WaitEvent, WaitMachine, WaitOutcome, WaitState,
 };
 
 const REDIRECT_PATH: &str = "/oauth/callback";
@@ -78,7 +78,7 @@ fn keep_waiting_classification_returns_to_listening() {
     match step {
         unifs_oauth_kit::StepResult::Continue { state, response } => {
             assert_eq!(state, WaitState::Listening);
-            assert_eq!(response, Some(ResponseKind::NotFound));
+            assert_eq!(response, Some(Response::NotFound));
         }
         _ => panic!("must continue"),
     }
@@ -97,7 +97,7 @@ fn valid_callback_ends_with_success() {
                 WaitOutcome::Success(code) => assert_eq!(code.bytes(), b"xyz"),
                 other => panic!("expected success, got {other:?}"),
             }
-            assert_eq!(response, Some(ResponseKind::SuccessPage));
+            assert_eq!(response, Some(Response::SuccessPage));
         }
         _ => panic!("must end"),
     }
@@ -114,7 +114,7 @@ fn denial_ends_with_denied() {
     match step {
         unifs_oauth_kit::StepResult::End { outcome, response } => {
             assert_eq!(outcome, WaitOutcome::Denied);
-            assert_eq!(response, Some(ResponseKind::FailurePage));
+            assert_eq!(response, Some(Response::FailurePage));
         }
         _ => panic!("must end"),
     }
@@ -191,6 +191,18 @@ fn valid_callback_before_deadline_wins() {
     assert!(machine.step(WaitEvent::AcceptIoFailed).is_none());
 }
 
+/// The machine reports its live state, then `None` once the wait ends (§6.3).
+#[test]
+fn state_reports_live_then_ended() {
+    let mut machine = WaitMachine::new(REDIRECT_PATH, STATE);
+    assert_eq!(machine.state(), Some(WaitState::Listening));
+    let _ = machine.step(WaitEvent::Accepted);
+    assert_eq!(machine.state(), Some(WaitState::Reading));
+    let _ = machine.step(WaitEvent::Cancelled);
+    assert_eq!(machine.state(), None);
+    assert!(machine.step(WaitEvent::Accepted).is_none());
+}
+
 /// After End through cancellation, no event has any effect either (§6.3).
 #[test]
 fn after_cancelled_end_events_are_ignored() {
@@ -261,7 +273,7 @@ fn machine_classification_matches_classifier() {
     match (step, direct) {
         (unifs_oauth_kit::StepResult::Continue { state, response }, RequestOutcome::NotGet) => {
             assert_eq!(state, WaitState::Listening);
-            assert_eq!(response, Some(ResponseKind::MethodNotAllowed));
+            assert_eq!(response, Some(Response::MethodNotAllowed));
         }
         _ => panic!("unexpected combination"),
     }

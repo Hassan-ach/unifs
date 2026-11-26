@@ -24,7 +24,7 @@ pub use classify::{classify_request, CallbackOutcome, RequestOutcome};
 pub use default_port::{default_loopback_port, TokioLoopbackPort};
 pub use error::{Error, ErrorDetail, REDIRECT_PATH_MAX};
 pub use launcher::{close_session, BrowserLauncher, DefaultBrowserLauncher};
-pub use pages::{failure_page, success_page, Response, ResponseKind};
+pub use pages::{failure_page, success_page, Response};
 pub use pkce::{challenge_of, generate_pkce};
 pub use port::{Accepted, LoopbackPort, ReadOutcome, ResponseWritten};
 pub use query::{decode_form_component, MalformedComponent};

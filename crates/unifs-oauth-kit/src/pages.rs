@@ -32,9 +32,6 @@ pub enum Response {
     BadRequest,
 }
 
-/// Which fixed shape a response has; equals the variant itself (§5.7).
-pub type ResponseKind = Response;
-
 impl Response {
     /// Maps one classification outcome to its response (§5.7, §6.2).
     #[must_use]
@@ -49,12 +46,6 @@ impl Response {
             RequestOutcome::Callback(CallbackOutcome::StateMismatch) => Self::FailurePage,
             RequestOutcome::Callback(CallbackOutcome::Success(_)) => Self::SuccessPage,
         }
-    }
-
-    /// Which fixed shape this response has.
-    #[must_use]
-    pub fn kind(self) -> Self {
-        self
     }
 
     /// The exact status line of §5.7.
