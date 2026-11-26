@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Enforces technical-spec.md section 3.2 dependency rules via `cargo tree`.
+# Enforces technical-spec.md section 3.2 dependency rules and the
+# dev-dependency-only rule of specs/unifs-testkit.md section 2.1 via `cargo tree`.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -94,6 +95,14 @@ for eng in "${ENGINE[@]}"; do
       fail "rule 3 — engine crate \`$eng\` must not depend on \`$prov\`"
     fi
   done
+done
+
+# Rule 4: unifs-testkit is a dev-dependency only (specs/unifs-testkit.md 2.1).
+for pkg in "${PACKAGES[@]}"; do
+  [[ "$pkg" == "unifs-testkit" ]] && continue
+  if has_dependency "$pkg" "unifs-testkit"; then
+    fail "rule 4 — \`$pkg\` must not depend on \`unifs-testkit\` outside dev-dependencies"
+  fi
 done
 
 if [[ "$violations" -gt 0 ]]; then
