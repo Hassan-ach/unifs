@@ -49,7 +49,7 @@ const CASE_NAMES: [&str; 27] = [
 ];
 
 /// The first case a later micro-feature still implements (spec §11).
-const NEXT_CASE: usize = 21;
+const NEXT_CASE: usize = 23;
 /// State one run carries from case to case (spec §6.2).
 struct Ctx {
     factory: Arc<dyn ProviderFactory>,
@@ -71,6 +71,10 @@ struct Ctx {
     range_reads: Option<bool>,
     /// The validated page cap (spec §5.3, used by case 19).
     page_cap: u64,
+    /// The payload byte of each finished `dup` object (spec §6.2.4, case 21).
+    dup_payloads: Vec<(ProviderObjectId, u8)>,
+    /// The ids case 21 deleted; case 22 and cleanup skip them (spec §6.2).
+    deleted: Vec<ProviderObjectId>,
     /// Case 4's restored provider (spec §6.2, used by cases 11–13).
     restored: Option<Box<dyn StorageProvider>>,
 }
@@ -94,6 +98,8 @@ pub async fn run_provider_contract(input: ContractInput) -> Result<ContractRepor
         alignment: None,
         range_reads: None,
         page_cap: input.page_cap,
+        dup_payloads: Vec::new(),
+        deleted: Vec::new(),
         restored: None,
     };
     let mut rows: Vec<CaseRow> = Vec::new();
@@ -168,6 +174,8 @@ pub async fn run_provider_contract(input: ContractInput) -> Result<ContractRepor
     step!(18, [5], case_find_duplicates(&mut ctx).await);
     step!(19, [5], case_list_pages(&mut ctx).await);
     step!(20, [5], case_list_missing_location(&mut ctx).await);
+    step!(21, [5, 18], case_delete_one(&mut ctx).await);
+    step!(22, [5, 21], case_delete_missing(&mut ctx).await);
 
     rows.extend(CASE_NAMES.iter().skip(NEXT_CASE).map(|&name| CaseRow::skipped(name)));
     Ok(ContractReport { rows })
@@ -945,6 +953,7 @@ async fn case_find_duplicates(ctx: &mut Ctx) -> CaseRow {
             Ok(id) => id,
             Err(row) => return row,
         };
+        ctx.dup_payloads.push((id.clone(), payload[0]));
         ctx.finished.push(("dup", id));
     }
 
@@ -1088,6 +1097,121 @@ async fn case_list_missing_location(ctx: &mut Ctx) -> CaseRow {
                     case,
                     "code",
                     Token::Code("provider.location.not_found"),
+                    Token::Code(error.code()),
+                );
+            }
+        }
+    }
+    CaseRow::passed(case)
+}
+
+/// Case 21 (spec §6.2): delete the first duplicate id; find of `dup` then returns
+/// only the other id, stat of the deleted id is `provider.stat.not_found`, and a
+/// full read of the survivor returns its byte.
+async fn case_delete_one(ctx: &mut Ctx) -> CaseRow {
+    let case = "delete_one";
+    let Some(data_id) = ctx.data_id.clone() else {
+        return CaseRow::skipped(case);
+    };
+    let Some(name) = suite_name(&ctx.prefix, "dup") else {
+        return build_row(case, "provider.object_name.invalid");
+    };
+
+    let found = match ctx.provider.find_by_name(&data_id, &name).await {
+        Ok(found) => found,
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    };
+    if let Err(error) = validate_find_result(&found) {
+        if error.code() == "provider.find.unsorted" {
+            return CaseRow::failed(case, "order", Token::Ok, Token::Code(error.code()));
+        }
+        return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code()));
+    }
+    // The first duplicate id in find order (spec §6.2).
+    let Some(first) = found.first() else {
+        return CaseRow::failed(case, "count", Token::Equal, Token::Differ);
+    };
+    let Some(deleted_id) = ProviderObjectId::parse_bytes(&first.provider_object_id).ok() else {
+        return build_row(case, "provider.object_id.invalid");
+    };
+    if let Err(error) = ctx.provider.delete_object(&deleted_id).await {
+        return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code()));
+    }
+    ctx.deleted.push(deleted_id.clone());
+
+    // Find of `dup` returns only the other id (spec §6.2).
+    let found = match ctx.provider.find_by_name(&data_id, &name).await {
+        Ok(found) => found,
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    };
+    if let Err(error) = validate_find_result(&found) {
+        if error.code() == "provider.find.unsorted" {
+            return CaseRow::failed(case, "order", Token::Ok, Token::Code(error.code()));
+        }
+        return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code()));
+    }
+    if found.len() != 1 {
+        return CaseRow::failed(case, "count", Token::Equal, Token::Differ);
+    }
+    // Stat of the deleted id is `provider.stat.not_found` (spec §6.2).
+    match ctx.provider.stat(&deleted_id).await {
+        Ok(_) => {
+            return CaseRow::failed(case, "code", Token::Code("provider.stat.not_found"), Token::Ok)
+        }
+        Err(error) => {
+            if error.code() != "provider.stat.not_found" {
+                return CaseRow::failed(
+                    case,
+                    "code",
+                    Token::Code("provider.stat.not_found"),
+                    Token::Code(error.code()),
+                );
+            }
+        }
+    }
+    // A full read of the survivor returns its byte (spec §6.2).
+    let Some(survivor) = found.first() else {
+        return CaseRow::failed(case, "count", Token::Equal, Token::Differ);
+    };
+    let Some(survivor_id) = ProviderObjectId::parse_bytes(&survivor.provider_object_id).ok() else {
+        return build_row(case, "provider.object_id.invalid");
+    };
+    let expected =
+        ctx.dup_payloads.iter().find(|(id, _)| id == &survivor_id).map(|(_, byte)| *byte);
+    match read_full(ctx.provider.as_ref(), &survivor_id).await {
+        Ok(bytes) => {
+            let right = expected.is_some_and(|byte| bytes == [byte]);
+            if !right {
+                return CaseRow::failed(case, "bytes", Token::Equal, Token::Differ);
+            }
+        }
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    }
+    CaseRow::passed(case)
+}
+
+/// Case 22 (spec §6.2): a delete of the id case 21 already removed returns
+/// `provider.delete.not_found`.
+async fn case_delete_missing(ctx: &mut Ctx) -> CaseRow {
+    let case = "delete_missing";
+    let Some(deleted_id) = ctx.deleted.first().cloned() else {
+        return CaseRow::skipped(case);
+    };
+    match ctx.provider.delete_object(&deleted_id).await {
+        Ok(_) => {
+            return CaseRow::failed(
+                case,
+                "code",
+                Token::Code("provider.delete.not_found"),
+                Token::Ok,
+            )
+        }
+        Err(error) => {
+            if error.code() != "provider.delete.not_found" {
+                return CaseRow::failed(
+                    case,
+                    "code",
+                    Token::Code("provider.delete.not_found"),
                     Token::Code(error.code()),
                 );
             }
