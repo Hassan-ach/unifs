@@ -98,6 +98,18 @@ pub fn connect(quota: QuotaState) -> (Arc<MockFactory>, TestHost, ConnectedAccou
     (factory, host, account)
 }
 
+/// The range-disabled connection of section 6.2.3's second branch.
+pub fn connect_off(quota: QuotaState) -> (Arc<MockFactory>, TestHost, ConnectedAccount) {
+    let clock = manual_clock();
+    let factory = Arc::new(
+        build_factory(clock.clone(), DEFAULT_ALIGNMENT, false, quota)
+            .expect("valid factory configuration"),
+    );
+    let host = TestHost::new(clock);
+    let account = block_on(factory.authorize(&host)).expect("mock authorization succeeds");
+    (factory, host, account)
+}
+
 /// The standard suite input: prefix `t`, page cap 1000, the account's own
 /// credentials (spec §5.3, §11).
 pub fn contract_input(factory: &Arc<MockFactory>, account: ConnectedAccount) -> ContractInput {

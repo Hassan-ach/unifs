@@ -7,7 +7,7 @@ use std::sync::Arc;
 use md5::{Digest, Md5};
 use unifs_provider_api::{
     validate_capabilities, validate_display_identifier, validate_find_result, validate_object_info,
-    CancelFlag, DisplayIdentifier, LocationKind, MimeType, ObjectInfo, ObjectName,
+    ByteRange, CancelFlag, DisplayIdentifier, LocationKind, MimeType, ObjectInfo, ObjectName,
     ProviderChecksumAlg, ProviderFactory, ProviderHash, ProviderId, ProviderObjectId,
     StorageProvider, DOWNLOAD_CHUNK_MAX,
 };
@@ -49,7 +49,7 @@ const CASE_NAMES: [&str; 27] = [
 ];
 
 /// The first case a later micro-feature still implements (spec §11).
-const NEXT_CASE: usize = 14;
+const NEXT_CASE: usize = 18;
 /// State one run carries from case to case (spec §6.2).
 struct Ctx {
     factory: Arc<dyn ProviderFactory>,
@@ -67,6 +67,8 @@ struct Ctx {
     finished: Vec<(&'static str, ProviderObjectId)>,
     /// Case 2's reported piece alignment (spec §6.2.1, used by cases 11–13).
     alignment: Option<u64>,
+    /// Case 2's reported range-read flag (spec §6.2.1, used by case 15).
+    range_reads: Option<bool>,
     /// Case 4's restored provider (spec §6.2, used by cases 11–13).
     restored: Option<Box<dyn StorageProvider>>,
 }
@@ -88,6 +90,7 @@ pub async fn run_provider_contract(input: ContractInput) -> Result<ContractRepor
         recovery_id: None,
         finished: Vec::new(),
         alignment: None,
+        range_reads: None,
         restored: None,
     };
     let mut rows: Vec<CaseRow> = Vec::new();
@@ -155,6 +158,10 @@ pub async fn run_provider_contract(input: ContractInput) -> Result<ContractRepor
     step!(11, [5, 4, 2], case_resume_partial(&mut ctx).await);
     step!(12, [5, 2], case_resume_bad_offset(&mut ctx).await);
     step!(13, [5], case_finish_incomplete(&mut ctx).await);
+    step!(14, [9], case_download_full(&mut ctx).await);
+    step!(15, [2, 9], case_download_range(&mut ctx).await);
+    step!(16, [], case_download_missing(&mut ctx).await);
+    step!(17, [], case_stat_missing(&mut ctx).await);
 
     rows.extend(CASE_NAMES.iter().skip(NEXT_CASE).map(|&name| CaseRow::skipped(name)));
     Ok(ContractReport { rows })
@@ -189,6 +196,7 @@ async fn case_capabilities(ctx: &mut Ctx) -> CaseRow {
         return CaseRow::failed("capabilities", "capabilities", Token::Equal, Token::Differ);
     }
     ctx.alignment = Some(caps.piece_alignment);
+    ctx.range_reads = Some(caps.range_reads);
     CaseRow::passed("capabilities")
 }
 
@@ -721,5 +729,177 @@ async fn case_finish_incomplete(ctx: &mut Ctx) -> CaseRow {
         Err(row) => return row,
     };
     ctx.finished.push(("early", id));
+    CaseRow::passed(case)
+}
+
+/// The id of an object this run finished by suite name (spec §6.2.4).
+fn finished_id(ctx: &Ctx, name: &str) -> Option<ProviderObjectId> {
+    ctx.finished.iter().find(|(finished, _)| *finished == name).map(|(_, id)| id.clone())
+}
+
+/// Parses one of section 5.3's fixed missing-id texts.
+fn missing_id(text: &'static str) -> Option<ProviderObjectId> {
+    ProviderObjectId::parse_bytes(text.as_bytes()).ok()
+}
+
+/// Case 14 (spec §6.2.3): a new full read of the short object returns `abc`.
+async fn case_download_full(ctx: &mut Ctx) -> CaseRow {
+    let case = "download_full";
+    let Some(id) = finished_id(ctx, "short") else {
+        return CaseRow::skipped(case);
+    };
+    match read_full(ctx.provider.as_ref(), &id).await {
+        Ok(bytes) => {
+            if bytes != b"abc" {
+                return CaseRow::failed(case, "bytes", Token::Equal, Token::Differ);
+            }
+        }
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    }
+    CaseRow::passed(case)
+}
+
+/// Case 15 (spec §6.2.3): with range reads on, the window at start 1 reads byte
+/// `b` and the past-the-end windows read empty; with range reads off, the window
+/// is refused with `provider.download.range_unsupported` and a full read still
+/// returns `abc`.
+async fn case_download_range(ctx: &mut Ctx) -> CaseRow {
+    let case = "download_range";
+    let Some(id) = finished_id(ctx, "short") else {
+        return CaseRow::skipped(case);
+    };
+    let Some(range_reads) = ctx.range_reads else {
+        return CaseRow::skipped(case);
+    };
+
+    if range_reads {
+        let mut body =
+            match ctx.provider.open_download(&id, Some(ByteRange { start: 1, max_len: 1 })).await {
+                Ok(body) => body,
+                Err(error) => {
+                    return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code()))
+                }
+            };
+        match body.read_chunk(1, &CancelFlag::new()).await {
+            Ok(bytes) => {
+                if bytes != b"b" {
+                    return CaseRow::failed(case, "bytes", Token::Equal, Token::Differ);
+                }
+            }
+            Err(error) => {
+                return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code()))
+            }
+        }
+        // Starts 3 and 4 are past the three payload bytes: each read is empty.
+        for start in [3, 4] {
+            let mut body = match ctx
+                .provider
+                .open_download(&id, Some(ByteRange { start, max_len: 1 }))
+                .await
+            {
+                Ok(body) => body,
+                Err(error) => {
+                    return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code()))
+                }
+            };
+            match body.read_chunk(1, &CancelFlag::new()).await {
+                Ok(bytes) => {
+                    if !bytes.is_empty() {
+                        return CaseRow::failed(case, "bytes", Token::Equal, Token::Differ);
+                    }
+                }
+                Err(error) => {
+                    return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code()))
+                }
+            }
+        }
+    } else {
+        match ctx.provider.open_download(&id, Some(ByteRange { start: 1, max_len: 1 })).await {
+            Ok(_) => {
+                return CaseRow::failed(
+                    case,
+                    "code",
+                    Token::Code("provider.download.range_unsupported"),
+                    Token::Ok,
+                )
+            }
+            Err(error) => {
+                if error.code() != "provider.download.range_unsupported" {
+                    return CaseRow::failed(
+                        case,
+                        "code",
+                        Token::Code("provider.download.range_unsupported"),
+                        Token::Code(error.code()),
+                    );
+                }
+            }
+        }
+        // A full read of the short object still returns `abc` (spec §6.2.3).
+        match read_full(ctx.provider.as_ref(), &id).await {
+            Ok(bytes) => {
+                if bytes != b"abc" {
+                    return CaseRow::failed(case, "bytes", Token::Equal, Token::Differ);
+                }
+            }
+            Err(error) => {
+                return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code()))
+            }
+        }
+    }
+    CaseRow::passed(case)
+}
+
+/// Case 16 (spec §6.2): an open of the `missing-object` id returns
+/// `provider.download.not_found`.
+async fn case_download_missing(ctx: &mut Ctx) -> CaseRow {
+    let case = "download_missing";
+    let Some(id) = missing_id("missing-object") else {
+        return build_row(case, "provider.object_id.invalid");
+    };
+    match ctx.provider.open_download(&id, None).await {
+        Ok(_) => {
+            return CaseRow::failed(
+                case,
+                "code",
+                Token::Code("provider.download.not_found"),
+                Token::Ok,
+            )
+        }
+        Err(error) => {
+            if error.code() != "provider.download.not_found" {
+                return CaseRow::failed(
+                    case,
+                    "code",
+                    Token::Code("provider.download.not_found"),
+                    Token::Code(error.code()),
+                );
+            }
+        }
+    }
+    CaseRow::passed(case)
+}
+
+/// Case 17 (spec §6.2): a stat of the `missing-object` id returns
+/// `provider.stat.not_found`.
+async fn case_stat_missing(ctx: &mut Ctx) -> CaseRow {
+    let case = "stat_missing";
+    let Some(id) = missing_id("missing-object") else {
+        return build_row(case, "provider.object_id.invalid");
+    };
+    match ctx.provider.stat(&id).await {
+        Ok(_) => {
+            return CaseRow::failed(case, "code", Token::Code("provider.stat.not_found"), Token::Ok)
+        }
+        Err(error) => {
+            if error.code() != "provider.stat.not_found" {
+                return CaseRow::failed(
+                    case,
+                    "code",
+                    Token::Code("provider.stat.not_found"),
+                    Token::Code(error.code()),
+                );
+            }
+        }
+    }
     CaseRow::passed(case)
 }
