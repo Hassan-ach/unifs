@@ -25,12 +25,10 @@ use tokio::time::Instant;
 use unifs_support::Clock;
 
 use crate::error::Error;
+use crate::limits::REQUEST_MAX;
 use crate::port::{Accepted, LoopbackPort, ReadOutcome, ResponseWritten};
 use crate::secret::SecretValue;
 use crate::session::validate_cancel_poll_interval;
-
-/// Read limit of the whole request (§5.4).
-const REQUEST_MAX: usize = 8192;
 
 /// The default loopback port on the current tokio runtime.
 ///
@@ -46,17 +44,18 @@ const REQUEST_MAX: usize = 8192;
 ///
 /// # Errors
 ///
-/// A cancel-poll interval outside the §8 bounds, no current tokio runtime,
-/// a `current_thread` runtime, or a failing injected clock.
+/// A cancel-poll interval outside the §8 bounds, no current tokio runtime or
+/// a `current_thread` runtime (`oauth.listener.runtime_unavailable`), or a
+/// failing injected clock.
 pub fn default_loopback_port(
     cancel_poll_ms: u64,
     clock: &dyn Clock,
 ) -> Result<TokioLoopbackPort, Error> {
     let cancel_poll =
         Duration::from_millis(validate_cancel_poll_interval(cancel_poll_ms).map_err(Error::from)?);
-    let handle = Handle::try_current().map_err(|_| Error::listener_bind_failed())?;
+    let handle = Handle::try_current().map_err(|_| Error::listener_runtime_unavailable())?;
     if handle.runtime_flavor() != RuntimeFlavor::MultiThread {
-        return Err(Error::listener_bind_failed());
+        return Err(Error::listener_runtime_unavailable());
     }
     let anchor_unix_ms = clock.now().map_err(Error::from)?.unix_ms;
     Ok(TokioLoopbackPort {
@@ -82,10 +81,17 @@ pub struct TokioLoopbackPort {
 
 impl TokioLoopbackPort {
     /// The monotonic instant of an injected-clock deadline (§4.6).
+    ///
+    /// A deadline beyond the representable timer range waits a bounded long
+    /// time instead of panicking. No legitimate deadline reaches the clamp:
+    /// the consent timeout is at most one hour (§8), and `await_callback`
+    /// validates the timestamp before the port sees it.
     fn deadline_instant(&self, deadline: unifs_types::Timestamp) -> Instant {
         let delta = deadline.unix_ms.saturating_sub(self.anchor_unix_ms);
         let ms = u64::try_from(delta.max(0)).unwrap_or(0);
-        self.anchor_instant + Duration::from_millis(ms)
+        self.anchor_instant
+            .checked_add(Duration::from_millis(ms))
+            .unwrap_or(self.anchor_instant + Duration::from_secs(365 * 24 * 60 * 60))
     }
 }
 

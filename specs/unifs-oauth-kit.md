@@ -307,6 +307,7 @@ Support errors are wrapped as variants that keep their own codes (`support.rng.e
 | oauth.redirect.path_invalid | `redirect_path` | Actual length and 128 | Bug |
 | oauth.listener.bind_failed | `bind` | None | Transient |
 | oauth.listener.io_failed | `accept` | None | Transient |
+| oauth.listener.runtime_unavailable | `runtime` | None | Bug |
 | oauth.wait.timeout | `timeout` | None | UserActionRequired |
 | oauth.wait.cancelled | `cancelled` | None | UserActionRequired |
 | oauth.browser.failed | `browser` | None | UserActionRequired |
@@ -454,6 +455,7 @@ Test-only fakes live in this crate's test configuration: a scripted loopback por
 | Port split | Listener is opened first (begin_loopback), then the URL is built and opened, then the callback is awaited. A single wait operation would make the redirect URI unknown when the browser URL is built | Found during drafting; a change to the proposal's flow, approved by "ok" as a consequence of B4 |
 | Pure wait logic | Classification and state machine are pure; I/O only in the port | B5; technical-spec.md 4.1 rule 3 |
 | Port trait and adapter | Trait in the kit; default adapter on tokio; no tokio type in signatures | B6; technical-spec.md 4.1, 4.6, 3.3 |
+| Monotonic anchor | The adapter anchors the injected-clock deadline onto the monotonic timer with `Instant::now()` at construction; the OS wall clock is never read | Refines technical-spec.md 4.1 rule 1: the deadline still comes from the injected `Clock` |
 | One callback | The first valid callback ends the wait and closes the listener | B7 |
 | Path, method and malformed requests | 404 and 405 continue; malformed requests on the redirect path end with malformed | B7; B12; section 6.2 rules 1 to 4 (refines B7 and B12 for the malformed case) |
 | Request bounds | 4096 request line, 8192 whole read, CRLF, no bodies | B8; provider-api 5.1 for the 4096 cap |

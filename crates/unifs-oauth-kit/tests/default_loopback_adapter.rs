@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use unifs_oauth_kit::{await_callback, begin_loopback, default_loopback_port, SecretValue};
+use unifs_oauth_kit::{
+    await_callback, begin_loopback, default_loopback_port, Accepted, LoopbackPort, SecretValue,
+};
 use unifs_support::{validate_timestamp, Clock, Error as SupportError};
 use unifs_types::Timestamp;
 
@@ -65,6 +67,18 @@ fn bind_gives_nonzero_loopback_port() {
     let port = rt.block_on(async { default_loopback_port(POLL_MS, &SystemClock).unwrap() });
     let session = begin_loopback(REDIRECT_PATH, &mut no_cancel, Box::new(port)).unwrap();
     assert!(session.port_number() > 0);
+}
+
+/// A deadline at the edge of the timestamp range does not overflow the
+/// monotonic anchor; cancellation still ends the wait (§4.6, §6.4).
+#[test]
+fn extreme_deadline_does_not_panic() {
+    let rt = runtime();
+    let mut adapter = rt.block_on(async { default_loopback_port(POLL_MS, &SystemClock).unwrap() });
+    adapter.bind_loopback().unwrap();
+    let mut cancel = || true;
+    let accepted = adapter.accept_until(Timestamp { unix_ms: i64::MAX }, &mut cancel);
+    assert_eq!(accepted, Accepted::Cancelled);
 }
 
 /// A raw client sends a valid callback and receives the success page and
@@ -257,11 +271,11 @@ fn port_refused_after_success() {
 }
 
 /// The adapter must be constructed inside a tokio context; outside one it
-/// reports an error instead of panicking (§1.2).
+/// reports the runtime error, not a bind failure (§1.2, §7.2).
 #[test]
 fn construction_outside_a_runtime_returns_an_error() {
     match default_loopback_port(POLL_MS, &SystemClock) {
-        Err(err) => assert_eq!(err.code(), "oauth.listener.bind_failed"),
+        Err(err) => assert_eq!(err.code(), "oauth.listener.runtime_unavailable"),
         Ok(_) => panic!("must not construct outside a tokio runtime"),
     }
 }
@@ -273,7 +287,7 @@ fn current_thread_runtime_is_rejected_at_construction() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let result = rt.block_on(async { default_loopback_port(POLL_MS, &SystemClock) });
     match result {
-        Err(err) => assert_eq!(err.code(), "oauth.listener.bind_failed"),
+        Err(err) => assert_eq!(err.code(), "oauth.listener.runtime_unavailable"),
         Ok(_) => panic!("a current_thread runtime must be rejected"),
     }
 }

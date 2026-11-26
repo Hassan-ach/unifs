@@ -5,10 +5,8 @@ use zeroize::Zeroizing;
 
 use crate::base64url::base64url_no_pad;
 use crate::error::{Error, ErrorDetail};
+use crate::limits::RANDOM_BYTES;
 use crate::secret::SecretValue;
-
-/// Number of random bytes behind one verifier or one state value (§5.1).
-const RANDOM_BYTES: usize = 32;
 
 /// Creates the PKCE verifier (secret) and its S256 challenge (public) from
 /// the injected randomness (§4.1). The Rng advances by 32 bytes.

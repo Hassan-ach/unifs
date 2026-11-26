@@ -3,15 +3,13 @@
 use std::num::NonZeroU16;
 
 use crate::error::Error;
-
-/// Maximum redirect-path length, fixed by §5.3 as a security limit.
-pub(crate) const PATH_MAX: usize = 128;
+use crate::limits::REDIRECT_PATH_MAX_BYTES;
 
 /// Checks the redirect-path shape (§5.3): 1 to 128 bytes, begins with `/`,
 /// each byte is an ASCII letter, digit, `-`, `.`, `_`, `~`, or `/`.
 pub fn validate_redirect_path(path: &str) -> Result<(), Error> {
     let bytes = path.as_bytes();
-    if bytes.is_empty() || bytes.len() > PATH_MAX || !bytes.starts_with(b"/") {
+    if bytes.is_empty() || bytes.len() > REDIRECT_PATH_MAX_BYTES || !bytes.starts_with(b"/") {
         return Err(Error::redirect_path_invalid(bytes.len()));
     }
     if !bytes

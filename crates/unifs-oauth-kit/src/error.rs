@@ -18,6 +18,7 @@ pub enum ErrorDetail {
     RedirectPath,
     Bind,
     Accept,
+    Runtime,
     Timeout,
     Cancelled,
     Browser,
@@ -34,6 +35,7 @@ impl ErrorDetail {
             Self::RedirectPath => "redirect_path",
             Self::Bind => "bind",
             Self::Accept => "accept",
+            Self::Runtime => "runtime",
             Self::Timeout => "timeout",
             Self::Cancelled => "cancelled",
             Self::Browser => "browser",
@@ -44,8 +46,9 @@ impl ErrorDetail {
     }
 }
 
-/// Maximum redirect-path length, fixed by §5.3 as a security limit.
-pub const REDIRECT_PATH_MAX: u64 = 128;
+/// Maximum redirect-path length, fixed by §5.3 as a security limit. The
+/// byte rule and the error context share one definition.
+pub const REDIRECT_PATH_MAX: u64 = crate::limits::REDIRECT_PATH_MAX_BYTES as u64;
 
 /// Numeric context of an error: the actual length and the fixed maximum (§7.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +109,9 @@ enum Catalog {
     ListenerBindFailed { context: Box<ErrorContext> },
     #[error("{context}")]
     ListenerIoFailed { context: Box<ErrorContext> },
+    /// The caller is not on the runtime shape the default adapter needs.
+    #[error("{context}")]
+    ListenerRuntimeUnavailable { context: Box<ErrorContext> },
     #[error("{context}")]
     WaitTimeout { context: Box<ErrorContext> },
     #[error("{context}")]
@@ -139,6 +145,7 @@ impl Error {
             | Catalog::RedirectPathInvalid { context }
             | Catalog::ListenerBindFailed { context }
             | Catalog::ListenerIoFailed { context }
+            | Catalog::ListenerRuntimeUnavailable { context }
             | Catalog::WaitTimeout { context }
             | Catalog::WaitCancelled { context }
             | Catalog::BrowserFailed { context }
@@ -157,6 +164,7 @@ impl Error {
             | Catalog::RedirectPathInvalid { context }
             | Catalog::ListenerBindFailed { context }
             | Catalog::ListenerIoFailed { context }
+            | Catalog::ListenerRuntimeUnavailable { context }
             | Catalog::WaitTimeout { context }
             | Catalog::WaitCancelled { context }
             | Catalog::BrowserFailed { context }
@@ -175,6 +183,7 @@ impl Error {
             | Catalog::RedirectPathInvalid { context }
             | Catalog::ListenerBindFailed { context }
             | Catalog::ListenerIoFailed { context }
+            | Catalog::ListenerRuntimeUnavailable { context }
             | Catalog::WaitTimeout { context }
             | Catalog::WaitCancelled { context }
             | Catalog::BrowserFailed { context }
@@ -237,6 +246,19 @@ impl Error {
         Self {
             inner: Catalog::ListenerIoFailed {
                 context: Box::new(ErrorContext::new("oauth.listener.io_failed", "accept")),
+            },
+        }
+    }
+
+    /// The default adapter needs a current multi-thread runtime (§4.6).
+    #[must_use]
+    pub fn listener_runtime_unavailable() -> Self {
+        Self {
+            inner: Catalog::ListenerRuntimeUnavailable {
+                context: Box::new(ErrorContext::new(
+                    "oauth.listener.runtime_unavailable",
+                    "runtime",
+                )),
             },
         }
     }
@@ -310,6 +332,7 @@ fn error_kind_of(error: &Error) -> ErrorKind {
         Catalog::ListenerBindFailed { .. } | Catalog::ListenerIoFailed { .. } => {
             ErrorKind::Transient
         }
+        Catalog::ListenerRuntimeUnavailable { .. } => ErrorKind::Bug,
         Catalog::WaitTimeout { .. }
         | Catalog::WaitCancelled { .. }
         | Catalog::BrowserFailed { .. }

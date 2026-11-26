@@ -144,51 +144,38 @@ impl LoopbackSession {
         let mut machine = WaitMachine::new(&self.redirect_path, expected_state);
         let mut state = WaitState::Listening;
         let outcome = loop {
-            match state {
+            // Each port outcome is one event of §6.3; the machine alone
+            // decides where the wait goes and how it ends.
+            let event = match state {
                 WaitState::Listening => match self.port.accept_until(deadline, cancel) {
-                    Accepted::Connection => match machine.step_live(WaitEvent::Accepted) {
-                        StepResult::Continue { state: next, .. } => state = next,
-                        StepResult::End { outcome, .. } => break outcome,
-                    },
-                    // Rows 2 to 4 of §6.3: these port outcomes end the wait.
-                    Accepted::Deadline => {
-                        machine.step_live(WaitEvent::Deadline);
-                        break WaitOutcome::Timeout;
-                    }
-                    Accepted::Cancelled => {
-                        machine.step_live(WaitEvent::Cancelled);
-                        break WaitOutcome::Cancelled;
-                    }
-                    Accepted::IoFailed => {
-                        machine.step_live(WaitEvent::AcceptIoFailed);
-                        break WaitOutcome::ListenerIoFailed;
-                    }
+                    Accepted::Connection => WaitEvent::Accepted,
+                    Accepted::Deadline => WaitEvent::Deadline,
+                    Accepted::Cancelled => WaitEvent::Cancelled,
+                    Accepted::IoFailed => WaitEvent::AcceptIoFailed,
                 },
                 WaitState::Reading => match self.port.read_request(deadline, cancel) {
-                    ReadOutcome::Complete(bytes) => {
-                        match machine.step_live(WaitEvent::RequestBytesComplete(bytes)) {
-                            StepResult::Continue { state: next, response } => {
-                                write_and_close(self.port.as_mut(), response);
-                                state = next;
-                            }
-                            StepResult::End { outcome: end, response } => {
-                                // The response is written, or the write
-                                // fails: the outcome does not change (§6.3).
-                                if let Some(response) = response {
-                                    let _ = self.port.write_response(&response.to_bytes());
-                                }
-                                break end;
-                            }
-                        }
-                    }
+                    ReadOutcome::Complete(bytes) => WaitEvent::RequestBytesComplete(bytes),
                     ReadOutcome::Dropped => {
                         self.port.close_connection();
-                        match machine.step_live(WaitEvent::ConnectionDropped) {
-                            StepResult::Continue { state: next, .. } => state = next,
-                            StepResult::End { outcome, .. } => break outcome,
-                        }
+                        WaitEvent::ConnectionDropped
                     }
                 },
+            };
+            match machine.step_live(event) {
+                StepResult::Continue { state: next, response } => {
+                    if let Some(response) = response {
+                        write_and_close(self.port.as_mut(), response);
+                    }
+                    state = next;
+                }
+                StepResult::End { outcome: end, response } => {
+                    // The response is written, or the write fails: the
+                    // outcome does not change (§6.3).
+                    if let Some(response) = response {
+                        let _ = self.port.write_response(&response.to_bytes());
+                    }
+                    break end;
+                }
             }
         };
 
@@ -208,12 +195,18 @@ impl LoopbackSession {
     }
 }
 
+/// Closes a session the caller no longer needs (§4.3): dropping an open
+/// session closes the listener the same way. Callers that fail after
+/// `begin_loopback` and before `await_callback` — for example when the
+/// browser cannot open — call this or drop the session (§6.1).
+pub fn close_session(session: LoopbackSession) {
+    drop(session);
+}
+
 /// Writes a keep-waiting response and closes the connection (§6.3 row:
 /// response written, or write failed, close connection, back to Listening).
-fn write_and_close(port: &mut dyn LoopbackPort, response: Option<Response>) {
-    if let Some(response) = response {
-        let _ = port.write_response(&response.to_bytes());
-    }
+fn write_and_close(port: &mut dyn LoopbackPort, response: Response) {
+    let _ = port.write_response(&response.to_bytes());
     port.close_connection();
 }
 

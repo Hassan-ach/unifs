@@ -25,11 +25,3 @@ impl BrowserLauncher for DefaultBrowserLauncher {
         open::that(url).map_err(|_| Error::browser_failed())
     }
 }
-
-/// Closes a session the caller no longer needs (§4.3): dropping an open
-/// session closes the listener the same way. Callers that fail after
-/// `begin_loopback` and before `await_callback` — for example when the
-/// browser cannot open — call this or drop the session (§6.1).
-pub fn close_session(session: crate::session::LoopbackSession) {
-    drop(session);
-}

@@ -5,16 +5,10 @@
 //! first matching rule decides. No response contains a value from the
 //! request, and no request bytes are kept after classification.
 
+use crate::limits::{REQUEST_LINE_MAX, REQUEST_MAX};
 use crate::query::decode_form_component;
 use crate::secret::SecretValue;
 use crate::state::states_match;
-
-/// Whole-request read limit: request line and headers up to the blank line
-/// (§5.4).
-pub(crate) const REQUEST_MAX: usize = 8192;
-
-/// Request-line limit including the CRLF (§5.4).
-pub(crate) const REQUEST_LINE_MAX: usize = 4096;
 
 /// Outcome of classifying one request (§6.2).
 #[derive(Debug, Clone, PartialEq, Eq)]

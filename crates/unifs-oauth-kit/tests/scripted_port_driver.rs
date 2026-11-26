@@ -4,8 +4,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::num::NonZeroU16;
+use std::rc::Rc;
 
 use unifs_oauth_kit::{
     await_callback, begin_loopback, Accepted, LoopbackPort, ReadOutcome, ResponseWritten,
@@ -53,7 +55,9 @@ struct ScriptedPort {
     steps: VecDeque<ScriptStep>,
     listener_open: bool,
     connection_open: bool,
-    log: Vec<&'static str>,
+    /// Shared so a test can inspect the calls after the session took the
+    /// port. An extra call would show up here (§6.3, §11 item 12).
+    calls: Rc<RefCell<Vec<&'static str>>>,
 }
 
 impl ScriptedPort {
@@ -63,19 +67,28 @@ impl ScriptedPort {
             steps: VecDeque::from(steps),
             listener_open: false,
             connection_open: false,
-            log: Vec::new(),
+            calls: Rc::new(RefCell::new(Vec::new())),
         }
     }
 
+    /// The shared call log, captured before the port moves into the session.
+    fn calls(&self) -> Rc<RefCell<Vec<&'static str>>> {
+        Rc::clone(&self.calls)
+    }
+
+    fn record(&self, what: &'static str) {
+        self.calls.borrow_mut().push(what);
+    }
+
     fn next(&mut self, what: &'static str) -> ScriptStep {
-        self.log.push(what);
+        self.record(what);
         self.steps.pop_front().unwrap_or_else(|| panic!("script exhausted at {what}"))
     }
 }
 
 impl LoopbackPort for ScriptedPort {
     fn bind_loopback(&mut self) -> Result<NonZeroU16, unifs_oauth_kit::Error> {
-        self.log.push("bind");
+        self.record("bind");
         self.listener_open = true;
         Ok(self.port_number)
     }
@@ -123,12 +136,12 @@ impl LoopbackPort for ScriptedPort {
     }
 
     fn close_connection(&mut self) {
-        self.log.push("close_connection");
+        self.record("close_connection");
         self.connection_open = false;
     }
 
     fn close_listener(&mut self) {
-        self.log.push("close_listener");
+        self.record("close_listener");
         self.listener_open = false;
     }
 }
@@ -174,7 +187,8 @@ fn wrong_path_then_valid_callback_succeeds() {
     assert_eq!(code.bytes(), b"abc");
 }
 
-/// A denial returns denied and the port is closed (§11 item 12).
+/// A denial returns denied, writes the failure page and closes the
+/// listener (§11 item 12).
 #[test]
 fn denial_returns_denied_and_closes_port() {
     let denial = format!("GET /oauth/callback?error=x&state={STATE} HTTP/1.1\r\n\r\n").into_bytes();
@@ -186,10 +200,16 @@ fn denial_returns_denied_and_closes_port() {
             ScriptStep::Write(ResponseWritten::Sent),
         ],
     );
+    let calls = port.calls();
     let session = begin_loopback(REDIRECT_PATH, &mut no_cancel, Box::new(port)).unwrap();
     let err = await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &FixedClock)
         .unwrap_err();
     assert_eq!(err.code(), "oauth.redirect.denied");
+    assert_eq!(
+        *calls.borrow(),
+        vec!["bind", "accept", "read", "write", "close_listener"],
+        "the failure page is written and the listener is closed"
+    );
 }
 
 /// A state mismatch returns the integrity error (§6.2 rule 7).
@@ -225,12 +245,18 @@ fn port_never_called_after_end() {
             ScriptStep::Read(b"GET /x HTTP/1.1\r\n\r\n".to_vec()),
         ],
     );
+    let calls = port.calls();
     let session = begin_loopback(REDIRECT_PATH, &mut no_cancel, Box::new(port)).unwrap();
     let err = await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &FixedClock)
         .unwrap_err();
     assert_eq!(err.code(), "oauth.redirect.denied");
-    // The steps after End stayed in the script.
-    let _ = err;
+    // The steps after End stayed in the script: exactly one accept, one
+    // read and one write happened, then the listener closed.
+    assert_eq!(
+        *calls.borrow(),
+        vec!["bind", "accept", "read", "write", "close_listener"],
+        "the port was called after End"
+    );
 }
 
 /// A write failure after success still returns the code (§6.3, §11 item 12).

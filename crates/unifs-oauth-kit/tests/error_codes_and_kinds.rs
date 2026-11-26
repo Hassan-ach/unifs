@@ -18,6 +18,7 @@ fn codes_are_exact_strings() {
     assert_eq!(Error::redirect_path_invalid(9).code(), "oauth.redirect.path_invalid");
     assert_eq!(Error::listener_bind_failed().code(), "oauth.listener.bind_failed");
     assert_eq!(Error::listener_io_failed().code(), "oauth.listener.io_failed");
+    assert_eq!(Error::listener_runtime_unavailable().code(), "oauth.listener.runtime_unavailable");
     assert_eq!(Error::wait_timeout().code(), "oauth.wait.timeout");
     assert_eq!(Error::wait_cancelled().code(), "oauth.wait.cancelled");
     assert_eq!(Error::browser_failed().code(), "oauth.browser.failed");
@@ -34,6 +35,7 @@ fn kinds_match_section_7_2() {
     assert_eq!(Error::redirect_path_invalid(9).kind(), ErrorKind::Bug);
     assert_eq!(Error::listener_bind_failed().kind(), ErrorKind::Transient);
     assert_eq!(Error::listener_io_failed().kind(), ErrorKind::Transient);
+    assert_eq!(Error::listener_runtime_unavailable().kind(), ErrorKind::Bug);
     assert_eq!(Error::wait_timeout().kind(), ErrorKind::UserActionRequired);
     assert_eq!(Error::wait_cancelled().kind(), ErrorKind::UserActionRequired);
     assert_eq!(Error::browser_failed().kind(), ErrorKind::UserActionRequired);
@@ -70,6 +72,7 @@ fn detail_tokens() {
     assert_eq!(Error::redirect_path_invalid(9).detail(), "redirect_path");
     assert_eq!(Error::listener_bind_failed().detail(), "bind");
     assert_eq!(Error::listener_io_failed().detail(), "accept");
+    assert_eq!(Error::listener_runtime_unavailable().detail(), "runtime");
     assert_eq!(Error::wait_timeout().detail(), "timeout");
     assert_eq!(Error::wait_cancelled().detail(), "cancelled");
     assert_eq!(Error::browser_failed().detail(), "browser");

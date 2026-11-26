@@ -6,6 +6,7 @@
 use std::fmt::Debug;
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 use unifs_oauth_kit::{Error, ErrorDetail, ReadOutcome, SecretValue, WaitEvent, WaitMachine};
 
@@ -69,6 +70,7 @@ fn error_renderings_carry_no_secret_material() {
         Error::redirect_path_invalid(43),
         Error::listener_bind_failed(),
         Error::listener_io_failed(),
+        Error::listener_runtime_unavailable(),
         Error::wait_timeout(),
         Error::wait_cancelled(),
         Error::browser_failed(),
@@ -85,17 +87,66 @@ fn error_renderings_carry_no_secret_material() {
     }
 }
 
-/// The manifest has no logging dependency (§9; technical-spec.md §4.4).
+/// Logging crates that must never appear in the resolved graph (§9;
+/// technical-spec.md §4.4).
+const LOGGING_CRATES: &[&str] = &[
+    "log",
+    "tracing",
+    "tracing-core",
+    "tracing-attributes",
+    "tracing-log",
+    "tracing-subscriber",
+    "slog",
+    "env_logger",
+];
+
+/// The logging crates present in `cargo tree` output, one package per line.
+fn logging_crates_in(tree: &str) -> Vec<&str> {
+    tree.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let name = line.split_whitespace().next()?;
+            LOGGING_CRATES.contains(&name).then_some(name)
+        })
+        .collect()
+}
+
+/// The gate is not vacuous: a resolved line for `log` or `tracing` is
+/// rejected (§9).
 #[test]
-fn no_logging_dependency() {
-    let manifest = fs::read_to_string("Cargo.toml").unwrap();
-    for line in manifest.lines() {
-        let trimmed = line.trim_start();
-        assert!(
-            !trimmed.starts_with("tracing") && !trimmed.starts_with("log"),
-            "logging dependency in the manifest: {line}"
-        );
-    }
+fn the_logging_gate_rejects_a_logging_crate() {
+    assert_eq!(logging_crates_in("log v0.4.22\n"), vec!["log"]);
+    assert_eq!(logging_crates_in("tracing-core v0.1.34\n"), vec!["tracing-core"]);
+    assert!(logging_crates_in("tokio v1.54.1\nsha2 v0.10.9\n").is_empty());
+}
+
+/// The crate's resolved dependency graph has no logging crate, including
+/// transitively (§9; technical-spec.md §4.4). The manifest check alone would
+/// miss a transitive crate or a table-form dependency.
+#[test]
+fn no_logging_dependency_in_the_resolved_graph() {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let output = Command::new(cargo)
+        .args([
+            "tree",
+            "-p",
+            "unifs-oauth-kit",
+            "--edges",
+            "normal,build",
+            "--prefix",
+            "none",
+            "--locked",
+        ])
+        .output()
+        .expect("cargo tree must run");
+    assert!(
+        output.status.success(),
+        "cargo tree failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let tree = String::from_utf8_lossy(&output.stdout);
+    let logging = logging_crates_in(&tree);
+    assert!(logging.is_empty(), "logging crates in the resolved graph: {logging:?}\n{tree}");
 }
 
 /// The dependency manifest matches §10 exactly: only the workspace crates
