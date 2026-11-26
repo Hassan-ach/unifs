@@ -13,6 +13,7 @@ mod query;
 mod redirect;
 mod secret;
 mod state;
+mod wait;
 
 pub use base64url::base64url_no_pad;
 pub use classify::{classify_request, CallbackOutcome, RequestOutcome};
@@ -24,3 +25,4 @@ pub use redirect::{build_redirect_uri, validate_redirect_path};
 pub use secret::SecretValue;
 pub use state::{generate_state, states_match};
 pub use unifs_support::ErrorKindOf;
+pub use wait::{code_of, StepResult, WaitContext, WaitEvent, WaitMachine, WaitOutcome, WaitState};
