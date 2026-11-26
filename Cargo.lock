@@ -899,6 +899,10 @@ dependencies = [
 [[package]]
 name = "unifs-testkit"
 version = "0.1.0"
+dependencies = [
+ "unifs-support",
+ "unifs-types",
+]
 
 [[package]]
 name = "unifs-types"

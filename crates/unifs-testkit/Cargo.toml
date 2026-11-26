@@ -11,3 +11,7 @@ workspace = true
 
 [lib]
 name = "unifs_testkit"
+
+[dependencies]
+unifs-support = { path = "../unifs-support" }
+unifs-types = { path = "../unifs-types" }
