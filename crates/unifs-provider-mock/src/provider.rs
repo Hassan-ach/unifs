@@ -260,8 +260,20 @@ impl StorageProvider for MockProvider {
         ready(result)
     }
 
-    fn delete_object(&self, _object_id: &ProviderObjectId) -> ProviderFuture<'_, ()> {
-        ready(Err(Error::internal()))
+    fn delete_object(&self, object_id: &ProviderObjectId) -> ProviderFuture<'_, ()> {
+        let result = self.factory.lock().and_then(|mut state| {
+            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
+            let index = account
+                .objects
+                .iter()
+                .position(|stored| {
+                    stored.info.provider_object_id.as_slice() == object_id.as_str().as_bytes()
+                })
+                .ok_or_else(Error::delete_not_found)?;
+            account.objects.remove(index);
+            Ok(())
+        });
+        ready(result)
     }
 
     fn revoke(&self) -> ProviderFuture<'_, ()> {
