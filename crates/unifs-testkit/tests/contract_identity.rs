@@ -46,6 +46,23 @@ fn restore_of_empty_credentials_fails_with_the_provider_code() {
     }
 }
 
+/// A factory that restores a provider whose display identifier differs from
+/// case 3's fails case 4 as a display comparison (spec §6.2 case 4).
+#[test]
+fn a_restored_display_identifier_that_differs_fails_the_display_check() {
+    let (factory, _host, account) = common::connect(common::standard_quota());
+    let faux =
+        common::faux_restore_factory(factory, common::FauxMode::Display("different-account-label"));
+    let report = common::run_contract(common::contract_input_dyn(faux, account));
+
+    let row = &report.rows[3];
+    assert_eq!(row.case, "restore");
+    assert_eq!(row.outcome, Outcome::Failed, "the labels differ: {row:?}");
+    assert_eq!(row.detail, "display");
+    assert_eq!(row.expected, Token::Equal, "the label was expected to match case 3");
+    assert_eq!(row.actual, Token::Differ);
+}
+
 #[test]
 fn the_report_holds_every_case_in_section_6_2_order() {
     let (factory, _host, account) = common::connect(common::standard_quota());

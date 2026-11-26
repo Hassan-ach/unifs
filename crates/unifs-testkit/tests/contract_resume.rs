@@ -61,3 +61,62 @@ fn the_resume_payload_skips_no_index_of_the_remainder_rule() {
     assert_eq!(payload, vec![0, 1, 2], "byte i is i % 251");
     assert_eq!(resume_payload(0).len(), 1, "alignment 1 in the second config gives one byte");
 }
+
+/// An alignment whose twice is not representable cannot build section 5.3's
+/// objects: both resume cases fail with the capabilities code instead of
+/// aborting the run (spec §5.3, §6.2.2).
+#[test]
+fn an_absurd_alignment_fails_the_resume_cases_instead_of_aborting() {
+    let (factory, _host, account) =
+        common::connect_config(u64::MAX, true, common::standard_quota());
+    let report = common::run_contract(common::contract_input(&factory, account));
+
+    let partial = &report.rows[10];
+    assert_eq!(partial.case, "resume_partial");
+    assert_eq!(
+        partial.outcome,
+        Outcome::Failed,
+        "the alignment-plus-one payload is unbuildable: {partial:?}"
+    );
+    assert_eq!(partial.detail, "code");
+    assert_eq!(partial.expected, Token::Ok);
+    assert_eq!(partial.actual, Token::Code("provider.capabilities.alignment"));
+
+    let bad = &report.rows[11];
+    assert_eq!(bad.case, "resume_bad_offset");
+    assert_eq!(bad.outcome, Outcome::Failed, "twice the alignment overflows: {bad:?}");
+    assert_eq!(bad.detail, "code");
+    assert_eq!(bad.expected, Token::Ok);
+    assert_eq!(bad.actual, Token::Code("provider.capabilities.alignment"));
+}
+
+/// An alignment past the suite's fixture ceiling cannot build section 5.3's
+/// objects within one chunk: both resume cases fail with the capabilities code
+/// instead of attempting the allocation (spec §6.2.2, §14 decision log).
+#[test]
+fn an_alignment_past_the_chunk_cap_fails_the_resume_cases() {
+    let (factory, _host, account) = common::connect_config(
+        unifs_provider_api::DOWNLOAD_CHUNK_MAX + 1,
+        true,
+        common::standard_quota(),
+    );
+    let report = common::run_contract(common::contract_input(&factory, account));
+
+    let partial = &report.rows[10];
+    assert_eq!(partial.case, "resume_partial");
+    assert_eq!(
+        partial.outcome,
+        Outcome::Failed,
+        "the alignment is past the fixture ceiling: {partial:?}"
+    );
+    assert_eq!(partial.detail, "code");
+    assert_eq!(partial.expected, Token::Ok);
+    assert_eq!(partial.actual, Token::Code("provider.capabilities.alignment"));
+
+    let bad = &report.rows[11];
+    assert_eq!(bad.case, "resume_bad_offset");
+    assert_eq!(bad.outcome, Outcome::Failed, "the object is past the ceiling: {bad:?}");
+    assert_eq!(bad.detail, "code");
+    assert_eq!(bad.expected, Token::Ok);
+    assert_eq!(bad.actual, Token::Code("provider.capabilities.alignment"));
+}

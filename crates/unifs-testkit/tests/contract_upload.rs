@@ -79,3 +79,26 @@ fn an_unfinished_one_byte_session_stays_absent_from_find() {
     assert_eq!(row.expected, Token::Ok);
     assert_eq!(row.actual, Token::Ok);
 }
+
+/// A provider whose full reads never end fails the reading case as a bytes
+/// comparison and the run terminates: the suite's read buffer stays bounded by
+/// the known payload length plus one chunk (specs/unifs-provider-api.md §4.8,
+/// §6.2 case 9).
+#[test]
+fn an_endless_read_fails_the_case_instead_of_growing_without_bound() {
+    let (factory, _host, account) = common::connect(common::standard_quota());
+    let input = common::contract_input(&factory, account);
+    let input = common::with_faux_provider(input, common::FauxMode::EndlessRead);
+    let report = common::run_contract(input);
+
+    let row = &report.rows[8];
+    assert_eq!(row.case, "upload_short");
+    assert_eq!(row.outcome, Outcome::Failed, "the endless read is not the payload: {row:?}");
+    assert_eq!(row.detail, "bytes");
+    assert_eq!(row.expected, Token::Equal, "the read was expected to equal `abc`");
+    assert_eq!(row.actual, Token::Differ);
+    // The delete case reads its survivor through the same bounded reader.
+    assert_eq!(report.rows[20].case, "delete_one");
+    assert_eq!(report.rows[20].outcome, Outcome::Failed);
+    assert_eq!(report.rows[20].detail, "bytes");
+}
