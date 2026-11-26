@@ -3,8 +3,8 @@
 use md5::{Digest, Md5};
 
 use unifs_provider_api::{
-    CancelFlag, Error, ObjectInfo, ProviderChecksumAlg, ProviderFuture, ProviderHash,
-    UploadSession, UploadToken,
+    piece_accepted, CancelFlag, Error, ObjectInfo, ProviderChecksumAlg, ProviderFuture,
+    ProviderHash, UploadSession, UploadToken,
 };
 
 use crate::clock::stamp_from_clock;
@@ -46,15 +46,27 @@ impl UploadSession for MockUploadSession {
         _cancel: &'a CancelFlag,
     ) -> ProviderFuture<'a, u64> {
         let result = self.factory.lock().and_then(|mut state| {
-            // Piece rules, offset matching, and cancel observation join here
-            // (spec §6.1, §6.6; micro-features §11 items 9 and 22).
+            // Cancel observation joins here (spec §11 item 22).
+            let alignment = state.alignment;
             let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
+            let (total_size, confirmed) = {
+                let session = account
+                    .session(self.token.bytes())
+                    .ok_or_else(Error::upload_session_missing)?;
+                (session.total_size, session.confirmed)
+            };
+            // Section 6.1 step 3: provider-api piece rules before any store.
+            piece_accepted(alignment, total_size, offset, piece.len() as u64)?;
+            // Section 6.1 step 4: only the confirmed offset stores bytes.
+            if offset != confirmed {
+                return Err(Error::upload_offset_mismatch(confirmed, offset));
+            }
+            // Armed one-shot faults and the fail-after limit join here (§6.1 steps 5–6).
             let session = account
                 .session_mut(self.token.bytes())
                 .ok_or_else(Error::upload_session_missing)?;
-            let _ = offset;
             session.buffer.extend_from_slice(piece);
-            session.confirmed = session.confirmed.saturating_add(piece.len() as u64);
+            session.confirmed = confirmed.saturating_add(piece.len() as u64);
             Ok(session.confirmed)
         });
         ready(result)
@@ -77,7 +89,9 @@ impl MockUploadSession {
                 .position(|session| session.token.as_slice() == self.token.bytes())
                 .ok_or_else(Error::upload_session_missing)?;
             let session = account.sessions.get(index).ok_or_else(Error::internal)?;
-            // The finish rule (confirmed equals declared) joins here (spec §11 item 9).
+            if session.confirmed != session.total_size {
+                return Err(Error::upload_incomplete(session.confirmed, session.total_size));
+            }
             (
                 index,
                 session.total_size,
