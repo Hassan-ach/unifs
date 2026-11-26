@@ -3,7 +3,7 @@
 use sha2::{Digest, Sha256};
 
 use crate::base64url::base64url_no_pad;
-use crate::error::Error;
+use crate::error::{Error, ErrorDetail};
 use crate::secret::SecretValue;
 
 /// Number of random bytes behind one verifier or one state value (§5.1).
@@ -18,13 +18,30 @@ pub fn generate_pkce(rng: &mut impl unifs_support::Rng) -> Result<(SecretValue, 
     // that text is what the provider sends in the token request and what
     // the S256 challenge digests.
     let verifier = SecretValue::from_bytes(base64url_no_pad(&bytes).into_bytes());
-    let challenge = challenge_of_unchecked(verifier.bytes());
+    let challenge = challenge_of(
+        std::str::from_utf8(verifier.bytes())
+            .map_err(|_| Error::pkce_verifier_invalid(ErrorDetail::Alphabet, verifier.len()))?,
+    )?;
     Ok((verifier, challenge))
 }
 
+/// Length of the verifier and state text: ceil(32 × 8 / 6) = 43 (§5.1).
+pub(crate) const TEXT_LEN: usize = 43;
+
+/// Checks the verifier shape: 43 characters of the base64url alphabet (§5.1).
+pub(crate) fn validate_verifier(verifier_text: &str) -> Result<(), Error> {
+    if verifier_text.len() != TEXT_LEN {
+        return Err(Error::pkce_verifier_invalid(ErrorDetail::Length, verifier_text.len()));
+    }
+    if !verifier_text.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') {
+        return Err(Error::pkce_verifier_invalid(ErrorDetail::Alphabet, verifier_text.len()));
+    }
+    Ok(())
+}
+
 /// S256 of the verifier's ASCII bytes: SHA-256, then base64url without
-/// padding (§5.2). The verifier text is already valid here.
-pub(crate) fn challenge_of_unchecked(verifier_text: &[u8]) -> String {
-    let digest = Sha256::digest(verifier_text);
-    base64url_no_pad(&digest)
+/// padding (§5.2, RFC 7636 section 4.2). Rejects a verifier that fails §5.1.
+pub fn challenge_of(verifier_text: &str) -> Result<String, Error> {
+    validate_verifier(verifier_text)?;
+    Ok(base64url_no_pad(&Sha256::digest(verifier_text.as_bytes())))
 }

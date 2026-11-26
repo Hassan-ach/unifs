@@ -11,6 +11,6 @@ mod secret;
 
 pub use base64url::base64url_no_pad;
 pub use error::{Error, ErrorDetail, REDIRECT_PATH_MAX};
-pub use pkce::generate_pkce;
+pub use pkce::{challenge_of, generate_pkce};
 pub use secret::SecretValue;
 pub use unifs_support::ErrorKindOf;
