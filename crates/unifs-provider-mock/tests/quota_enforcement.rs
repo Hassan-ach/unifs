@@ -90,6 +90,31 @@ fn begin_past_a_finite_total_is_rejected_and_creates_no_session() {
 }
 
 #[test]
+fn a_delete_after_the_pin_reduces_reported_used_below_the_pin() {
+    let factory = common::default_factory(common::clock(0));
+    let host = common::TestHost::new(common::clock(0));
+    let account = common::block_on(factory.authorize(&host)).expect("account");
+    let credentials = account.credentials.bytes().to_vec();
+    let provider = account.provider.as_ref();
+    let vault = common::block_on(provider.ensure_location(LocationKind::Vault)).expect("vault");
+    let mut session = begin_session(provider, &vault, 100);
+    let bytes = vec![1u8; 100];
+    common::block_on(session.send_piece(0, &bytes, &CancelFlag::new())).expect("send");
+    let info = common::block_on(session.finish()).expect("finish");
+    let id =
+        unifs_provider_api::ProviderObjectId::parse_bytes(&info.provider_object_id).expect("id");
+
+    // Pin used at 80 while the object sum is 100. Deleting the object makes the
+    // sum 0, so reported used is 80 + 0 - 100 (spec §5.5).
+    factory.set_quota(credentials.as_slice(), finite(common::DEFAULT_TOTAL, 80)).expect("pin");
+    common::block_on(provider.delete_object(&id)).expect("delete");
+    assert_eq!(
+        common::block_on(provider.account_info()).expect("account info").quota,
+        finite(common::DEFAULT_TOTAL, 0)
+    );
+}
+
+#[test]
 fn the_same_declared_size_is_accepted_when_the_quota_is_unlimited() {
     let factory = common::factory_with(
         common::clock(0),

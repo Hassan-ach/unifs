@@ -15,9 +15,9 @@ struct Setup {
     id: ProviderObjectId,
 }
 
-fn uploaded() -> Setup {
+fn uploaded_with(clock: std::sync::Arc<dyn unifs_provider_api::Clock>) -> Setup {
     let factory = common::factory_with(
-        common::clock(0),
+        clock,
         common::DEFAULT_ALIGNMENT,
         true,
         QuotaState::Finite { total_bytes: common::DEFAULT_TOTAL, used_bytes: 0 },
@@ -35,6 +35,10 @@ fn uploaded() -> Setup {
     let info = common::block_on(session.finish()).expect("finish");
     let id = ProviderObjectId::parse_bytes(&info.provider_object_id).expect("id");
     Setup { factory, credentials, id }
+}
+
+fn uploaded() -> Setup {
+    uploaded_with(common::clock(0))
 }
 
 #[test]
@@ -131,5 +135,37 @@ fn a_shrink_after_open_makes_the_next_read_short() {
     assert_eq!(
         common::block_on(fresh.read_chunk(16, &CancelFlag::new())).expect("new plan"),
         b"xy"
+    );
+}
+
+#[test]
+fn a_delete_after_open_makes_the_read_short() {
+    let setup = uploaded();
+    let provider = setup.factory.restore(&setup.credentials).expect("restore");
+    let mut body = common::block_on(provider.open_download(&setup.id, None)).expect("open");
+    setup.factory.delete_external(&setup.credentials, &setup.id).expect("external delete");
+    assert_eq!(
+        common::block_on(body.read_chunk(4, &CancelFlag::new())).err().map(|error| error.code()),
+        Some("provider.download.short")
+    );
+    assert_eq!(
+        common::block_on(body.read_chunk(4, &CancelFlag::new())).err().map(|error| error.code()),
+        Some("provider.download.short")
+    );
+}
+
+#[test]
+fn modify_of_a_missing_id_reports_not_found_when_the_clock_fails() {
+    let clock = common::TestClock::new(0);
+    let setup = uploaded_with(clock.shared());
+    clock.fail();
+    let missing = ProviderObjectId::new("m999".to_owned()).expect("id");
+    assert_eq!(
+        setup
+            .factory
+            .modify_object(&setup.credentials, &missing, b"nope")
+            .err()
+            .map(|error| error.code()),
+        Some("provider.stat.not_found")
     );
 }

@@ -4,7 +4,9 @@
 
 mod common;
 
-use unifs_provider_api::{LocationKind, ObjectName, ProviderFactory, ProviderObjectId};
+use unifs_provider_api::{
+    CancelFlag, LocationKind, MimeType, ObjectName, ProviderFactory, ProviderObjectId,
+};
 
 fn id(text: &str) -> ProviderObjectId {
     ProviderObjectId::new(text.to_owned()).expect("valid object id")
@@ -74,5 +76,60 @@ fn inserted_folder_rejects_unknown_parent_and_long_timestamp() {
     assert_eq!(
         factory.insert_folder(&credentials, None, &name, &long_stamp).err().map(|e| e.code()),
         Some("provider.object_info.timestamp")
+    );
+}
+
+#[test]
+fn inserted_folder_rejects_a_file_parent() {
+    let factory = common::default_factory(common::clock(0));
+    let host = common::TestHost::new(common::clock(0));
+    let account = common::block_on(factory.authorize(&host)).expect("account");
+    let credentials = account.credentials.bytes().to_vec();
+    let provider = account.provider.as_ref();
+    let vault = common::block_on(provider.ensure_location(LocationKind::Vault)).expect("vault");
+    let name = ObjectName::from_bytes(b"file.bin").expect("name");
+    let mime = MimeType::from_bytes(b"application/octet-stream").expect("mime");
+    let mut session =
+        common::block_on(provider.begin_upload(&vault, &name, 3, &mime)).expect("session");
+    common::block_on(session.send_piece(0, b"abc", &CancelFlag::new())).expect("send");
+    let info = common::block_on(session.finish()).expect("finish");
+    let file = ProviderObjectId::parse_bytes(&info.provider_object_id).expect("id");
+
+    assert_eq!(
+        factory
+            .insert_folder(
+                &credentials,
+                Some(&file),
+                &ObjectName::from_bytes(b"child").expect("name"),
+                "1970-01-01T00:00:00.000Z",
+            )
+            .err()
+            .map(|error| error.code()),
+        Some("provider.stat.not_found")
+    );
+}
+
+#[test]
+fn ensure_checks_revoke_and_the_arm_before_the_clock() {
+    let factory = common::default_factory(common::failing_clock());
+    let host = common::TestHost::new(common::clock(0));
+    let account = common::block_on(factory.authorize(&host)).expect("account");
+    let credentials = account.credentials.bytes().to_vec();
+
+    factory
+        .arm_failure(&credentials, "ensure_location", "provider.rate_limited", Some(9))
+        .expect("arm");
+    let armed = common::block_on(account.provider.ensure_location(LocationKind::Vault))
+        .expect_err("armed ensure");
+    assert_eq!(armed.code(), "provider.rate_limited");
+    assert_eq!(unifs_provider_api::retry_after_ms(&armed), Some(9));
+
+    common::block_on(account.provider.revoke()).expect("revoke");
+    assert_eq!(
+        common::block_on(account.provider.ensure_location(LocationKind::Vault))
+            .err()
+            .map(|error| error.code()),
+        Some("provider.auth.expired"),
+        "a revoked account is refused before the failing clock"
     );
 }

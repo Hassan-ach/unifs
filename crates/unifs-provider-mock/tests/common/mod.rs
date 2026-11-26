@@ -42,19 +42,16 @@ pub fn failing_clock() -> Arc<dyn Clock> {
 /// Clock with an adjustable millisecond count and an optional read failure.
 pub struct TestClock {
     millis: Arc<AtomicI64>,
-    fail: AtomicBool,
+    fail: Arc<AtomicBool>,
 }
 
 impl TestClock {
     pub fn new(millis: i64) -> Self {
-        Self { millis: Arc::new(AtomicI64::new(millis)), fail: AtomicBool::new(false) }
+        Self { millis: Arc::new(AtomicI64::new(millis)), fail: Arc::new(AtomicBool::new(false)) }
     }
 
     pub fn shared(&self) -> Arc<dyn Clock> {
-        Arc::new(Self {
-            millis: Arc::clone(&self.millis),
-            fail: AtomicBool::new(self.fail.load(Ordering::SeqCst)),
-        })
+        Arc::new(Self { millis: Arc::clone(&self.millis), fail: Arc::clone(&self.fail) })
     }
 
     pub fn set_millis(&self, millis: i64) {

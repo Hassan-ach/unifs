@@ -37,4 +37,15 @@ fn authorize_allocates_sequential_accounts_and_redacts_credentials() {
     assert_eq!(&bytes[1..], &2u64.to_be_bytes());
     assert!(bytes.len() <= CREDENTIALS_MAX_LEN);
     assert_eq!(host.open_count(), 0);
+
+    let fixture = std::include_str!("fixtures/credential_layout.txt");
+    let encoded = fixture
+        .lines()
+        .find(|line| !line.is_empty() && !line.starts_with('#'))
+        .expect("fixture row");
+    let mut laid_out = Vec::new();
+    for byte in encoded.split_whitespace() {
+        laid_out.push(u8::from_str_radix(byte, 16).expect("hex byte"));
+    }
+    assert_eq!(first.credentials.bytes(), laid_out.as_slice(), "spec §12 credential layout");
 }

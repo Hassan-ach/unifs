@@ -60,6 +60,16 @@ fn no_range_reads_the_whole_object_in_chunks() {
         common::block_on(provider.open_download(&id, Some(ByteRange { start: 1, max_len: 2 })))
             .expect("window open");
     assert_eq!(common::block_on(body.read_chunk(16, &CancelFlag::new())).expect("bc"), b"bc");
+
+    // A maximum past the bytes still in the object delivers that remainder (spec §6.8).
+    let mut body =
+        common::block_on(provider.open_download(&id, Some(ByteRange { start: 0, max_len: 10 })))
+            .expect("long window");
+    assert_eq!(common::block_on(body.read_chunk(16, &CancelFlag::new())).expect("abc"), b"abc");
+    assert_eq!(
+        common::block_on(body.read_chunk(16, &CancelFlag::new())).expect("plan delivered"),
+        Vec::<u8>::new()
+    );
 }
 
 #[test]

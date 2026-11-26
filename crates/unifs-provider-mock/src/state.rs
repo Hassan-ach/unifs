@@ -50,15 +50,14 @@ pub(crate) fn location_name(kind: LocationKind) -> &'static [u8] {
 pub(crate) const ROOT_NAME: &[u8] = b"unifs";
 
 /// Whether a stored object is a folder or a finished file (spec §5.4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StoredKind {
     Folder,
     File,
 }
 
 /// A visible folder or finished file (spec §3, §5.4).
-#[allow(dead_code)] // `bytes` is read by the download micro-feature (spec §11 item 14).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct StoredObject {
     pub(crate) info: ObjectInfo,
     pub(crate) parent: Option<String>,
@@ -67,7 +66,6 @@ pub(crate) struct StoredObject {
 }
 
 /// One live upload session (spec §6.6).
-#[allow(dead_code)] // Read fully by the resume micro-feature (spec §11 item 10).
 pub(crate) struct StoredSession {
     pub(crate) token: Vec<u8>,
     pub(crate) location: String,
@@ -82,6 +80,9 @@ pub(crate) struct Account {
     pub(crate) number: u64,
     pub(crate) display_identifier: DisplayIdentifier,
     pub(crate) credentials: Vec<u8>,
+    /// Alignment and range reads copied at authorize (spec §5.1).
+    pub(crate) alignment: u64,
+    pub(crate) range_reads: bool,
     /// Quota mode, finite total, and the pinned used number (spec §5.5).
     pub(crate) quota: QuotaState,
     pub(crate) pin_sum: u64,
@@ -111,16 +112,19 @@ impl Account {
         self.objects.iter().map(|stored| stored.info.size).sum()
     }
 
-    /// Replaces mode and total; a used number becomes the new pin (spec §6.5).
+    /// Replaces mode and total. A used number pins the current object sum (spec §6.5).
     pub(crate) fn set_quota(&mut self, quota: QuotaState) {
-        self.pin_sum = self.object_sum();
+        self.pin_sum = match quota {
+            QuotaState::Unknown { used_bytes: None } => 0,
+            _ => self.object_sum(),
+        };
         self.quota = quota;
     }
 
-    /// The reported used bytes: pin plus the movement of the object sum (spec §5.5).
+    /// Reported used is pinned used plus the current object sum minus the sum at the pin (spec §5.5).
     pub(crate) fn reported_quota(&self) -> QuotaState {
-        let delta = self.object_sum().saturating_sub(self.pin_sum);
-        let moved = |used: u64| used.saturating_add(delta);
+        let current = self.object_sum();
+        let moved = |used: u64| used.saturating_add(current).saturating_sub(self.pin_sum);
         match self.quota {
             QuotaState::Finite { total_bytes, used_bytes } => {
                 QuotaState::Finite { total_bytes, used_bytes: moved(used_bytes) }
@@ -182,6 +186,17 @@ impl Account {
 
     pub(crate) fn session_mut(&mut self, token: &[u8]) -> Option<&mut StoredSession> {
         self.sessions.iter_mut().find(|session| session.token.as_slice() == token)
+    }
+
+    /// Orders visible objects by the provider-api find key (spec §6.9).
+    pub(crate) fn sort_by_find_key(items: &mut [ObjectInfo]) {
+        items.sort_by(|left, right| {
+            (&left.created_at, left.name.as_slice(), left.provider_object_id.as_slice()).cmp(&(
+                &right.created_at,
+                right.name.as_slice(),
+                right.provider_object_id.as_slice(),
+            ))
+        });
     }
 
     pub(crate) fn children(&self, parent: Option<&str>, name: &[u8]) -> Vec<ObjectInfo> {
@@ -271,10 +286,6 @@ pub(crate) struct FactoryState {
 }
 
 impl FactoryState {
-    pub(crate) fn account(&self, number: u64) -> Option<&Account> {
-        self.accounts.iter().find(|account| account.number == number)
-    }
-
     pub(crate) fn account_mut(&mut self, number: u64) -> Option<&mut Account> {
         self.accounts.iter_mut().find(|account| account.number == number)
     }

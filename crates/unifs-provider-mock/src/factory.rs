@@ -50,12 +50,6 @@ impl MockFactory {
         self.state.lock().map_err(|_| Error::internal())
     }
 
-    /// Takes the factory-level authorize arm, if armed (spec §6.2).
-    pub(crate) fn take_authorize_arm(&self) -> Result<Option<Arm>, Error> {
-        let mut state = self.lock()?;
-        Ok(state.authorize_arm.take())
-    }
-
     /// Inserts one visible folder (spec §4.4, §6.4). `None` selects the managed root.
     pub fn insert_folder(
         &self,
@@ -75,14 +69,23 @@ impl MockFactory {
             .account_mut_by_credentials(credentials)
             .ok_or_else(Error::credentials_rejected)?;
         let parent_id = match parent {
-            None => earliest_objects(&account.children(None, ROOT_NAME))
-                .first()
-                .map(|root| String::from_utf8_lossy(&root.provider_object_id).into_owned())
-                .ok_or_else(Error::stat_not_found)?,
-            Some(id) => account
-                .object_info(id.as_str())
-                .map(|_| id.as_str().to_owned())
-                .ok_or_else(Error::stat_not_found)?,
+            None => {
+                let children = account.children(None, ROOT_NAME);
+                let winners = earliest_objects(&children);
+                let root = winners.first().ok_or_else(Error::stat_not_found)?;
+                let id = String::from_utf8(root.provider_object_id.clone())
+                    .map_err(|_| Error::internal())?;
+                if !account.is_folder(&id) {
+                    return Err(Error::stat_not_found());
+                }
+                id
+            }
+            Some(id) => {
+                if !account.is_folder(id.as_str()) {
+                    return Err(Error::stat_not_found());
+                }
+                id.as_str().to_owned()
+            }
         };
         let stamp = ProviderTimestamp::from_provider_string(created_at.to_owned());
         account.create_folder(Some(parent_id), name.as_bytes(), stamp)
@@ -100,8 +103,13 @@ impl MockFactory {
         // A disallowed pair leaves the queue unchanged (spec §4.4).
         let arm = Arm::build(operation, code, retry_after_ms)?;
         let mut state = self.lock()?;
-        // Authorize runs before an account exists: its arm is factory-level (§6.2).
+        // Factory-level: the next authorize fails, and only an issued credential may arm it (§4.4, §6.2).
         if operation == "authorize" {
+            let known =
+                state.accounts.iter().any(|account| account.matches_credentials(credentials));
+            if !known {
+                return Err(Error::credentials_rejected());
+            }
             state.authorize_arm = Some(arm);
             return Ok(());
         }
@@ -143,6 +151,14 @@ impl MockFactory {
     ) -> Result<(), Error> {
         validate_credentials(credentials)?;
         let mut state = self.lock()?;
+        let known = state
+            .account_mut_by_credentials(credentials)
+            .ok_or_else(Error::credentials_rejected)?
+            .object_info(object_id.as_str())
+            .is_some();
+        if !known {
+            return Err(Error::stat_not_found());
+        }
         // A clock failure leaves the object unchanged (spec §6.11).
         let stamp = stamp_from_clock(state.clock.as_ref())?;
         let account = state
@@ -261,25 +277,30 @@ impl ProviderFactory for MockFactory {
 
 impl MockFactory {
     fn authorize_impl(&self, host: &dyn AuthHost) -> Result<ConnectedAccount, Error> {
+        // One lock for the whole call, so other factory operations cannot interleave (spec §6.1).
+        let mut state = self.lock()?;
         if host.cancel_flag().is_cancelled() {
             return Err(Error::cancelled());
         }
         // Section 6.2 step 2: an armed authorize failure returns that code.
-        if let Some(arm) = self.take_authorize_arm()? {
+        if let Some(arm) = state.authorize_arm.take() {
             return Err(arm.error);
         }
         host.clock().now().map_err(|_| Error::internal())?;
 
-        let mut state = self.lock()?;
         let number = state.account_counter.saturating_add(1);
         let display_identifier = validate_display_identifier(&format!("user-{number}@mock.local"))?;
         let bytes = credential_bytes(number);
         let credentials = validate_credentials(&bytes)?;
         let quota = state.initial_quota;
+        let alignment = state.alignment;
+        let range_reads = state.range_reads;
         state.accounts.push(Account {
             number,
             display_identifier: display_identifier.clone(),
             credentials: bytes,
+            alignment,
+            range_reads,
             quota,
             pin_sum: 0,
             object_counter: 0,

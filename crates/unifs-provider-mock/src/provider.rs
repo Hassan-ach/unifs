@@ -3,7 +3,7 @@
 //! Micro-features fill one operation at a time in the order of spec §11.
 
 use unifs_provider_api::{
-    download_plan, earliest_objects, validate_find_result, validate_mime_type,
+    download_plan, earliest_objects, validate_find_result, validate_list_page, validate_mime_type,
     validate_object_info, validate_object_name, validate_page_request, AccountInfo, ByteRange,
     CancelFlag, Capabilities, DownloadBody, Error, ListPage, LocationKind, MimeType, ObjectInfo,
     ObjectName, PageRequest, ProviderChecksumAlg, ProviderFuture, ProviderObjectId,
@@ -64,9 +64,9 @@ impl StorageProvider for MockProvider {
             return Err(arm.error);
         }
         Ok(Capabilities {
-            piece_alignment: state.alignment,
+            piece_alignment: account.alignment,
             checksum_algorithm: ProviderChecksumAlg::Md5,
-            range_reads: state.range_reads,
+            range_reads: account.range_reads,
         })
     }
 
@@ -89,7 +89,6 @@ impl StorageProvider for MockProvider {
 
     fn ensure_location(&self, kind: LocationKind) -> ProviderFuture<'_, ProviderObjectId> {
         let result = self.factory.lock().and_then(|mut state| {
-            let stamp = stamp_from_clock(state.clock.as_ref())?;
             let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             if account.revoked {
                 return Err(Error::auth_expired());
@@ -97,6 +96,9 @@ impl StorageProvider for MockProvider {
             if let Some(arm) = account.armed.take_if(|arm| arm.operation == "ensure_location") {
                 return Err(arm.error);
             }
+            // The stamp is part of the body, after revoke and the one-shot arm (§6.1).
+            let stamp = stamp_from_clock(state.clock.as_ref())?;
+            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             let root = ensure_named(account, None, ROOT_NAME, &stamp)?;
             ensure_named(account, Some(root.as_str().to_owned()), location_name(kind), &stamp)
         });
@@ -165,11 +167,6 @@ impl StorageProvider for MockProvider {
         range: Option<ByteRange>,
     ) -> ProviderFuture<'_, Box<dyn DownloadBody>> {
         let result = self.factory.lock().and_then(|mut state| {
-            let capabilities = Capabilities {
-                piece_alignment: state.alignment,
-                checksum_algorithm: ProviderChecksumAlg::Md5,
-                range_reads: state.range_reads,
-            };
             let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             if account.revoked {
                 return Err(Error::auth_expired());
@@ -177,6 +174,11 @@ impl StorageProvider for MockProvider {
             if let Some(arm) = account.armed.take_if(|arm| arm.operation == "open_download") {
                 return Err(arm.error);
             }
+            let capabilities = Capabilities {
+                piece_alignment: account.alignment,
+                checksum_algorithm: ProviderChecksumAlg::Md5,
+                range_reads: account.range_reads,
+            };
             let stored = account
                 .objects
                 .iter()
@@ -184,8 +186,9 @@ impl StorageProvider for MockProvider {
                     stored.info.provider_object_id.as_slice() == object_id.as_str().as_bytes()
                 })
                 .ok_or_else(Error::download_not_found)?;
+            let object_size = stored.info.size;
             // A rejected plan opens no body (spec §6.8).
-            let plan = download_plan(&capabilities, stored.info.size, range)?;
+            let plan = download_plan(&capabilities, object_size, range)?;
             // Opening spends the assignment; the limit attaches to this body (§6.8).
             let limit = account.fail_after_download.take();
             Ok(Box::new(MockDownloadBody {
@@ -193,6 +196,7 @@ impl StorageProvider for MockProvider {
                 account: self.account,
                 object_id: object_id.as_str().to_owned(),
                 plan,
+                object_size,
                 position: 0,
                 limit,
                 short: false,
@@ -236,13 +240,7 @@ impl StorageProvider for MockProvider {
             // Every visible child with that name, in the provider-api sort key
             // of creation time, name bytes, then id bytes (spec §4.3, §6.9).
             let mut children = account.children(Some(location_id.as_str()), name.as_bytes());
-            children.sort_by(|left, right| {
-                (&left.created_at, left.name.as_slice(), left.provider_object_id.as_slice()).cmp(&(
-                    &right.created_at,
-                    right.name.as_slice(),
-                    right.provider_object_id.as_slice(),
-                ))
-            });
+            Account::sort_by_find_key(&mut children);
             validate_find_result(&children)
         });
         ready(result)
@@ -274,13 +272,7 @@ impl StorageProvider for MockProvider {
 
             // Children in the provider-api sort key (spec §6.9).
             let mut children = account.children_of(location_id.as_str());
-            children.sort_by(|left, right| {
-                (&left.created_at, left.name.as_slice(), left.provider_object_id.as_slice()).cmp(&(
-                    &right.created_at,
-                    right.name.as_slice(),
-                    right.provider_object_id.as_slice(),
-                ))
-            });
+            Account::sort_by_find_key(&mut children);
 
             let skip = match request.page_token.as_deref() {
                 None | Some("") => 0u64,
@@ -296,20 +288,22 @@ impl StorageProvider for MockProvider {
 
             let count = children.len() as u64;
             if skip >= count {
-                return Ok(ListPage { items: Vec::new(), next_token: None });
+                return validate_list_page(&request, &[], None);
             }
             let end = skip.saturating_add(request.page_size).min(count);
-            let items =
-                children.get(skip as usize..end as usize).ok_or_else(Error::internal)?.to_vec();
+            let skip_index = usize::try_from(skip).map_err(|_| Error::internal())?;
+            let end_index = usize::try_from(end).map_err(|_| Error::internal())?;
+            let items = children.get(skip_index..end_index).ok_or_else(Error::internal)?.to_vec();
             let next_token = if skip.saturating_add(request.page_size) < count {
-                let next_skip = skip.saturating_add(request.page_size);
-                let text = next_skip.to_string();
-                account.issued_page_tokens.push(text.clone());
-                Some(text)
+                Some(skip.saturating_add(request.page_size).to_string())
             } else {
                 None
             };
-            Ok(ListPage { items, next_token })
+            let page = validate_list_page(&request, &items, next_token.as_deref())?;
+            if let Some(token) = page.next_token.clone() {
+                account.issued_page_tokens.push(token);
+            }
+            Ok(page)
         });
         ready(result)
     }

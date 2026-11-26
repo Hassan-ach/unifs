@@ -150,9 +150,10 @@ proptest! {
     fn failing_send_stores_a_prefix_that_completes_the_object(
         piece in proptest::collection::vec(any::<u8>(), 1..64),
         limit in 0u64..64,
+        alignment in 1u64..17,
     ) {
         prop_assume!(piece.len() as u64 > limit);
-        let factory = factory_with(1);
+        let factory = factory_with(alignment);
         let host = common::TestHost::new(common::clock(0));
         let account = common::block_on(factory.authorize(&host)).expect("account");
         let credentials = account.credentials.bytes().to_vec();
@@ -170,7 +171,10 @@ proptest! {
         let offset = common::block_on(session.confirmed_offset()).expect("offset");
         prop_assert!(offset <= limit, "offset {offset} exceeds the limit {limit}");
         prop_assert!(offset <= total, "offset {offset} leaves the attempted piece");
-        prop_assert!(confirmed_offset_accepted(1, total, offset).is_ok(), "offset must be accepted");
+        prop_assert!(
+            confirmed_offset_accepted(alignment, total, offset).is_ok(),
+            "offset must be accepted"
+        );
 
         common::block_on(session.send_piece(offset, &piece[offset as usize..], &CancelFlag::new()))
             .expect("rest of the piece is accepted");

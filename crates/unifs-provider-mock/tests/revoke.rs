@@ -100,4 +100,20 @@ fn a_session_survives_revoke_but_is_refused() {
             .map(|error| error.code()),
         Some("provider.auth.expired")
     );
+    assert_eq!(
+        common::block_on(session.confirmed_offset()).err().map(|error| error.code()),
+        Some("provider.auth.expired"),
+        "confirmed offset refuses a revoked account"
+    );
+}
+
+#[test]
+fn a_read_after_revoke_is_expired() {
+    let (_factory, _credentials, id, provider) = uploaded();
+    let mut body = common::block_on(provider.open_download(&id, None)).expect("open");
+    common::block_on(provider.revoke()).expect("revoke");
+    assert_eq!(
+        common::block_on(body.read_chunk(16, &CancelFlag::new())).err().map(|error| error.code()),
+        Some("provider.auth.expired")
+    );
 }
