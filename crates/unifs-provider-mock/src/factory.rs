@@ -76,6 +76,22 @@ impl MockFactory {
         let stamp = ProviderTimestamp::from_provider_string(created_at.to_owned());
         account.create_folder(Some(parent_id), name.as_bytes(), stamp)
     }
+
+    /// Removes one live session (spec §4.4, §6.6).
+    pub fn drop_session(&self, credentials: &[u8], token: &[u8]) -> Result<(), Error> {
+        validate_credentials(credentials)?;
+        let mut state = self.lock()?;
+        let account = state
+            .account_mut_by_credentials(credentials)
+            .ok_or_else(Error::credentials_rejected)?;
+        let index = account
+            .sessions
+            .iter()
+            .position(|session| session.token.as_slice() == token)
+            .ok_or_else(Error::upload_session_missing)?;
+        account.sessions.remove(index);
+        Ok(())
+    }
 }
 
 impl ProviderFactory for MockFactory {

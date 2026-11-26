@@ -20,6 +20,14 @@ use unifs_types::Timestamp;
 pub const DEFAULT_ALIGNMENT: u64 = 262_144;
 pub const DEFAULT_TOTAL: u64 = 16_106_127_360;
 
+/// A well-formed 9-byte credential this run never authorized (spec §5.2).
+pub fn fabricated_credentials(account: u64) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(9);
+    bytes.push(1);
+    bytes.extend_from_slice(&account.to_be_bytes());
+    bytes
+}
+
 pub fn clock(millis: i64) -> Arc<dyn Clock> {
     Arc::new(TestClock::new(millis))
 }

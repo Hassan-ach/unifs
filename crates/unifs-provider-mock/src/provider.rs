@@ -115,8 +115,16 @@ impl StorageProvider for MockProvider {
         ready(result)
     }
 
-    fn resume_upload(&self, _token: &UploadToken) -> ProviderFuture<'_, Box<dyn UploadSession>> {
-        ready(Err(Error::internal()))
+    fn resume_upload(&self, token: &UploadToken) -> ProviderFuture<'_, Box<dyn UploadSession>> {
+        let result = self.factory.lock().and_then(|state| {
+            let account = state.account(self.account).ok_or_else(Error::internal)?;
+            if account.session(token.bytes()).is_none() {
+                return Err(Error::upload_session_missing());
+            }
+            Ok(Box::new(MockUploadSession::new(self.factory.clone(), self.account, token.clone()))
+                as Box<dyn UploadSession>)
+        });
+        ready(result)
     }
 
     fn open_download(
