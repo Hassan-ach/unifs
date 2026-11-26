@@ -92,17 +92,23 @@ pub fn standard_quota() -> QuotaState {
 /// Builds a factory, authorizes one account through the shared clock, and
 /// returns all three so a test can assert on host calls and build inputs.
 pub fn connect(quota: QuotaState) -> (Arc<MockFactory>, TestHost, ConnectedAccount) {
-    let factory = factory(quota);
-    let host = TestHost::new(manual_clock());
-    let account = block_on(factory.authorize(&host)).expect("mock authorization succeeds");
-    (factory, host, account)
+    connect_config(DEFAULT_ALIGNMENT, true, quota)
 }
 
 /// The range-disabled connection of section 6.2.3's second branch.
 pub fn connect_off(quota: QuotaState) -> (Arc<MockFactory>, TestHost, ConnectedAccount) {
+    connect_config(DEFAULT_ALIGNMENT, false, quota)
+}
+
+/// Builds a factory at an explicit alignment and range-read flag (spec §8, §11).
+pub fn connect_config(
+    alignment: u64,
+    range_reads: bool,
+    quota: QuotaState,
+) -> (Arc<MockFactory>, TestHost, ConnectedAccount) {
     let clock = manual_clock();
     let factory = Arc::new(
-        build_factory(clock.clone(), DEFAULT_ALIGNMENT, false, quota)
+        build_factory(clock.clone(), alignment, range_reads, quota)
             .expect("valid factory configuration"),
     );
     let host = TestHost::new(clock);
