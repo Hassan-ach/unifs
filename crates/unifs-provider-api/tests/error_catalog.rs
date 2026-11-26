@@ -56,7 +56,6 @@ fn error_for_code(code: &str) -> Error {
         "provider.upload.confirmed_offset" => Error::confirmed_offset("unaligned", 16, 100, 8),
         "provider.upload.offset_mismatch" => Error::upload_offset_mismatch(4, 8),
         "provider.upload.incomplete" => Error::upload_incomplete(8, 10),
-        "provider.upload.session_busy" => Error::upload_session_busy(),
         "provider.download.range_unsupported" => Error::download_range_unsupported(),
         "provider.download.range_empty" => Error::download_range_empty(10),
         "provider.download.chunk_size" => Error::download_chunk_size(0),
@@ -80,6 +79,14 @@ fn catalog_errors() -> Vec<Error> {
 }
 
 #[test]
+fn session_busy_is_absent_from_the_catalog() {
+    // specs/unifs-provider-api.md §6.6, §7.2: overlap cannot be expressed, so the code is gone.
+    for line in FIXTURE.lines() {
+        assert!(!line.contains("session_busy"), "retired code still listed: {line}");
+    }
+}
+
+#[test]
 fn every_section_7_2_code_maps_to_exactly_one_kind() {
     // specs/unifs-provider-api.md §7.2 and fixtures/error_kinds.txt.
     let mut rows = 0;
@@ -94,7 +101,7 @@ fn every_section_7_2_code_maps_to_exactly_one_kind() {
         assert_eq!(error_kind_of(&error), parse_kind(parts[1]), "fixture row: {line}");
         rows += 1;
     }
-    assert_eq!(rows, 40, "fixture must cover every section 7.2 code");
+    assert_eq!(rows, 39, "fixture must cover every section 7.2 code");
 }
 
 #[test]

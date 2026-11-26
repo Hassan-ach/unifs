@@ -31,7 +31,6 @@ provider.upload.piece_rule|Bug
 provider.upload.confirmed_offset|Bug
 provider.upload.offset_mismatch|Bug
 provider.upload.incomplete|Bug
-provider.upload.session_busy|Bug
 provider.download.range_unsupported|Bug
 provider.download.range_empty|Bug
 provider.download.chunk_size|Bug

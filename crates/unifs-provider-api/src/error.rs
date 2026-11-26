@@ -172,8 +172,6 @@ error_catalog! {
     upload_incomplete(confirmed_offset: u64, total_size: u64) => UploadIncomplete,
         "provider.upload.incomplete", "incomplete", Bug,
         with_incomplete_context(confirmed_offset, total_size);
-    upload_session_busy() => UploadSessionBusy,
-        "provider.upload.session_busy", "session_busy", Bug, identity();
     internal() => Internal,
         "provider.internal", "internal", Bug, identity();
 }

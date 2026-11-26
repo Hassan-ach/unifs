@@ -339,7 +339,7 @@ The call returns the kind folder's provider object id. A later call, with the sa
 5. On an error other than provider.upload.offset_mismatch and other than provider.upload.piece_rule, a following confirmed-offset read returns a count greater than or equal to the offset at the start of the failed call, and less than or equal to that offset plus the piece length. It never moves backward and never counts bytes the caller did not supply. The caller reads the confirmed offset before sending again.
 6. Finish is legal only when the confirmed offset equals the total size. It then returns object information and the session no longer accepts send or finish.
 7. Abandoning a session without finish does not produce a listed object. Cleanup of a finished object is `delete_object` on the returned id. Session expiry is reported as provider.upload.session_missing so the caller starts a new begin (technical-spec.md 6.3). This crate does not define the expiry duration.
-8. Overlapping send or finish on one session cannot be expressed through the typed surface: send takes exclusive mutable access and finish consumes the session. `provider.upload.session_busy` stays in the closed catalog but is never produced by a conforming implementation of these traits.
+8. Overlapping send or finish on one session cannot be expressed through the typed surface: send takes exclusive mutable access and finish consumes the session. The catalog has no code for that overlap.
 
 There is no credential-update channel. Implementations refresh short-lived access material in memory. When the stored blob can no longer authorize the account, the operation returns provider.auth.expired and the user authorizes again (technical-spec.md 6.1, 10.4).
 
@@ -450,7 +450,6 @@ The catalog is closed. `error_kind_of` returns the kind in this table and no oth
 | provider.upload.confirmed_offset | Bug |
 | provider.upload.offset_mismatch | Bug |
 | provider.upload.incomplete | Bug |
-| provider.upload.session_busy | Bug |
 | provider.download.range_unsupported | Bug |
 | provider.download.range_empty | Bug |
 | provider.download.chunk_size | Bug |
@@ -458,8 +457,6 @@ The catalog is closed. `error_kind_of` returns the kind in this table and no oth
 | provider.find.duplicate_id | Bug |
 | provider.authorize.url_invalid | Bug |
 | provider.internal | Bug |
-
-`provider.upload.session_busy` remains in the closed catalog for code stability, but the typed session surface makes overlap impossible, so a conforming implementation never produces it.
 
 Caller mistakes and broken implementation invariants use `Bug`. Untrusted bytes and remote metadata that fail a bound use `Integrity`. A user abort or a browser that will not open uses `UserActionRequired`, so support's retry rule does not repeat the call (specs/unifs-support.md 6.2). `NotFound` is likewise not retried; a missing upload session means the caller begins a new upload (technical-spec.md 6.3, 10.4).
 
@@ -592,7 +589,8 @@ The in-crate stub from micro-feature 11 is test-only. The deterministic provider
 | Browser URL | `https`, or `http` limited to loopback, length at most 4096, URL omitted from the error | default, not overruled |
 | Browser URL error context | `provider.authorize.url_invalid` carries no numeric context; section 4.1 previously said "length only", which conflicted with section 7.1. Section 7.1 wins | user decision on spec conflict |
 | Revoke | Idempotent remote authorization removal. Objects remain. App decides when disconnect calls it | technical-spec.md 6.1, 12.1 |
-| Concurrency | Shared provider. Send borrows one session exclusively; finish consumes it; overlap is unrepresentable and provider.upload.session_busy is never produced. Download read borrows one body exclusively | technical-spec.md 4.5 concurrency; user decision on §6.6/§6.9 conflict |
+| Concurrency | Shared provider. Send borrows one session exclusively; finish consumes it; overlap is unrepresentable. Download read borrows one body exclusively | technical-spec.md 4.5 concurrency; user decision on §6.6/§6.9 conflict |
+| Session overlap code | `provider.upload.session_busy` is not a catalog code. Exclusive send and a consuming finish already make that state unreachable, so the earlier choice to keep an unused stable code is dropped | user decision |
 | Async shape | Object-safe traits. Futures are standard-library trait objects. No tokio type | technical-spec.md 4.6; default, not overruled |
 | Secret handling | `zeroize` on credentials and tokens. No `secrecy` dependency | technical-spec.md 3.3, 4.4; default, not overruled |
 | Error catalog | Section 7.2 is closed. No provider response text. Retry-after is optional transport only | technical-spec.md 4.3; specs/unifs-support.md 6.2 |
