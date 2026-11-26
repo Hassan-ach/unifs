@@ -163,10 +163,16 @@ fn an_uninspectable_package_fails_the_script() {
 fn this_repositorys_own_tree_is_accepted() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let script = repo.join("scripts/check-dependency-rules.sh");
+    // No `CARGO_NET_OFFLINE` here: this test runs `cargo metadata` on the real
+    // repo, which resolves target-specific deps (e.g. `wasi` via `mio` under
+    // `cfg(target_os = "wasi")`). The sparse registry index entry for a
+    // target-specific dep may not be cached in CI, so offline mode would fail
+    // with "failed to download … but --offline was specified". The fake
+    // workspace tests below still use offline mode because their manifests have
+    // no external deps.
     let output = Command::new("bash")
         .arg(script)
         .current_dir(repo)
-        .env("CARGO_NET_OFFLINE", "true")
         .output()
         .unwrap_or_else(|error| panic!("failed to run the script: {error}"));
     let combined = format!(
