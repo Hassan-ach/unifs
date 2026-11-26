@@ -195,7 +195,7 @@ This crate owns no vault encoding, no credential-store layout, and no on-disk sc
 | Upload token | 1 to 8192 bytes |
 | Object name | 1 to 255 bytes; each byte is `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_`, or `-` |
 | MIME type | 1 to 255 bytes; each byte is in the inclusive range 33 to 126; exactly one `/`; at least one byte on each side of it |
-| Browser URL | 1 to 4096 bytes. Either it begins with `https://`, or it begins with `http://127.0.0.1` or `http://localhost`. No other form is accepted |
+| Browser URL | 1 to 4096 bytes. An address that begins with `https://` is accepted. An `http` address is accepted only when the host is exactly `127.0.0.1` or `localhost` and that host ends at the end of the string, a slash, a colon, a question mark, or a hash. A longer name that only begins with one of those hosts is rejected. No other form is accepted |
 | Page size | 1 to 1000 items |
 | Page token | Text input, absent, or 1 to 1024 bytes. UTF-8 is guaranteed by the text type, so invalid UTF-8 cannot be represented. Empty is the same as absent on input and on a returned next token |
 | Read chunk maximum | 1 to 16777216 bytes |
@@ -594,6 +594,7 @@ The in-crate stub from micro-feature 11 is test-only. The deterministic provider
 | Error context location | An error context does not carry a location kind. Context stays numeric, plus a retry-after when the rate or quota error has one | user decision |
 | Closed error construction | An error is built only by its constructor. The context field and the functions that fill context are not public. Readers still see the code, the detail token, and the numeric fields | user decision |
 | Find id order | The object id is ordered as raw bytes. The comparison does not decode the bytes and does not treat an undecodable id as empty | user decision |
+| Loopback URL host | An http loopback address is accepted only when the host is exactly `localhost` or `127.0.0.1` and the next byte is the end, a slash, a colon, a question mark, or a hash. A name that only starts with that host is rejected | user decision |
 | Async shape | Object-safe traits. Futures are standard-library trait objects. No tokio type | technical-spec.md 4.6; default, not overruled |
 | Secret handling | `zeroize` on credentials and tokens. No `secrecy` dependency | technical-spec.md 3.3, 4.4; default, not overruled |
 | Error catalog | Section 7.2 is closed. No provider response text. Retry-after is optional transport only | technical-spec.md 4.3; specs/unifs-support.md 6.2 |

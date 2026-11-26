@@ -69,6 +69,23 @@ fn browser_urls_accept_https_or_loopback_http_only() {
 }
 
 #[test]
+fn loopback_host_must_end_at_a_delimiter() {
+    // specs/unifs-provider-api.md §5.1: the host ends at the string, `/`, `:`, `?`, or `#`.
+    for rejected in [b"http://localhost.evil".as_slice(), b"http://127.0.0.1.evil.com".as_slice()] {
+        assert_eq!(validate_browser_url(rejected).unwrap_err(), Error::authorize_url_invalid());
+    }
+    for accepted in [
+        b"http://localhost/".as_slice(),
+        b"http://localhost:9".as_slice(),
+        b"http://localhost?".as_slice(),
+        b"http://localhost#frag".as_slice(),
+        b"http://127.0.0.1/cb".as_slice(),
+    ] {
+        assert_eq!(validate_browser_url(accepted).unwrap().as_bytes(), accepted);
+    }
+}
+
+#[test]
 fn url_errors_never_expose_the_url_or_a_length() {
     let url = b"http://secret-website.example/callback?code=s3cr3t";
     let error = validate_browser_url(url).unwrap_err();

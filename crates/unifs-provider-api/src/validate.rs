@@ -55,11 +55,21 @@ pub fn validate_mime_type(bytes: &[u8]) -> Result<MimeType, Error> {
 #[must_use = "parse errors must be handled"]
 pub fn validate_browser_url(bytes: &[u8]) -> Result<BrowserUrl, Error> {
     let https = bytes.starts_with(b"https://");
-    let loopback = bytes.starts_with(b"http://127.0.0.1") || bytes.starts_with(b"http://localhost");
-    if bytes.is_empty() || bytes.len() > BROWSER_URL_MAX_LEN || !(https || loopback) {
+    if bytes.is_empty() || bytes.len() > BROWSER_URL_MAX_LEN || !(https || loopback_http(bytes)) {
         return Err(Error::authorize_url_invalid());
     }
     Ok(BrowserUrl::new(bytes.to_vec()))
+}
+
+/// The host is exactly `127.0.0.1` or `localhost`, then a delimiter or the end.
+fn loopback_http(bytes: &[u8]) -> bool {
+    const HOSTS: [&[u8]; 2] = [b"http://127.0.0.1", b"http://localhost"];
+    HOSTS.iter().any(|host| {
+        let Some(rest) = bytes.strip_prefix(*host) else {
+            return false;
+        };
+        rest.first().is_none_or(|byte| matches!(*byte, b'/' | b':' | b'?' | b'#'))
+    })
 }
 
 /// Accepts non-empty display text of at most 320 characters (spec §4.1).
