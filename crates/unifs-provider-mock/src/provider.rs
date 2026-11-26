@@ -3,13 +3,15 @@
 //! Micro-features fill one operation at a time in the order of spec §11.
 
 use unifs_provider_api::{
-    earliest_objects, validate_mime_type, validate_object_info, validate_object_name, AccountInfo,
-    ByteRange, CancelFlag, Capabilities, DownloadBody, Error, ListPage, LocationKind, MimeType,
-    ObjectInfo, ObjectName, PageRequest, ProviderChecksumAlg, ProviderFuture, ProviderObjectId,
-    ProviderTimestamp, StorageProvider, UploadSession, UploadToken,
+    download_plan, earliest_objects, validate_mime_type, validate_object_info,
+    validate_object_name, AccountInfo, ByteRange, CancelFlag, Capabilities, DownloadBody, Error,
+    ListPage, LocationKind, MimeType, ObjectInfo, ObjectName, PageRequest, ProviderChecksumAlg,
+    ProviderFuture, ProviderObjectId, ProviderTimestamp, StorageProvider, UploadSession,
+    UploadToken,
 };
 
 use crate::clock::stamp_from_clock;
+use crate::download::MockDownloadBody;
 use crate::factory::MockFactory;
 use crate::session::MockUploadSession;
 use crate::state::{location_name, Account, StoredSession, ROOT_NAME};
@@ -130,10 +132,34 @@ impl StorageProvider for MockProvider {
 
     fn open_download(
         &self,
-        _object_id: &ProviderObjectId,
-        _range: Option<ByteRange>,
+        object_id: &ProviderObjectId,
+        range: Option<ByteRange>,
     ) -> ProviderFuture<'_, Box<dyn DownloadBody>> {
-        ready(Err(Error::internal()))
+        let result = self.factory.lock().and_then(|state| {
+            let account = state.account(self.account).ok_or_else(Error::internal)?;
+            let stored = account
+                .objects
+                .iter()
+                .find(|stored| {
+                    stored.info.provider_object_id.as_slice() == object_id.as_str().as_bytes()
+                })
+                .ok_or_else(Error::download_not_found)?;
+            // A rejected plan opens no body (spec §6.8).
+            let capabilities = Capabilities {
+                piece_alignment: state.alignment,
+                checksum_algorithm: ProviderChecksumAlg::Md5,
+                range_reads: state.range_reads,
+            };
+            let plan = download_plan(&capabilities, stored.info.size, range)?;
+            Ok(Box::new(MockDownloadBody {
+                factory: self.factory.clone(),
+                account: self.account,
+                object_id: object_id.as_str().to_owned(),
+                plan,
+                position: 0,
+            }) as Box<dyn DownloadBody>)
+        });
+        ready(result)
     }
 
     fn stat(&self, object_id: &ProviderObjectId) -> ProviderFuture<'_, ObjectInfo> {
