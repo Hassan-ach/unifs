@@ -114,7 +114,7 @@ For each crate: write the failing test first (unit, then property, then integrat
 
 ### 4.3 Error model
 
-- One `thiserror` enum per crate. `anyhow` only in binaries and tests.
+- One `thiserror` enum per crate. `anyhow` only in binaries and tests. A crate that implements a contract whose error type another crate defines reuses that type and defines none of its own (for example `unifs-provider-mock`).
 - Every error maps to a stable **kind**: `Transient`, `RateLimited`, `AuthExpired`, `QuotaExceeded`, `NotFound`, `Integrity`, `Conflict`, `UserActionRequired`, `Bug`. Retry and user-prompt logic depends only on the kind.
 - On the bus, errors travel as three fields: a stable code, the error kind, and a context. The context never contains raw provider text, tokens or secrets. The UI maps `code` to a localized message.
 
