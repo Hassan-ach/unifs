@@ -3,11 +3,11 @@
 //! Micro-features fill one operation at a time in the order of spec §11.
 
 use unifs_provider_api::{
-    download_plan, earliest_objects, validate_mime_type, validate_object_info,
-    validate_object_name, AccountInfo, ByteRange, CancelFlag, Capabilities, DownloadBody, Error,
-    ListPage, LocationKind, MimeType, ObjectInfo, ObjectName, PageRequest, ProviderChecksumAlg,
-    ProviderFuture, ProviderObjectId, ProviderTimestamp, StorageProvider, UploadSession,
-    UploadToken,
+    download_plan, earliest_objects, validate_find_result, validate_mime_type,
+    validate_object_info, validate_object_name, AccountInfo, ByteRange, CancelFlag, Capabilities,
+    DownloadBody, Error, ListPage, LocationKind, MimeType, ObjectInfo, ObjectName, PageRequest,
+    ProviderChecksumAlg, ProviderFuture, ProviderObjectId, ProviderTimestamp, StorageProvider,
+    UploadSession, UploadToken,
 };
 
 use crate::clock::stamp_from_clock;
@@ -177,10 +177,27 @@ impl StorageProvider for MockProvider {
 
     fn find_by_name(
         &self,
-        _location_id: &ProviderObjectId,
-        _name: &ObjectName,
+        location_id: &ProviderObjectId,
+        name: &ObjectName,
     ) -> ProviderFuture<'_, Vec<ObjectInfo>> {
-        ready(Err(Error::internal()))
+        let result = self.factory.lock().and_then(|state| {
+            let account = state.account(self.account).ok_or_else(Error::internal)?;
+            if !account.is_folder(location_id.as_str()) {
+                return Err(Error::location_not_found());
+            }
+            // Every visible child with that name, in the provider-api sort key
+            // of creation time, name bytes, then id bytes (spec §4.3, §6.9).
+            let mut children = account.children(Some(location_id.as_str()), name.as_bytes());
+            children.sort_by(|left, right| {
+                (&left.created_at, left.name.as_slice(), left.provider_object_id.as_slice()).cmp(&(
+                    &right.created_at,
+                    right.name.as_slice(),
+                    right.provider_object_id.as_slice(),
+                ))
+            });
+            validate_find_result(&children)
+        });
+        ready(result)
     }
 
     fn list_page<'a>(
