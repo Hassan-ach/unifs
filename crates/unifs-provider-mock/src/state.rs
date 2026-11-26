@@ -81,6 +81,8 @@ pub(crate) struct Account {
     pub(crate) fail_after_upload: Option<u64>,
     /// The unspent download limit, attached at the next open (spec §6.8).
     pub(crate) fail_after_download: Option<u64>,
+    /// Page-token texts this account issued (§5.2: `0` is never issued).
+    pub(crate) issued_page_tokens: Vec<String>,
 }
 
 impl Account {
@@ -172,6 +174,15 @@ impl Account {
             .filter(|stored| {
                 stored.parent.as_deref() == parent && stored.info.name.as_slice() == name
             })
+            .map(|stored| stored.info.clone())
+            .collect()
+    }
+
+    /// Every visible child of one location, any name (spec §6.9).
+    pub(crate) fn children_of(&self, parent: &str) -> Vec<ObjectInfo> {
+        self.objects
+            .iter()
+            .filter(|stored| stored.parent.as_deref() == Some(parent))
             .map(|stored| stored.info.clone())
             .collect()
     }

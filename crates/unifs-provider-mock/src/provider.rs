@@ -4,10 +4,10 @@
 
 use unifs_provider_api::{
     download_plan, earliest_objects, validate_find_result, validate_mime_type,
-    validate_object_info, validate_object_name, AccountInfo, ByteRange, CancelFlag, Capabilities,
-    DownloadBody, Error, ListPage, LocationKind, MimeType, ObjectInfo, ObjectName, PageRequest,
-    ProviderChecksumAlg, ProviderFuture, ProviderObjectId, ProviderTimestamp, StorageProvider,
-    UploadSession, UploadToken,
+    validate_object_info, validate_object_name, validate_page_request, AccountInfo, ByteRange,
+    CancelFlag, Capabilities, DownloadBody, Error, ListPage, LocationKind, MimeType, ObjectInfo,
+    ObjectName, PageRequest, ProviderChecksumAlg, ProviderFuture, ProviderObjectId,
+    ProviderTimestamp, StorageProvider, UploadSession, UploadToken,
 };
 
 use crate::clock::stamp_from_clock;
@@ -202,11 +202,62 @@ impl StorageProvider for MockProvider {
 
     fn list_page<'a>(
         &'a self,
-        _location_id: &'a ProviderObjectId,
-        _request: &'a PageRequest,
-        _cancel: &'a CancelFlag,
+        location_id: &'a ProviderObjectId,
+        request: &'a PageRequest,
+        cancel: &'a CancelFlag,
     ) -> ProviderFuture<'a, ListPage> {
-        ready(Err(Error::internal()))
+        let result = self.factory.lock().and_then(|mut state| {
+            // Section 6.1 step 1: an already-set flag cancels before anything else.
+            if cancel.is_cancelled() {
+                return Err(Error::cancelled());
+            }
+            // Section 6.1 step 3: page-request checks run unchanged.
+            let request = validate_page_request(request.page_size, request.page_token.as_deref())?;
+            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
+            if !account.is_folder(location_id.as_str()) {
+                return Err(Error::location_not_found());
+            }
+
+            // Children in the provider-api sort key (spec §6.9).
+            let mut children = account.children_of(location_id.as_str());
+            children.sort_by(|left, right| {
+                (&left.created_at, left.name.as_slice(), left.provider_object_id.as_slice()).cmp(&(
+                    &right.created_at,
+                    right.name.as_slice(),
+                    right.provider_object_id.as_slice(),
+                ))
+            });
+
+            let skip = match request.page_token.as_deref() {
+                None | Some("") => 0u64,
+                Some(text) => {
+                    let issued =
+                        account.issued_page_tokens.iter().any(|candidate| candidate == text);
+                    if !issued {
+                        return Err(Error::internal());
+                    }
+                    text.parse::<u64>().map_err(|_| Error::internal())?
+                }
+            };
+
+            let count = children.len() as u64;
+            if skip >= count {
+                return Ok(ListPage { items: Vec::new(), next_token: None });
+            }
+            let end = skip.saturating_add(request.page_size).min(count);
+            let items =
+                children.get(skip as usize..end as usize).ok_or_else(Error::internal)?.to_vec();
+            let next_token = if skip.saturating_add(request.page_size) < count {
+                let next_skip = skip.saturating_add(request.page_size);
+                let text = next_skip.to_string();
+                account.issued_page_tokens.push(text.clone());
+                Some(text)
+            } else {
+                None
+            };
+            Ok(ListPage { items, next_token })
+        });
+        ready(result)
     }
 
     fn delete_object(&self, _object_id: &ProviderObjectId) -> ProviderFuture<'_, ()> {
