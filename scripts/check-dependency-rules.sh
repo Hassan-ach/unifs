@@ -127,13 +127,18 @@ done
 
 # Rule 2: unifs-ui-* may depend only on unifs-protocol and unifs-types.
 for ui in "${UI_CRATES[@]}"; do
+  # Skip UI crates that aren't in this workspace — a test fixture may not
+  # include them, and `direct_workspace_deps` would return nothing anyway.
+  has_package "$ui" || continue
   deps=()
   while IFS= read -r dep; do
     dep="${dep%$'\r'}"
     [[ -z "$dep" ]] && continue
     deps+=("$dep")
   done < <(direct_workspace_deps "$ui")
-  for dep in "${deps[@]}"; do
+  # Guard against the empty-array nounset pitfall: `${deps[@]}` with
+  # `set -u` is an unbound variable when `deps` has no elements.
+  for dep in ${deps[@]+"${deps[@]}"}; do
     if [[ "$dep" != "unifs-protocol" && "$dep" != "unifs-types" ]]; then
       fail "rule 2 — \`$ui\` has forbidden workspace dependency \`$dep\`"
     fi
