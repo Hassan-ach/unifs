@@ -77,10 +77,12 @@ impl MockFactory {
         let display_identifier = validate_display_identifier(&format!("user-{number}@mock.local"))?;
         let bytes = credential_bytes(number);
         let credentials = validate_credentials(&bytes)?;
+        let quota = state.initial_quota;
         state.accounts.push(Account {
             number,
             display_identifier: display_identifier.clone(),
             credentials: bytes,
+            quota,
         });
         state.account_counter = number;
         Ok(ConnectedAccount {

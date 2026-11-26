@@ -24,11 +24,11 @@ pub(crate) fn parse_credential(bytes: &[u8]) -> Option<u64> {
 }
 
 /// One successful authorize result (spec §3, §6.2).
-#[allow(dead_code)] // `number` and `display_identifier` are read by later micro-features.
 pub(crate) struct Account {
     pub(crate) number: u64,
     pub(crate) display_identifier: DisplayIdentifier,
     pub(crate) credentials: Vec<u8>,
+    pub(crate) quota: QuotaState,
 }
 
 impl Account {
@@ -38,7 +38,7 @@ impl Account {
 }
 
 /// Factory-wide mutable state behind one lock (spec §6.1).
-#[allow(dead_code)] // `clock` and `initial_quota` are read by later micro-features.
+#[allow(dead_code)] // `clock` is read by a later micro-feature (spec §11 item 6).
 pub(crate) struct FactoryState {
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) alignment: u64,

@@ -37,7 +37,14 @@ impl StorageProvider for MockProvider {
     }
 
     fn account_info(&self) -> ProviderFuture<'_, AccountInfo> {
-        ready(Err(Error::internal()))
+        let result = self.factory.lock().and_then(|state| {
+            let account = state.account(self.account).ok_or_else(Error::internal)?;
+            Ok(AccountInfo {
+                display_identifier: account.display_identifier.clone(),
+                quota: account.quota,
+            })
+        });
+        ready(result)
     }
 
     fn ensure_location(&self, _kind: LocationKind) -> ProviderFuture<'_, ProviderObjectId> {
