@@ -12,12 +12,29 @@ pub(crate) fn credential_bytes(number: u64) -> Vec<u8> {
     bytes
 }
 
+/// Parses a version-1 credential into its account counter (spec §5.6).
+pub(crate) fn parse_credential(bytes: &[u8]) -> Option<u64> {
+    let (version, counter) = bytes.split_first()?;
+    if *version != 1 || counter.len() != 8 {
+        return None;
+    }
+    let mut array = [0u8; 8];
+    array.copy_from_slice(counter);
+    Some(u64::from_be_bytes(array))
+}
+
 /// One successful authorize result (spec §3, §6.2).
-#[allow(dead_code)] // Fields are read by later micro-features (spec §11 items 3–7).
+#[allow(dead_code)] // `number` and `display_identifier` are read by later micro-features.
 pub(crate) struct Account {
     pub(crate) number: u64,
     pub(crate) display_identifier: DisplayIdentifier,
     pub(crate) credentials: Vec<u8>,
+}
+
+impl Account {
+    pub(crate) fn matches_credentials(&self, bytes: &[u8]) -> bool {
+        self.credentials.as_slice() == bytes
+    }
 }
 
 /// Factory-wide mutable state behind one lock (spec §6.1).

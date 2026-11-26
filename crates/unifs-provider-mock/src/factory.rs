@@ -9,7 +9,7 @@ use unifs_provider_api::{
 };
 
 use crate::provider::MockProvider;
-use crate::state::{credential_bytes, Account, FactoryState};
+use crate::state::{credential_bytes, parse_credential, Account, FactoryState};
 use crate::support::ready;
 
 /// One in-memory factory. Two factories share no state (spec §1.2, §6.1).
@@ -54,8 +54,15 @@ impl ProviderFactory for MockFactory {
         ready(self.authorize_impl(host))
     }
 
-    fn restore(&self, _credentials: &[u8]) -> Result<Box<dyn StorageProvider>, Error> {
-        Err(Error::internal())
+    fn restore(&self, credentials: &[u8]) -> Result<Box<dyn StorageProvider>, Error> {
+        validate_credentials(credentials)?;
+        parse_credential(credentials).ok_or_else(Error::credentials_rejected)?;
+        let state = self.lock()?;
+        if state.accounts.iter().any(|account| account.matches_credentials(credentials)) {
+            Ok(Box::new(MockProvider))
+        } else {
+            Err(Error::credentials_rejected())
+        }
     }
 }
 
