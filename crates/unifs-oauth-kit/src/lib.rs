@@ -7,12 +7,14 @@
 mod base64url;
 mod error;
 mod pkce;
+mod redirect;
 mod secret;
 mod state;
 
 pub use base64url::base64url_no_pad;
 pub use error::{Error, ErrorDetail, REDIRECT_PATH_MAX};
 pub use pkce::{challenge_of, generate_pkce};
+pub use redirect::{build_redirect_uri, validate_redirect_path};
 pub use secret::SecretValue;
 pub use state::{generate_state, states_match};
 pub use unifs_support::ErrorKindOf;
