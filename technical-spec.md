@@ -89,7 +89,7 @@ Companion to the *Project Specification & Architecture Blueprint v2.1*. The blue
 | Credential store | `keyring` |
 | Secrets in memory | `secrecy`, `zeroize` |
 | OAuth | `oauth2`, `open` (browser), a minimal HTTP listener for the loopback |
-| Crypto | `argon2`, `chacha20poly1305` (including its STREAM support), `hkdf`, `sha2`, `blake3`, `rand`/`getrandom` |
+| Crypto | `argon2`, `chacha20poly1305` (including its STREAM support), `hkdf`, `sha2`, `blake3`, `md-5` (provider MD5 checksum computed by `unifs-provider-mock` and `unifs-storage`), `rand`/`getrandom` |
 | Media | `image`, `kamadak-exif`, `mime_guess`/`infer`; ffmpeg (external) for video frames |
 | Paths | `directories` |
 | IDs, time | `uuid`, `time` or `chrono` |
