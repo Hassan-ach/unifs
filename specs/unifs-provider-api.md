@@ -311,7 +311,7 @@ The sort key, from most significant to least, is:
 
 1. Creation time, compared by specs/unifs-types.md 4.3 `compare_provider_timestamps` (parsed millisecond when both parse, otherwise the original strings).
 2. Object name, as raw bytes, shorter-or-equal prefix first.
-3. Provider object id, as UTF-8 bytes, the same byte order.
+3. Provider object id, compared as its raw bytes in byte order. The comparison does not decode those bytes and does not replace an undecodable sequence with an empty string. Valid ids are UTF-8, so the byte order is the UTF-8 byte order.
 
 `earliest_objects` keeps every input whose creation time compares equal to the earliest creation time in the input, then orders that subsequence by name and then by provider object id. It does not drop ties. An empty input yields an empty subsequence.
 
@@ -593,6 +593,7 @@ The in-crate stub from micro-feature 11 is test-only. The deterministic provider
 | Session overlap code | `provider.upload.session_busy` is not a catalog code. Exclusive send and a consuming finish already make that state unreachable, so the earlier choice to keep an unused stable code is dropped | user decision |
 | Error context location | An error context does not carry a location kind. Context stays numeric, plus a retry-after when the rate or quota error has one | user decision |
 | Closed error construction | An error is built only by its constructor. The context field and the functions that fill context are not public. Readers still see the code, the detail token, and the numeric fields | user decision |
+| Find id order | The object id is ordered as raw bytes. The comparison does not decode the bytes and does not treat an undecodable id as empty | user decision |
 | Async shape | Object-safe traits. Futures are standard-library trait objects. No tokio type | technical-spec.md 4.6; default, not overruled |
 | Secret handling | `zeroize` on credentials and tokens. No `secrecy` dependency | technical-spec.md 3.3, 4.4; default, not overruled |
 | Error catalog | Section 7.2 is closed. No provider response text. Retry-after is optional transport only | technical-spec.md 4.3; specs/unifs-support.md 6.2 |

@@ -154,14 +154,9 @@ pub fn validate_find_result(items: &[ObjectInfo]) -> Result<Vec<ObjectInfo>, Err
 }
 
 fn sort_key(info: &ObjectInfo) -> (&crate::ProviderTimestamp, &[u8], &[u8]) {
-    let id = std::str::from_utf8(&info.provider_object_id).unwrap_or_default();
-    (&info.created_at, info.name.as_slice(), id.as_bytes())
+    (&info.created_at, info.name.as_slice(), info.provider_object_id.as_slice())
 }
 
 fn name_then_id(left: &ObjectInfo, right: &ObjectInfo) -> std::cmp::Ordering {
-    left.name.cmp(&right.name).then_with(|| {
-        let left_id = std::str::from_utf8(&left.provider_object_id).unwrap_or_default();
-        let right_id = std::str::from_utf8(&right.provider_object_id).unwrap_or_default();
-        left_id.as_bytes().cmp(right_id.as_bytes())
-    })
+    left.name.cmp(&right.name).then_with(|| left.provider_object_id.cmp(&right.provider_object_id))
 }

@@ -54,6 +54,18 @@ fn earliest_objects_keeps_all_earliest_ties_in_key_order() {
 }
 
 #[test]
+fn earliest_id_ties_follow_raw_bytes() {
+    // specs/unifs-provider-api.md §6.4: the id key is the raw bytes, with no text decoding.
+    let mut high = info("2026-01-01T00:00:00Z", "placeholder", "same.bin");
+    let mut low = high.clone();
+    high.provider_object_id = vec![0xff];
+    low.provider_object_id = vec![0x01];
+    let ordered = earliest_objects(&[high, low]);
+    assert_eq!(ordered[0].provider_object_id, &[0x01]);
+    assert_eq!(ordered[1].provider_object_id, &[0xff]);
+}
+
+#[test]
 fn earliest_objects_handles_empty_single_and_unparsed_times() {
     assert!(earliest_objects(&[]).is_empty());
 
