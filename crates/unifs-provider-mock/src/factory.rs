@@ -77,6 +77,32 @@ impl MockFactory {
         account.create_folder(Some(parent_id), name.as_bytes(), stamp)
     }
 
+    /// Replaces one visible object's creation time (spec §4.4, §6.11).
+    pub fn set_created_at(
+        &self,
+        credentials: &[u8],
+        object_id: &ProviderObjectId,
+        created_at: &str,
+    ) -> Result<(), Error> {
+        validate_credentials(credentials)?;
+        if created_at.len() > ProviderTimestamp::MAX_ORIGINAL_LEN {
+            return Err(Error::object_info_timestamp());
+        }
+        let mut state = self.lock()?;
+        let account = state
+            .account_mut_by_credentials(credentials)
+            .ok_or_else(Error::credentials_rejected)?;
+        let stored = account
+            .objects
+            .iter_mut()
+            .find(|stored| {
+                stored.info.provider_object_id.as_slice() == object_id.as_str().as_bytes()
+            })
+            .ok_or_else(Error::stat_not_found)?;
+        stored.info.created_at = ProviderTimestamp::from_provider_string(created_at.to_owned());
+        Ok(())
+    }
+
     /// Replaces one account's quota mode and total (spec §4.4, §6.5).
     pub fn set_quota(&self, credentials: &[u8], quota: QuotaState) -> Result<(), Error> {
         validate_credentials(credentials)?;
