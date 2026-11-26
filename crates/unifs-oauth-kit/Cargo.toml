@@ -14,6 +14,7 @@ name = "unifs_oauth_kit"
 
 [dependencies]
 base64 = "0.22.1"
+sha2 = "0.10.9"
 thiserror = "2.0.17"
 unifs-support = { path = "../unifs-support" }
 unifs-types = { path = "../unifs-types" }
