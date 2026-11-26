@@ -23,3 +23,8 @@ test-util = ["unifs-support/test-util"]
 name = "fixed_rng"
 path = "tests/fixed_rng.rs"
 required-features = ["test-util"]
+
+[[test]]
+name = "failing_rng"
+path = "tests/failing_rng.rs"
+required-features = ["test-util"]
