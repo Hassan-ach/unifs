@@ -79,6 +79,18 @@ fn catalog_errors() -> Vec<Error> {
 }
 
 #[test]
+fn only_constructors_can_build_an_error() {
+    // specs/unifs-provider-api.md §7.1: variants stay private; builders stay in the crate.
+    let source = include_str!("../src/error.rs");
+    assert!(source.contains("enum Catalog {"), "catalog variants must be private");
+    assert!(!source.contains("pub enum Error"), "Error must not be a public enum");
+    assert!(
+        !source.contains("\n    pub fn identity") && !source.contains("\n    pub fn with_"),
+        "context builders are still public"
+    );
+}
+
+#[test]
 fn error_context_does_not_carry_a_location_kind() {
     // specs/unifs-provider-api.md §7.1: context is numeric, with no location kind.
     let source = include_str!("../src/error.rs");

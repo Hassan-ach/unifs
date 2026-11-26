@@ -395,7 +395,7 @@ Authorize reads time only through the host clock. Later provider operations read
 
 ### 7.1 Error type
 
-One `thiserror` enum belongs to this crate (technical-spec.md 4.3). Each variant carries a stable code, a static detail token, and the optional numeric context named below. Context may include lengths, offsets, sizes, alignment, page size, and a retry-after in milliseconds. It never includes a location kind, credential bytes, token bytes, URLs, display identifiers, object bytes, provider response text, or a free-form string.
+One `thiserror` enum belongs to this crate (technical-spec.md 4.3). That enum is private. The public error is a single value callers build only through the named constructors. The context inside each variant, and the functions that fill that context, are not public. Callers can read the stable code, the detail token, and the numeric fields. Context may include lengths, offsets, sizes, alignment, page size, and a retry-after in milliseconds. It never includes a location kind, credential bytes, token bytes, URLs, display identifiers, object bytes, provider response text, or a free-form string.
 
 | Error | Detail token | Numeric context |
 | --- | --- | --- |
@@ -592,6 +592,7 @@ The in-crate stub from micro-feature 11 is test-only. The deterministic provider
 | Concurrency | Shared provider. Send borrows one session exclusively; finish consumes it; overlap is unrepresentable. Download read borrows one body exclusively | technical-spec.md 4.5 concurrency; user decision on §6.6/§6.9 conflict |
 | Session overlap code | `provider.upload.session_busy` is not a catalog code. Exclusive send and a consuming finish already make that state unreachable, so the earlier choice to keep an unused stable code is dropped | user decision |
 | Error context location | An error context does not carry a location kind. Context stays numeric, plus a retry-after when the rate or quota error has one | user decision |
+| Closed error construction | An error is built only by its constructor. The context field and the functions that fill context are not public. Readers still see the code, the detail token, and the numeric fields | user decision |
 | Async shape | Object-safe traits. Futures are standard-library trait objects. No tokio type | technical-spec.md 4.6; default, not overruled |
 | Secret handling | `zeroize` on credentials and tokens. No `secrecy` dependency | technical-spec.md 3.3, 4.4; default, not overruled |
 | Error catalog | Section 7.2 is closed. No provider response text. Retry-after is optional transport only | technical-spec.md 4.3; specs/unifs-support.md 6.2 |

@@ -10,24 +10,32 @@ macro_rules! error_catalog {
         $constructor:ident ( $($arg:ident : $arg_ty:ty),* ) => $variant:ident,
             $code:literal, $detail:expr, $kind:ident, $context:ident ( $($context_arg:expr),* );
     )+) => {
-        /// One error value per provider failure. Context holds numbers and static
-        /// tokens only; it never holds bytes, URLs, identifiers, or provider text.
+        /// Private catalog. Callers build [`Error`] only through its constructors.
         #[derive(Clone, PartialEq, Eq, thiserror::Error)]
-        pub enum Error {
+        enum Catalog {
             $(
                 #[error("{context}")]
                 $variant { context: Box<ErrorContext> },
             )+
         }
 
+        /// One error value per provider failure. Context holds numbers and static
+        /// tokens only; it never holds bytes, URLs, identifiers, or provider text.
+        #[derive(Clone, PartialEq, Eq)]
+        pub struct Error {
+            inner: Catalog,
+        }
+
         impl Error {
             $(
                 #[must_use]
                 pub fn $constructor($($arg: $arg_ty),*) -> Self {
-                    Self::$variant {
-                        context: Box::new(
-                            ErrorContext::new($code, $detail).$context($($context_arg),*),
-                        ),
+                    Self {
+                        inner: Catalog::$variant {
+                            context: Box::new(
+                                ErrorContext::new($code, $detail).$context($($context_arg),*),
+                            ),
+                        },
                     }
                 }
             )+
@@ -37,8 +45,8 @@ macro_rules! error_catalog {
             /// Stable bus code (specs/unifs-provider-api.md §7.2).
             #[must_use]
             pub fn code(&self) -> &'static str {
-                match self {
-                    $( Self::$variant { .. } => $code, )+
+                match &self.inner {
+                    $( Catalog::$variant { .. } => $code, )+
                 }
             }
 
@@ -51,8 +59,8 @@ macro_rules! error_catalog {
             /// Numeric and static-token context, safe for the bus.
             #[must_use]
             pub fn context(&self) -> &ErrorContext {
-                match self {
-                    $( Self::$variant { context } => context.as_ref(), )+
+                match &self.inner {
+                    $( Catalog::$variant { context } => context.as_ref(), )+
                 }
             }
         }
@@ -60,8 +68,8 @@ macro_rules! error_catalog {
         /// Cross-crate kind, derived only from the closed catalog.
         #[must_use]
         pub fn error_kind_of(error: &Error) -> ErrorKind {
-            match error {
-                $( Error::$variant { .. } => ErrorKind::$kind, )+
+            match &error.inner {
+                $( Catalog::$variant { .. } => ErrorKind::$kind, )+
             }
         }
 
@@ -201,37 +209,17 @@ impl ErrorContext {
     }
 
     #[must_use]
-    pub fn identity(self) -> Self {
+    pub(crate) fn identity(self) -> Self {
         self
     }
 
     #[must_use]
-    pub fn with_length(self, actual: u64, maximum: u64) -> Self {
+    pub(crate) fn with_length(self, actual: u64, maximum: u64) -> Self {
         Self { actual: Some(actual), maximum: Some(maximum), ..self }
     }
 
     #[must_use]
-    pub fn with_alignment(self, alignment: u64) -> Self {
-        Self { alignment: Some(alignment), ..self }
-    }
-
-    #[must_use]
-    pub fn with_total_size(self, total_size: u64) -> Self {
-        Self { total_size: Some(total_size), ..self }
-    }
-
-    #[must_use]
-    pub fn with_offset(self, offset: u64) -> Self {
-        Self { offset: Some(offset), ..self }
-    }
-
-    #[must_use]
-    pub fn with_piece_length(self, piece_length: u64) -> Self {
-        Self { piece_length: Some(piece_length), ..self }
-    }
-
-    #[must_use]
-    pub fn with_piece_context(
+    pub(crate) fn with_piece_context(
         self,
         alignment: u64,
         total_size: u64,
@@ -248,12 +236,7 @@ impl ErrorContext {
     }
 
     #[must_use]
-    pub fn with_confirmed_offset(self, confirmed_offset: u64) -> Self {
-        Self { confirmed_offset: Some(confirmed_offset), ..self }
-    }
-
-    #[must_use]
-    pub fn with_offset_context(self, alignment: u64, total_size: u64, offset: u64) -> Self {
+    pub(crate) fn with_offset_context(self, alignment: u64, total_size: u64, offset: u64) -> Self {
         Self {
             alignment: Some(alignment),
             total_size: Some(total_size),
@@ -263,12 +246,7 @@ impl ErrorContext {
     }
 
     #[must_use]
-    pub fn with_supplied_offset(self, supplied_offset: u64) -> Self {
-        Self { supplied_offset: Some(supplied_offset), ..self }
-    }
-
-    #[must_use]
-    pub fn with_offsets(self, confirmed_offset: u64, supplied_offset: u64) -> Self {
+    pub(crate) fn with_offsets(self, confirmed_offset: u64, supplied_offset: u64) -> Self {
         Self {
             confirmed_offset: Some(confirmed_offset),
             supplied_offset: Some(supplied_offset),
@@ -277,27 +255,27 @@ impl ErrorContext {
     }
 
     #[must_use]
-    pub fn with_incomplete_context(self, confirmed_offset: u64, total_size: u64) -> Self {
+    pub(crate) fn with_incomplete_context(self, confirmed_offset: u64, total_size: u64) -> Self {
         Self { confirmed_offset: Some(confirmed_offset), total_size: Some(total_size), ..self }
     }
 
     #[must_use]
-    pub fn with_page_size(self, page_size: u64) -> Self {
+    pub(crate) fn with_page_size(self, page_size: u64) -> Self {
         Self { page_size: Some(page_size), ..self }
     }
 
     #[must_use]
-    pub fn with_chunk_size(self, supplied: u64) -> Self {
+    pub(crate) fn with_chunk_size(self, supplied: u64) -> Self {
         Self { chunk_size: Some(supplied), ..self }
     }
 
     #[must_use]
-    pub fn with_start_offset(self, start_offset: u64) -> Self {
+    pub(crate) fn with_start_offset(self, start_offset: u64) -> Self {
         Self { start_offset: Some(start_offset), ..self }
     }
 
     #[must_use]
-    pub fn with_retry_after(self, retry_after_ms: Option<u64>) -> Self {
+    pub(crate) fn with_retry_after(self, retry_after_ms: Option<u64>) -> Self {
         Self { retry_after_ms, ..self }
     }
 
@@ -387,8 +365,22 @@ impl fmt::Display for ErrorContext {
     }
 }
 
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.inner, f)
+    }
+}
+
+impl fmt::Debug for Catalog {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(self, f)
     }
 }
+
+impl std::error::Error for Error {}
