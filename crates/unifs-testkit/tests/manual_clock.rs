@@ -41,6 +41,33 @@ fn clones_observe_one_instant() {
     assert_eq!(clock.now().expect("in range").unix_ms, 1_000);
 }
 
+/// spec §6.3: the manual clock is safe to share, so overlapping advances on
+/// clones must all land; no update may be lost between a read and a write.
+#[test]
+fn concurrent_advances_on_clones_all_land() {
+    use std::sync::Arc;
+    use std::thread;
+
+    let clock = Arc::new(build_manual_clock(0).expect("zero is an accepted instant"));
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let clone = Arc::clone(&clock);
+        handles.push(thread::spawn(move || {
+            for _ in 0..5_000 {
+                clock_advance(&clone, 1).expect("the advance stays in range");
+            }
+        }));
+    }
+    for handle in handles {
+        handle.join().expect("the advancing thread did not panic");
+    }
+    assert_eq!(
+        clock.now().expect("in range").unix_ms,
+        20_000,
+        "every concurrent advance on a clone landed"
+    );
+}
+
 #[test]
 fn out_of_range_build_set_and_advance_are_rejected_and_leave_the_clock() {
     assert_eq!(

@@ -33,13 +33,15 @@ pub fn clock_set(clock: &ManualClock, unix_ms: i64) -> Result<(), unifs_support:
 
 /// Moves the shared instant by a signed delta (spec §5.1). A wrapping addition
 /// and a sum outside the accepted instants are both rejected, leaving the instant.
+/// One guard spans the read, the addition, the range check, and the write, so
+/// overlapping advances on clones cannot lose an update (spec §6.3).
 pub fn clock_advance(clock: &ManualClock, delta_ms: i64) -> Result<(), unifs_support::Error> {
-    let current = *clock.lock()?;
+    let mut current = clock.lock()?;
     let Some(sum) = current.checked_add(delta_ms) else {
         return Err(unifs_support::Error::invalid_timestamp());
     };
     validate_timestamp(sum)?;
-    *clock.lock()? = sum;
+    *current = sum;
     Ok(())
 }
 
