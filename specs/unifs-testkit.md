@@ -177,7 +177,7 @@ No format version. Case names are fixed for v1. A new case is added only by a sp
 
 ### 6.1 Clock and RNG
 
-`build_manual_clock` rejects an out-of-range count and returns no clock. `clock_set` and `clock_advance` leave the previous instant in place when they reject. `clock_advance` by zero succeeds. Two clones observe one instant: an advance through either clone is the value `clock_now` returns on the other.
+`build_manual_clock` rejects an out-of-range count and returns no clock. `clock_set` and `clock_advance` leave the previous instant in place when they reject. `clock_advance` by zero succeeds. Two clones observe one instant: an advance through either clone is the value `clock_now` returns on the other. Overlapping advances on clones all land: no advance is lost between a read and a write.
 
 `clock_now` does not move the instant. Equal instants across two reads are allowed (specs/unifs-support.md §4.1). Support's stepped clock is not this clock: that value is not shared across clones, and this crate's `now` does not advance.
 
@@ -190,6 +190,8 @@ The suite checks the prefix and the page cap first. A rejected input returns `te
 It then runs the cases below in order. A case whose required earlier case did not pass fails with detail `skipped_dependency` and makes no provider call. Every other case still runs. The requirements are: cases 8 through 13 and 18 through 25 need case 5; case 11 also needs case 4; cases 11, 12, and 15 also need case 2; cases 14, 15, and 24 need case 9; case 21 needs case 18; case 22 needs case 21. Case 26 always runs and deletes only ids this run finished and has not already deleted. Provider calls go through the trait on the supplied provider, except `identify` and `restore`, which use the factory. The suite compares checksums with MD5 of the bytes it sent. Empty and short checksums must also equal section 5.3.
 
 Object information is accepted only when `validate_object_info` accepts it. Find results must pass `validate_find_result`. List pages must pass `validate_list_page`. Those validator failures fail the case with detail `code`.
+
+The suite reads each planned object whole with a bound of the payload length it sent plus one chunk. A provider that keeps returning bytes stops the read there, and the overlong bytes fail the case's `bytes` comparison; the read never grows without bound.
 
 Creation-time reporting, for every finished object the suite stats immediately after finish: the creation-time string and the modification-time string equal the strings on the finish result, the name equals the requested name, and the size equals the payload length.
 
@@ -222,7 +224,7 @@ Creation-time reporting, for every finished object the suite stats immediately a
 | 25 | cancel_list | Section 6.2.5 | `code` |
 | 26 | cleanup | Section 6.2.6 | `cleanup` |
 
-A passed row has detail `ok`, expected `ok`, and actual `ok`. A `code` failure carries the expected code or `ok`, and the actual provider code. A `bytes`, `checksum`, `name`, `size`, `time`, `id`, `count`, `order`, `capabilities`, or `quota` failure carries expected `equal` and actual `differ`.
+A passed row has detail `ok`, expected `ok`, and actual `ok`. A `code` failure carries the expected code or `ok`, and the actual provider code. A `bytes`, `checksum`, `name`, `size`, `time`, `id`, `count`, `order`, `capabilities`, or `quota` failure carries expected `equal` and actual `differ`. A call that succeeds but reports a wrong value carries expected `equal` and actual `differ` as well; in case 1 the expected token is the `gdrive` identifier code (user decision).
 
 #### 6.2.1 Capabilities and quota
 
@@ -235,6 +237,8 @@ Account info is one read on the supplied provider, and restore repeats it on the
 Resume payload and length are section 5.3. The first send is at offset 0 with length equal to the alignment from case 2. That length is a non-final piece. The confirmed offset becomes the alignment. `resume_upload` of the token on the original provider returns that offset. `resume_upload` of the same token on the provider from case 4 returns that offset. The second send is the last byte at that offset. Finish succeeds, stat size equals the payload length, the checksum equals MD5 of the payload, and a full read returns the payload.
 
 The bad-offset upload has length twice the alignment from case 2. Before any successful send, the suite sends a piece at offset equal to the alignment and length equal to the alignment. That piece is a legal final piece at the wrong offset. The call returns `provider.upload.offset_mismatch` with confirmed offset 0 and supplied offset equal to the alignment. A following confirmed-offset read returns 0. The suite does not finish this session. Find of `badoff` stays empty.
+
+The suite builds its fixtures from the reported alignment. An alignment whose payload length or whose twice is not representable, or that is larger than one download chunk (16 MiB), cannot build these objects: cases 11 and 12 fail with detail `code` and the actual `provider.capabilities.alignment` code (user decision).
 
 #### 6.2.3 Range
 
@@ -411,3 +415,7 @@ No binary golden file exists for this crate. Envelope, container, and vault gold
 | Fixtures | Text known answers only. Format goldens stay in crypto and vault | technical-spec.md 14; specs/unifs-support.md §5.3 |
 | External crates | `thiserror` and `md-5` only | technical-spec.md 3.3 |
 | Tests | 15 micro-features. CI runs both mock capability configurations | technical-spec.md 14, 17 phase 1 |
+| Report tokens of a successful call | A call that succeeds but reports a wrong value carries expected `equal` and actual `differ`; case 1's expected token is the `gdrive` identifier code. No fabricated codes | user decision |
+| Alignment ceiling | Cases 11 and 12 reject an alignment whose payload length or whose twice is not representable, or larger than one download chunk (16 MiB), with the `provider.capabilities.alignment` code. The suite never attempts an oversized fixture | user decision |
+| Bounded read | The suite's full read stops after one chunk past the payload length it sent; overlong bytes fail the `bytes` comparison | review; default |
+| Clock atomicity | `clock_advance` holds one guard across the read, the addition, and the write, so overlapping advances on clones never lose an update | review; spec §6.3 |
