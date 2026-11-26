@@ -18,6 +18,8 @@ pub(crate) struct MockDownloadBody {
     pub(crate) position: u64,
     /// The fail-after limit attached at open; spent by one transient read (spec §6.8).
     pub(crate) limit: Option<u64>,
+    /// Set when the plan can no longer be delivered; every later read fails (spec §6.8).
+    pub(crate) short: bool,
 }
 
 impl DownloadBody for MockDownloadBody {
@@ -27,11 +29,13 @@ impl DownloadBody for MockDownloadBody {
         _cancel: &'a CancelFlag,
     ) -> ProviderFuture<'a, Vec<u8>> {
         let result = self.factory.lock().and_then(|state| {
+            // Once the plan cannot be delivered, no further read succeeds (§6.8).
+            if self.short {
+                return Err(Error::download_short());
+            }
             // Cancel observation joins here (spec §11 item 22).
             // Section 6.8: the provider-api chunk-size rule runs first.
             validate_chunk_size(max_len)?;
-            // The short-read rule for a shrunken or deleted object joins here
-            // (spec §11 item 19).
             let account = state.account(self.account).ok_or_else(Error::internal)?;
             let stored = account
                 .objects
@@ -40,6 +44,15 @@ impl DownloadBody for MockDownloadBody {
                     stored.info.provider_object_id.as_slice() == self.object_id.as_bytes()
                 })
                 .ok_or_else(Error::download_not_found)?;
+
+            let DownloadPlan::Window { start, max_len: plan_len } = self.plan else {
+                return Ok(Vec::new()); // an empty plan reads succeed with no bytes
+            };
+            // The object must still contain every byte the plan has to deliver.
+            if start.saturating_add(plan_len) > stored.bytes.len() as u64 {
+                self.short = true;
+                return Err(Error::download_short());
+            }
 
             // Section 6.8: a read starting at or past the attached limit fails once
             // and spends it; later reads continue at the next plan byte.
@@ -51,9 +64,6 @@ impl DownloadBody for MockDownloadBody {
             }
             let window_cap = self.limit.map(|limit| limit.saturating_sub(self.position));
 
-            let DownloadPlan::Window { start, max_len: plan_len } = self.plan else {
-                return Ok(Vec::new()); // an empty plan reads succeed with no bytes
-            };
             let remaining = plan_len.saturating_sub(self.position);
             let wanted = max_len.min(remaining).min(window_cap.unwrap_or(u64::MAX));
             let from = start.saturating_add(self.position);

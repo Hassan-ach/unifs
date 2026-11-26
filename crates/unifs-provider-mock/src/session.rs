@@ -1,14 +1,12 @@
 //! The resumable upload session (spec §6.6, §6.7).
 
-use md5::{Digest, Md5};
-
 use unifs_provider_api::{
-    piece_accepted, CancelFlag, Error, ObjectInfo, ProviderChecksumAlg, ProviderFuture,
-    ProviderHash, UploadSession, UploadToken,
+    piece_accepted, CancelFlag, Error, ObjectInfo, ProviderFuture, UploadSession, UploadToken,
 };
 
 use crate::clock::stamp_from_clock;
 use crate::factory::MockFactory;
+use crate::state::md5_checksum;
 use crate::support::ready;
 
 /// The greatest alignment multiple at or below `cap`, or `start` when none is greater (§6.7).
@@ -135,11 +133,7 @@ impl MockUploadSession {
         // A clock failure while finish is choosing stamps (spec §6.6).
         let stamp = stamp_from_clock(state.clock.as_ref())?;
         let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
-        let mut hasher = Md5::new();
-        hasher.update(&buffer);
-        let digest: [u8; 16] = hasher.finalize().into();
-        let checksum =
-            ProviderHash { algorithm: ProviderChecksumAlg::Md5, digest: digest.to_vec() };
+        let checksum = md5_checksum(&buffer);
         let info =
             account.create_file(location, &name, total_size, stamp.clone(), checksum, buffer)?;
         account.sessions.remove(index);

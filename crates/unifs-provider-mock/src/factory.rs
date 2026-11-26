@@ -9,8 +9,11 @@ use unifs_provider_api::{
     ProviderTimestamp, QuotaState, StorageProvider,
 };
 
+use crate::clock::stamp_from_clock;
 use crate::provider::MockProvider;
-use crate::state::{credential_bytes, parse_credential, Account, FactoryState, ROOT_NAME};
+use crate::state::{
+    credential_bytes, md5_checksum, parse_credential, Account, FactoryState, ROOT_NAME,
+};
 use crate::support::ready;
 
 /// One in-memory factory. Two factories share no state (spec §1.2, §6.1).
@@ -96,6 +99,56 @@ impl MockFactory {
             .account_mut_by_credentials(credentials)
             .ok_or_else(Error::credentials_rejected)?;
         account.fail_after_download = Some(limit);
+        Ok(())
+    }
+
+    /// Replaces one visible object's bytes, size, MD5, and modified time (spec §4.4, §6.11).
+    pub fn modify_object(
+        &self,
+        credentials: &[u8],
+        object_id: &ProviderObjectId,
+        bytes: &[u8],
+    ) -> Result<(), Error> {
+        validate_credentials(credentials)?;
+        let mut state = self.lock()?;
+        // A clock failure leaves the object unchanged (spec §6.11).
+        let stamp = stamp_from_clock(state.clock.as_ref())?;
+        let account = state
+            .account_mut_by_credentials(credentials)
+            .ok_or_else(Error::credentials_rejected)?;
+        let stored = account
+            .objects
+            .iter_mut()
+            .find(|stored| {
+                stored.info.provider_object_id.as_slice() == object_id.as_str().as_bytes()
+            })
+            .ok_or_else(Error::stat_not_found)?;
+        stored.info.size = bytes.len() as u64;
+        stored.info.checksum = Some(md5_checksum(bytes));
+        stored.info.modified_at = stamp;
+        stored.bytes = bytes.to_vec();
+        Ok(())
+    }
+
+    /// Removes one visible object outside the trait (spec §4.4, §6.5).
+    pub fn delete_external(
+        &self,
+        credentials: &[u8],
+        object_id: &ProviderObjectId,
+    ) -> Result<(), Error> {
+        validate_credentials(credentials)?;
+        let mut state = self.lock()?;
+        let account = state
+            .account_mut_by_credentials(credentials)
+            .ok_or_else(Error::credentials_rejected)?;
+        let index = account
+            .objects
+            .iter()
+            .position(|stored| {
+                stored.info.provider_object_id.as_slice() == object_id.as_str().as_bytes()
+            })
+            .ok_or_else(Error::stat_not_found)?;
+        account.objects.remove(index);
         Ok(())
     }
 

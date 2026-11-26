@@ -3,9 +3,19 @@
 use std::sync::Arc;
 
 use unifs_provider_api::{
-    validate_upload_token, Clock, DisplayIdentifier, Error, LocationKind, ObjectInfo, ProviderHash,
-    ProviderObjectId, ProviderTimestamp, QuotaState, UploadToken,
+    validate_upload_token, Clock, DisplayIdentifier, Error, LocationKind, ObjectInfo,
+    ProviderChecksumAlg, ProviderHash, ProviderObjectId, ProviderTimestamp, QuotaState,
+    UploadToken,
 };
+
+/// The section 5.4 checksum of stored bytes: MD5 under the provider algorithm.
+pub(crate) fn md5_checksum(bytes: &[u8]) -> ProviderHash {
+    use md5::{Digest, Md5};
+    let mut hasher = Md5::new();
+    hasher.update(bytes);
+    let digest: [u8; 16] = hasher.finalize().into();
+    ProviderHash { algorithm: ProviderChecksumAlg::Md5, digest: digest.to_vec() }
+}
 
 /// 9 bytes: version and account counter (spec §5.2).
 pub(crate) fn credential_bytes(number: u64) -> Vec<u8> {
