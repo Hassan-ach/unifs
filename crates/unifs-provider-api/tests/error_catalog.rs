@@ -79,6 +79,13 @@ fn catalog_errors() -> Vec<Error> {
 }
 
 #[test]
+fn error_context_does_not_carry_a_location_kind() {
+    // specs/unifs-provider-api.md §7.1: context is numeric, with no location kind.
+    let source = include_str!("../src/error.rs");
+    assert!(!source.contains("location_kind"), "error context still carries a location kind");
+}
+
+#[test]
 fn session_busy_is_absent_from_the_catalog() {
     // specs/unifs-provider-api.md §6.6, §7.2: overlap cannot be expressed, so the code is gone.
     for line in FIXTURE.lines() {

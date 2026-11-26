@@ -193,7 +193,6 @@ pub struct ErrorContext {
     chunk_size: Option<u64>,
     start_offset: Option<u64>,
     retry_after_ms: Option<u64>,
-    location_kind: Option<&'static str>,
 }
 
 impl ErrorContext {
@@ -303,11 +302,6 @@ impl ErrorContext {
     }
 
     #[must_use]
-    pub fn with_location_kind(self, location_kind: &'static str) -> Self {
-        Self { location_kind: Some(location_kind), ..self }
-    }
-
-    #[must_use]
     pub fn actual(&self) -> Option<u64> {
         self.actual
     }
@@ -366,11 +360,6 @@ impl ErrorContext {
     pub fn retry_after_ms(&self) -> Option<u64> {
         self.retry_after_ms
     }
-
-    #[must_use]
-    pub fn location_kind(&self) -> Option<&'static str> {
-        self.location_kind
-    }
 }
 
 impl fmt::Display for ErrorContext {
@@ -393,9 +382,6 @@ impl fmt::Display for ErrorContext {
             if let Some(value) = value {
                 write!(f, " {key}={value}")?;
             }
-        }
-        if let Some(kind) = self.location_kind {
-            write!(f, " location_kind={kind}")?;
         }
         Ok(())
     }
