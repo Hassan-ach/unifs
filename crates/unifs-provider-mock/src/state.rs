@@ -70,7 +70,9 @@ pub(crate) struct Account {
     pub(crate) number: u64,
     pub(crate) display_identifier: DisplayIdentifier,
     pub(crate) credentials: Vec<u8>,
+    /// Quota mode, finite total, and the pinned used number (spec §5.5).
     pub(crate) quota: QuotaState,
+    pub(crate) pin_sum: u64,
     pub(crate) object_counter: u64,
     pub(crate) session_counter: u64,
     pub(crate) objects: Vec<StoredObject>,
@@ -80,6 +82,47 @@ pub(crate) struct Account {
 impl Account {
     pub(crate) fn matches_credentials(&self, bytes: &[u8]) -> bool {
         self.credentials.as_slice() == bytes
+    }
+
+    /// Sum of finished file sizes; folders are 0 (spec §5.5).
+    pub(crate) fn object_sum(&self) -> u64 {
+        self.objects.iter().map(|stored| stored.info.size).sum()
+    }
+
+    /// Replaces mode and total; a used number becomes the new pin (spec §6.5).
+    pub(crate) fn set_quota(&mut self, quota: QuotaState) {
+        self.pin_sum = self.object_sum();
+        self.quota = quota;
+    }
+
+    /// The reported used bytes: pin plus the movement of the object sum (spec §5.5).
+    pub(crate) fn reported_quota(&self) -> QuotaState {
+        let delta = self.object_sum().saturating_sub(self.pin_sum);
+        let moved = |used: u64| used.saturating_add(delta);
+        match self.quota {
+            QuotaState::Finite { total_bytes, used_bytes } => {
+                QuotaState::Finite { total_bytes, used_bytes: moved(used_bytes) }
+            }
+            QuotaState::Unlimited { used_bytes } => {
+                QuotaState::Unlimited { used_bytes: moved(used_bytes) }
+            }
+            QuotaState::Unknown { used_bytes: None } => QuotaState::Unknown { used_bytes: None },
+            QuotaState::Unknown { used_bytes: Some(used) } => {
+                QuotaState::Unknown { used_bytes: Some(moved(used)) }
+            }
+        }
+    }
+
+    /// Finite-total rejection for begin and send (spec §6.5).
+    pub(crate) fn quota_allows(&self, declared_total: u64) -> Result<(), Error> {
+        let QuotaState::Finite { total_bytes, used_bytes } = self.reported_quota() else {
+            // Unlimited and unknown quota do not reject for size (spec §6.5).
+            return Ok(());
+        };
+        if used_bytes.saturating_add(declared_total) > total_bytes {
+            return Err(Error::quota_exceeded(None));
+        }
+        Ok(())
     }
 
     fn next_object_id(&mut self) -> String {

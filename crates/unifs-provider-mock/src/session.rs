@@ -62,6 +62,8 @@ impl UploadSession for MockUploadSession {
                 return Err(Error::upload_offset_mismatch(confirmed, offset));
             }
             // Armed one-shot faults and the fail-after limit join here (§6.1 steps 5–6).
+            // Section 6.5: the send re-checks the current quota and stores nothing.
+            account.quota_allows(total_size)?;
             let session = account
                 .session_mut(self.token.bytes())
                 .ok_or_else(Error::upload_session_missing)?;

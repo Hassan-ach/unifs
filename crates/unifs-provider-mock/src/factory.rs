@@ -77,6 +77,17 @@ impl MockFactory {
         account.create_folder(Some(parent_id), name.as_bytes(), stamp)
     }
 
+    /// Replaces one account's quota mode and total (spec §4.4, §6.5).
+    pub fn set_quota(&self, credentials: &[u8], quota: QuotaState) -> Result<(), Error> {
+        validate_credentials(credentials)?;
+        let mut state = self.lock()?;
+        let account = state
+            .account_mut_by_credentials(credentials)
+            .ok_or_else(Error::credentials_rejected)?;
+        account.set_quota(quota);
+        Ok(())
+    }
+
     /// Removes one live session (spec §4.4, §6.6).
     pub fn drop_session(&self, credentials: &[u8], token: &[u8]) -> Result<(), Error> {
         validate_credentials(credentials)?;
@@ -133,6 +144,7 @@ impl MockFactory {
             display_identifier: display_identifier.clone(),
             credentials: bytes,
             quota,
+            pin_sum: 0,
             object_counter: 0,
             session_counter: 0,
             objects: Vec::new(),

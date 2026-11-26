@@ -68,7 +68,7 @@ impl StorageProvider for MockProvider {
             let account = state.account(self.account).ok_or_else(Error::internal)?;
             Ok(AccountInfo {
                 display_identifier: account.display_identifier.clone(),
-                quota: account.quota,
+                quota: account.reported_quota(),
             })
         });
         ready(result)
@@ -99,7 +99,8 @@ impl StorageProvider for MockProvider {
             if !account.is_folder(location_id.as_str()) {
                 return Err(Error::location_not_found());
             }
-            // The quota check of section 6.5 joins here (spec §11 item 12).
+            // Finite-total rejection before the session exists (spec §6.5).
+            account.quota_allows(total_size)?;
             let token = account.next_session_token()?;
             account.sessions.push(StoredSession {
                 token: token.bytes().to_vec(),
