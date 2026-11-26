@@ -11,6 +11,10 @@ metadata() {
 
 PACKAGES=()
 while IFS= read -r package; do
+  # Git Bash on Windows keeps the CR from CRLF jq output. That CR is not a
+  # valid package character, so cargo tree and the rule 2 name compare fail.
+  package="${package%$'\r'}"
+  [[ -z "$package" ]] && continue
   PACKAGES+=("$package")
 done < <(metadata | jq -r '.packages[].name' | sort -u)
 
@@ -24,7 +28,8 @@ has_dependency() {
     return 1
   fi
   # Match only dependency lines (indented), not the crate root line.
-  grep -E '^[[:space:]]|[├└│]' <<<"$tree" | grep -qE "${to} v"
+  # ASCII prefixes are what cargo prints when stdout is not a terminal.
+  grep -E '^[[:space:]]|[├└│|`+]' <<<"$tree" | grep -qE "${to} v"
 }
 
 direct_workspace_deps() {
@@ -71,6 +76,8 @@ done
 for ui in "${UI_CRATES[@]}"; do
   deps=()
   while IFS= read -r dep; do
+    dep="${dep%$'\r'}"
+    [[ -z "$dep" ]] && continue
     deps+=("$dep")
   done < <(direct_workspace_deps "$ui")
   for dep in "${deps[@]}"; do
