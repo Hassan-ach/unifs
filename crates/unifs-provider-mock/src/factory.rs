@@ -71,6 +71,7 @@ impl MockFactory {
         if host.cancel_flag().is_cancelled() {
             return Err(Error::cancelled());
         }
+        host.clock().now().map_err(|_| Error::internal())?;
 
         let mut state = self.lock()?;
         let number = state.account_counter.saturating_add(1);

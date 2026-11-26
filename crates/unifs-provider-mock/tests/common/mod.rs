@@ -24,6 +24,13 @@ pub fn clock(millis: i64) -> Arc<dyn Clock> {
     Arc::new(TestClock::new(millis))
 }
 
+/// A clock whose `now` always fails (spec §5.3).
+pub fn failing_clock() -> Arc<dyn Clock> {
+    let clock = TestClock::new(0);
+    clock.fail();
+    clock.shared()
+}
+
 /// Clock with an adjustable millisecond count and an optional read failure.
 pub struct TestClock {
     millis: Arc<AtomicI64>,
