@@ -13,6 +13,7 @@ workspace = true
 name = "unifs_testkit"
 
 [dependencies]
+md-5 = "0.10.6"
 thiserror = "2.0.17"
 unifs-provider-api = { path = "../unifs-provider-api" }
 unifs-support = { path = "../unifs-support" }

@@ -4,18 +4,29 @@
 
 use std::sync::Arc;
 
+use md5::{Digest, Md5};
 use unifs_provider_api::{
-    validate_capabilities, validate_display_identifier, DisplayIdentifier, LocationKind,
-    ProviderChecksumAlg, ProviderFactory, ProviderId, ProviderObjectId, StorageProvider,
+    validate_capabilities, validate_display_identifier, validate_find_result, validate_object_info,
+    CancelFlag, DisplayIdentifier, LocationKind, MimeType, ObjectInfo, ObjectName,
+    ProviderChecksumAlg, ProviderFactory, ProviderHash, ProviderId, ProviderObjectId,
+    StorageProvider, DOWNLOAD_CHUNK_MAX,
 };
 
 use crate::error::Error;
 use crate::input::{validate_input, ContractInput};
-use crate::report::{CaseRow, ContractReport, Token};
+use crate::report::{CaseRow, ContractReport, Outcome, Token};
 
-/// Cases 8 through 26 land with later micro-features (spec §11). Each reports
-/// `skipped_dependency` until then, keeping the report at all 26 rows.
-const NOT_YET_IMPLEMENTED: &[&str] = &[
+/// Case names in section 6.2 order, fixed for v1 (spec §5.4). Index 0 is
+/// unused: case numbers start at 1 and index the table directly.
+const CASE_NAMES: [&str; 27] = [
+    "",
+    "identify",
+    "capabilities",
+    "account_info",
+    "restore",
+    "ensure_data",
+    "ensure_vault",
+    "ensure_recovery",
     "upload_empty",
     "upload_short",
     "upload_hidden",
@@ -37,17 +48,23 @@ const NOT_YET_IMPLEMENTED: &[&str] = &[
     "cleanup",
 ];
 
+/// The first case a later micro-feature still implements (spec §11).
+const NEXT_CASE: usize = 11;
 /// State one run carries from case to case (spec §6.2).
 struct Ctx {
     factory: Arc<dyn ProviderFactory>,
     provider: Box<dyn StorageProvider>,
     credentials: Vec<u8>,
+    /// The validated name prefix (spec §5.3).
+    prefix: Vec<u8>,
     /// Case 3's display identifier, which case 4's restore must match.
     display: Option<DisplayIdentifier>,
     /// The managed folder ids from cases 5 through 7 (spec §6.2).
     data_id: Option<ProviderObjectId>,
     vault_id: Option<ProviderObjectId>,
     recovery_id: Option<ProviderObjectId>,
+    /// The objects this run finished, by suite name (spec §6.2.4, §6.2.6).
+    finished: Vec<(&'static str, ProviderObjectId)>,
 }
 
 /// Runs the 26 contract cases in order (spec §4.3, §6.2). The prefix and the
@@ -60,37 +77,77 @@ pub async fn run_provider_contract(input: ContractInput) -> Result<ContractRepor
         factory: Arc::clone(&input.factory),
         provider: input.provider,
         credentials: input.credentials,
+        prefix: input.prefix,
         display: None,
         data_id: None,
         vault_id: None,
         recovery_id: None,
+        finished: Vec::new(),
     };
+    let mut rows: Vec<CaseRow> = Vec::new();
 
-    let mut rows = Vec::new();
-    rows.push(case_identify(ctx.factory.as_ref()));
-    rows.push(case_capabilities(ctx.provider.as_ref()));
-    rows.push(case_account_info(&mut ctx).await);
-    rows.push(case_restore(&mut ctx).await);
+    // Runs one case when its required earlier cases passed; otherwise the row is
+    // `skipped_dependency` and no provider call happens (spec §6.2). A required
+    // case passed when its own row, already pushed, is a passed row.
+    macro_rules! step {
+        ($n:literal, $deps:expr, $body:expr) => {{
+            let deps: &[usize] = &$deps;
+            let run = deps.iter().all(|&d| {
+                rows.iter().any(|row| {
+                    Some(row.case) == CASE_NAMES.get(d).copied() && row.outcome == Outcome::Passed
+                })
+            });
+            let row = if run { $body } else { CaseRow::skipped(CASE_NAMES[$n]) };
+            rows.push(row);
+        }};
+    }
 
-    let (row, id) =
-        case_ensure(ctx.provider.as_ref(), LocationKind::Data, "ensure_data", &[]).await;
-    ctx.data_id = id;
-    rows.push(row);
+    step!(1, [], case_identify(ctx.factory.as_ref()));
+    step!(2, [], case_capabilities(ctx.provider.as_ref()));
+    step!(3, [], case_account_info(&mut ctx).await);
+    step!(4, [], case_restore(&mut ctx).await);
+    step!(5, [], {
+        let (row, id) =
+            case_ensure(ctx.provider.as_ref(), LocationKind::Data, "ensure_data", &[]).await;
+        ctx.data_id = id;
+        row
+    });
+    step!(6, [], {
+        let others: Vec<&ProviderObjectId> = ctx.data_id.iter().collect();
+        let (row, id) =
+            case_ensure(ctx.provider.as_ref(), LocationKind::Vault, "ensure_vault", &others).await;
+        ctx.vault_id = id;
+        row
+    });
+    step!(7, [], {
+        let others: Vec<&ProviderObjectId> =
+            ctx.data_id.iter().chain(ctx.vault_id.iter()).collect();
+        let (row, id) =
+            case_ensure(ctx.provider.as_ref(), LocationKind::Recovery, "ensure_recovery", &others)
+                .await;
+        ctx.recovery_id = id;
+        row
+    });
+    step!(8, [5], {
+        match ctx.data_id.clone() {
+            Some(data_id) => case_upload_empty(&mut ctx, &data_id).await,
+            None => CaseRow::skipped("upload_empty"),
+        }
+    });
+    step!(9, [5], {
+        match ctx.data_id.clone() {
+            Some(data_id) => case_upload_short(&mut ctx, &data_id).await,
+            None => CaseRow::skipped("upload_short"),
+        }
+    });
+    step!(10, [5], {
+        match ctx.data_id.clone() {
+            Some(data_id) => case_upload_hidden(&mut ctx, &data_id).await,
+            None => CaseRow::skipped("upload_hidden"),
+        }
+    });
 
-    let others: Vec<&ProviderObjectId> = ctx.data_id.iter().collect();
-    let (row, id) =
-        case_ensure(ctx.provider.as_ref(), LocationKind::Vault, "ensure_vault", &others).await;
-    ctx.vault_id = id;
-    rows.push(row);
-
-    let others: Vec<&ProviderObjectId> = ctx.data_id.iter().chain(ctx.vault_id.iter()).collect();
-    let (row, id) =
-        case_ensure(ctx.provider.as_ref(), LocationKind::Recovery, "ensure_recovery", &others)
-            .await;
-    ctx.recovery_id = id;
-    rows.push(row);
-
-    rows.extend(NOT_YET_IMPLEMENTED.iter().map(|&name| CaseRow::skipped(name)));
+    rows.extend(CASE_NAMES.iter().skip(NEXT_CASE).map(|&name| CaseRow::skipped(name)));
     Ok(ContractReport { rows })
 }
 
@@ -196,4 +253,223 @@ async fn case_ensure(
         return (CaseRow::failed(case, "id", Token::Equal, Token::Differ), None);
     }
     (CaseRow::passed(case), Some(first))
+}
+
+/// Builds `{prefix}-{suffix}` for a suite object name (spec §5.3).
+fn suite_name(prefix: &[u8], suffix: &'static str) -> Option<ObjectName> {
+    let mut bytes = prefix.to_vec();
+    bytes.push(b'-');
+    bytes.extend_from_slice(suffix.as_bytes());
+    ObjectName::from_bytes(&bytes).ok()
+}
+
+/// The MIME type of every upload (spec §5.3).
+fn octet_stream() -> Option<MimeType> {
+    MimeType::from_bytes(b"application/octet-stream").ok()
+}
+
+/// The row of a name or MIME build that section 5.3's rules make impossible.
+fn build_row(case: &'static str, code: &'static str) -> CaseRow {
+    CaseRow::failed(case, "code", Token::Ok, Token::Code(code))
+}
+
+/// Stats the finished object immediately and reports the creation-time and
+/// modification-time strings, the name, and the size against the finish result
+/// (spec §6.2). Returns the finished object's id.
+async fn stat_after_finish(
+    provider: &dyn StorageProvider,
+    finish_info: &ObjectInfo,
+    requested_name: &ObjectName,
+    payload_len: u64,
+    case: &'static str,
+) -> Result<ProviderObjectId, CaseRow> {
+    // Object information is accepted only when validate_object_info accepts it.
+    if let Err(error) = validate_object_info(finish_info) {
+        return Err(CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())));
+    }
+    // validate_object_info has already parsed this id text, so the parse here
+    // cannot fail; the row names the catalog code if it ever did.
+    let id = match ProviderObjectId::parse_bytes(&finish_info.provider_object_id) {
+        Ok(id) => id,
+        Err(_) => {
+            return Err(CaseRow::failed(
+                case,
+                "code",
+                Token::Ok,
+                Token::Code("provider.object_id.invalid"),
+            ))
+        }
+    };
+    let stat_info = match provider.stat(&id).await {
+        Ok(info) => info,
+        Err(error) => {
+            return Err(CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())))
+        }
+    };
+    if let Err(error) = validate_object_info(&stat_info) {
+        return Err(CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())));
+    }
+    if stat_info.created_at != finish_info.created_at
+        || stat_info.modified_at != finish_info.modified_at
+    {
+        return Err(CaseRow::failed(case, "time", Token::Equal, Token::Differ));
+    }
+    if stat_info.name != requested_name.as_bytes() {
+        return Err(CaseRow::failed(case, "name", Token::Equal, Token::Differ));
+    }
+    if stat_info.size != payload_len {
+        return Err(CaseRow::failed(case, "size", Token::Equal, Token::Differ));
+    }
+    Ok(id)
+}
+
+/// The provider digest equals MD5 of the bytes the suite sent (spec §6.2, §10).
+fn checksum_row(
+    case: &'static str,
+    checksum: Option<&ProviderHash>,
+    payload: &[u8],
+) -> Result<(), CaseRow> {
+    let digest = Md5::digest(payload);
+    let matches = checksum.is_some_and(|hash| {
+        hash.algorithm == ProviderChecksumAlg::Md5 && hash.digest.as_slice() == digest.as_slice()
+    });
+    if matches {
+        Ok(())
+    } else {
+        Err(CaseRow::failed(case, "checksum", Token::Equal, Token::Differ))
+    }
+}
+
+/// Reads the whole planned window of one object until a read is empty
+/// (spec §4.8). Each read carries a fresh uncancelled flag.
+async fn read_full(
+    provider: &dyn StorageProvider,
+    id: &ProviderObjectId,
+) -> Result<Vec<u8>, unifs_provider_api::Error> {
+    let mut body = provider.open_download(id, None).await?;
+    let mut bytes = Vec::new();
+    loop {
+        let chunk = body.read_chunk(DOWNLOAD_CHUNK_MAX, &CancelFlag::new()).await?;
+        if chunk.is_empty() {
+            return Ok(bytes);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+}
+
+/// Case 8: the `empty` upload is invisible before finish, finishes with no send,
+/// and stats and checksums against the empty payload (spec §6.2).
+async fn case_upload_empty(ctx: &mut Ctx, data_id: &ProviderObjectId) -> CaseRow {
+    let case = "upload_empty";
+    let Some(name) = suite_name(&ctx.prefix, "empty") else {
+        return build_row(case, "provider.object_name.invalid");
+    };
+    let Some(mime) = octet_stream() else {
+        return build_row(case, "provider.mime_type.invalid");
+    };
+
+    match ctx.provider.find_by_name(data_id, &name).await {
+        Ok(found) => {
+            if let Err(error) = validate_find_result(&found) {
+                return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code()));
+            }
+            if !found.is_empty() {
+                return CaseRow::failed(case, "hidden", Token::Equal, Token::Differ);
+            }
+        }
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    }
+
+    let session = match ctx.provider.begin_upload(data_id, &name, 0, &mime).await {
+        Ok(session) => session,
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    };
+    let info = match session.finish().await {
+        Ok(info) => info,
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    };
+    let id = match stat_after_finish(ctx.provider.as_ref(), &info, &name, 0, case).await {
+        Ok(id) => id,
+        Err(row) => return row,
+    };
+    if let Err(row) = checksum_row(case, info.checksum.as_ref(), b"") {
+        return row;
+    }
+    ctx.finished.push(("empty", id));
+    CaseRow::passed(case)
+}
+
+/// Case 9: one piece of `abc` at offset 0 finishes, stats, reads back `abc`,
+/// and checksums against the `abc` digest (spec §6.2).
+async fn case_upload_short(ctx: &mut Ctx, data_id: &ProviderObjectId) -> CaseRow {
+    let case = "upload_short";
+    let Some(name) = suite_name(&ctx.prefix, "short") else {
+        return build_row(case, "provider.object_name.invalid");
+    };
+    let Some(mime) = octet_stream() else {
+        return build_row(case, "provider.mime_type.invalid");
+    };
+
+    let mut session = match ctx.provider.begin_upload(data_id, &name, 3, &mime).await {
+        Ok(session) => session,
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    };
+    if let Err(error) = session.send_piece(0, b"abc", &CancelFlag::new()).await {
+        return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code()));
+    }
+    let info = match session.finish().await {
+        Ok(info) => info,
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    };
+    let id = match stat_after_finish(ctx.provider.as_ref(), &info, &name, 3, case).await {
+        Ok(id) => id,
+        Err(row) => return row,
+    };
+    match read_full(ctx.provider.as_ref(), &id).await {
+        Ok(bytes) => {
+            if bytes != b"abc" {
+                return CaseRow::failed(case, "bytes", Token::Equal, Token::Differ);
+            }
+        }
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    }
+    if let Err(row) = checksum_row(case, info.checksum.as_ref(), b"abc") {
+        return row;
+    }
+    ctx.finished.push(("short", id));
+    CaseRow::passed(case)
+}
+
+/// Case 10: an unfinished upload of byte `h` stays invisible to find
+/// (spec §6.2). The session is never finished, so cleanup never deletes it.
+async fn case_upload_hidden(ctx: &mut Ctx, data_id: &ProviderObjectId) -> CaseRow {
+    let case = "upload_hidden";
+    let Some(name) = suite_name(&ctx.prefix, "hidden") else {
+        return build_row(case, "provider.object_name.invalid");
+    };
+    let Some(mime) = octet_stream() else {
+        return build_row(case, "provider.mime_type.invalid");
+    };
+
+    let mut session = match ctx.provider.begin_upload(data_id, &name, 1, &mime).await {
+        Ok(session) => session,
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    };
+    if let Err(error) = session.send_piece(0, b"h", &CancelFlag::new()).await {
+        return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code()));
+    }
+    drop(session);
+
+    match ctx.provider.find_by_name(data_id, &name).await {
+        Ok(found) => {
+            if let Err(error) = validate_find_result(&found) {
+                return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code()));
+            }
+            if !found.is_empty() {
+                return CaseRow::failed(case, "hidden", Token::Equal, Token::Differ);
+            }
+        }
+        Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
+    }
+    CaseRow::passed(case)
 }
