@@ -27,5 +27,5 @@ unifs-types = { path = "../unifs-types" }
 # Test-only log capture (spec §11 item 23); no library code depends on tracing.
 # User decision 2026-11-26 on specs/unifs-provider-mock.md §10 conflicts.
 tracing = "0.1.41"
-tracing-subscriber = { version = "0.3.20", features = ["fmt"] }
+tracing-subscriber = { version = "0.3.20", features = ["fmt", "registry"] }
 proptest = "1.9.0"
