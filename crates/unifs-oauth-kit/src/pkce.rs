@@ -1,6 +1,7 @@
 //! PKCE verifier and challenge (specs/unifs-oauth-kit.md §4.1, §5.1, §5.2).
 
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 use crate::base64url::base64url_no_pad;
 use crate::error::{Error, ErrorDetail};
@@ -12,13 +13,14 @@ const RANDOM_BYTES: usize = 32;
 /// Creates the PKCE verifier (secret) and its S256 challenge (public) from
 /// the injected randomness (§4.1). The Rng advances by 32 bytes.
 pub fn generate_pkce(rng: &mut impl unifs_support::Rng) -> Result<(SecretValue, String), Error> {
-    let mut bytes = [0_u8; RANDOM_BYTES];
-    rng.fill_bytes(&mut bytes).map_err(Error::from)?;
+    // The raw entropy is wiped when this function returns (§9).
+    let mut bytes = Zeroizing::new([0_u8; RANDOM_BYTES]);
+    rng.fill_bytes(&mut bytes[..]).map_err(Error::from)?;
     // The verifier secret is the 43-character base64url text (§3, §5.1);
     // that text is what the provider sends in the token request and what
     // the S256 challenge digests. Base64url of 32 bytes is always 43 valid
     // characters, so no validation is needed here.
-    let verifier_text = base64url_no_pad(&bytes);
+    let verifier_text = base64url_no_pad(&bytes[..]);
     let challenge = s256_of(&verifier_text);
     Ok((SecretValue::from_bytes(verifier_text.into_bytes()), challenge))
 }
