@@ -20,6 +20,10 @@ use unifs_types::Timestamp;
 pub const DEFAULT_ALIGNMENT: u64 = 262_144;
 pub const DEFAULT_TOTAL: u64 = 16_106_127_360;
 
+pub fn clock(millis: i64) -> Arc<dyn Clock> {
+    Arc::new(TestClock::new(millis))
+}
+
 /// Clock with an adjustable millisecond count and an optional read failure.
 pub struct TestClock {
     millis: Arc<AtomicI64>,

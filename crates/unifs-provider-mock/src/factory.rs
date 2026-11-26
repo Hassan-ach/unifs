@@ -1,27 +1,48 @@
 //! Factory construction and the `ProviderFactory` port (spec §4.1, §4.2).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use unifs_provider_api::{
-    validate_capabilities, AuthHost, Clock, ConnectedAccount, Error, ProviderChecksumAlg,
-    ProviderFactory, ProviderFuture, ProviderId, QuotaState, StorageProvider,
+    validate_capabilities, validate_credentials, validate_display_identifier, AuthHost, Clock,
+    ConnectedAccount, Error, ProviderChecksumAlg, ProviderFactory, ProviderFuture, ProviderId,
+    QuotaState, StorageProvider,
 };
 
+use crate::provider::MockProvider;
+use crate::state::{credential_bytes, Account, FactoryState};
 use crate::support::ready;
 
 /// One in-memory factory. Two factories share no state (spec §1.2, §6.1).
 #[derive(Clone)]
-pub struct MockFactory;
+pub struct MockFactory {
+    pub(crate) state: Arc<Mutex<FactoryState>>,
+}
 
 /// Builds a factory from injected services and configuration (spec §4.1, §5.1).
 pub fn build_factory(
-    _clock: Arc<dyn Clock>,
+    clock: Arc<dyn Clock>,
     piece_alignment: u64,
     range_reads: bool,
-    _initial_quota: QuotaState,
+    initial_quota: QuotaState,
 ) -> Result<MockFactory, Error> {
-    validate_capabilities(piece_alignment, ProviderChecksumAlg::Md5, range_reads)?;
-    Ok(MockFactory)
+    let capabilities =
+        validate_capabilities(piece_alignment, ProviderChecksumAlg::Md5, range_reads)?;
+    Ok(MockFactory {
+        state: Arc::new(Mutex::new(FactoryState {
+            clock,
+            alignment: capabilities.piece_alignment,
+            range_reads: capabilities.range_reads,
+            initial_quota,
+            account_counter: 0,
+            accounts: Vec::new(),
+        })),
+    })
+}
+
+impl MockFactory {
+    pub(crate) fn lock(&self) -> Result<MutexGuard<'_, FactoryState>, Error> {
+        self.state.lock().map_err(|_| Error::internal())
+    }
 }
 
 impl ProviderFactory for MockFactory {
@@ -29,11 +50,32 @@ impl ProviderFactory for MockFactory {
         ProviderId::Gdrive
     }
 
-    fn authorize<'a>(&'a self, _host: &'a dyn AuthHost) -> ProviderFuture<'a, ConnectedAccount> {
-        ready(Err(Error::internal()))
+    fn authorize<'a>(&'a self, host: &'a dyn AuthHost) -> ProviderFuture<'a, ConnectedAccount> {
+        ready(self.authorize_impl(host))
     }
 
     fn restore(&self, _credentials: &[u8]) -> Result<Box<dyn StorageProvider>, Error> {
         Err(Error::internal())
+    }
+}
+
+impl MockFactory {
+    fn authorize_impl(&self, host: &dyn AuthHost) -> Result<ConnectedAccount, Error> {
+        if host.cancel_flag().is_cancelled() {
+            return Err(Error::cancelled());
+        }
+
+        let mut state = self.lock()?;
+        let number = state.account_counter.saturating_add(1);
+        let display_identifier = validate_display_identifier(&format!("user-{number}@mock.local"))?;
+        let bytes = credential_bytes(number);
+        let credentials = validate_credentials(&bytes)?;
+        state.accounts.push(Account {
+            number,
+            display_identifier: display_identifier.clone(),
+            credentials: bytes,
+        });
+        state.account_counter = number;
+        Ok(ConnectedAccount { display_identifier, credentials, provider: Box::new(MockProvider) })
     }
 }
