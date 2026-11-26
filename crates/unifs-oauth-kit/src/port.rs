@@ -10,6 +10,7 @@ use std::num::NonZeroU16;
 use unifs_types::Timestamp;
 
 use crate::error::Error;
+use crate::secret::SecretValue;
 
 /// How `accept_until` ended (§4.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,8 +29,9 @@ pub enum Accepted {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadOutcome {
     /// The request bytes are complete, up to the blank line or the read
-    /// limit of §5.4.
-    Complete(Vec<u8>),
+    /// limit of §5.4. The bytes carry the request target, so they are a
+    /// secret value: redacted in `Debug` and wiped on drop (§9).
+    Complete(SecretValue),
     /// The connection was dropped: EOF, read failure, deadline or
     /// cancellation during read.
     Dropped,

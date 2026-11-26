@@ -20,6 +20,11 @@ fn valid_request() -> Vec<u8> {
     format!("GET /oauth/callback?code=xyz&state={STATE} HTTP/1.1\r\nHost: x\r\n\r\n").into_bytes()
 }
 
+/// The request-bytes event carries the request as a secret value (§9).
+fn request_event(bytes: Vec<u8>) -> WaitEvent {
+    WaitEvent::RequestBytesComplete(SecretValue::from_bytes(bytes))
+}
+
 /// Listening + connection accepted moves to Reading (§6.3 row 1).
 #[test]
 fn accepted_moves_to_reading() {
@@ -78,9 +83,7 @@ fn keep_waiting_classification_returns_to_listening() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
     machine.step(WaitEvent::Accepted);
     // Wrong path: 404, keep waiting.
-    let step = machine
-        .step(WaitEvent::RequestBytesComplete(b"GET /other HTTP/1.1\r\n\r\n".to_vec()))
-        .unwrap();
+    let step = machine.step(request_event(b"GET /other HTTP/1.1\r\n\r\n".to_vec())).unwrap();
     match step {
         unifs_oauth_kit::StepResult::Continue { state, response } => {
             assert_eq!(state, WaitState::Listening);
@@ -96,7 +99,7 @@ fn keep_waiting_classification_returns_to_listening() {
 fn valid_callback_ends_with_success() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
     machine.step(WaitEvent::Accepted);
-    let step = machine.step(WaitEvent::RequestBytesComplete(valid_request())).unwrap();
+    let step = machine.step(request_event(valid_request())).unwrap();
     match step {
         unifs_oauth_kit::StepResult::End { outcome, response } => {
             match outcome {
@@ -116,7 +119,7 @@ fn denial_ends_with_denied() {
     machine.step(WaitEvent::Accepted);
     let request =
         format!("GET /oauth/callback?error=x&state={STATE} HTTP/1.1\r\n\r\n").into_bytes();
-    let step = machine.step(WaitEvent::RequestBytesComplete(request)).unwrap();
+    let step = machine.step(request_event(request)).unwrap();
     match step {
         unifs_oauth_kit::StepResult::End { outcome, response } => {
             assert_eq!(outcome, WaitOutcome::Denied);
@@ -133,7 +136,7 @@ fn malformed_callback_ends_with_malformed() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
     machine.step(WaitEvent::Accepted);
     let request = b"GET /oauth/callback?code=x HTTP/1.1\r\n\r\n".to_vec();
-    let step = machine.step(WaitEvent::RequestBytesComplete(request)).unwrap();
+    let step = machine.step(request_event(request)).unwrap();
     assert!(matches!(
         step,
         unifs_oauth_kit::StepResult::End { outcome: WaitOutcome::Malformed, .. }
@@ -183,7 +186,7 @@ fn cancelled_while_reading_ends_with_cancelled() {
 fn valid_callback_before_deadline_wins() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
     machine.step(WaitEvent::Accepted);
-    let step = machine.step(WaitEvent::RequestBytesComplete(valid_request())).unwrap();
+    let step = machine.step(request_event(valid_request())).unwrap();
     assert!(matches!(
         step,
         unifs_oauth_kit::StepResult::End { outcome: WaitOutcome::Success(_), .. }
@@ -191,7 +194,7 @@ fn valid_callback_before_deadline_wins() {
     // After End, every event is ignored and produces no effect (§6.3).
     assert!(machine.step(WaitEvent::Deadline).is_none());
     assert!(machine.step(WaitEvent::Accepted).is_none());
-    assert!(machine.step(WaitEvent::RequestBytesComplete(valid_request())).is_none());
+    assert!(machine.step(request_event(valid_request())).is_none());
     assert!(machine.step(WaitEvent::ConnectionDropped).is_none());
     assert!(machine.step(WaitEvent::Cancelled).is_none());
     assert!(machine.step(WaitEvent::AcceptIoFailed).is_none());
@@ -223,7 +226,7 @@ fn after_cancelled_end_events_are_ignored() {
 #[test]
 fn listening_ignores_request_bytes_and_drops() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
-    let step = machine.step(WaitEvent::RequestBytesComplete(valid_request())).unwrap();
+    let step = machine.step(request_event(valid_request())).unwrap();
     match step {
         unifs_oauth_kit::StepResult::Continue { state, response } => {
             assert_eq!(state, WaitState::Listening);
@@ -274,7 +277,7 @@ fn machine_classification_matches_classifier() {
     let request = b"POST /oauth/callback HTTP/1.1\r\n\r\n".to_vec();
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
     machine.step(WaitEvent::Accepted);
-    let step = machine.step(WaitEvent::RequestBytesComplete(request.clone())).unwrap();
+    let step = machine.step(request_event(request.clone())).unwrap();
     let direct = unifs_oauth_kit::classify_request(&request, REDIRECT_PATH, STATE);
     match (step, direct) {
         (unifs_oauth_kit::StepResult::Continue { state, response }, RequestOutcome::NotGet) => {

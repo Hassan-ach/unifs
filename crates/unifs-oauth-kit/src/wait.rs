@@ -26,8 +26,9 @@ pub enum WaitEvent {
     /// A connection was accepted.
     Accepted,
     /// The request bytes of the current connection are complete, up to the
-    /// blank line or the read limit (§5.4).
-    RequestBytesComplete(Vec<u8>),
+    /// blank line or the read limit (§5.4). The bytes carry the request
+    /// target, so they are a secret value: redacted and wiped (§9).
+    RequestBytesComplete(SecretValue),
     /// The current connection was dropped: EOF, read failure, deadline or
     /// cancellation during read (§6.3).
     ConnectionDropped,
@@ -196,7 +197,7 @@ impl WaitMachine {
             // Row 5: request bytes complete classify per §6.2.
             (WaitState::Reading, WaitEvent::RequestBytesComplete(bytes)) => {
                 let outcome = classify_request(
-                    &bytes,
+                    bytes.bytes(),
                     self.ctx.redirect_path(),
                     self.ctx.expected_state_text(),
                 );

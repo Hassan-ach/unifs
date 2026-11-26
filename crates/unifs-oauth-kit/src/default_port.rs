@@ -26,6 +26,7 @@ use unifs_support::Clock;
 
 use crate::error::Error;
 use crate::port::{Accepted, LoopbackPort, ReadOutcome, ResponseWritten};
+use crate::secret::SecretValue;
 use crate::session::validate_cancel_poll_interval;
 
 /// Read limit of the whole request (§5.4).
@@ -193,7 +194,7 @@ impl LoopbackPort for TokioLoopbackPort {
                     // Truncate to the read limit; the classifier answers
                     // rule 1 when the blank line never arrived (§5.4).
                     buffer.truncate(REQUEST_MAX);
-                    return ReadOutcome::Complete(buffer);
+                    return ReadOutcome::Complete(SecretValue::from_bytes(buffer));
                 }
                 tokio::select! {
                     result = stream.read(&mut chunk) => {

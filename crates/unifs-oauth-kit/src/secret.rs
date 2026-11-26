@@ -1,9 +1,9 @@
 //! Secret values (specs/unifs-oauth-kit.md §5.1, §9).
 //!
-//! The verifier, the state and the authorization code travel as one wrapper:
-//! the bytes are wiped on drop and on explicit request, `Debug` renders as
-//! `[redacted]`, and no `Display` implementation exists so the text can never
-//! be formatted into a message.
+//! The verifier, the state, the authorization code and the request bytes
+//! travel as one wrapper: the bytes are wiped on drop and on explicit
+//! request, `Debug` renders as `[redacted]`, and no `Display` implementation
+//! exists so the text can never be formatted into a message.
 
 use std::fmt;
 

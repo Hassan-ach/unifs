@@ -7,7 +7,7 @@ use std::fmt::Debug;
 use std::fs;
 use std::path::Path;
 
-use unifs_oauth_kit::{Error, ErrorDetail, SecretValue, WaitMachine};
+use unifs_oauth_kit::{Error, ErrorDetail, ReadOutcome, SecretValue, WaitEvent, WaitMachine};
 
 /// Sample material that must never appear in any rendering (§9).
 const SAMPLE_CODE: &str = "4/0AQSTgQPsecret-code-value";
@@ -33,6 +33,29 @@ fn wait_machine_renderings_carry_no_state() {
     let machine = WaitMachine::new(SAMPLE_PATH, &state);
     for rendering in [format!("{machine:?}"), format!("{machine:#?}")] {
         assert!(!rendering.contains(SAMPLE_STATE), "rendering leaked the state: {rendering}");
+    }
+}
+
+/// The request bytes and the events that carry them render no request data:
+/// the request target holds the code and the state (§9).
+#[test]
+fn request_renderings_carry_no_code_or_state() {
+    let request = format!(
+        "GET {SAMPLE_PATH}?code={SAMPLE_CODE}&state={SAMPLE_STATE} HTTP/1.1\r\nHost: x\r\n\r\n"
+    )
+    .into_bytes();
+    // A byte-vector Debug prints the decimal bytes of the whole request, so
+    // the dump is the disclosure to test for (§9).
+    let byte_dump = format!("{request:?}");
+    let outcome = ReadOutcome::Complete(SecretValue::from_bytes(request.clone()));
+    let event = WaitEvent::RequestBytesComplete(SecretValue::from_bytes(request));
+    for rendering in [
+        format!("{outcome:?}"),
+        format!("{outcome:#?}"),
+        format!("{event:?}"),
+        format!("{event:#?}"),
+    ] {
+        assert!(!rendering.contains(&byte_dump), "rendering leaked the request: {rendering}");
     }
 }
 

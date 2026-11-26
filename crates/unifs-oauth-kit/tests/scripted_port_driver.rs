@@ -103,7 +103,7 @@ impl LoopbackPort for ScriptedPort {
         _cancel: &mut dyn FnMut() -> bool,
     ) -> ReadOutcome {
         match self.next("read") {
-            ScriptStep::Read(bytes) => ReadOutcome::Complete(bytes),
+            ScriptStep::Read(bytes) => ReadOutcome::Complete(SecretValue::from_bytes(bytes)),
             ScriptStep::ReadDropped => {
                 self.connection_open = false;
                 ReadOutcome::Dropped

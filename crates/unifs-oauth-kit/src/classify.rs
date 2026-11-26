@@ -112,30 +112,40 @@ pub fn classify_request(
 /// query is malformed, or `code` is missing without `error`, or `state`
 /// is missing.
 fn classify_callback(query: &str, expected_state: &str) -> Option<CallbackOutcome> {
-    let mut code: Option<String> = None;
-    let mut state: Option<String> = None;
-    let mut error: Option<String> = None;
+    // The code and the received state are secrets: they are wiped on drop,
+    // including on the mismatch and denial paths (§9).
+    let mut code: Option<SecretValue> = None;
+    let mut state: Option<SecretValue> = None;
+    let mut error_present = false;
     for pair in query.split('&') {
         let (name_raw, value_raw) = pair.split_once('=').unwrap_or((pair, ""));
         let name = decode_form_component(name_raw).ok()?;
         let value = decode_form_component(value_raw).ok()?;
         match name.as_str() {
             "code" if code.is_some() => return None,
-            "code" => code = Some(value),
+            "code" => code = Some(SecretValue::from_bytes(value.into_bytes())),
             "state" if state.is_some() => return None,
-            "state" => state = Some(value),
-            // The provider error value is discarded (§5.5, §9).
-            "error" if error.is_some() => return None,
-            "error" => error = Some(value),
+            "state" => state = Some(SecretValue::from_bytes(value.into_bytes())),
+            // The provider error value is decoded only for the malformed
+            // query rule, then wiped: its text is never kept or shown
+            // (§5.5, §9).
+            "error" if error_present => return None,
+            "error" => {
+                drop(SecretValue::from_bytes(value.into_bytes()));
+                error_present = true;
+            }
             _ => {}
         }
     }
     // Rule 4: `state` is missing.
     let received_state = state?;
+    // The decoded state is UTF-8 by construction; a value that is not UTF-8
+    // could never match, and empty never matches (§4.2).
+    let received_text = std::str::from_utf8(received_state.bytes()).unwrap_or("");
     // A state check always comes before any use of `code` (§6.2).
-    if error.is_some() {
+    if error_present {
         // Rules 5 and 6: a denial is a callback only when its state matches.
-        if states_match(expected_state, &received_state) {
+        if states_match(expected_state, received_text) {
             Some(CallbackOutcome::Denied)
         } else {
             Some(CallbackOutcome::StateMismatch)
@@ -144,8 +154,8 @@ fn classify_callback(query: &str, expected_state: &str) -> Option<CallbackOutcom
         // Rule 4: `code` is missing when `error` is absent.
         let code_value = code?;
         // Rule 8.
-        if states_match(expected_state, &received_state) {
-            Some(CallbackOutcome::Success(SecretValue::from_bytes(code_value.into_bytes())))
+        if states_match(expected_state, received_text) {
+            Some(CallbackOutcome::Success(code_value))
         } else {
             // Rule 7.
             Some(CallbackOutcome::StateMismatch)
