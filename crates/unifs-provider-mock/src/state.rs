@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use unifs_provider_api::{
-    Clock, DisplayIdentifier, Error, LocationKind, ObjectInfo, ProviderObjectId, ProviderTimestamp,
-    QuotaState,
+    validate_upload_token, Clock, DisplayIdentifier, Error, LocationKind, ObjectInfo, ProviderHash,
+    ProviderObjectId, ProviderTimestamp, QuotaState, UploadToken,
 };
 
 /// 9 bytes: version and account counter (spec §5.2).
@@ -37,13 +37,32 @@ pub(crate) fn location_name(kind: LocationKind) -> &'static [u8] {
 
 pub(crate) const ROOT_NAME: &[u8] = b"unifs";
 
+/// Whether a stored object is a folder or a finished file (spec §5.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StoredKind {
+    Folder,
+    File,
+}
+
 /// A visible folder or finished file (spec §3, §5.4).
-#[allow(dead_code)] // `bytes` is read by the upload micro-feature (spec §11 item 8).
+#[allow(dead_code)] // `bytes` is read by the download micro-feature (spec §11 item 14).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StoredObject {
     pub(crate) info: ObjectInfo,
     pub(crate) parent: Option<String>,
+    pub(crate) kind: StoredKind,
     pub(crate) bytes: Vec<u8>,
+}
+
+/// One live upload session (spec §6.6).
+#[allow(dead_code)] // Read fully by the resume micro-feature (spec §11 item 10).
+pub(crate) struct StoredSession {
+    pub(crate) token: Vec<u8>,
+    pub(crate) location: String,
+    pub(crate) name: Vec<u8>,
+    pub(crate) total_size: u64,
+    pub(crate) confirmed: u64,
+    pub(crate) buffer: Vec<u8>,
 }
 
 /// One successful authorize result (spec §3, §6.2).
@@ -53,7 +72,9 @@ pub(crate) struct Account {
     pub(crate) credentials: Vec<u8>,
     pub(crate) quota: QuotaState,
     pub(crate) object_counter: u64,
+    pub(crate) session_counter: u64,
     pub(crate) objects: Vec<StoredObject>,
+    pub(crate) sessions: Vec<StoredSession>,
 }
 
 impl Account {
@@ -66,11 +87,36 @@ impl Account {
         format!("m{}", self.object_counter)
     }
 
+    /// The next 17-byte upload token: version, account counter, session counter (spec §5.2).
+    pub(crate) fn next_session_token(&mut self) -> Result<UploadToken, Error> {
+        self.session_counter = self.session_counter.saturating_add(1);
+        let mut bytes = Vec::with_capacity(17);
+        bytes.push(1);
+        bytes.extend_from_slice(&self.number.to_be_bytes());
+        bytes.extend_from_slice(&self.session_counter.to_be_bytes());
+        validate_upload_token(&bytes).map_err(|_| Error::internal())
+    }
+
     pub(crate) fn object_info(&self, id: &str) -> Option<&ObjectInfo> {
         self.objects
             .iter()
             .find(|stored| stored.info.provider_object_id.as_slice() == id.as_bytes())
             .map(|stored| &stored.info)
+    }
+
+    pub(crate) fn is_folder(&self, id: &str) -> bool {
+        self.objects.iter().any(|stored| {
+            stored.kind == StoredKind::Folder
+                && stored.info.provider_object_id.as_slice() == id.as_bytes()
+        })
+    }
+
+    pub(crate) fn session(&self, token: &[u8]) -> Option<&StoredSession> {
+        self.sessions.iter().find(|session| session.token.as_slice() == token)
+    }
+
+    pub(crate) fn session_mut(&mut self, token: &[u8]) -> Option<&mut StoredSession> {
+        self.sessions.iter_mut().find(|session| session.token.as_slice() == token)
     }
 
     pub(crate) fn children(&self, parent: Option<&str>, name: &[u8]) -> Vec<ObjectInfo> {
@@ -99,8 +145,42 @@ impl Account {
             modified_at: created_at,
             checksum: None,
         };
-        self.objects.push(StoredObject { info, parent, bytes: Vec::new() });
+        self.objects.push(StoredObject {
+            info,
+            parent,
+            kind: StoredKind::Folder,
+            bytes: Vec::new(),
+        });
         Ok(object_id)
+    }
+
+    /// Makes a finished upload visible with the field rules of section 5.4.
+    pub(crate) fn create_file(
+        &mut self,
+        parent: String,
+        name: &[u8],
+        total_size: u64,
+        stamp: ProviderTimestamp,
+        checksum: ProviderHash,
+        bytes: Vec<u8>,
+    ) -> Result<ObjectInfo, Error> {
+        let id = self.next_object_id();
+        let object_id = ProviderObjectId::new(id).map_err(|_| Error::object_id_invalid())?;
+        let info = ObjectInfo {
+            provider_object_id: object_id.as_str().as_bytes().to_vec(),
+            name: name.to_vec(),
+            size: total_size,
+            created_at: stamp.clone(),
+            modified_at: stamp,
+            checksum: Some(checksum),
+        };
+        self.objects.push(StoredObject {
+            info: info.clone(),
+            parent: Some(parent),
+            kind: StoredKind::File,
+            bytes,
+        });
+        Ok(info)
     }
 }
 

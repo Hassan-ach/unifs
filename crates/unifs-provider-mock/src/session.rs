@@ -1,0 +1,102 @@
+//! The resumable upload session (spec §6.6, §6.7).
+
+use md5::{Digest, Md5};
+
+use unifs_provider_api::{
+    CancelFlag, Error, ObjectInfo, ProviderChecksumAlg, ProviderFuture, ProviderHash,
+    UploadSession, UploadToken,
+};
+
+use crate::clock::stamp_from_clock;
+use crate::factory::MockFactory;
+use crate::support::ready;
+
+/// One live upload session over the factory state (spec §6.6).
+pub(crate) struct MockUploadSession {
+    pub(crate) factory: MockFactory,
+    pub(crate) account: u64,
+    pub(crate) token: UploadToken,
+}
+
+impl MockUploadSession {
+    pub(crate) fn new(factory: MockFactory, account: u64, token: UploadToken) -> Self {
+        Self { factory, account, token }
+    }
+}
+
+impl UploadSession for MockUploadSession {
+    fn token(&self) -> &UploadToken {
+        &self.token
+    }
+
+    fn confirmed_offset(&self) -> ProviderFuture<'_, u64> {
+        let result = self.factory.lock().and_then(|state| {
+            let account = state.account(self.account).ok_or_else(Error::internal)?;
+            let session =
+                account.session(self.token.bytes()).ok_or_else(Error::upload_session_missing)?;
+            Ok(session.confirmed)
+        });
+        ready(result)
+    }
+
+    fn send_piece<'a>(
+        &'a mut self,
+        offset: u64,
+        piece: &'a [u8],
+        _cancel: &'a CancelFlag,
+    ) -> ProviderFuture<'a, u64> {
+        let result = self.factory.lock().and_then(|mut state| {
+            // Piece rules, offset matching, and cancel observation join here
+            // (spec §6.1, §6.6; micro-features §11 items 9 and 22).
+            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
+            let session = account
+                .session_mut(self.token.bytes())
+                .ok_or_else(Error::upload_session_missing)?;
+            let _ = offset;
+            session.buffer.extend_from_slice(piece);
+            session.confirmed = session.confirmed.saturating_add(piece.len() as u64);
+            Ok(session.confirmed)
+        });
+        ready(result)
+    }
+
+    fn finish(self: Box<Self>) -> ProviderFuture<'static, ObjectInfo> {
+        ready(self.finish_impl())
+    }
+}
+
+impl MockUploadSession {
+    /// Makes the object visible or leaves the session untouched (spec §6.6).
+    fn finish_impl(self) -> Result<ObjectInfo, Error> {
+        let mut state = self.factory.lock()?;
+        let (index, total_size, location, name, buffer) = {
+            let account = state.account(self.account).ok_or_else(Error::internal)?;
+            let index = account
+                .sessions
+                .iter()
+                .position(|session| session.token.as_slice() == self.token.bytes())
+                .ok_or_else(Error::upload_session_missing)?;
+            let session = account.sessions.get(index).ok_or_else(Error::internal)?;
+            // The finish rule (confirmed equals declared) joins here (spec §11 item 9).
+            (
+                index,
+                session.total_size,
+                session.location.clone(),
+                session.name.clone(),
+                session.buffer.clone(),
+            )
+        };
+        // A clock failure while finish is choosing stamps (spec §6.6).
+        let stamp = stamp_from_clock(state.clock.as_ref())?;
+        let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
+        let mut hasher = Md5::new();
+        hasher.update(&buffer);
+        let digest: [u8; 16] = hasher.finalize().into();
+        let checksum =
+            ProviderHash { algorithm: ProviderChecksumAlg::Md5, digest: digest.to_vec() };
+        let info =
+            account.create_file(location, &name, total_size, stamp.clone(), checksum, buffer)?;
+        account.sessions.remove(index);
+        Ok(info)
+    }
+}

@@ -1,0 +1,4 @@
+# MD5 known-answer vectors (specs/unifs-provider-mock.md §12).
+# One vector per line: <input-hex>;<digest-hex>. An empty input-hex is the empty byte string.
+;d41d8cd98f00b204e9800998ecf8427e
+616263;900150983cd24fb0d6963f7d28e17f72

@@ -3,15 +3,16 @@
 //! Micro-features fill one operation at a time in the order of spec §11.
 
 use unifs_provider_api::{
-    earliest_objects, validate_object_info, AccountInfo, ByteRange, CancelFlag, Capabilities,
-    DownloadBody, Error, ListPage, LocationKind, MimeType, ObjectInfo, ObjectName, PageRequest,
-    ProviderChecksumAlg, ProviderFuture, ProviderObjectId, ProviderTimestamp, StorageProvider,
-    UploadSession, UploadToken,
+    earliest_objects, validate_mime_type, validate_object_info, validate_object_name, AccountInfo,
+    ByteRange, CancelFlag, Capabilities, DownloadBody, Error, ListPage, LocationKind, MimeType,
+    ObjectInfo, ObjectName, PageRequest, ProviderChecksumAlg, ProviderFuture, ProviderObjectId,
+    ProviderTimestamp, StorageProvider, UploadSession, UploadToken,
 };
 
 use crate::clock::stamp_from_clock;
 use crate::factory::MockFactory;
-use crate::state::{location_name, Account, ROOT_NAME};
+use crate::session::MockUploadSession;
+use crate::state::{location_name, Account, StoredSession, ROOT_NAME};
 use crate::support::ready;
 
 /// A provider bound to one authorized account (spec §6.1).
@@ -85,12 +86,33 @@ impl StorageProvider for MockProvider {
 
     fn begin_upload<'a>(
         &'a self,
-        _location_id: &'a ProviderObjectId,
-        _name: &'a ObjectName,
-        _total_size: u64,
-        _mime: &'a MimeType,
+        location_id: &'a ProviderObjectId,
+        name: &'a ObjectName,
+        total_size: u64,
+        mime: &'a MimeType,
     ) -> ProviderFuture<'a, Box<dyn UploadSession>> {
-        ready(Err(Error::internal()))
+        let result = self.factory.lock().and_then(|mut state| {
+            // Section 6.6: name and MIME validation, then the location check.
+            validate_object_name(name.as_bytes())?;
+            validate_mime_type(mime.as_bytes())?;
+            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
+            if !account.is_folder(location_id.as_str()) {
+                return Err(Error::location_not_found());
+            }
+            // The quota check of section 6.5 joins here (spec §11 item 12).
+            let token = account.next_session_token()?;
+            account.sessions.push(StoredSession {
+                token: token.bytes().to_vec(),
+                location: location_id.as_str().to_owned(),
+                name: name.as_bytes().to_vec(),
+                total_size,
+                confirmed: 0,
+                buffer: Vec::new(),
+            });
+            Ok(Box::new(MockUploadSession::new(self.factory.clone(), self.account, token))
+                as Box<dyn UploadSession>)
+        });
+        ready(result)
     }
 
     fn resume_upload(&self, _token: &UploadToken) -> ProviderFuture<'_, Box<dyn UploadSession>> {

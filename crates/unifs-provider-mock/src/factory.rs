@@ -118,7 +118,9 @@ impl MockFactory {
             credentials: bytes,
             quota,
             object_counter: 0,
+            session_counter: 0,
             objects: Vec::new(),
+            sessions: Vec::new(),
         });
         state.account_counter = number;
         Ok(ConnectedAccount {
