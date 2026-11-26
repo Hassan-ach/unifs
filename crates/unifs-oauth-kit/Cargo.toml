@@ -14,6 +14,7 @@ name = "unifs_oauth_kit"
 
 [dependencies]
 base64 = "0.22.1"
+open = "5.3.2"
 percent-encoding = "2.3.2"
 sha2 = "0.10.9"
 subtle = "2.6.1"
