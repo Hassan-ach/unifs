@@ -4,18 +4,36 @@
 
 use unifs_provider_api::{
     AccountInfo, ByteRange, CancelFlag, Capabilities, DownloadBody, Error, ListPage, LocationKind,
-    MimeType, ObjectInfo, ObjectName, PageRequest, ProviderFuture, ProviderObjectId,
-    StorageProvider, UploadSession, UploadToken,
+    MimeType, ObjectInfo, ObjectName, PageRequest, ProviderChecksumAlg, ProviderFuture,
+    ProviderObjectId, StorageProvider, UploadSession, UploadToken,
 };
 
+use crate::factory::MockFactory;
 use crate::support::ready;
 
 /// A provider bound to one authorized account (spec §6.1).
-pub(crate) struct MockProvider;
+pub(crate) struct MockProvider {
+    pub(crate) factory: MockFactory,
+    pub(crate) account: u64,
+}
+
+impl MockProvider {
+    pub(crate) fn new(factory: MockFactory, account: u64) -> Self {
+        Self { factory, account }
+    }
+}
 
 impl StorageProvider for MockProvider {
     fn capabilities(&self) -> Result<Capabilities, Error> {
-        Err(Error::internal())
+        let state = self.factory.lock()?;
+        if state.account(self.account).is_none() {
+            return Err(Error::internal());
+        }
+        Ok(Capabilities {
+            piece_alignment: state.alignment,
+            checksum_algorithm: ProviderChecksumAlg::Md5,
+            range_reads: state.range_reads,
+        })
     }
 
     fn account_info(&self) -> ProviderFuture<'_, AccountInfo> {

@@ -56,10 +56,10 @@ impl ProviderFactory for MockFactory {
 
     fn restore(&self, credentials: &[u8]) -> Result<Box<dyn StorageProvider>, Error> {
         validate_credentials(credentials)?;
-        parse_credential(credentials).ok_or_else(Error::credentials_rejected)?;
+        let number = parse_credential(credentials).ok_or_else(Error::credentials_rejected)?;
         let state = self.lock()?;
         if state.accounts.iter().any(|account| account.matches_credentials(credentials)) {
-            Ok(Box::new(MockProvider))
+            Ok(Box::new(MockProvider::new(self.clone(), number)))
         } else {
             Err(Error::credentials_rejected())
         }
@@ -83,6 +83,10 @@ impl MockFactory {
             credentials: bytes,
         });
         state.account_counter = number;
-        Ok(ConnectedAccount { display_identifier, credentials, provider: Box::new(MockProvider) })
+        Ok(ConnectedAccount {
+            display_identifier,
+            credentials,
+            provider: Box::new(MockProvider::new(self.clone(), number)),
+        })
     }
 }

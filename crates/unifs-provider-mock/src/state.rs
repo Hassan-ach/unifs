@@ -38,7 +38,7 @@ impl Account {
 }
 
 /// Factory-wide mutable state behind one lock (spec §6.1).
-#[allow(dead_code)] // Fields are read by later micro-features (spec §11 items 4–7).
+#[allow(dead_code)] // `clock` and `initial_quota` are read by later micro-features.
 pub(crate) struct FactoryState {
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) alignment: u64,
@@ -46,4 +46,10 @@ pub(crate) struct FactoryState {
     pub(crate) initial_quota: QuotaState,
     pub(crate) account_counter: u64,
     pub(crate) accounts: Vec<Account>,
+}
+
+impl FactoryState {
+    pub(crate) fn account(&self, number: u64) -> Option<&Account> {
+        self.accounts.iter().find(|account| account.number == number)
+    }
 }
