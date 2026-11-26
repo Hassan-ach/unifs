@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use unifs_oauth_kit::{await_callback, begin_loopback, default_loopback_port};
+use unifs_oauth_kit::{await_callback, begin_loopback, default_loopback_port, SecretValue};
 use unifs_support::{validate_timestamp, Clock, Error as SupportError};
 use unifs_types::Timestamp;
 
@@ -18,6 +18,11 @@ const REDIRECT_PATH: &str = "/oauth/callback";
 const STATE: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const CONSENT_MS: u64 = 3_600_000;
 const POLL_MS: u64 = 10;
+
+/// The expected state as the secret value the driver takes (§9).
+fn expected_state() -> SecretValue {
+    SecretValue::from_bytes(STATE.as_bytes().to_vec())
+}
 
 /// Real-time injected clock: the tokio adapter anchors deadline timestamps
 /// onto the OS timer, so the tests that wait for real events use the same
@@ -81,7 +86,8 @@ fn raw_client_receives_success_page_and_code() {
         response
     });
 
-    let code = await_callback(session, STATE, CONSENT_MS, &mut no_cancel, &SystemClock).unwrap();
+    let code = await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &SystemClock)
+        .unwrap();
     assert_eq!(code.bytes(), b"xyz");
 
     let response = client.join().unwrap();
@@ -122,7 +128,8 @@ fn oversized_header_block_gets_400_and_wait_continues() {
         response
     });
 
-    let code = await_callback(session, STATE, CONSENT_MS, &mut no_cancel, &SystemClock).unwrap();
+    let code = await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &SystemClock)
+        .unwrap();
     assert_eq!(code.bytes(), b"abc");
 
     let first = String::from_utf8(client.join().unwrap()).unwrap();
@@ -151,7 +158,8 @@ fn silent_client_is_dropped_at_the_deadline() {
     });
 
     let start = Instant::now();
-    let err = await_callback(session, STATE, 1_000, &mut no_cancel, &SystemClock).unwrap_err();
+    let err = await_callback(session, &expected_state(), 1_000, &mut no_cancel, &SystemClock)
+        .unwrap_err();
     let elapsed = start.elapsed();
     assert_eq!(err.code(), "oauth.wait.timeout");
     assert!(elapsed < Duration::from_secs(10), "timeout took {elapsed:?}");
@@ -185,7 +193,8 @@ fn partial_request_at_eof_is_dropped_without_response() {
         (first_response, second_response)
     });
 
-    let code = await_callback(session, STATE, CONSENT_MS, &mut no_cancel, &SystemClock).unwrap();
+    let code = await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &SystemClock)
+        .unwrap();
     assert_eq!(code.bytes(), b"abc");
 
     let (first, second) = client.join().unwrap();
@@ -212,7 +221,8 @@ fn cancellation_is_seen_within_one_poll_interval() {
     let cancel = &mut || cancelled.load(Ordering::SeqCst);
     let start = Instant::now();
     // The consent timeout is an hour; only the poll can end this wait.
-    let err = await_callback(session, STATE, CONSENT_MS, cancel, &SystemClock).unwrap_err();
+    let err =
+        await_callback(session, &expected_state(), CONSENT_MS, cancel, &SystemClock).unwrap_err();
     let elapsed = start.elapsed();
     assert_eq!(err.code(), "oauth.wait.cancelled");
     assert!(elapsed < Duration::from_secs(10), "cancellation took {elapsed:?}");
@@ -237,7 +247,9 @@ fn port_refused_after_success() {
         response
     });
 
-    let _code = await_callback(session, STATE, CONSENT_MS, &mut no_cancel, &SystemClock).unwrap();
+    let _code =
+        await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &SystemClock)
+            .unwrap();
     let _ = client.join().unwrap();
 
     let refused = std::net::TcpStream::connect(("127.0.0.1", port_number));
@@ -298,7 +310,8 @@ fn async_caller_on_multi_thread_runtime_succeeds() {
     });
 
     let code = rt.block_on(async move {
-        await_callback(session, STATE, CONSENT_MS, &mut no_cancel, &SystemClock).unwrap()
+        await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &SystemClock)
+            .unwrap()
     });
     assert_eq!(code.bytes(), b"xyz");
     let response = client.join().unwrap();
@@ -320,7 +333,7 @@ fn current_thread_operation_returns_failure_instead_of_panicking() {
     let current_thread =
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let result = current_thread.block_on(async move {
-        await_callback(session, STATE, CONSENT_MS, &mut no_cancel, &SystemClock)
+        await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &SystemClock)
     });
     match result {
         Err(err) => assert_eq!(err.code(), "oauth.listener.io_failed"),

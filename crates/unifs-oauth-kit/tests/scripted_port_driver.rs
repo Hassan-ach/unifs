@@ -9,6 +9,7 @@ use std::num::NonZeroU16;
 
 use unifs_oauth_kit::{
     await_callback, begin_loopback, Accepted, LoopbackPort, ReadOutcome, ResponseWritten,
+    SecretValue,
 };
 use unifs_support::{validate_timestamp, Clock};
 use unifs_types::Timestamp;
@@ -16,6 +17,11 @@ use unifs_types::Timestamp;
 const REDIRECT_PATH: &str = "/oauth/callback";
 const STATE: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const CONSENT_MS: u64 = 300_000;
+
+/// The expected state as the secret value the driver takes (§9).
+fn expected_state() -> SecretValue {
+    SecretValue::from_bytes(STATE.as_bytes().to_vec())
+}
 
 struct FixedClock;
 
@@ -141,7 +147,8 @@ fn success_returns_the_code() {
         ],
     );
     let session = begin_loopback(REDIRECT_PATH, &mut no_cancel, Box::new(port)).unwrap();
-    let code = await_callback(session, STATE, CONSENT_MS, &mut no_cancel, &FixedClock).unwrap();
+    let code = await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &FixedClock)
+        .unwrap();
     assert_eq!(code.bytes(), b"xyz");
 }
 
@@ -162,7 +169,8 @@ fn wrong_path_then_valid_callback_succeeds() {
         ],
     );
     let session = begin_loopback(REDIRECT_PATH, &mut no_cancel, Box::new(port)).unwrap();
-    let code = await_callback(session, STATE, CONSENT_MS, &mut no_cancel, &FixedClock).unwrap();
+    let code = await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &FixedClock)
+        .unwrap();
     assert_eq!(code.bytes(), b"abc");
 }
 
@@ -179,7 +187,8 @@ fn denial_returns_denied_and_closes_port() {
         ],
     );
     let session = begin_loopback(REDIRECT_PATH, &mut no_cancel, Box::new(port)).unwrap();
-    let err = await_callback(session, STATE, CONSENT_MS, &mut no_cancel, &FixedClock).unwrap_err();
+    let err = await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &FixedClock)
+        .unwrap_err();
     assert_eq!(err.code(), "oauth.redirect.denied");
 }
 
@@ -196,7 +205,8 @@ fn state_mismatch_returns_integrity_error() {
         ],
     );
     let session = begin_loopback(REDIRECT_PATH, &mut no_cancel, Box::new(port)).unwrap();
-    let err = await_callback(session, STATE, CONSENT_MS, &mut no_cancel, &FixedClock).unwrap_err();
+    let err = await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &FixedClock)
+        .unwrap_err();
     assert_eq!(err.code(), "oauth.redirect.state_mismatch");
 }
 
@@ -216,7 +226,8 @@ fn port_never_called_after_end() {
         ],
     );
     let session = begin_loopback(REDIRECT_PATH, &mut no_cancel, Box::new(port)).unwrap();
-    let err = await_callback(session, STATE, CONSENT_MS, &mut no_cancel, &FixedClock).unwrap_err();
+    let err = await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &FixedClock)
+        .unwrap_err();
     assert_eq!(err.code(), "oauth.redirect.denied");
     // The steps after End stayed in the script.
     let _ = err;
@@ -236,7 +247,8 @@ fn write_failure_after_success_still_returns_code() {
         ],
     );
     let session = begin_loopback(REDIRECT_PATH, &mut no_cancel, Box::new(port)).unwrap();
-    let code = await_callback(session, STATE, CONSENT_MS, &mut no_cancel, &FixedClock).unwrap();
+    let code = await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &FixedClock)
+        .unwrap();
     assert_eq!(code.bytes(), b"abc");
 }
 
@@ -264,7 +276,8 @@ fn dropped_connection_keeps_waiting() {
         ],
     );
     let session = begin_loopback(REDIRECT_PATH, &mut no_cancel, Box::new(port)).unwrap();
-    let code = await_callback(session, STATE, CONSENT_MS, &mut no_cancel, &FixedClock).unwrap();
+    let code = await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &FixedClock)
+        .unwrap();
     assert_eq!(code.bytes(), b"abc");
 }
 
@@ -273,7 +286,8 @@ fn dropped_connection_keeps_waiting() {
 fn accept_io_failure_is_transient() {
     let port = ScriptedPort::new(49_152, vec![ScriptStep::AcceptIoFailed]);
     let session = begin_loopback(REDIRECT_PATH, &mut no_cancel, Box::new(port)).unwrap();
-    let err = await_callback(session, STATE, CONSENT_MS, &mut no_cancel, &FixedClock).unwrap_err();
+    let err = await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &FixedClock)
+        .unwrap_err();
     assert_eq!(err.code(), "oauth.listener.io_failed");
 }
 
@@ -283,7 +297,8 @@ fn accept_io_failure_is_transient() {
 fn port_reported_cancellation_ends_with_cancelled() {
     let port = ScriptedPort::new(49_152, vec![ScriptStep::AcceptCancelled]);
     let session = begin_loopback(REDIRECT_PATH, &mut no_cancel, Box::new(port)).unwrap();
-    let err = await_callback(session, STATE, CONSENT_MS, &mut no_cancel, &FixedClock).unwrap_err();
+    let err = await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &FixedClock)
+        .unwrap_err();
     assert_eq!(err.code(), "oauth.wait.cancelled");
 }
 
@@ -292,6 +307,7 @@ fn port_reported_cancellation_ends_with_cancelled() {
 fn deadline_without_connection_is_timeout() {
     let port = ScriptedPort::new(49_152, vec![ScriptStep::AcceptDeadline]);
     let session = begin_loopback(REDIRECT_PATH, &mut no_cancel, Box::new(port)).unwrap();
-    let err = await_callback(session, STATE, CONSENT_MS, &mut no_cancel, &FixedClock).unwrap_err();
+    let err = await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &FixedClock)
+        .unwrap_err();
     assert_eq!(err.code(), "oauth.wait.timeout");
 }

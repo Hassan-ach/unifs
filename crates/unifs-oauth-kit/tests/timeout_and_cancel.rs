@@ -10,15 +10,20 @@ use std::rc::Rc;
 
 use unifs_oauth_kit::{
     await_callback, begin_loopback, validate_cancel_poll_interval, Accepted, LoopbackPort,
-    ReadOutcome, ResponseWritten, CANCEL_POLL_INTERVAL_DEFAULT_MS, CANCEL_POLL_INTERVAL_MAX_MS,
-    CANCEL_POLL_INTERVAL_MIN_MS, CONSENT_TIMEOUT_DEFAULT_MS, CONSENT_TIMEOUT_MAX_MS,
-    CONSENT_TIMEOUT_MIN_MS,
+    ReadOutcome, ResponseWritten, SecretValue, CANCEL_POLL_INTERVAL_DEFAULT_MS,
+    CANCEL_POLL_INTERVAL_MAX_MS, CANCEL_POLL_INTERVAL_MIN_MS, CONSENT_TIMEOUT_DEFAULT_MS,
+    CONSENT_TIMEOUT_MAX_MS, CONSENT_TIMEOUT_MIN_MS,
 };
 use unifs_support::{validate_timestamp, Clock};
 use unifs_types::Timestamp;
 
 const REDIRECT_PATH: &str = "/oauth/callback";
 const STATE: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+
+/// The expected state as the secret value the driver takes (§9).
+fn expected_state() -> SecretValue {
+    SecretValue::from_bytes(STATE.as_bytes().to_vec())
+}
 
 /// Clock at the very edge of the supported UTC range (§6.4).
 struct MaxClock;
@@ -132,8 +137,14 @@ fn deadline_without_connection_gives_timeout() {
     let mut check = cancel.closure();
     let session =
         begin_loopback(REDIRECT_PATH, &mut check, Box::new(SharedPort::new(shared))).unwrap();
-    let err = await_callback(session, STATE, CONSENT_TIMEOUT_DEFAULT_MS, &mut check, &NormalClock)
-        .unwrap_err();
+    let err = await_callback(
+        session,
+        &expected_state(),
+        CONSENT_TIMEOUT_DEFAULT_MS,
+        &mut check,
+        &NormalClock,
+    )
+    .unwrap_err();
     assert_eq!(err.code(), "oauth.wait.timeout");
 }
 
@@ -173,8 +184,14 @@ fn cancelled_during_wait_closes_listener() {
             .unwrap();
     // The user aborts while the kit is waiting.
     cancel.set();
-    let err = await_callback(session, STATE, CONSENT_TIMEOUT_DEFAULT_MS, &mut check, &NormalClock)
-        .unwrap_err();
+    let err = await_callback(
+        session,
+        &expected_state(),
+        CONSENT_TIMEOUT_DEFAULT_MS,
+        &mut check,
+        &NormalClock,
+    )
+    .unwrap_err();
     assert_eq!(err.code(), "oauth.wait.cancelled");
     assert!(!shared.borrow().listener_open, "listener stayed open after cancellation");
 }
@@ -188,8 +205,14 @@ fn deadline_outside_bounds_gives_wrapped_clock_error() {
     let mut check = cancel.closure();
     let session =
         begin_loopback(REDIRECT_PATH, &mut check, Box::new(SharedPort::new(shared))).unwrap();
-    let err = await_callback(session, STATE, CONSENT_TIMEOUT_DEFAULT_MS, &mut check, &MaxClock)
-        .unwrap_err();
+    let err = await_callback(
+        session,
+        &expected_state(),
+        CONSENT_TIMEOUT_DEFAULT_MS,
+        &mut check,
+        &MaxClock,
+    )
+    .unwrap_err();
     assert_eq!(err.code(), "support.clock.invalid_timestamp");
 }
 
@@ -211,7 +234,9 @@ fn consent_timeout_bounds() {
     let session = begin_loopback(REDIRECT_PATH, &mut check, Box::new(SharedPort::new(shared)));
     // The session is only dropped if begin failed; on success the wait runs.
     let err = match session {
-        Ok(session) => await_callback(session, STATE, 999, &mut check, &NormalClock).unwrap_err(),
+        Ok(session) => {
+            await_callback(session, &expected_state(), 999, &mut check, &NormalClock).unwrap_err()
+        }
         Err(err) => err,
     };
     assert_eq!(err.code(), "support.config.out_of_range");
@@ -230,8 +255,14 @@ fn consent_timeout_upper_bound_accepted() {
     let session =
         begin_loopback(REDIRECT_PATH, &mut check, Box::new(SharedPort::new(shared))).unwrap();
     // Validation passes; the wait itself ends with the scripted timeout.
-    let err = await_callback(session, STATE, CONSENT_TIMEOUT_MAX_MS, &mut check, &NormalClock)
-        .unwrap_err();
+    let err = await_callback(
+        session,
+        &expected_state(),
+        CONSENT_TIMEOUT_MAX_MS,
+        &mut check,
+        &NormalClock,
+    )
+    .unwrap_err();
     assert_eq!(err.code(), "oauth.wait.timeout");
 }
 

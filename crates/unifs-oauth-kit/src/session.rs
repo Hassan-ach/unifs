@@ -118,7 +118,7 @@ pub fn begin_loopback(
 /// consent-timeout bounds and the clock (§7.2, §8).
 pub fn await_callback(
     session: LoopbackSession,
-    expected_state: &str,
+    expected_state: &SecretValue,
     consent_timeout_ms: u64,
     cancel: &mut dyn FnMut() -> bool,
     clock: &dyn Clock,
@@ -132,7 +132,7 @@ impl LoopbackSession {
     /// closes before the operation returns.
     fn await_one_callback(
         mut self,
-        expected_state: &str,
+        expected_state: &SecretValue,
         consent_timeout_ms: u64,
         cancel: &mut dyn FnMut() -> bool,
         clock: &dyn Clock,

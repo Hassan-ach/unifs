@@ -4,6 +4,8 @@
 //! Events are processed one at a time in arrival order. Decision logic is
 //! pure; I/O lives only in the loopback port (§1.2, §4.6).
 
+use std::fmt;
+
 use crate::classify::{classify_request, CallbackOutcome, RequestOutcome};
 use crate::pages::Response;
 use crate::secret::SecretValue;
@@ -64,17 +66,19 @@ pub enum StepResult {
     End { outcome: WaitOutcome, response: Option<Response> },
 }
 
-/// Fixed inputs of the classification inside the machine (§4.4).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Fixed inputs of the classification inside the machine (§4.4). The
+/// expected state is kept only as a secret value, so it is wiped on drop and
+/// never rendered (§9).
+#[derive(PartialEq, Eq)]
 pub struct WaitContext {
     redirect_path: String,
-    expected_state: String,
+    expected_state: SecretValue,
 }
 
 impl WaitContext {
     #[must_use]
-    pub fn new(redirect_path: &str, expected_state: &str) -> Self {
-        Self { redirect_path: redirect_path.to_owned(), expected_state: expected_state.to_owned() }
+    pub fn new(redirect_path: &str, expected_state: &SecretValue) -> Self {
+        Self { redirect_path: redirect_path.to_owned(), expected_state: expected_state.clone() }
     }
 
     #[must_use]
@@ -82,24 +86,47 @@ impl WaitContext {
         &self.redirect_path
     }
 
-    #[must_use]
-    pub fn expected_state(&self) -> &str {
-        &self.expected_state
+    /// The expected state as text, for the comparison of §4.2. A value that
+    /// is not UTF-8 can never match a UTF-8 request, and the empty text
+    /// always fails the comparison, so it compares as empty.
+    fn expected_state_text(&self) -> &str {
+        std::str::from_utf8(self.expected_state.bytes()).unwrap_or("")
+    }
+}
+
+impl fmt::Debug for WaitContext {
+    /// Every field except the state; the state is a secret (§9).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WaitContext")
+            .field("redirect_path", &self.redirect_path)
+            .field("expected_state", &"[redacted]")
+            .finish()
     }
 }
 
 /// The wait state machine (§6.3). After an end outcome every event is
 /// ignored and produces no effect.
-#[derive(Debug, Clone)]
 pub struct WaitMachine {
     ctx: WaitContext,
     state: WaitState,
     ended: bool,
 }
 
+impl fmt::Debug for WaitMachine {
+    /// The machine carries the context, which renders the state redacted
+    /// (§9); no other field is secret.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WaitMachine")
+            .field("ctx", &self.ctx)
+            .field("state", &self.state)
+            .field("ended", &self.ended)
+            .finish()
+    }
+}
+
 impl WaitMachine {
     #[must_use]
-    pub fn new(redirect_path: &str, expected_state: &str) -> Self {
+    pub fn new(redirect_path: &str, expected_state: &SecretValue) -> Self {
         Self {
             ctx: WaitContext::new(redirect_path, expected_state),
             state: WaitState::Listening,
@@ -168,8 +195,11 @@ impl WaitMachine {
             ),
             // Row 5: request bytes complete classify per §6.2.
             (WaitState::Reading, WaitEvent::RequestBytesComplete(bytes)) => {
-                let outcome =
-                    classify_request(&bytes, self.ctx.redirect_path(), self.ctx.expected_state());
+                let outcome = classify_request(
+                    &bytes,
+                    self.ctx.redirect_path(),
+                    self.ctx.expected_state_text(),
+                );
                 // One mapping from classification to response (§5.7, §6.2).
                 let response = Response::for_outcome(&outcome);
                 match outcome {

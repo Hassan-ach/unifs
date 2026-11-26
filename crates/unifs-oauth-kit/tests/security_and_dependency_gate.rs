@@ -7,7 +7,7 @@ use std::fmt::Debug;
 use std::fs;
 use std::path::Path;
 
-use unifs_oauth_kit::{Error, ErrorDetail, SecretValue};
+use unifs_oauth_kit::{Error, ErrorDetail, SecretValue, WaitMachine};
 
 /// Sample material that must never appear in any rendering (§9).
 const SAMPLE_CODE: &str = "4/0AQSTgQPsecret-code-value";
@@ -23,6 +23,17 @@ fn secret_value_debug_is_redacted() {
     assert_eq!(format!("{:?}", &secret as &dyn Debug), "[redacted]");
     assert_eq!(format!("{secret:?}"), "[redacted]");
     assert_eq!(format!("{secret:#?}"), "[redacted]");
+}
+
+/// The wait machine holds the expected state as a secret: no rendering of
+/// the machine contains it (§9).
+#[test]
+fn wait_machine_renderings_carry_no_state() {
+    let state = SecretValue::from_bytes(SAMPLE_STATE.as_bytes().to_vec());
+    let machine = WaitMachine::new(SAMPLE_PATH, &state);
+    for rendering in [format!("{machine:?}"), format!("{machine:#?}")] {
+        assert!(!rendering.contains(SAMPLE_STATE), "rendering leaked the state: {rendering}");
+    }
 }
 
 /// Rendered Debug and Display of every error contain no sample code,
