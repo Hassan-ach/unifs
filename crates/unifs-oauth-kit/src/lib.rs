@@ -27,8 +27,9 @@ pub use query::{decode_form_component, MalformedComponent};
 pub use redirect::{build_redirect_uri, validate_redirect_path};
 pub use secret::SecretValue;
 pub use session::{
-    await_callback, begin_loopback, LoopbackSession, CONSENT_TIMEOUT_DEFAULT_MS,
-    CONSENT_TIMEOUT_MAX_MS, CONSENT_TIMEOUT_MIN_MS,
+    await_callback, begin_loopback, validate_cancel_poll_interval, LoopbackSession,
+    CANCEL_POLL_INTERVAL_DEFAULT_MS, CANCEL_POLL_INTERVAL_MAX_MS, CANCEL_POLL_INTERVAL_MIN_MS,
+    CONSENT_TIMEOUT_DEFAULT_MS, CONSENT_TIMEOUT_MAX_MS, CONSENT_TIMEOUT_MIN_MS,
 };
 pub use state::{generate_state, states_match};
 pub use unifs_support::ErrorKindOf;

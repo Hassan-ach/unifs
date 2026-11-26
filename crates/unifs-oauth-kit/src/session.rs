@@ -19,6 +19,29 @@ pub const CONSENT_TIMEOUT_DEFAULT_MS: u64 = 300_000;
 pub const CONSENT_TIMEOUT_MIN_MS: u64 = 1_000;
 pub const CONSENT_TIMEOUT_MAX_MS: u64 = 3_600_000;
 
+/// Allowed cancel-poll interval in milliseconds (§8). The value comes from
+/// the caller's configuration; the tokio adapter enforces the same bounds.
+pub const CANCEL_POLL_INTERVAL_DEFAULT_MS: u64 = 250;
+pub const CANCEL_POLL_INTERVAL_MIN_MS: u64 = 10;
+pub const CANCEL_POLL_INTERVAL_MAX_MS: u64 = 5_000;
+
+/// Enforces the cancel-poll-interval bounds of §8.
+///
+/// # Errors
+///
+/// `support.config.out_of_range` when the value is outside §8.
+pub fn validate_cancel_poll_interval(ms: u64) -> Result<u64, unifs_support::Error> {
+    if (CANCEL_POLL_INTERVAL_MIN_MS..=CANCEL_POLL_INTERVAL_MAX_MS).contains(&ms) {
+        Ok(ms)
+    } else {
+        Err(unifs_support::Error::out_of_range(
+            "oauth.cancel_poll_interval",
+            CANCEL_POLL_INTERVAL_MIN_MS,
+            CANCEL_POLL_INTERVAL_MAX_MS,
+        ))
+    }
+}
+
 /// One listening socket bound to 127.0.0.1 with an OS-assigned port, owned
 /// by one caller until the wait ends or the session drops (§3, §6.5).
 pub struct LoopbackSession {
