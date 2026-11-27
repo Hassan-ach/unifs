@@ -1,0 +1,10 @@
+# storageQuota JSON | expected state | total | used
+{"limit":"1000","usage":"100"}|Finite|1000|100
+{"limit":"0","usage":"0"}|Finite|0|0
+{"limit":"1000","usage":"1500"}|Finite|1000|1500
+{"usage":"100"}|Unlimited||100
+{"limit":null,"usage":"100"}|Unlimited||100
+|Unknown||
+|Unknown||
+"not-an-object"|Unknown||
+{"limit":"not-a-number","usage":"5"}|Unknown||5
