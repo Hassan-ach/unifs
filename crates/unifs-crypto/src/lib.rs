@@ -6,6 +6,7 @@ mod error;
 mod key_schedule;
 mod keys;
 mod recovery;
+mod recovery_copy;
 mod secret;
 
 pub use envelope::{
@@ -23,5 +24,9 @@ pub use keys::{
 };
 pub use recovery::{
     recovery_checksum, RecoveryKey, RECOVERY_PAYLOAD_LEN, RECOVERY_SYMBOL_COUNT, RECOVERY_TEXT_LEN,
+};
+pub use recovery_copy::{
+    open_recovery_copy, seal_recovery_copy, MAX_RECOVERY_COPY_BODY_BYTES, RECOVERY_COPY_HEADER_LEN,
+    RECOVERY_COPY_MAGIC, RECOVERY_COPY_NONCE_LEN,
 };
 pub use secret::{SecretBytes, SecretKey};
