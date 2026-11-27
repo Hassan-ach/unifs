@@ -110,6 +110,14 @@ fn applied_log_rejects_a_non_contiguous_advance() {
 }
 
 #[test]
+fn applied_log_rejects_an_unrecorded_revision_below_the_applied_through() {
+    let winners = BTreeMap::from([(3u64, record_name(3, [0, 0, 0, 1]))]);
+    let log = AppliedLog::new(revision(3), winners).unwrap();
+    let error = log.record(revision(1), record_name(1, [0, 0, 0, 1])).unwrap_err();
+    assert_eq!(error.code(), "sync.poll.out_of_order");
+}
+
+#[test]
 fn applied_log_advances_contiguously_and_replaces_a_recorded_winner() {
     let log = AppliedLog::empty();
     let log = log.record(revision(1), record_name(1, [0, 0, 0, 1])).unwrap();

@@ -83,6 +83,9 @@ impl AppliedLog {
     pub fn record(&self, revision: VaultRevision, name: ChangeRecordName) -> Result<Self, Error> {
         let mut winners = self.winners.clone();
         if revision.0 <= self.applied_through.0 {
+            if !winners.contains_key(&revision.0) {
+                return Err(Error::poll_out_of_order());
+            }
             winners.insert(revision.0, name);
             return Ok(Self { applied_through: self.applied_through, winners });
         }

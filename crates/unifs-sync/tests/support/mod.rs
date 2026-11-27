@@ -227,3 +227,46 @@ pub fn state_with_pending(
     };
     unifs_vault::VaultState::from_snapshot(payload).unwrap()
 }
+
+pub fn part(file: u128, account: u128) -> unifs_types::PartRecord {
+    unifs_types::PartRecord {
+        file_id: node_id(file),
+        part_index: unifs_types::PartIndex(0),
+        byte_offset: 0,
+        byte_length: 1,
+        account_id: account_id(account),
+        provider_object_id: unifs_types::ProviderObjectId::parse_bytes(b"part-object").unwrap(),
+        cloud_object_name: unifs_types::CloudObjectName::parse_hex(
+            "00000000000000000000000000000001",
+        )
+        .unwrap(),
+        provider_hash: None,
+        app_hash: None,
+        provider_modified_at: unifs_types::ProviderTimestamp {
+            original_string: "1700000000000".to_owned(),
+            parsed_unix_ms: Some(1_700_000_000_000),
+        },
+        status: unifs_types::PartStatus::Complete,
+    }
+}
+
+pub fn state_with_parts(
+    nodes: Vec<unifs_types::NodeRecord>,
+    parts: Vec<unifs_types::PartRecord>,
+) -> unifs_vault::VaultState {
+    let payload = unifs_types::SnapshotPayload {
+        vault_id: vault_id(),
+        format_version: unifs_types::VaultFormatVersion(1),
+        revision: revision(5),
+        vault_key_version: unifs_types::KeyVersion(1),
+        created_at: timestamp(1_700_000_000_000),
+        accounts: vec![master_account()],
+        nodes,
+        parts,
+        storage_config: unifs_types::StorageConfig::new_vault_default(
+            unifs_types::EncryptionMode::Encrypted,
+        ),
+        pending_ops: Vec::new(),
+    };
+    unifs_vault::VaultState::from_snapshot(payload).unwrap()
+}

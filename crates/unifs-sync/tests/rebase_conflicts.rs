@@ -9,7 +9,7 @@ use unifs_types::{
 
 use support::{
     account_id, create_file, create_root_folder, delete_node, device, file, folder, move_node,
-    node_id, state, update_name, winner,
+    node_id, part, pending_op, state, state_with_parts, update_name, winner,
 };
 
 fn plan(
@@ -218,6 +218,52 @@ fn disjoint_configuration_fields_merge() {
     let result = plan(vec![local], vec![remote], tree());
     assert!(result.is_mergeable());
     assert_eq!(result.operations.len(), 1);
+}
+
+#[test]
+fn removing_an_account_with_parts_conflicts() {
+    let nodes = {
+        let mut nodes = tree();
+        nodes.push(file(40, Some(10), "a.txt"));
+        nodes
+    };
+    let result = rebase(
+        &[VaultOp::AccountRemoved { account_id: account_id(10) }],
+        &winner(vec![update_name(50, "r.txt")]),
+        &state_with_parts(nodes, vec![part(40, 10)]),
+    )
+    .unwrap();
+    assert_eq!(only_conflict(&result), RebaseConflictReason::AccountInUse);
+}
+
+#[test]
+fn two_writes_to_the_same_pending_operation_conflict() {
+    let summary = pending_op(300, unifs_types::PendingVaultOpKind::Migration, 200);
+    let local = VaultOp::PendingOpSet { summary: summary.clone() };
+    let remote = VaultOp::PendingOpSet { summary };
+    let result = plan(vec![local], vec![remote], tree());
+    assert_eq!(only_conflict(&result), RebaseConflictReason::SamePending);
+}
+
+#[test]
+fn clearing_an_absent_pending_operation_conflicts() {
+    let local = VaultOp::PendingOpCleared {
+        op_id: unifs_types::VaultId::parse_str(&support::uid(300)).unwrap().as_uuid(),
+    };
+    let result = plan(vec![local], vec![update_name(40, "r.txt")], tree());
+    assert_eq!(only_conflict(&result), RebaseConflictReason::PendingMissing);
+}
+
+#[test]
+fn disjoint_pending_operations_merge() {
+    let local = VaultOp::PendingOpSet {
+        summary: pending_op(300, unifs_types::PendingVaultOpKind::Migration, 200),
+    };
+    let remote = VaultOp::PendingOpSet {
+        summary: pending_op(301, unifs_types::PendingVaultOpKind::VaultKeyRotation, 201),
+    };
+    let result = plan(vec![local], vec![remote], tree());
+    assert!(result.is_mergeable());
 }
 
 #[test]
