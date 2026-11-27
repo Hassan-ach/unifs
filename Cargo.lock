@@ -2533,9 +2533,14 @@ dependencies = [
 name = "unifs-storage"
 version = "0.1.0"
 dependencies = [
+ "md-5",
+ "proptest",
+ "thiserror",
  "unifs-crypto",
  "unifs-provider-api",
+ "unifs-provider-mock",
  "unifs-support",
+ "unifs-testkit",
  "unifs-types",
 ]
 
