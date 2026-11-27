@@ -259,6 +259,34 @@ async fn a_trashed_folder_is_untrashed_and_used() {
 }
 
 #[tokio::test]
+async fn a_missing_folder_with_a_single_quote_is_created() {
+    let server = MockServer::start().await;
+    mount_token(&server).await;
+    let root_q = raw_q("O'Brien", "root");
+    let data_q = raw_q("Data", "root-id");
+    mount_list(&server, &root_q, list_body(vec![]), Some(1)).await;
+    mount_list(
+        &server,
+        &root_q,
+        list_body(vec![file("root-id", "O'Brien", "2026-01-01T00:00:00Z", false)]),
+        None,
+    )
+    .await;
+    mount_list(
+        &server,
+        &data_q,
+        list_body(vec![file("data-id", "Data", "2026-01-02T00:00:00Z", false)]),
+        None,
+    )
+    .await;
+    mount_create(&server, file("root-id", "O'Brien", "2026-01-01T00:00:00Z", false)).await;
+
+    let provider = restored(&server, factory_config("O'Brien", "Data"));
+    let id = provider.ensure_location(LocationKind::Data).await.expect("ensure succeeds");
+    assert_eq!(id.as_str(), "data-id");
+}
+
+#[tokio::test]
 async fn a_folder_name_with_a_single_quote_uses_an_escaped_q_literal() {
     let server = MockServer::start().await;
     mount_token(&server).await;

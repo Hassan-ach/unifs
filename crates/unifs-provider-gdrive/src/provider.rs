@@ -117,7 +117,7 @@ impl GDriveProvider {
         }
         let file: DriveFile =
             serde_json::from_str(&response_body).map_err(|_| Error::internal())?;
-        file.object_info()?;
+        file.folder_election_info()?;
         Ok(())
     }
 
