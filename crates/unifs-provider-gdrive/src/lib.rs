@@ -12,8 +12,10 @@ mod factory;
 mod provider;
 mod q;
 mod quota;
+mod range;
 mod session_token;
 mod token;
+mod upload;
 
 pub use config::{
     FolderNames, GDriveConfig, GDRIVE_API_BASE_URL, GDRIVE_CONSENT_BASE_URL,
@@ -27,4 +29,5 @@ pub use error_map::{
 pub use factory::GDriveFactory;
 pub use q::{q_escape_literal, q_escape_name_eq};
 pub use quota::map_quota;
+pub use range::parse_308_range;
 pub use session_token::SessionToken;

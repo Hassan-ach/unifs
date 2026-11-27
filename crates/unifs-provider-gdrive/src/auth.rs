@@ -102,7 +102,7 @@ impl Auth {
         Ok(retried)
     }
 
-    async fn access_token(&self) -> Result<Zeroizing<String>, Error> {
+    pub(crate) async fn access_token(&self) -> Result<Zeroizing<String>, Error> {
         self.require_access()?;
         let now_ms = self.now_ms()?;
         let mut state = self.state.lock().await;
@@ -114,7 +114,10 @@ impl Auth {
         self.refresh_in_state(&mut state, now_ms).await
     }
 
-    async fn refresh_after_unauthorized(&self, stale: &str) -> Result<Zeroizing<String>, Error> {
+    pub(crate) async fn refresh_after_unauthorized(
+        &self,
+        stale: &str,
+    ) -> Result<Zeroizing<String>, Error> {
         self.require_access()?;
         let now_ms = self.now_ms()?;
         let mut state = self.state.lock().await;

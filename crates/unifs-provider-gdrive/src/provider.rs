@@ -14,6 +14,8 @@ use crate::drive::{DriveFile, DriveList, FILE_FIELDS, FOLDER_MIME_TYPE};
 use crate::error_map::{map_drive_error, DriveOperation};
 use crate::q::q_escape_name_eq;
 use crate::quota::map_quota;
+use crate::session_token::SessionToken;
+use crate::upload::GDriveUploadSession;
 
 pub(crate) struct GDriveProvider {
     auth: Arc<Auth>,
@@ -183,12 +185,62 @@ impl StorageProvider for GDriveProvider {
 
     fn begin_upload<'a>(
         &'a self,
-        _location_id: &'a ProviderObjectId,
-        _name: &'a ObjectName,
-        _total_size: u64,
-        _mime: &'a MimeType,
+        location_id: &'a ProviderObjectId,
+        name: &'a ObjectName,
+        total_size: u64,
+        mime: &'a MimeType,
     ) -> ProviderFuture<'a, Box<dyn UploadSession>> {
-        Box::pin(async { Err(Error::internal()) })
+        let location = location_id.as_str().to_owned();
+        let name = match std::str::from_utf8(name.as_bytes()) {
+            Ok(text) => text.to_owned(),
+            Err(_) => return Box::pin(async { Err(Error::object_name_invalid()) }),
+        };
+        let mime = match std::str::from_utf8(mime.as_bytes()) {
+            Ok(text) => text.to_owned(),
+            Err(_) => return Box::pin(async { Err(Error::mime_type_invalid()) }),
+        };
+        Box::pin(async move {
+            unifs_provider_api::validate_object_name(name.as_bytes())?;
+            unifs_provider_api::validate_mime_type(mime.as_bytes())?;
+            let url = self.config.api_url(&format!(
+                "/upload/drive/v3/files?uploadType=resumable&fields={FILE_FIELDS}"
+            ));
+            let metadata = serde_json::json!({
+                "name": name,
+                "mimeType": mime,
+                "parents": [location]
+            });
+            let content_length = total_size.to_string();
+            let response = self
+                .auth
+                .execute(|token| {
+                    self.http
+                        .post(&url)
+                        .bearer_auth(token)
+                        .header("X-Upload-Content-Type", mime.as_str())
+                        .header("X-Upload-Content-Length", content_length.as_str())
+                        .json(&metadata)
+                })
+                .await?;
+            let status = response.status().as_u16();
+            let location_header = response
+                .headers()
+                .get("location")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
+            let body = response.text().await.map_err(|_| Error::transient())?;
+            if !(200..300).contains(&status) {
+                return Err(map_drive_error(status, &body, DriveOperation::Location));
+            }
+            let session_uri = location_header.ok_or_else(Error::internal)?;
+            let token = SessionToken::encode_session_uri(&session_uri)?;
+            Ok(Box::new(GDriveUploadSession::new(
+                Arc::clone(&self.auth),
+                self.http.clone(),
+                token,
+                total_size,
+            )) as Box<dyn UploadSession>)
+        })
     }
 
     fn resume_upload(&self, _token: &UploadToken) -> ProviderFuture<'_, Box<dyn UploadSession>> {
