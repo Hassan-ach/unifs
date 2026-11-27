@@ -60,7 +60,7 @@ impl GDriveProvider {
         let url = self.config.api_url(&format!("/drive/v3/files/{encoded}?fields={FILE_FIELDS}"));
         let response = self.auth.execute(|token| self.http.get(&url).bearer_auth(token)).await?;
         let status = response.status().as_u16();
-        let body = response.text().await.map_err(|_| Error::transient())?;
+        let body = crate::body::read_text(response).await?;
         if !(200..300).contains(&status) {
             return Err(map_drive_error(status, &body, operation));
         }
@@ -75,7 +75,7 @@ impl GDriveProvider {
             .api_url(&format!("/drive/v3/files/{encoded}?fields=id,name,mimeType,trashed"));
         let response = self.auth.execute(|token| self.http.get(&url).bearer_auth(token)).await?;
         let status = response.status().as_u16();
-        let body = response.text().await.map_err(|_| Error::transient())?;
+        let body = crate::body::read_text(response).await?;
         if !(200..300).contains(&status) {
             return Err(map_drive_error(status, &body, DriveOperation::Location));
         }
@@ -102,7 +102,7 @@ impl GDriveProvider {
         }
         let response = self.auth.execute(|token| self.http.get(&url).bearer_auth(token)).await?;
         let status = response.status().as_u16();
-        let body = response.text().await.map_err(|_| Error::transient())?;
+        let body = crate::body::read_text(response).await?;
         if !(200..300).contains(&status) {
             return Err(map_drive_error(status, &body, DriveOperation::Location));
         }
@@ -125,7 +125,7 @@ impl GDriveProvider {
         let response =
             self.auth.execute(|token| self.http.post(&url).bearer_auth(token).json(&body)).await?;
         let status = response.status().as_u16();
-        let response_body = response.text().await.map_err(|_| Error::transient())?;
+        let response_body = crate::body::read_text(response).await?;
         if !(200..300).contains(&status) {
             return Err(map_drive_error(status, &response_body, DriveOperation::Location));
         }
@@ -202,7 +202,7 @@ impl StorageProvider for GDriveProvider {
             let response =
                 self.auth.execute(|token| self.http.get(&url).bearer_auth(token)).await?;
             let status = response.status().as_u16();
-            let body = response.text().await.map_err(|_| Error::transient())?;
+            let body = crate::body::read_text(response).await?;
             if !(200..300).contains(&status) {
                 return Err(map_drive_error(status, &body, DriveOperation::Other));
             }
@@ -272,7 +272,7 @@ impl StorageProvider for GDriveProvider {
                 .get("location")
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_owned);
-            let body = response.text().await.map_err(|_| Error::transient())?;
+            let body = crate::body::read_text(response).await?;
             if status == 403 && crate::error_map::is_rate_limit_reason(&body) {
                 return Err(self.rate_limit.rate_limited_error()?);
             }
@@ -355,7 +355,7 @@ impl StorageProvider for GDriveProvider {
                 .await?;
             let status = response.status().as_u16();
             if !(200..300).contains(&status) {
-                let body = response.text().await.map_err(|_| Error::transient())?;
+                let body = crate::body::read_text(response).await?;
                 return Err(map_drive_error(status, &body, DriveOperation::Download));
             }
             if status == 206 {
@@ -486,7 +486,7 @@ impl StorageProvider for GDriveProvider {
             let response =
                 self.auth.execute(|token| self.http.delete(&url).bearer_auth(token)).await?;
             let status = response.status().as_u16();
-            let body = response.text().await.map_err(|_| Error::transient())?;
+            let body = crate::body::read_text(response).await?;
             if (200..300).contains(&status) {
                 return Ok(());
             }

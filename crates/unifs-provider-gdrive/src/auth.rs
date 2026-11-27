@@ -176,7 +176,7 @@ impl Auth {
             .await
             .map_err(|_| map_network_error(DriveOperation::Other))?;
         let status = response.status().as_u16();
-        let body = Zeroizing::new(response.text().await.map_err(|_| Error::transient())?);
+        let body = Zeroizing::new(crate::body::read_text(response).await?);
         if !(200..300).contains(&status) {
             return Err(map_token_exchange_error(body.as_str()));
         }

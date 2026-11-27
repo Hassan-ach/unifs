@@ -123,6 +123,31 @@ async fn account_info_reads_finite_quota_and_the_display_identifier() {
 }
 
 #[tokio::test]
+async fn an_oversized_metadata_body_is_transient() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "access-token-1",
+            "expires_in": 3600
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/drive/v3/about"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![b'a'; 1_048_577]))
+        .mount(&server)
+        .await;
+
+    let provider = restored(&server, Arc::new(common::TestClock::new(1_700_000_000_000)));
+    let error = match provider.account_info().await {
+        Ok(_) => panic!("an oversized body must fail"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), "provider.transient");
+}
+
+#[tokio::test]
 async fn account_info_maps_unlimited_and_unknown_quota() {
     let cases = [
         (

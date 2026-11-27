@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod auth;
+mod body;
 mod cbor;
 mod config;
 mod credential_blob;
