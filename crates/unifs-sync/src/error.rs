@@ -64,6 +64,16 @@ impl Error {
         Self::bug("sync.commit.empty")
     }
 
+    #[must_use]
+    pub fn projection_apply() -> Self {
+        Self::transient("sync.projection.apply")
+    }
+
+    #[must_use]
+    pub fn projection_rebuild() -> Self {
+        Self::transient("sync.projection.rebuild")
+    }
+
     pub(crate) fn envelope_missing() -> Self {
         Self::integrity("sync.envelope.missing")
     }
@@ -110,6 +120,10 @@ impl Error {
 
     fn bug(code: &'static str) -> Self {
         Self { code: Cow::Borrowed(code), kind: ErrorKind::Bug }
+    }
+
+    fn transient(code: &'static str) -> Self {
+        Self { code: Cow::Borrowed(code), kind: ErrorKind::Transient }
     }
 }
 

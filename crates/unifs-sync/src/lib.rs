@@ -6,6 +6,7 @@ mod error;
 mod name;
 mod orphan;
 mod polling;
+mod projection;
 mod rebase;
 mod revision;
 mod rotation;
@@ -22,6 +23,7 @@ pub use polling::{
     plan_poll, AppliedLog, PollAction, PollInput, PollPlan, PollState, RebuildReason,
     RotationObservation,
 };
+pub use projection::{apply_winner, rebuild_projection, ProjectionPort};
 pub use rebase::{rebase, RebaseConflict, RebaseConflictReason, RebasePlan};
 pub use revision::{
     change_record_candidate, resolve_revision_race, select_revision_winner, LostRecord,
