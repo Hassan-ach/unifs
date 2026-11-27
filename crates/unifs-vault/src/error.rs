@@ -187,6 +187,22 @@ impl Error {
         Self::integrity("vault.replay.rotation_pending")
     }
 
+    pub(crate) fn node_exists() -> Self {
+        Self::integrity("vault.replay.node_exists")
+    }
+
+    pub(crate) fn node_missing() -> Self {
+        Self::integrity("vault.replay.node_missing")
+    }
+
+    pub(crate) fn root() -> Self {
+        Self::integrity("vault.replay.root")
+    }
+
+    pub(crate) fn folder_not_empty() -> Self {
+        Self::integrity("vault.replay.folder_not_empty")
+    }
+
     pub(crate) fn conflict(code: &'static str) -> Self {
         Self { code: Cow::Borrowed(code), kind: ErrorKind::Conflict }
     }

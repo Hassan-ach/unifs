@@ -191,7 +191,7 @@ impl VaultState {
     fn apply_operation(
         &mut self,
         operation: &VaultOp,
-        _touched_nodes: &mut BTreeSet<NodeId>,
+        touched_nodes: &mut BTreeSet<NodeId>,
         touched_accounts: &mut BTreeSet<AccountId>,
     ) -> Result<(), Error> {
         match operation {
@@ -240,6 +240,115 @@ impl VaultState {
                     return Err(Error::account_in_use());
                 }
                 self.accounts.remove(account_id);
+                Ok(())
+            }
+            VaultOp::NodeCreated { record } => {
+                if self.nodes.contains_key(&record.node_id) {
+                    return Err(Error::node_exists());
+                }
+                match record.parent_id {
+                    Some(parent_id) => {
+                        let parent =
+                            self.nodes.get(&parent_id).ok_or_else(Error::parent_missing)?;
+                        if parent.kind != NodeKind::Folder {
+                            return Err(Error::parent_not_folder());
+                        }
+                    }
+                    None => return Err(Error::root()),
+                }
+                self.nodes.insert(record.node_id, record.clone());
+                touched_nodes.insert(record.node_id);
+                Ok(())
+            }
+            VaultOp::NodeUpdated { node_id, patch } => {
+                let node = self.nodes.get_mut(node_id).ok_or_else(Error::node_missing)?;
+                if let Some(name) = &patch.name {
+                    node.name = name.clone();
+                }
+                if let Some(modified_at) = patch.modified_at {
+                    node.modified_at = modified_at;
+                }
+                if let Some(mime_type) = &patch.mime_type {
+                    node.mime_type = mime_type.clone();
+                }
+                if let Some(size_bytes) = patch.size_bytes {
+                    node.size_bytes = size_bytes;
+                }
+                if let Some(stored_size_bytes) = patch.stored_size_bytes {
+                    node.stored_size_bytes = stored_size_bytes;
+                }
+                if let Some(encryption_mode) = patch.encryption_mode {
+                    node.encryption_mode = encryption_mode;
+                }
+                if let Some(key_version) = patch.key_version {
+                    node.key_version = key_version;
+                }
+                if let Some(provider_hash) = &patch.provider_hash {
+                    node.provider_hash = provider_hash.clone();
+                }
+                if let Some(app_hash) = &patch.app_hash {
+                    node.app_hash = app_hash.clone();
+                }
+                if let Some(status) = patch.status {
+                    node.status = status;
+                }
+                if let Some(media_metadata) = &patch.media_metadata {
+                    node.media_metadata = media_metadata.clone();
+                }
+                if let Some(inline_thumbnail) = &patch.inline_thumbnail {
+                    node.inline_thumbnail = inline_thumbnail.clone();
+                }
+                touched_nodes.insert(*node_id);
+                Ok(())
+            }
+            VaultOp::NodeMoved { node_id, new_parent_id } => {
+                if !self.nodes.contains_key(node_id) {
+                    return Err(Error::node_missing());
+                }
+                if *node_id == self.root {
+                    return Err(Error::root());
+                }
+                if new_parent_id == node_id {
+                    return Err(Error::cycle());
+                }
+                let parent = self.nodes.get(new_parent_id).ok_or_else(Error::parent_missing)?;
+                if parent.kind != NodeKind::Folder {
+                    return Err(Error::parent_not_folder());
+                }
+                let mut current = Some(*new_parent_id);
+                while let Some(ancestor_id) = current {
+                    if ancestor_id == *node_id {
+                        return Err(Error::cycle());
+                    }
+                    let ancestor =
+                        self.nodes.get(&ancestor_id).ok_or_else(Error::parent_missing)?;
+                    current = ancestor.parent_id;
+                }
+                let node = self.nodes.get_mut(node_id).ok_or_else(Error::node_missing)?;
+                node.parent_id = Some(*new_parent_id);
+                touched_nodes.insert(*node_id);
+                Ok(())
+            }
+            VaultOp::NodeDeleted { node_id } => {
+                let node = self.nodes.get(node_id).ok_or_else(Error::node_missing)?;
+                if *node_id == self.root {
+                    return Err(Error::root());
+                }
+                if node.kind == NodeKind::Folder
+                    && self.nodes.values().any(|candidate| candidate.parent_id == Some(*node_id))
+                {
+                    return Err(Error::folder_not_empty());
+                }
+                if node.kind == NodeKind::File {
+                    self.parts.remove(node_id);
+                }
+                self.nodes.remove(node_id);
+                Ok(())
+            }
+            VaultOp::ThumbnailSet { node_id, inline_thumbnail } => {
+                let node = self.nodes.get_mut(node_id).ok_or_else(Error::node_missing)?;
+                node.inline_thumbnail = inline_thumbnail.clone();
+                touched_nodes.insert(*node_id);
                 Ok(())
             }
             _ => Err(Error::invariant()),
