@@ -16,6 +16,7 @@ fn operation_of(text: &str) -> DriveOperation {
         "delete" => DriveOperation::Delete,
         "session" => DriveOperation::Session,
         "upload" => DriveOperation::Upload,
+        "uploadstart" => DriveOperation::UploadStart,
         "other" => DriveOperation::Other,
         other => panic!("unknown operation {other}"),
     }
@@ -72,7 +73,7 @@ fn every_error_row_maps_to_its_catalog_code_and_kind() {
         assert_eq!(error_kind_of(&error), kind_of(expected_kind), "row: {line}");
         rows += 1;
     }
-    assert_eq!(rows, 27);
+    assert_eq!(rows, 28);
 }
 
 #[test]

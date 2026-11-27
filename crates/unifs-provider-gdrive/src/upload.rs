@@ -9,7 +9,7 @@ use unifs_provider_api::{
 use crate::auth::Auth;
 use crate::body::read_text;
 use crate::config::GDRIVE_PIECE_ALIGNMENT;
-use crate::drive::DriveFile;
+use crate::drive::{DriveFile, FILE_FIELDS};
 use crate::error_map::is_rate_limit_reason;
 use crate::error_map::{map_drive_error, map_network_error, DriveOperation};
 use crate::range::parse_308_range;
@@ -25,10 +25,10 @@ pub(crate) struct GDriveUploadSession {
     auth: Arc<Auth>,
     http: Client,
     token: SessionToken,
-    total_size: u64,
     offset: u64,
     completion: Option<DriveFile>,
     rate_limit: Arc<UploadRateLimiter>,
+    api_base_url: String,
 }
 
 impl GDriveUploadSession {
@@ -36,17 +36,52 @@ impl GDriveUploadSession {
         auth: Arc<Auth>,
         http: Client,
         token: SessionToken,
-        total_size: u64,
         rate_limit: Arc<UploadRateLimiter>,
+        api_base_url: String,
     ) -> Self {
-        Self { auth, http, token, total_size, offset: 0, completion: None, rate_limit }
+        Self { auth, http, token, offset: 0, completion: None, rate_limit, api_base_url }
+    }
+
+    async fn completed_object_info(&self, file: DriveFile) -> Result<ObjectInfo, Error> {
+        let info = if file.has_complete_metadata() {
+            file.object_info()?
+        } else {
+            self.fetch_object_info(file.id()).await?
+        };
+        if info.size != self.total_size() {
+            return Err(Error::transient());
+        }
+        Ok(info)
+    }
+
+    async fn fetch_object_info(&self, object_id: &str) -> Result<ObjectInfo, Error> {
+        let encoded: String = url::form_urlencoded::byte_serialize(object_id.as_bytes()).collect();
+        let url = format!(
+            "{}/drive/v3/files/{encoded}?fields={FILE_FIELDS}",
+            self.api_base_url.trim_end_matches('/')
+        );
+        let response = self.auth.execute(|token| self.http.get(&url).bearer_auth(token)).await?;
+        let status = response.status().as_u16();
+        let body = read_text(response).await?;
+        if status == 404 {
+            return Err(Error::transient());
+        }
+        if !(200..300).contains(&status) {
+            return Err(map_drive_error(status, &body, DriveOperation::Upload));
+        }
+        let file: DriveFile = serde_json::from_str(&body).map_err(|_| Error::internal())?;
+        file.object_info()
+    }
+
+    fn total_size(&self) -> u64 {
+        self.token.total_size()
     }
 
     pub(crate) async fn resume(mut self) -> Result<Self, Error> {
         match self.status().await? {
             UploadStatus::InProgress(offset) => self.offset = offset,
             UploadStatus::Complete(file) => {
-                self.offset = self.total_size;
+                self.offset = self.total_size();
                 self.completion = Some(file);
             }
         }
@@ -85,8 +120,8 @@ impl GDriveUploadSession {
         }
         match status {
             308 => {
-                let offset = parse_308_range(range.as_deref(), self.total_size)?;
-                confirmed_offset_accepted(GDRIVE_PIECE_ALIGNMENT, self.total_size, offset)?;
+                let offset = parse_308_range(range.as_deref(), self.total_size())?;
+                confirmed_offset_accepted(GDRIVE_PIECE_ALIGNMENT, self.total_size(), offset)?;
                 if counts_as_upload {
                     self.rate_limit.success()?;
                 }
@@ -103,10 +138,13 @@ impl GDriveUploadSession {
         }
     }
 
-    async fn finalize_empty(&self) -> Result<DriveFile, Error> {
+    async fn finalize(&self) -> Result<DriveFile, Error> {
         let uri = self.token.session_uri();
-        let content_range =
-            if self.total_size == 0 { None } else { Some(format!("bytes */{}", self.total_size)) };
+        let content_range = if self.total_size() == 0 {
+            None
+        } else {
+            Some(format!("bytes */{}", self.total_size()))
+        };
         let response = self
             .auth
             .execute(|token| {
@@ -139,11 +177,11 @@ impl UploadSession for GDriveUploadSession {
     fn confirmed_offset(&self) -> ProviderFuture<'_, u64> {
         Box::pin(async move {
             if self.completion.is_some() {
-                return Ok(self.total_size);
+                return Ok(self.total_size());
             }
             match self.status().await? {
                 UploadStatus::InProgress(offset) => Ok(offset),
-                UploadStatus::Complete(_) => Ok(self.total_size),
+                UploadStatus::Complete(_) => Ok(self.total_size()),
             }
         })
     }
@@ -162,18 +200,18 @@ impl UploadSession for GDriveUploadSession {
                 return Err(Error::upload_offset_mismatch(self.offset, offset));
             }
             let piece_length = u64::try_from(piece.len()).map_err(|_| Error::internal())?;
-            piece_accepted(GDRIVE_PIECE_ALIGNMENT, self.total_size, offset, piece_length)?;
+            piece_accepted(GDRIVE_PIECE_ALIGNMENT, self.total_size(), offset, piece_length)?;
             let end = offset.checked_add(piece_length).ok_or_else(|| {
                 Error::piece_rule(
                     "overflow",
                     GDRIVE_PIECE_ALIGNMENT,
-                    self.total_size,
+                    self.total_size(),
                     offset,
                     piece_length,
                 )
             })?;
             let content_range =
-                format!("bytes {offset}-{}/{total}", end - 1, total = self.total_size);
+                format!("bytes {offset}-{}/{total}", end - 1, total = self.total_size());
             let uri = self.token.session_uri();
             let token = self.auth.access_token().await?;
             let response = self
@@ -189,15 +227,25 @@ impl UploadSession for GDriveUploadSession {
                 self.auth.refresh_after_unauthorized(token.as_str()).await?;
                 return Err(Error::transient());
             }
-            match self.classify_status(response, true).await? {
+            let status = match self.classify_status(response, true).await {
+                Ok(status) => status,
+                Err(error) if error.code() == "provider.upload.confirmed_offset" => {
+                    return Err(Error::transient());
+                }
+                Err(error) => return Err(error),
+            };
+            match status {
                 UploadStatus::InProgress(new_offset) => {
                     self.offset = new_offset;
+                    if new_offset != end {
+                        return Err(Error::transient());
+                    }
                     Ok(new_offset)
                 }
                 UploadStatus::Complete(file) => {
-                    self.offset = self.total_size;
+                    self.offset = self.total_size();
                     self.completion = Some(file);
-                    Ok(self.total_size)
+                    Ok(self.total_size())
                 }
             }
         })
@@ -207,20 +255,20 @@ impl UploadSession for GDriveUploadSession {
         Box::pin(async move {
             let session = *self;
             if let Some(file) = &session.completion {
-                return file.object_info();
+                return session.completed_object_info(file.clone()).await;
             }
-            if session.offset == session.total_size {
-                let file = session.finalize_empty().await?;
-                return file.object_info();
+            if session.offset == session.total_size() {
+                let file = session.finalize().await?;
+                return session.completed_object_info(file).await;
             }
             match session.status().await? {
-                UploadStatus::Complete(file) => file.object_info(),
+                UploadStatus::Complete(file) => session.completed_object_info(file).await,
                 UploadStatus::InProgress(offset) => {
-                    if offset != session.total_size {
-                        return Err(Error::upload_incomplete(offset, session.total_size));
+                    if offset != session.total_size() {
+                        return Err(Error::upload_incomplete(offset, session.total_size()));
                     }
-                    let file = session.finalize_empty().await?;
-                    file.object_info()
+                    let file = session.finalize().await?;
+                    session.completed_object_info(file).await
                 }
             }
         })

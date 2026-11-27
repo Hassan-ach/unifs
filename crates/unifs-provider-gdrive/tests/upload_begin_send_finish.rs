@@ -14,7 +14,7 @@ use unifs_provider_gdrive::{
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const FIELDS: &str = "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed,parents";
+const FIELDS: &str = "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed";
 const NOW: i64 = 1_700_000_000_000;
 const SESSION_PATH: &str = "/upload-session/abc";
 
@@ -56,6 +56,127 @@ fn completed_file(total: usize) -> serde_json::Value {
         "trashed": false,
         "parents": ["loc-id"]
     })
+}
+
+#[tokio::test]
+async fn a_308_that_confirms_less_than_the_piece_is_transient() {
+    let server = MockServer::start().await;
+    mount_token(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/upload/drive/v3/files"))
+        .and(query_param("uploadType", "resumable"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Location", format!("{}{SESSION_PATH}", server.uri())),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(SESSION_PATH))
+        .and(header("content-range", "bytes 0-262143/262144"))
+        .respond_with(ResponseTemplate::new(308).insert_header("Range", "bytes=0-100"))
+        .mount(&server)
+        .await;
+
+    let provider = restored(&server);
+    let location = ProviderObjectId::new("loc-id".to_owned()).expect("id");
+    let name = ObjectName::from_bytes(b"part-1").expect("name");
+    let mime = MimeType::from_bytes(b"application/octet-stream").expect("mime");
+    let mut session = provider
+        .begin_upload(&location, &name, GDRIVE_PIECE_ALIGNMENT, &mime)
+        .await
+        .expect("begin succeeds");
+    let piece = vec![0_u8; GDRIVE_PIECE_ALIGNMENT as usize];
+    let error = session
+        .send_piece(0, &piece, &unifs_provider_api::CancelFlag::new())
+        .await
+        .expect_err("a partial confirmation must fail");
+    assert_eq!(error.code(), "provider.transient");
+}
+
+#[tokio::test]
+async fn an_aligned_but_short_308_confirmation_is_transient() {
+    let server = MockServer::start().await;
+    mount_token(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/upload/drive/v3/files"))
+        .and(query_param("uploadType", "resumable"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Location", format!("{}{SESSION_PATH}", server.uri())),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(SESSION_PATH))
+        .and(header("content-range", "bytes 0-262143/524288"))
+        .respond_with(ResponseTemplate::new(308).insert_header("Range", "bytes=0-131071"))
+        .mount(&server)
+        .await;
+
+    let provider = restored(&server);
+    let location = ProviderObjectId::new("loc-id".to_owned()).expect("id");
+    let name = ObjectName::from_bytes(b"part-1").expect("name");
+    let mime = MimeType::from_bytes(b"application/octet-stream").expect("mime");
+    let mut session =
+        provider.begin_upload(&location, &name, 524_288, &mime).await.expect("begin succeeds");
+    let piece = vec![0_u8; GDRIVE_PIECE_ALIGNMENT as usize];
+    let error = session
+        .send_piece(0, &piece, &unifs_provider_api::CancelFlag::new())
+        .await
+        .expect_err("a partial confirmation must fail");
+    assert_eq!(error.code(), "provider.transient");
+}
+
+#[tokio::test]
+async fn a_minimal_completion_resource_is_refetched_with_explicit_fields() {
+    let server = MockServer::start().await;
+    mount_token(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/upload/drive/v3/files"))
+        .and(query_param("uploadType", "resumable"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Location", format!("{}{SESSION_PATH}", server.uri())),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(SESSION_PATH))
+        .and(header("content-range", "bytes 0-3/4"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "object-id",
+            "name": "part-1",
+            "mimeType": "application/octet-stream"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/drive/v3/files/object-id"))
+        .and(query_param("fields", FIELDS))
+        .respond_with(ResponseTemplate::new(200).set_body_json(completed_file(4)))
+        .mount(&server)
+        .await;
+
+    let provider = restored(&server);
+    let location = ProviderObjectId::new("loc-id".to_owned()).expect("id");
+    let name = ObjectName::from_bytes(b"part-1").expect("name");
+    let mime = MimeType::from_bytes(b"application/octet-stream").expect("mime");
+    let mut session =
+        provider.begin_upload(&location, &name, 4, &mime).await.expect("begin succeeds");
+    let offset = session
+        .send_piece(0, &[1, 2, 3, 4], &unifs_provider_api::CancelFlag::new())
+        .await
+        .expect("the final piece is accepted");
+    assert_eq!(offset, 4);
+    let info = session.finish().await.expect("finish succeeds");
+    assert_eq!(info.size, 4);
+
+    let requests = server.received_requests().await.expect("requests are recorded");
+    assert_eq!(
+        requests.iter().filter(|request| request.url.path() == "/drive/v3/files/object-id").count(),
+        1
+    );
 }
 
 #[tokio::test]

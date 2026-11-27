@@ -5,7 +5,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::cbor::{decode_versioned, encode_versioned};
 
-const MAX_REFRESH_TOKEN_LEN: usize = 4095;
+const MAX_REFRESH_TOKEN_LEN: usize = 4092;
 
 #[derive(Clone)]
 pub struct CredentialBlob {
@@ -24,17 +24,16 @@ impl CredentialBlob {
                 length_as_u64(MAX_REFRESH_TOKEN_LEN),
             ));
         }
-        let bytes = encode_versioned(refresh_token).ok_or_else(Error::credentials_rejected)?;
+        let bytes = Zeroizing::new(
+            encode_versioned(refresh_token).ok_or_else(Error::credentials_rejected)?,
+        );
         if bytes.len() > CREDENTIALS_MAX_LEN {
             return Err(Error::credentials_too_long(
                 length_as_u64(bytes.len()),
                 length_as_u64(CREDENTIALS_MAX_LEN),
             ));
         }
-        Ok(Self {
-            bytes: Zeroizing::new(bytes),
-            refresh_token: Zeroizing::new(refresh_token.to_owned()),
-        })
+        Ok(Self { bytes, refresh_token: Zeroizing::new(refresh_token.to_owned()) })
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {

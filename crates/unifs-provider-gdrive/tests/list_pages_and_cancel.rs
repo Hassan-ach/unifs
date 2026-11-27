@@ -12,7 +12,7 @@ use unifs_provider_gdrive::{q_escape_parent, CredentialBlob, GDriveConfig, GDriv
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const FIELDS: &str = "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed,parents";
+const FIELDS: &str = "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed";
 const NOW: i64 = 1_700_000_000_000;
 
 fn raw_parent_q(parent: &str) -> String {

@@ -123,7 +123,7 @@ async fn account_info_reads_finite_quota_and_the_display_identifier() {
 }
 
 #[tokio::test]
-async fn an_oversized_metadata_body_is_transient() {
+async fn an_oversized_metadata_body_is_internal() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/token"))
@@ -144,7 +144,7 @@ async fn an_oversized_metadata_body_is_transient() {
         Ok(_) => panic!("an oversized body must fail"),
         Err(error) => error,
     };
-    assert_eq!(error.code(), "provider.transient");
+    assert_eq!(error.code(), "provider.internal");
 }
 
 #[tokio::test]

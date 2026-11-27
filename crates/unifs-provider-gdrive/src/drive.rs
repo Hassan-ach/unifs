@@ -6,7 +6,7 @@ use unifs_provider_api::{
 pub(crate) const FOLDER_MIME_TYPE: &str = "application/vnd.google-apps.folder";
 
 pub(crate) const FILE_FIELDS: &str =
-    "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed,parents";
+    "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed";
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,6 +65,10 @@ impl DriveFile {
 
     pub(crate) fn is_folder(&self) -> bool {
         self.mime_type.as_deref() == Some(FOLDER_MIME_TYPE)
+    }
+
+    pub(crate) fn has_complete_metadata(&self) -> bool {
+        self.size.is_some() && self.created_time.is_some() && self.modified_time.is_some()
     }
 
     pub(crate) fn folder_election_info(&self) -> Result<ObjectInfo, Error> {

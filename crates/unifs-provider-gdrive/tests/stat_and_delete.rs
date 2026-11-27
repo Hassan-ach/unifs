@@ -10,7 +10,7 @@ use unifs_provider_gdrive::{CredentialBlob, GDriveConfig, GDriveFactory};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const FIELDS: &str = "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed,parents";
+const FIELDS: &str = "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed";
 const NOW: i64 = 1_700_000_000_000;
 
 fn restored(server: &MockServer) -> Box<dyn StorageProvider> {
@@ -108,6 +108,30 @@ async fn stat_on_a_trashed_object_untrashes_and_returns_it() {
 
     let requests = server.received_requests().await.expect("requests are recorded");
     assert_eq!(requests.iter().filter(|request| request.method == "PATCH").count(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_untrash_is_transient() {
+    let server = MockServer::start().await;
+    mount_token(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/drive/v3/files/object-id"))
+        .and(query_param("fields", FIELDS))
+        .respond_with(ResponseTemplate::new(200).set_body_json(object(true)))
+        .mount(&server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path("/drive/v3/files/object-id"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+
+    let provider = restored(&server);
+    let error = match provider.stat(&object_id()).await {
+        Ok(_) => panic!("a failed untrash must fail"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), "provider.transient");
 }
 
 #[tokio::test]

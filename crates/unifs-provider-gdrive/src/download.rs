@@ -47,6 +47,11 @@ impl DownloadBody for GDriveDownloadBody {
                 out.extend(self.buffer.drain(..take));
             }
             while u64::try_from(out.len()).unwrap_or(u64::MAX) < want {
+                if cancel.is_cancelled() {
+                    let prefix = std::mem::take(&mut out);
+                    self.buffer.splice(0..0, prefix);
+                    return Err(Error::cancelled());
+                }
                 let chunk = response.chunk().await.map_err(|_| Error::transient())?;
                 let Some(chunk) = chunk else {
                     self.failed = true;

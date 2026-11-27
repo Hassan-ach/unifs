@@ -10,6 +10,7 @@
 403|forbidden|session|provider.upload.session_missing|NotFound
 403|insufficientPermissions|other|provider.internal|Bug
 403|forbidden|upload|provider.internal|Bug
+403|insufficientPermissions|uploadstart|provider.internal|Bug
 403|domainPolicy|other|provider.internal|Bug
 404||stat|provider.stat.not_found|NotFound
 404||download|provider.download.not_found|NotFound

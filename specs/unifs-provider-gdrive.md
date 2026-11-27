@@ -92,7 +92,7 @@ This crate implements the traits of specs/unifs-provider-api.md. The tables belo
 
 ### 4.1 Factory construction
 
-The factory is built by `unifs-app` with: the injected `Clock` and `Rng`, a `reqwest::Client`, the three HTTP base URLs, the OAuth client id and secret, the managed folder names, and the consent timeout. Every value except the clock, the RNG and the HTTP client comes from configuration (section 8). The factory is safe to share.
+The factory is built by `unifs-app` with: the injected `Clock` and `Rng`, a `reqwest::Client`, the three HTTP base URLs, the OAuth client id and secret, the managed folder names, the consent timeout, the cancel-poll interval and the redirect path. Every value except the clock, the RNG and the HTTP client comes from configuration (section 8). The factory is safe to share.
 
 ### 4.2 Authorize
 
@@ -172,7 +172,7 @@ Version-prefixed CBOR (via `ciborium`). Carries only the refresh token; no acces
 | Field | Size | Notes |
 | --- | --- | --- |
 | version | 1 byte | Value 1 in first release |
-| refresh_token | variable | UTF-8, 1 to 4095 bytes after the version byte. Total blob length 2 to 4096 inclusive |
+| refresh_token | variable | UTF-8, 1 to 4092 bytes after the version byte. Total blob length 3 to 4096 inclusive |
 
 The blob is wiped on drop. `Debug` renders `[redacted]`. No `Display` impl.
 
@@ -202,7 +202,6 @@ The crate requests only the fields it needs on every `files.*` call. The field l
 | createdTime | every response | Provider creation time |
 | modifiedTime | stat, upload finish | Provider modification time |
 | trashed | every response | Boolean; section 6.8 |
-| parents | ensure_location | Used to confirm the parent folder |
 
 ### 5.4 Managed folder names
 
@@ -262,7 +261,7 @@ Drive v3 has no `unlimited` field. Pooled org storage reports org-wide figures, 
 | both absent, `permissionId` present | `permissionId` |
 | all three absent | Authorize error: `provider.internal` |
 
-Drive's documentation states `emailAddress` may be absent; the fallback chain covers this.
+Drive's documentation states `emailAddress` may be absent; the fallback chain covers this. A field that is present with an empty string is treated as absent and falls through to the next field.
 
 ### 6.5 Ensure-location detail
 
@@ -391,6 +390,8 @@ The counter and streak start reset when any upload call succeeds. They are in-me
 | OAuth client id and secret | Factory constructor | Embedded constants; overridable for testing |
 | Managed folder names | Factory constructor | Defaults in section 5.4; overridable |
 | Consent timeout | `unifs-support` `AppConfig` (provisional, from specs/unifs-oauth-kit.md 8) | Key `oauth.consent_timeout`; default 300000 ms; range 1000 to 3600000 inclusive. Passed to oauth-kit's await_callback |
+| Cancel-poll interval | `unifs-support` `AppConfig` (provisional, from specs/unifs-oauth-kit.md 8) | Key `oauth.cancel_poll_interval`; default 250 ms; range 10 to 5000 inclusive. Passed to oauth-kit's default loopback port |
+| Redirect path | Factory constructor | Default `/oauth/callback`; validated by oauth-kit before the loopback session opens |
 | Idle/read timeout for streams | `unifs-support` `AppConfig` | Key `gdrive.idle_timeout`; 64-bit unsigned, milliseconds; default 60000; range 1000 to 600000 inclusive. No total timeout; streams may take arbitrarily long |
 | Piece alignment | This crate's capabilities value | 262144 bytes, constant for Drive (technical-spec.md 6.3) |
 | Escalation thresholds | Hard-coded | Consecutive rate-limited upload count: 3. Streak duration: 1800000 ms (30 minutes). Retry-after when escalated: 3600000 ms (1 hour). Not configuration keys in v1 |
@@ -468,7 +469,7 @@ Behavioural provider-contract cases (upload, resume, download, stat, list, delet
 | 18 | log_and_secret_gate | 9 | security | Captured logs from every error and success path contain no sample secret, token, password, auth code, URL with code, or session URI; every error variant rendered without these; 403-on-delete warn log contains the object id but not the Drive error text; trashed-encounter warn log contains the object id and name but not Drive error text |
 | 19 | dependency_and_lint_gate | 10, 1 | security, build | No `unsafe`; no `unwrap`/`expect`/`panic` outside tests; no runtime type in any public signature; dependency-rules script passes |
 
-Coverage: 100 % line coverage on error mapping, credential/token encoding, 308 Range parsing, q-string escaping, quota mapping, display-identifier fallback and the daily-cap escalation. At least 85 % line coverage for the crate overall (technical-spec.md 14).
+Coverage: 100 % line coverage on error mapping, credential/token encoding, 308 Range parsing, q-string escaping, quota mapping, display-identifier fallback and the daily-cap escalation state machine. At least 85 % line coverage for the crate overall (technical-spec.md 14).
 
 ---
 

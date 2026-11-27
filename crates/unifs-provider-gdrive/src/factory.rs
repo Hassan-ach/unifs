@@ -6,8 +6,8 @@ use unifs_oauth_kit::{
     generate_state, Error as OauthError,
 };
 use unifs_provider_api::{
-    validate_browser_url, AuthHost, ConnectedAccount, Error, ProviderFactory, ProviderFuture,
-    ProviderId, StorageProvider,
+    validate_browser_url, AuthHost, ConnectedAccount, DisplayIdentifier, Error, ProviderFactory,
+    ProviderFuture, ProviderId, StorageProvider,
 };
 use unifs_support::{Clock, Rng};
 use url::Url;
@@ -143,7 +143,7 @@ impl GDriveFactory {
         TokenResponse::parse(body.as_str())?.into_tokens()
     }
 
-    async fn display_identifier(&self, access_token: &str) -> Result<String, Error> {
+    async fn display_identifier(&self, access_token: &str) -> Result<DisplayIdentifier, Error> {
         let url = self
             .config
             .api_url("/drive/v3/about?fields=user(emailAddress,displayName,permissionId)");
@@ -162,8 +162,26 @@ impl GDriveFactory {
         let value: serde_json::Value =
             serde_json::from_str(&body).map_err(|_| Error::internal())?;
         let user = value.get("user").ok_or_else(Error::internal)?;
-        let display = pick_display_identifier(user)?;
-        Ok(display.as_str().to_owned())
+        pick_display_identifier(user)
+    }
+
+    fn build_provider(
+        &self,
+        refresh_token: Zeroizing<String>,
+        initial_access: Option<AccessToken>,
+    ) -> Box<dyn StorageProvider> {
+        let auth = Arc::new(Auth::new(AuthConfig {
+            refresh_token,
+            client_id: self.config.client_id.clone(),
+            client_secret: self.config.client_secret.clone(),
+            token_url: self.config.token_url(),
+            revocation_url: self.config.revocation_url(),
+            http: self.http.clone(),
+            clock: Arc::clone(&self.clock),
+            initial_access,
+        }));
+        let rate_limit = Arc::new(UploadRateLimiter::new(Arc::clone(&self.clock)));
+        Box::new(GDriveProvider::new(auth, self.config.clone(), self.http.clone(), rate_limit))
     }
 }
 
@@ -178,30 +196,23 @@ impl ProviderFactory for GDriveFactory {
             let tokens =
                 self.exchange_code(&consent.code, &consent.redirect_uri, &consent.verifier).await?;
             drop(consent);
+            if host.cancel_flag().is_cancelled() {
+                return Err(Error::cancelled());
+            }
             let display = self.display_identifier(tokens.access_token.as_str()).await?;
+            if host.cancel_flag().is_cancelled() {
+                return Err(Error::cancelled());
+            }
             let blob = CredentialBlob::encode_refresh_token(tokens.refresh_token.as_str())?;
             let now_ms = self.clock.now().map_err(|_| Error::internal())?.unix_ms;
             let expires_at_ms = expiry_instant(now_ms, tokens.expires_in_seconds)?;
 
-            let auth = Arc::new(Auth::new(AuthConfig {
-                refresh_token: tokens.refresh_token,
-                client_id: self.config.client_id.clone(),
-                client_secret: self.config.client_secret.clone(),
-                token_url: self.config.token_url(),
-                revocation_url: self.config.revocation_url(),
-                http: self.http.clone(),
-                clock: Arc::clone(&self.clock),
-                initial_access: Some(AccessToken::new(tokens.access_token, expires_at_ms)),
-            }));
-            let rate_limit = Arc::new(UploadRateLimiter::new(Arc::clone(&self.clock)));
-            let provider: Box<dyn StorageProvider> = Box::new(GDriveProvider::new(
-                auth,
-                self.config.clone(),
-                self.http.clone(),
-                rate_limit,
-            ));
+            let provider = self.build_provider(
+                tokens.refresh_token,
+                Some(AccessToken::new(tokens.access_token, expires_at_ms)),
+            );
             Ok(ConnectedAccount {
-                display_identifier: unifs_provider_api::validate_display_identifier(&display)?,
+                display_identifier: display,
                 credentials: unifs_provider_api::Credentials::from_bytes(blob.bytes())?,
                 provider,
             })
@@ -211,18 +222,7 @@ impl ProviderFactory for GDriveFactory {
     fn restore(&self, credentials: &[u8]) -> Result<Box<dyn StorageProvider>, Error> {
         let blob = CredentialBlob::decode(credentials)?;
         let refresh_token = Zeroizing::new(blob.refresh_token().to_owned());
-        let auth = Arc::new(Auth::new(AuthConfig {
-            refresh_token,
-            client_id: self.config.client_id.clone(),
-            client_secret: self.config.client_secret.clone(),
-            token_url: self.config.token_url(),
-            revocation_url: self.config.revocation_url(),
-            http: self.http.clone(),
-            clock: Arc::clone(&self.clock),
-            initial_access: None,
-        }));
-        let rate_limit = Arc::new(UploadRateLimiter::new(Arc::clone(&self.clock)));
-        Ok(Box::new(GDriveProvider::new(auth, self.config.clone(), self.http.clone(), rate_limit)))
+        Ok(self.build_provider(refresh_token, None))
     }
 }
 

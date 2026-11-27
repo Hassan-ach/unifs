@@ -14,7 +14,7 @@ use unifs_provider_gdrive::{
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const FIELDS: &str = "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed,parents";
+const FIELDS: &str = "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed";
 const NOW: i64 = 1_700_000_000_000;
 const SESSION_PATH: &str = "/upload-session/resume";
 
@@ -201,6 +201,40 @@ async fn a_zero_length_upload_is_begin_then_finish_with_content_length_zero() {
         puts[0].headers.get("content-length").and_then(|value| value.to_str().ok()),
         Some("0")
     );
+}
+
+#[tokio::test]
+async fn finish_before_the_total_size_is_upload_incomplete() {
+    let server = MockServer::start().await;
+    mount_token(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/upload/drive/v3/files"))
+        .and(query_param("uploadType", "resumable"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Location", format!("{}{SESSION_PATH}", server.uri())),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(SESSION_PATH))
+        .and(header("content-range", "bytes */*"))
+        .respond_with(ResponseTemplate::new(308))
+        .mount(&server)
+        .await;
+
+    let provider = restored(&server);
+    let location = ProviderObjectId::new("loc-id".to_owned()).expect("id");
+    let name = ObjectName::from_bytes(b"part-1").expect("name");
+    let mime = MimeType::from_bytes(b"application/octet-stream").expect("mime");
+    let session = provider.begin_upload(&location, &name, 10, &mime).await.expect("begin succeeds");
+    let error = match session.finish().await {
+        Ok(_) => panic!("an incomplete upload must fail"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), "provider.upload.incomplete");
+    assert_eq!(error.context().confirmed_offset(), Some(0));
+    assert_eq!(error.context().total_size(), Some(10));
 }
 
 #[tokio::test]

@@ -105,4 +105,11 @@ fn blob_boundaries_accept_two_bytes_and_reject_token_text_past_the_bound() {
         Err(error) => error,
     };
     assert_eq!(error.code(), "provider.credentials.too_long");
+
+    let token_past_its_own_bound = "a".repeat(4096);
+    let error = match CredentialBlob::encode_refresh_token(&token_past_its_own_bound) {
+        Ok(_) => panic!("a token past its own bound must fail"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), "provider.credentials.too_long");
 }

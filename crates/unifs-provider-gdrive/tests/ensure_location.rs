@@ -13,7 +13,7 @@ use unifs_provider_gdrive::{
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const FIELDS: &str = "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed,parents";
+const FIELDS: &str = "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed";
 const NOW: i64 = 1_700_000_000_000;
 
 fn raw_q(name: &str, parent: &str) -> String {

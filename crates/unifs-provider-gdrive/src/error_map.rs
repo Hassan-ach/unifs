@@ -15,6 +15,8 @@ pub enum DriveOperation {
 
     Upload,
 
+    UploadStart,
+
     Other,
 }
 
@@ -45,10 +47,21 @@ pub fn map_token_exchange_error(body: &str) -> Error {
 }
 
 fn map_forbidden(body: &str, operation: DriveOperation) -> Error {
+    if is_forbidden_reason(body) {
+        return match operation {
+            DriveOperation::Delete
+            | DriveOperation::Stat
+            | DriveOperation::Download
+            | DriveOperation::Location
+            | DriveOperation::Session => map_not_found(operation),
+            DriveOperation::Upload | DriveOperation::UploadStart | DriveOperation::Other => {
+                Error::internal()
+            }
+        };
+    }
     match drive_reason(body).as_deref() {
         Some("userRateLimitExceeded" | "rateLimitExceeded") => Error::rate_limited(None),
         Some("storageQuotaExceeded") => Error::quota_exceeded(None),
-        Some("insufficientPermissions" | "forbidden") => map_not_found(operation),
         _ => Error::internal(),
     }
 }
@@ -57,11 +70,15 @@ fn map_not_found(operation: DriveOperation) -> Error {
     match operation {
         DriveOperation::Stat => Error::stat_not_found(),
         DriveOperation::Download => Error::download_not_found(),
-        DriveOperation::Location => Error::location_not_found(),
+        DriveOperation::Location | DriveOperation::UploadStart => Error::location_not_found(),
         DriveOperation::Delete => Error::delete_not_found(),
         DriveOperation::Session => Error::upload_session_missing(),
         DriveOperation::Upload | DriveOperation::Other => Error::internal(),
     }
+}
+
+pub(crate) fn is_forbidden_reason(body: &str) -> bool {
+    matches!(drive_reason(body).as_deref(), Some("insufficientPermissions" | "forbidden"))
 }
 
 pub(crate) fn is_rate_limit_reason(body: &str) -> bool {

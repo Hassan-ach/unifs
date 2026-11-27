@@ -12,7 +12,7 @@ use unifs_provider_gdrive::{CredentialBlob, GDriveConfig, GDriveFactory};
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const FIELDS: &str = "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed,parents";
+const FIELDS: &str = "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed";
 const NOW: i64 = 1_700_000_000_000;
 
 fn restored(server: &MockServer) -> Box<dyn StorageProvider> {
@@ -138,6 +138,30 @@ async fn ranged_download_returns_only_the_window() {
 }
 
 #[tokio::test]
+async fn a_200_response_to_a_range_request_skips_to_the_start() {
+    let server = MockServer::start().await;
+    mount_token(&server).await;
+    mount_metadata(&server, 10).await;
+    Mock::given(method("GET"))
+        .and(path("/drive/v3/files/object-id"))
+        .and(query_param("alt", "media"))
+        .and(header("range", "bytes=2-4"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"abcdefghij".to_vec()))
+        .mount(&server)
+        .await;
+
+    let provider = restored(&server);
+    let mut body = provider
+        .open_download(&object_id(), Some(ByteRange { start: 2, max_len: 3 }))
+        .await
+        .expect("open succeeds");
+    let chunk = body.read_chunk(16, &CancelFlag::new()).await.expect("read succeeds");
+    assert_eq!(chunk, b"cde");
+    let empty = body.read_chunk(16, &CancelFlag::new()).await.expect("read succeeds");
+    assert!(empty.is_empty());
+}
+
+#[tokio::test]
 async fn a_206_with_the_wrong_content_range_is_transient() {
     let server = MockServer::start().await;
     mount_token(&server).await;
@@ -163,6 +187,35 @@ async fn a_206_with_the_wrong_content_range_is_transient() {
         Err(error) => error,
     };
     assert_eq!(error.code(), "provider.transient");
+}
+
+#[tokio::test]
+async fn a_206_window_shorter_than_requested_is_download_short() {
+    let server = MockServer::start().await;
+    mount_token(&server).await;
+    mount_metadata(&server, 10).await;
+    Mock::given(method("GET"))
+        .and(path("/drive/v3/files/object-id"))
+        .and(query_param("alt", "media"))
+        .and(header("range", "bytes=2-4"))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("Content-Range", "bytes 2-2/10")
+                .set_body_bytes(b"c".to_vec()),
+        )
+        .mount(&server)
+        .await;
+
+    let provider = restored(&server);
+    let mut body = provider
+        .open_download(&object_id(), Some(ByteRange { start: 2, max_len: 3 }))
+        .await
+        .expect("open succeeds");
+    let error = match body.read_chunk(16, &CancelFlag::new()).await {
+        Ok(_) => panic!("a short window must fail"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), "provider.download.short");
 }
 
 #[tokio::test]
@@ -226,6 +279,23 @@ async fn a_zero_length_object_delivers_an_empty_body_without_a_media_call() {
     assert!(requests
         .iter()
         .all(|request| !request.url.query_pairs().any(|(name, _)| name == "alt")));
+}
+
+#[tokio::test]
+async fn a_zero_length_range_is_rejected_even_on_a_zero_length_object() {
+    let server = MockServer::start().await;
+    mount_token(&server).await;
+    mount_metadata(&server, 0).await;
+
+    let provider = restored(&server);
+    let error = match provider
+        .open_download(&object_id(), Some(ByteRange { start: 0, max_len: 0 }))
+        .await
+    {
+        Ok(_) => panic!("a zero-length range must fail"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), "provider.download.range_empty");
 }
 
 #[tokio::test]

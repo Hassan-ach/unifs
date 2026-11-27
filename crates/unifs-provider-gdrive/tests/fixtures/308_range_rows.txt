@@ -8,3 +8,4 @@ bytes=0-x|10|session_missing
 bytes=1-2|10|session_missing
 bytes 0-1|10|session_missing
 bytes=0-18446744073709551615|18446744073709551615|session_missing
+bytes=0-99999999999999999999999|10|session_missing

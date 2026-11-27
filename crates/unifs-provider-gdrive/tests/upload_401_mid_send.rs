@@ -10,7 +10,7 @@ use unifs_provider_gdrive::{CredentialBlob, GDriveConfig, GDriveFactory, GDRIVE_
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const FIELDS: &str = "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed,parents";
+const FIELDS: &str = "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed";
 const NOW: i64 = 1_700_000_000_000;
 const SESSION_PATH: &str = "/upload-session/renew";
 

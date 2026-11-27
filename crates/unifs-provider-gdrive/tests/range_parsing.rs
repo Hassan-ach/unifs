@@ -36,5 +36,5 @@ fn confirmed_offsets_cover_every_section_case() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 9);
+    assert_eq!(rows, 10);
 }

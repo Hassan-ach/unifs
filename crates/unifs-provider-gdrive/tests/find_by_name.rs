@@ -10,7 +10,7 @@ use unifs_provider_gdrive::{q_escape_name_eq, CredentialBlob, GDriveConfig, GDri
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const FIELDS: &str = "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed,parents";
+const FIELDS: &str = "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed";
 const NOW: i64 = 1_700_000_000_000;
 
 fn raw_q(name: &str, parent: &str) -> String {
@@ -178,6 +178,90 @@ async fn no_matches_is_an_empty_sequence() {
         .await
         .expect("find succeeds");
     assert!(matches.is_empty());
+}
+
+#[tokio::test]
+async fn find_follows_page_tokens_and_orders_the_union() {
+    let server = MockServer::start().await;
+    mount_token(&server).await;
+    mount_folder(&server, "loc-id").await;
+    let q = raw_q("part-1", "loc-id");
+    Mock::given(method("GET"))
+        .and(path("/drive/v3/files"))
+        .and(query_param("q", &q))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "files": [object("id-2", "part-1", "2026-01-02T00:00:00Z", "2026-01-02T00:00:00Z", false)],
+            "nextPageToken": "page-2"
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/drive/v3/files"))
+        .and(query_param("q", &q))
+        .and(query_param("pageToken", "page-2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "files": [object("id-1", "part-1", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", false)]
+        })))
+        .mount(&server)
+        .await;
+
+    let provider = restored(&server);
+    let name = ObjectName::from_bytes(b"part-1").expect("the name is valid");
+    let matches = provider
+        .find_by_name(
+            &unifs_provider_api::ProviderObjectId::new("loc-id".to_owned()).expect("id"),
+            &name,
+        )
+        .await
+        .expect("find succeeds");
+    let ids: Vec<String> = matches
+        .iter()
+        .map(|info| String::from_utf8(info.provider_object_id.clone()).expect("ids are UTF-8"))
+        .collect();
+    assert_eq!(ids, vec!["id-1", "id-2"]);
+}
+
+#[tokio::test]
+async fn a_repeated_page_token_is_internal() {
+    let server = MockServer::start().await;
+    mount_token(&server).await;
+    mount_folder(&server, "loc-id").await;
+    let q = raw_q("part-1", "loc-id");
+    Mock::given(method("GET"))
+        .and(path("/drive/v3/files"))
+        .and(query_param("q", &q))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "files": [object("id-1", "part-1", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", false)],
+            "nextPageToken": "loop"
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/drive/v3/files"))
+        .and(query_param("q", &q))
+        .and(query_param("pageToken", "loop"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "files": [object("id-2", "part-1", "2026-01-02T00:00:00Z", "2026-01-02T00:00:00Z", false)],
+            "nextPageToken": "loop"
+        })))
+        .mount(&server)
+        .await;
+
+    let provider = restored(&server);
+    let name = ObjectName::from_bytes(b"part-1").expect("the name is valid");
+    let error = match provider
+        .find_by_name(
+            &unifs_provider_api::ProviderObjectId::new("loc-id".to_owned()).expect("id"),
+            &name,
+        )
+        .await
+    {
+        Ok(_) => panic!("a repeated page token must fail"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), "provider.internal");
 }
 
 #[tokio::test]

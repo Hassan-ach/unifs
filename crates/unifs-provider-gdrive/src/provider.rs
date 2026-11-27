@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use reqwest::Client;
@@ -178,6 +179,12 @@ impl GDriveProvider {
     }
 }
 
+fn content_range_start(header: &str) -> Option<u64> {
+    let rest = header.strip_prefix("bytes ")?;
+    let (start, _) = rest.split_once('-')?;
+    start.parse().ok()
+}
+
 fn sort_find_infos(infos: &mut [ObjectInfo]) {
     infos.sort_by(|left, right| {
         left.created_at
@@ -280,7 +287,7 @@ impl StorageProvider for GDriveProvider {
                 return Err(self.rate_limit.rate_limited_error()?);
             }
             if !(200..300).contains(&status) {
-                return Err(map_drive_error(status, &body, DriveOperation::Location));
+                return Err(map_drive_error(status, &body, DriveOperation::UploadStart));
             }
             self.rate_limit.success()?;
             let session_uri = location_header.ok_or_else(Error::internal)?;
@@ -292,8 +299,8 @@ impl StorageProvider for GDriveProvider {
                 Arc::clone(&self.auth),
                 self.http.clone(),
                 token,
-                total_size,
                 Arc::clone(&self.rate_limit),
+                self.config.api_base_url.clone(),
             )) as Box<dyn UploadSession>)
         })
     }
@@ -305,13 +312,12 @@ impl StorageProvider for GDriveProvider {
             if !self.session_uri_allowed(token.session_uri()) {
                 return Err(Error::upload_session_missing());
             }
-            let total_size = token.total_size();
             let session = GDriveUploadSession::new(
                 Arc::clone(&self.auth),
                 self.http.clone(),
                 token,
-                total_size,
                 Arc::clone(&self.rate_limit),
+                self.config.api_base_url.clone(),
             )
             .resume()
             .await?;
@@ -331,9 +337,6 @@ impl StorageProvider for GDriveProvider {
                 return Err(Error::download_not_found());
             }
             let info = file.object_info()?;
-            if info.size == 0 {
-                return Ok(Box::new(GDriveDownloadBody::empty()) as Box<dyn DownloadBody>);
-            }
             let capabilities = self.capabilities()?;
             let plan = download_plan(&capabilities, info.size, range)?;
             let (start, max_len) = match plan {
@@ -342,6 +345,9 @@ impl StorageProvider for GDriveProvider {
                 }
                 DownloadPlan::Window { start, max_len } => (start, max_len),
             };
+            if max_len == 0 {
+                return Ok(Box::new(GDriveDownloadBody::empty()) as Box<dyn DownloadBody>);
+            }
             let window_len = max_len.min(info.size - start);
             let last = start + window_len - 1;
             let encoded: String = url::form_urlencoded::byte_serialize(object.as_bytes()).collect();
@@ -362,13 +368,12 @@ impl StorageProvider for GDriveProvider {
                 return Err(map_drive_error(status, &body, DriveOperation::Download));
             }
             if status == 206 {
-                let expected = format!("bytes {start}-{last}/{}", info.size);
-                let actual = response
+                let actual_start = response
                     .headers()
                     .get("content-range")
                     .and_then(|value| value.to_str().ok())
-                    .unwrap_or("");
-                if actual != expected {
+                    .and_then(content_range_start);
+                if actual_start != Some(start) {
                     return Err(Error::transient());
                 }
             }
@@ -408,25 +413,22 @@ impl StorageProvider for GDriveProvider {
             self.verify_folder(&location).await?;
             let q = q_escape_name_eq(&name, &location);
             let mut page_token = None;
-            let mut previous_token = None;
+            let mut seen_tokens = HashSet::new();
             let mut pages = 0_u32;
             let mut files = Vec::new();
             loop {
                 pages = pages.saturating_add(1);
                 if pages > FIND_PAGE_LIMIT {
-                    return Err(Error::transient());
+                    return Err(Error::internal());
                 }
                 let (page, next) =
                     self.list_files(&q, page_token.as_deref(), 1000).await?.into_parts();
                 files.extend(page.into_iter().filter(|file| !file.is_folder()));
                 match next.filter(|token| !token.is_empty()) {
                     Some(token) => {
-                        if token.len() > PAGE_TOKEN_MAX_LEN
-                            || previous_token.as_deref() == Some(token.as_str())
-                        {
-                            return Err(Error::transient());
+                        if token.len() > PAGE_TOKEN_MAX_LEN || !seen_tokens.insert(token.clone()) {
+                            return Err(Error::internal());
                         }
-                        previous_token = Some(token.clone());
                         page_token = Some(token);
                     }
                     None => break,
@@ -472,6 +474,9 @@ impl StorageProvider for GDriveProvider {
             for file in files.iter().filter(|file| file.is_trashed()) {
                 self.untrash(file).await?;
             }
+            if cancel.is_cancelled() {
+                return Err(Error::cancelled());
+            }
             let items: Vec<ObjectInfo> = files
                 .iter()
                 .filter(|file| !file.is_folder())
@@ -496,15 +501,12 @@ impl StorageProvider for GDriveProvider {
             if status == 404 {
                 return Err(Error::delete_not_found());
             }
-            if status == 403 {
-                let reason = crate::error_map::drive_reason(&body);
-                if matches!(reason.as_deref(), Some("insufficientPermissions" | "forbidden")) {
-                    tracing::warn!(
-                        object_id = %object,
-                        "Drive refused a permanent delete; treating the object as absent"
-                    );
-                    return Err(Error::delete_not_found());
-                }
+            if status == 403 && crate::error_map::is_forbidden_reason(&body) {
+                tracing::warn!(
+                    object_id = %object,
+                    "Drive refused a permanent delete; treating the object as absent"
+                );
+                return Err(Error::delete_not_found());
             }
             Err(map_drive_error(status, &body, DriveOperation::Delete))
         })
