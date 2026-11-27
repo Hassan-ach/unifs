@@ -1,4 +1,4 @@
-use unifs_types::{NodeId, VaultOp};
+use unifs_types::{NodeId, NodeKind, NodeStatus, Timestamp, VaultOp};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CreatedNode {
@@ -27,4 +27,18 @@ pub struct DeletedSubtree {
     pub root_id: NodeId,
     pub deleted: Vec<NodeId>,
     pub ops: Vec<VaultOp>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeSummary {
+    pub node_id: NodeId,
+    pub parent_id: Option<NodeId>,
+    pub kind: NodeKind,
+    pub name: String,
+    pub status: NodeStatus,
+    pub mime_type: Option<String>,
+    pub size_bytes: Option<u64>,
+    pub stored_size_bytes: Option<u64>,
+    pub created_at: Timestamp,
+    pub modified_at: Timestamp,
 }

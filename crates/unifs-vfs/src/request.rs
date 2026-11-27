@@ -1,5 +1,6 @@
 use unifs_types::{
-    AppHash, EncryptionMode, KeyVersion, MediaMetadata, NodeId, NodeStatus, ProviderHash, Timestamp,
+    AppHash, EncryptionMode, KeyVersion, MediaMetadata, NodeId, NodeKind, NodeStatus, ProviderHash,
+    Timestamp,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +19,14 @@ pub struct RenameRequest {
     pub node_id: NodeId,
     pub new_name: String,
     pub modified_at: Timestamp,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SearchQuery {
+    pub name_contains: Option<String>,
+    pub kind: Option<NodeKind>,
+    pub mime_type: Option<String>,
+    pub status: Option<NodeStatus>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
