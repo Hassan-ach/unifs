@@ -4,4 +4,7 @@ mod error;
 mod revision;
 
 pub use error::Error;
-pub use revision::{change_record_candidate, select_revision_winner, RevisionCandidate};
+pub use revision::{
+    change_record_candidate, resolve_revision_race, select_revision_winner, LostRecord,
+    RevisionCandidate, RevisionResolution,
+};

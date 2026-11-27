@@ -13,6 +13,7 @@ pub struct Error {
 const CATALOG: &[(&str, ErrorKind)] = &[
     ("sync.name.change", ErrorKind::Integrity),
     ("sync.name.envelope", ErrorKind::Integrity),
+    ("sync.revision.missing", ErrorKind::Integrity),
     ("sync.revision.overflow", ErrorKind::Integrity),
     ("sync.envelope.overflow", ErrorKind::Integrity),
     ("sync.commit.empty", ErrorKind::Bug),
@@ -44,6 +45,14 @@ impl Error {
 
     pub(crate) fn name_change() -> Self {
         Self::integrity("sync.name.change")
+    }
+
+    pub(crate) fn revision_missing() -> Self {
+        Self::integrity("sync.revision.missing")
+    }
+
+    pub(crate) fn revision_overflow() -> Self {
+        Self::integrity("sync.revision.overflow")
     }
 
     fn integrity(code: &'static str) -> Self {

@@ -102,7 +102,7 @@ All decision operations are pure. Only the projection port and provider upload p
 | --- | --- | --- | --- | --- | --- |
 | Candidate from object | `ObjectInfo` | Revision candidate | Object name is valid UTF-8 and a change-record name | Name and object are paired; revision comes from the name | vault.name.unknown, vault.name.revision, vault.name.suffix, sync.name.change |
 | Select winner | Candidate slice, revision | Optional winner | — | Considers only candidates with that revision; earliest provider creation time wins; equal creation times choose the smaller 4-byte suffix; equal suffixes choose the smaller provider object id in byte order | — |
-| Resolve race | Local candidate, listed candidates | Won or Lost | Local candidate is part of the race listing | Won when the local object identity is the winner; Lost otherwise, naming the winner, the caller's own object to delete, and the retry revision | sync.revision.overflow |
+| Resolve race | Local candidate, listed candidates | Won or Lost | Local candidate is part of the race listing | Won when the local object identity is the winner; Lost otherwise, naming the winner, the caller's own object to delete, and the retry revision | sync.revision.missing, sync.revision.overflow |
 
 The winner comparison is total and deterministic. Provider creation time is the conflict clock of technical-spec.md 11.1, never the local clock. The random suffix tie-break compares the four raw suffix bytes, which is also their lowercase hexadecimal order. The provider object id is a final tie-break that no normal race reaches; it exists so two identical names with distinct objects still resolve deterministically.
 
@@ -342,6 +342,7 @@ Errors originating in `unifs-vault`, `unifs-types` or `unifs-support` pass throu
 | --- | --- | --- |
 | sync.name.change | Integrity | An object name cannot be parsed as a change-record name |
 | sync.name.envelope | Integrity | An object name cannot be parsed as an envelope name |
+| sync.revision.missing | Integrity | The local candidate is absent from the race listing |
 | sync.revision.overflow | Integrity | The winner revision is the u64 maximum and cannot be extended |
 | sync.envelope.overflow | Integrity | The winning envelope revision is the u64 maximum and cannot be extended |
 | sync.commit.empty | Bug | Change-record preparation was called with no operations |

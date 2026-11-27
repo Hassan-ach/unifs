@@ -1,5 +1,6 @@
 sync.name.change	Integrity
 sync.name.envelope	Integrity
+sync.revision.missing	Integrity
 sync.revision.overflow	Integrity
 sync.envelope.overflow	Integrity
 sync.commit.empty	Bug
