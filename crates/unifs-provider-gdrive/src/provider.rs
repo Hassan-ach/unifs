@@ -450,6 +450,6 @@ impl StorageProvider for GDriveProvider {
     }
 
     fn revoke(&self) -> ProviderFuture<'_, ()> {
-        Box::pin(async { Err(Error::internal()) })
+        Box::pin(async move { self.auth.revoke().await })
     }
 }

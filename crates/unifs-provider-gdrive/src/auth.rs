@@ -38,30 +38,35 @@ pub(crate) struct Auth {
     client_id: String,
     client_secret: String,
     token_url: String,
+    revocation_url: String,
     http: Client,
     clock: Arc<dyn Clock>,
     state: Mutex<TokenState>,
     revoked: AtomicBool,
 }
 
+pub(crate) struct AuthConfig {
+    pub(crate) refresh_token: Zeroizing<String>,
+    pub(crate) client_id: String,
+    pub(crate) client_secret: String,
+    pub(crate) token_url: String,
+    pub(crate) revocation_url: String,
+    pub(crate) http: Client,
+    pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) initial_access: Option<AccessToken>,
+}
+
 impl Auth {
-    pub(crate) fn new(
-        refresh_token: Zeroizing<String>,
-        client_id: String,
-        client_secret: String,
-        token_url: String,
-        http: Client,
-        clock: Arc<dyn Clock>,
-        initial_access: Option<AccessToken>,
-    ) -> Self {
+    pub(crate) fn new(config: AuthConfig) -> Self {
         Self {
-            refresh_token,
-            client_id,
-            client_secret,
-            token_url,
-            http,
-            clock,
-            state: Mutex::new(TokenState { access: initial_access }),
+            refresh_token: config.refresh_token,
+            client_id: config.client_id,
+            client_secret: config.client_secret,
+            token_url: config.token_url,
+            revocation_url: config.revocation_url,
+            http: config.http,
+            clock: config.clock,
+            state: Mutex::new(TokenState { access: config.initial_access }),
             revoked: AtomicBool::new(false),
         }
     }
@@ -76,6 +81,29 @@ impl Auth {
         } else {
             Ok(())
         }
+    }
+
+    pub(crate) async fn revoke(&self) -> Result<(), Error> {
+        if self.is_revoked() {
+            return Ok(());
+        }
+        let form = [("token", self.refresh_token.as_str())];
+        let response = self
+            .http
+            .post(&self.revocation_url)
+            .form(&form)
+            .send()
+            .await
+            .map_err(|_| map_network_error(DriveOperation::Other))?;
+        let status = response.status().as_u16();
+        if status == 429 {
+            return Err(Error::rate_limited(None));
+        }
+        if !(200..300).contains(&status) {
+            return Err(Error::transient());
+        }
+        self.revoked.store(true, Ordering::SeqCst);
+        Ok(())
     }
 
     pub(crate) async fn execute<F>(&self, build: F) -> Result<Response, Error>
