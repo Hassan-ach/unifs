@@ -3,6 +3,7 @@
 mod envelope;
 mod error;
 mod name;
+mod orphan;
 mod polling;
 mod rebase;
 mod revision;
@@ -14,6 +15,7 @@ pub use envelope::{
 };
 pub use error::Error;
 pub use name::{next_free_name, suffixed_name};
+pub use orphan::{plan_orphan_scan, OrphanCandidate, OrphanPlan};
 pub use polling::{
     plan_poll, AppliedLog, PollAction, PollInput, PollPlan, PollState, RebuildReason,
     RotationObservation,
