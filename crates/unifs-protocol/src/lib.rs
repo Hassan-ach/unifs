@@ -6,6 +6,7 @@ mod command;
 mod dto;
 mod error;
 mod event;
+mod progress;
 mod query;
 mod result;
 mod secret;
@@ -29,6 +30,7 @@ pub use event::{
     AccountStatusChanged, FileFlagged, GlobalEvent, OperationProgress, RecoveryStatusChanged,
     RequestEvent, SyncStateChanged, VaultUnlockedEvent,
 };
+pub use progress::ProgressCoalescer;
 pub use query::{AccountList, FolderListing, Query, QueryResult, SearchResults};
 pub use result::{CommandResult, UnlockMethod};
 pub use secret::{RecoveryKeySet, SecretString};

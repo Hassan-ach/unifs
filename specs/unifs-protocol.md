@@ -179,6 +179,8 @@ The seven global events are exactly those in technical-spec.md 5.1. None carries
 | Operation | Input | Output | Preconditions | Postconditions | Errors |
 | --- | --- | --- | --- | --- | --- |
 | coalescer_new | Maximum events per second | `ProgressCoalescer` | Rate from 1 through 1000 | Interval is the floor of 1000 divided by the rate, in milliseconds | `protocol.progress_rate.invalid` |
+| coalescer_rate | `ProgressCoalescer` reference | Configured maximum rate | — | Returns the constructor value | — |
+| coalescer_interval | `ProgressCoalescer` reference | Minimum interval in milliseconds | — | Returns the floor of 1000 divided by the rate | — |
 | coalescer_observe | Mutable coalescer, `Timestamp`, `Progress` | Optional `Progress` | — | The first observation emits; later observations emit only after one interval has elapsed; the last observation before a terminal event is emitted by the caller | — |
 | coalescer_reset | Mutable coalescer | none | — | Clears the last emitted instant | — |
 
