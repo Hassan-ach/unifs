@@ -3,7 +3,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use zeroize::Zeroize;
 
-use crate::{CredStore, CredentialSlot, Error, SecretBytes};
+use crate::{CredStore, CredentialSlot, Error, SecretBytes, MAX_SECRET_BYTES};
 
 #[derive(Debug, Default)]
 pub struct MemoryCredStore {
@@ -28,6 +28,9 @@ impl CredStore for MemoryCredStore {
     }
 
     fn store(&self, slot: &CredentialSlot, secret: &SecretBytes) -> Result<(), Error> {
+        if secret.len() > MAX_SECRET_BYTES {
+            return Err(Error::payload_too_large(secret.len() as u64, MAX_SECRET_BYTES as u64));
+        }
         let mut entries = self.entries()?;
         if let Some(mut previous) = entries.insert(slot.logical_key(), secret.as_bytes().to_vec()) {
             previous.zeroize();
