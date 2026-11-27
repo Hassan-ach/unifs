@@ -493,6 +493,7 @@ pub(crate) async fn unlock_with_recovery(
         &mut state.rng,
     )?;
     store.publish_envelope(&EnvelopeObjectName::new(revision).to_string(), &envelope).await?;
+    store.delete_envelopes_except(revision).await?;
     let result =
         rebuild_from_cloud(state, &store, keys, revision, UnlockMethod::RecoveryKey).await?;
     let recovery_objects = store.list_recovery().await?;
@@ -542,6 +543,7 @@ pub(crate) async fn change_password(
             Ok(_) => {
                 journal.apply(PasswordChangeEvent::EnvelopeUploaded)?;
                 journal.apply(PasswordChangeEvent::Finish)?;
+                store.delete_envelopes_except(revision).await?;
                 if let Some(session) = state.session.as_mut() {
                     session.envelope_revision = revision;
                 }

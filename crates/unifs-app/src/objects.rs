@@ -74,6 +74,18 @@ impl VaultStore {
         Ok(candidates)
     }
 
+    pub(crate) async fn delete_envelopes_except(
+        &self,
+        keep: unifs_types::EnvelopeRevision,
+    ) -> Result<(), AppError> {
+        for candidate in self.envelopes().await? {
+            if candidate.name.revision() != keep {
+                self.delete(&candidate.object).await?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn snapshots(
         &self,
     ) -> Result<Vec<(SnapshotObjectName, ObjectInfo)>, AppError> {
