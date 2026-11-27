@@ -9,6 +9,7 @@ mod display;
 mod error_map;
 mod factory;
 mod provider;
+mod quota;
 mod session_token;
 mod token;
 
@@ -22,4 +23,5 @@ pub use error_map::{
     map_drive_error, map_network_error, map_oauth_error, map_token_exchange_error, DriveOperation,
 };
 pub use factory::GDriveFactory;
+pub use quota::map_quota;
 pub use session_token::SessionToken;

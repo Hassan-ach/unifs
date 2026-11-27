@@ -4,13 +4,14 @@ use reqwest::Client;
 use unifs_provider_api::{
     AccountInfo, ByteRange, CancelFlag, Capabilities, DownloadBody, Error, ListPage, LocationKind,
     MimeType, ObjectInfo, ObjectName, PageRequest, ProviderChecksumAlg, ProviderFuture,
-    ProviderObjectId, QuotaState, StorageProvider, UploadSession, UploadToken,
+    ProviderObjectId, StorageProvider, UploadSession, UploadToken,
 };
 
 use crate::auth::Auth;
 use crate::config::{GDriveConfig, GDRIVE_PIECE_ALIGNMENT};
 use crate::display::pick_display_identifier;
 use crate::error_map::{map_drive_error, DriveOperation};
+use crate::quota::map_quota;
 
 pub(crate) struct GDriveProvider {
     auth: Arc<Auth>,
@@ -50,7 +51,7 @@ impl StorageProvider for GDriveProvider {
                 serde_json::from_str(&body).map_err(|_| Error::internal())?;
             let user = value.get("user").ok_or_else(Error::internal)?;
             let display_identifier = pick_display_identifier(user)?;
-            Ok(AccountInfo { display_identifier, quota: QuotaState::Unknown { used_bytes: None } })
+            Ok(AccountInfo { display_identifier, quota: map_quota(value.get("storageQuota")) })
         })
     }
 
