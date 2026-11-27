@@ -20,7 +20,10 @@ pub use dto::{
     SettingsSnapshot, StorageStatsReport, SyncState,
 };
 pub use error::{ContextToken, ErrorCode, ErrorContext, ErrorDto, ProtocolError};
-pub use event::RequestEvent;
+pub use event::{
+    AccountStatusChanged, FileFlagged, GlobalEvent, OperationProgress, RecoveryStatusChanged,
+    RequestEvent, SyncStateChanged, VaultUnlockedEvent,
+};
 pub use query::{AccountList, FolderListing, Query, QueryResult, SearchResults};
 pub use result::{CommandResult, UnlockMethod};
 pub use secret::{RecoveryKeySet, SecretString};
