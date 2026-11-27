@@ -1,0 +1,772 @@
+use std::collections::BTreeMap;
+
+use unifs_crypto::{
+    derive_recovery_lookup, open_envelope, open_recovery_copy, seal_envelope, seal_recovery_copy,
+    Argon2Limits, Argon2Policy, EnvelopeKeys, KeyPurpose, PasswordChangeEvent,
+    PasswordChangeJournal, RecoveryKey, RecoveryReplacementEvent, RecoveryReplacementJournal,
+    RotationEvent, RotationJournal, SecretKey, VersionedKey,
+};
+use unifs_protocol::{
+    CommandResult, GlobalEvent, RecoveryKeySet, RecoveryStatusChanged, SecretString,
+    SyncStateChanged, UnlockMethod, VaultUnlockedEvent,
+};
+use unifs_types::{
+    AccountRecord, AccountRole, AccountStatus, EncryptionMode, EnvelopeRevision, KeyVersion,
+    NodeId, NodeKind, NodeRecord, NodeStatus, PendingVaultOpKind, PendingVaultOpSummary,
+    RotationScope, SnapshotPayload, StorageConfig, VaultId, VaultOp, VaultRevision,
+};
+use unifs_vault::{EnvelopeObjectName, SnapshotObjectName, VaultObjectName};
+
+use crate::commit::{decode_limits, encode_options, load_store, now, update_sync_state};
+use crate::error::AppError;
+use crate::ids::new_uuid;
+use crate::objects::VaultStore;
+use crate::state::{AccountRuntime, CoreState, VaultSession};
+
+pub(crate) fn argon2_limits(state: &CoreState) -> Argon2Limits {
+    Argon2Limits::from_config(&state.config)
+}
+
+pub(crate) fn argon2_policy(state: &CoreState) -> Argon2Policy {
+    Argon2Policy::from_config(&state.config)
+}
+
+fn empty_account_record(
+    account_id: unifs_types::AccountId,
+    display: String,
+    role: AccountRole,
+    total: Option<u64>,
+    used: Option<u64>,
+) -> AccountRecord {
+    AccountRecord {
+        account_id,
+        provider: unifs_types::ProviderId::Gdrive,
+        display_identifier: display,
+        status: AccountStatus::Active,
+        role,
+        total_capacity_bytes: total,
+        used_capacity_bytes: used,
+        provider_references: std::collections::HashMap::new(),
+    }
+}
+
+fn quota_fields(quota: unifs_provider_api::QuotaState) -> (Option<u64>, Option<u64>) {
+    match quota {
+        unifs_provider_api::QuotaState::Finite { total_bytes, used_bytes } => {
+            (Some(total_bytes), Some(used_bytes))
+        }
+        unifs_provider_api::QuotaState::Unlimited { used_bytes } => (None, Some(used_bytes)),
+        unifs_provider_api::QuotaState::Unknown { used_bytes } => (None, used_bytes),
+    }
+}
+
+fn emit_unlocked(state: &CoreState, vault_id: VaultId) {
+    let _ = state.global.try_broadcast(GlobalEvent::VaultUnlocked(VaultUnlockedEvent { vault_id }));
+}
+
+fn emit_recovery(state: &CoreState, present: u8) {
+    let _ = state.global.try_broadcast(GlobalEvent::RecoveryStatusChanged(RecoveryStatusChanged {
+        copies_present: present,
+        copies_total: 5,
+    }));
+}
+
+fn emit_sync(state: &CoreState, revision: Option<VaultRevision>) {
+    let _ = state.global.try_broadcast(GlobalEvent::SyncStateChanged(SyncStateChanged {
+        state: unifs_protocol::SyncState::Idle,
+        last_synced_revision: revision,
+        pending_local_changes: 0,
+    }));
+}
+
+fn recovery_name(name: &str) -> Option<unifs_types::LookupId> {
+    match VaultObjectName::parse(name) {
+        Ok(VaultObjectName::RecoveryCopy(lookup)) => Some(lookup),
+        _ => None,
+    }
+}
+
+async fn count_recovery(state: &mut CoreState, store: &VaultStore) -> Result<u8, AppError> {
+    let objects = store.list_recovery().await?;
+    let mut lookups = BTreeMap::new();
+    for object in objects {
+        if let Ok(text) = std::str::from_utf8(&object.name) {
+            if let Some(lookup) = recovery_name(text) {
+                lookups.insert(lookup, ());
+            }
+        }
+    }
+    let count = u8::try_from(lookups.len()).unwrap_or(u8::MAX);
+    state.recovery_present = count;
+    Ok(count)
+}
+
+pub(crate) async fn create(
+    state: &mut CoreState,
+    password: &[u8],
+    encryption_default: EncryptionMode,
+) -> Result<CommandResult, AppError> {
+    if state.session.is_some() || state.db.vault_id()?.is_some() {
+        return Err(AppError::VaultExists);
+    }
+    if state.pending.is_empty() && state.accounts.is_empty() {
+        return Err(AppError::NoAccount);
+    }
+    let master = state
+        .pending
+        .keys()
+        .next()
+        .copied()
+        .or_else(|| state.accounts.keys().next().copied())
+        .ok_or(AppError::NoAccount)?;
+    let store = {
+        let provider = state.provider(master)?;
+        let vault_location =
+            state.ensure_location(master, unifs_provider_api::LocationKind::Vault).await?;
+        let recovery_location =
+            state.ensure_location(master, unifs_provider_api::LocationKind::Recovery).await?;
+        VaultStore { provider, vault_location, recovery_location }
+    };
+    let vault_id = VaultId::from_uuid(new_uuid(&mut state.rng)?);
+    let vault_key = SecretKey::generate(&mut state.rng)?;
+    let file_key = SecretKey::generate(&mut state.rng)?;
+    let keys = EnvelopeKeys::new(
+        vec![VersionedKey::new(KeyVersion(1), vault_key)],
+        vec![VersionedKey::new(KeyVersion(1), file_key)],
+    )?;
+    let created_at = now(state)?;
+    let policy = argon2_policy(state);
+    let limits = argon2_limits(state);
+    let envelope =
+        seal_envelope(password, EnvelopeRevision(1), &keys, &policy, &limits, &mut state.rng)?;
+    let envelope_name = EnvelopeObjectName::new(EnvelopeRevision(1)).to_string();
+    store.upload_vault_object(&envelope_name, &envelope).await?;
+
+    let mut recovery = Vec::new();
+    for _ in 0..5 {
+        let key = RecoveryKey::generate(&mut state.rng)?;
+        let lookup = derive_recovery_lookup(&key)?;
+        let copy = seal_recovery_copy(&keys, &key, &mut state.rng)?;
+        store.upload_recovery_object(&lookup.to_lower_hex(), &copy).await?;
+        recovery.push(key);
+    }
+    drop(recovery);
+
+    let root_id = NodeId::from_uuid(uuid::Uuid::nil());
+    let root = NodeRecord {
+        node_id: root_id,
+        parent_id: None,
+        kind: NodeKind::Folder,
+        name: "Unifs".to_owned(),
+        created_at,
+        modified_at: created_at,
+        mime_type: None,
+        size_bytes: None,
+        stored_size_bytes: None,
+        encryption_mode: EncryptionMode::Plain,
+        key_version: KeyVersion(1),
+        provider_hash: None,
+        app_hash: None,
+        status: NodeStatus::Complete,
+        media_metadata: None,
+        inline_thumbnail: None,
+    };
+
+    let mut records = Vec::new();
+    let pending_ids: Vec<_> = state.pending.keys().copied().collect();
+    for account_id in &pending_ids {
+        let pending = state.pending.get(account_id).ok_or(AppError::AccountNotFound)?;
+        let (total, used) = quota_fields(pending.quota);
+        let role = if *account_id == master { AccountRole::Master } else { AccountRole::Secondary };
+        records.push(empty_account_record(
+            *account_id,
+            pending.display_identifier.clone(),
+            role,
+            total,
+            used,
+        ));
+    }
+    if records.is_empty() {
+        for runtime in state.accounts.values() {
+            records.push(runtime.record.clone());
+        }
+    }
+    let config = StorageConfig::new_vault_default(encryption_default);
+    let snapshot = SnapshotPayload {
+        vault_id,
+        format_version: unifs_types::VaultFormatVersion(1),
+        revision: VaultRevision(0),
+        vault_key_version: KeyVersion(1),
+        created_at,
+        accounts: records,
+        nodes: vec![root],
+        parts: Vec::new(),
+        storage_config: config.clone(),
+        pending_ops: Vec::new(),
+    };
+    let snapshot_name = SnapshotObjectName::new(VaultRevision(0));
+    let key = keys.key_for_version(KeyPurpose::Vault, KeyVersion(1))?;
+    let snapshot_bytes = unifs_vault::encode_snapshot(
+        &snapshot_name,
+        &snapshot,
+        key,
+        &encode_options(state),
+        &mut state.rng,
+    )?;
+    store.upload_vault_object(&snapshot_name.to_string(), &snapshot_bytes).await?;
+
+    state.db.initialize_vault(vault_id, state.device_id, &config)?;
+    state.db.rebuild(&snapshot, &[], state.device_id, created_at)?;
+
+    state.vault_id = Some(vault_id);
+    state.session = Some(VaultSession {
+        state: unifs_vault::VaultState::from_snapshot(snapshot)?,
+        envelope_revision: EnvelopeRevision(1),
+    });
+    state.applied = unifs_sync::AppliedLog::new(VaultRevision(0), BTreeMap::new())?;
+    state.recovery_present = 5;
+
+    for account_id in pending_ids {
+        if let Some(pending) = state.pending.remove(&account_id) {
+            let bootstrap = unifs_credstore::CredentialSlot::oauth_account(
+                state.bootstrap_vault_id,
+                account_id,
+            );
+            let actual = unifs_credstore::CredentialSlot::oauth_account(vault_id, account_id);
+            if let Ok(Some(bytes)) = state.credstore.load(&bootstrap) {
+                state.credstore.store(&actual, &bytes)?;
+                state.credstore.delete(&bootstrap)?;
+            }
+            let record = state.db.account(account_id)?.unwrap_or_else(|| {
+                empty_account_record(
+                    account_id,
+                    pending.display_identifier.clone(),
+                    if account_id == master { AccountRole::Master } else { AccountRole::Secondary },
+                    None,
+                    None,
+                )
+            });
+            state.accounts.insert(
+                account_id,
+                AccountRuntime {
+                    record,
+                    provider: Some(pending.provider),
+                    locations: pending.locations,
+                },
+            );
+        }
+    }
+    state.save_keys(&keys)?;
+    update_sync_state(state, VaultRevision(0), created_at)?;
+    emit_unlocked(state, vault_id);
+    emit_recovery(state, 5);
+    emit_sync(state, Some(VaultRevision(0)));
+    Ok(CommandResult::VaultCreated { vault_id, encryption_default })
+}
+
+async fn store_for(
+    state: &mut CoreState,
+    account_id: unifs_types::AccountId,
+) -> Result<VaultStore, AppError> {
+    let provider = state.provider(account_id)?;
+    let vault_location =
+        state.ensure_location(account_id, unifs_provider_api::LocationKind::Vault).await?;
+    let recovery_location =
+        state.ensure_location(account_id, unifs_provider_api::LocationKind::Recovery).await?;
+    Ok(VaultStore { provider, vault_location, recovery_location })
+}
+
+async fn discover_envelope(
+    state: &mut CoreState,
+    password: &[u8],
+) -> Result<(unifs_types::AccountId, VaultStore, EnvelopeKeys, EnvelopeRevision), AppError> {
+    let candidates: Vec<unifs_types::AccountId> = if state.vault_id.is_some() {
+        vec![state.master_account_id()?]
+    } else {
+        let mut ids: Vec<_> = state.pending.keys().copied().collect();
+        ids.extend(state.accounts.keys().copied());
+        ids.sort();
+        ids.dedup();
+        ids
+    };
+    let mut last_error = None;
+    for account_id in candidates {
+        let store = match store_for(state, account_id).await {
+            Ok(store) => store,
+            Err(error) => {
+                last_error = Some(error);
+                continue;
+            }
+        };
+        let envelopes = store.envelopes().await?;
+        let Some(selected) = unifs_sync::select_envelope(&envelopes) else {
+            continue;
+        };
+        let bytes = store.download(&selected.object).await?;
+        match open_envelope(password, &bytes, &argon2_limits(state)) {
+            Ok(opened) => {
+                let revision = opened.revision();
+                return Ok((account_id, store, opened.into_keys(), revision));
+            }
+            Err(unifs_crypto::Error::Aead) => return Err(AppError::InvalidPassword),
+            Err(error) => return Err(AppError::Crypto(error)),
+        }
+    }
+    if let Some(error) = last_error {
+        Err(error)
+    } else {
+        Err(AppError::VaultNotFound)
+    }
+}
+
+pub(crate) async fn rebuild_from_cloud(
+    state: &mut CoreState,
+    store: &VaultStore,
+    keys: EnvelopeKeys,
+    envelope_revision: EnvelopeRevision,
+    method: UnlockMethod,
+) -> Result<CommandResult, AppError> {
+    let mut snapshot = None;
+    for (name, object) in store.snapshots().await? {
+        let bytes = store.download(&object).await?;
+        let header = unifs_crypto::ContainerHeader::decode(&bytes)?;
+        let vault_id = match state.vault_id {
+            Some(vault_id) => vault_id,
+            None => VaultId::from_uuid(uuid::Uuid::from_bytes(*header.binding_id().as_bytes())),
+        };
+        let key_version = header.key_version();
+        let Ok(key) = keys.key_for_version(KeyPurpose::Vault, key_version) else {
+            continue;
+        };
+        match unifs_vault::decode_snapshot(&name, key, vault_id, &bytes, &decode_limits()) {
+            Ok(payload) => {
+                snapshot = Some(payload);
+                break;
+            }
+            Err(_) => continue,
+        }
+    }
+    let snapshot = snapshot.ok_or(AppError::VaultCorrupt)?;
+    let vault_id = snapshot.vault_id;
+    let candidates = store.change_records().await?;
+    let max_revision = candidates
+        .iter()
+        .map(|candidate| candidate.name.revision().0)
+        .max()
+        .unwrap_or(snapshot.revision.0);
+    let mut records = Vec::new();
+    let mut winners = BTreeMap::new();
+    let mut truncated = false;
+    let mut revision = snapshot.revision.0.saturating_add(1);
+    while revision <= max_revision {
+        let Some(winner) = unifs_sync::select_revision_winner(&candidates, VaultRevision(revision))
+        else {
+            break;
+        };
+        let bytes = store.download(&winner.object).await?;
+        let header = unifs_crypto::ContainerHeader::decode(&bytes)?;
+        let key_version = header.key_version();
+        let Ok(key) = keys.key_for_version(KeyPurpose::Vault, key_version) else {
+            truncated = true;
+            break;
+        };
+        match unifs_vault::decode_change_record(
+            &winner.name,
+            key,
+            key_version,
+            vault_id,
+            &bytes,
+            &decode_limits(),
+        ) {
+            Ok(record) => {
+                winners.insert(revision, winner.name);
+                records.push(record);
+                revision = revision.saturating_add(1);
+            }
+            Err(_) => {
+                truncated = true;
+                break;
+            }
+        }
+    }
+    let replay = unifs_vault::replay(&snapshot, &records)?;
+    let last_revision = replay.revision();
+    let at = now(state)?;
+    let outcome = state.db.rebuild(&snapshot, &records, state.device_id, at)?;
+    for asset in &outcome.thumbnails {
+        let path = state.settings.cache_dir.join(&asset.thumb_ref);
+        if let Some(parent) = path.parent() {
+            state.files.ensure_dir(parent)?;
+        }
+        state.files.write(&path, &asset.bytes)?;
+    }
+    state.vault_id = Some(vault_id);
+    state.session = Some(VaultSession { state: replay, envelope_revision });
+    state.applied = unifs_sync::AppliedLog::new(last_revision, winners)?;
+    let pending_ids: Vec<_> = state.pending.keys().copied().collect();
+    for account_id in pending_ids {
+        if state.db.account(account_id)?.is_some() {
+            if let Some(pending) = state.pending.remove(&account_id) {
+                let bootstrap = unifs_credstore::CredentialSlot::oauth_account(
+                    state.bootstrap_vault_id,
+                    account_id,
+                );
+                let actual = unifs_credstore::CredentialSlot::oauth_account(vault_id, account_id);
+                if let Ok(Some(bytes)) = state.credstore.load(&bootstrap) {
+                    state.credstore.store(&actual, &bytes)?;
+                    state.credstore.delete(&bootstrap)?;
+                }
+                let record = state.db.account(account_id)?.ok_or(AppError::AccountNotFound)?;
+                state.accounts.insert(
+                    account_id,
+                    AccountRuntime {
+                        record,
+                        provider: Some(pending.provider),
+                        locations: pending.locations,
+                    },
+                );
+            }
+        }
+    }
+    state.save_keys(&keys)?;
+    update_sync_state(state, last_revision, at)?;
+    let count = count_recovery(state, store).await?;
+    emit_unlocked(state, vault_id);
+    emit_recovery(state, count);
+    emit_sync(state, Some(last_revision));
+    if truncated {
+        let _ = state.global.try_broadcast(GlobalEvent::SyncStateChanged(SyncStateChanged {
+            state: unifs_protocol::SyncState::Conflict,
+            last_synced_revision: Some(last_revision),
+            pending_local_changes: 0,
+        }));
+    }
+    Ok(CommandResult::VaultUnlocked { vault_id, envelope_revision, method })
+}
+
+pub(crate) async fn unlock(
+    state: &mut CoreState,
+    password: &[u8],
+) -> Result<CommandResult, AppError> {
+    let (_, store, keys, revision) = discover_envelope(state, password).await?;
+    rebuild_from_cloud(state, &store, keys, revision, UnlockMethod::Password).await
+}
+
+pub(crate) async fn unlock_with_recovery(
+    state: &mut CoreState,
+    recovery_text: &str,
+    new_password: &[u8],
+) -> Result<CommandResult, AppError> {
+    let recovery = RecoveryKey::parse(recovery_text).map_err(|_| AppError::RecoveryInvalidKey)?;
+    let lookup = derive_recovery_lookup(&recovery)?;
+    let candidates: Vec<unifs_types::AccountId> = if state.vault_id.is_some() {
+        vec![state.master_account_id()?]
+    } else {
+        let mut ids: Vec<_> = state.pending.keys().copied().collect();
+        ids.extend(state.accounts.keys().copied());
+        ids.sort();
+        ids.dedup();
+        ids
+    };
+    let mut store = None;
+    for account_id in candidates {
+        let candidate = store_for(state, account_id).await?;
+        if candidate.find_recovery(&lookup.to_lower_hex()).await?.is_some() {
+            store = Some(candidate);
+            break;
+        }
+    }
+    let store = store.ok_or(AppError::RecoveryCopyMissing)?;
+    let object =
+        store.find_recovery(&lookup.to_lower_hex()).await?.ok_or(AppError::RecoveryCopyMissing)?;
+    let bytes = store.download(&object).await?;
+    let keys = open_recovery_copy(&bytes, &recovery).map_err(|_| AppError::RecoveryInvalidKey)?;
+    let envelopes = store.envelopes().await?;
+    let current = unifs_sync::select_envelope(&envelopes).ok_or(AppError::VaultNotFound)?;
+    let revision = EnvelopeRevision(current.name.revision().0.saturating_add(1));
+    let envelope = seal_envelope(
+        new_password,
+        revision,
+        &keys,
+        &argon2_policy(state),
+        &argon2_limits(state),
+        &mut state.rng,
+    )?;
+    store.publish_envelope(&EnvelopeObjectName::new(revision).to_string(), &envelope).await?;
+    store.delete_envelopes_except(revision).await?;
+    let result =
+        rebuild_from_cloud(state, &store, keys, revision, UnlockMethod::RecoveryKey).await?;
+    let recovery_objects = store.list_recovery().await?;
+    for object in recovery_objects {
+        if let Ok(text) = std::str::from_utf8(&object.name) {
+            if recovery_name(text).is_some() {
+                store.delete(&object).await?;
+            }
+        }
+    }
+    state.recovery_present = 0;
+    emit_recovery(state, 0);
+    Ok(result)
+}
+
+pub(crate) async fn change_password(
+    state: &mut CoreState,
+    current: &[u8],
+    new: &[u8],
+) -> Result<CommandResult, AppError> {
+    state.session_state()?;
+    let store = load_store(state).await?;
+    let (mut journal, _effect) = PasswordChangeJournal::start();
+    for _ in 0..3 {
+        let envelopes = store.envelopes().await?;
+        let selected = unifs_sync::select_envelope(&envelopes).ok_or(AppError::VaultNotFound)?;
+        let bytes = store.download(&selected.object).await?;
+        let opened = match open_envelope(current, &bytes, &argon2_limits(state)) {
+            Ok(opened) => opened,
+            Err(unifs_crypto::Error::Aead) => return Err(AppError::InvalidPassword),
+            Err(error) => return Err(AppError::Crypto(error)),
+        };
+        let revision = EnvelopeRevision(opened.revision().0.saturating_add(1));
+        let keys = opened.into_keys();
+        let envelope = seal_envelope(
+            new,
+            revision,
+            &keys,
+            &argon2_policy(state),
+            &argon2_limits(state),
+            &mut state.rng,
+        )?;
+        match store
+            .publish_envelope(&EnvelopeObjectName::new(revision).to_string(), &envelope)
+            .await
+        {
+            Ok(_) => {
+                journal.apply(PasswordChangeEvent::EnvelopeUploaded)?;
+                journal.apply(PasswordChangeEvent::Finish)?;
+                store.delete_envelopes_except(revision).await?;
+                if let Some(session) = state.session.as_mut() {
+                    session.envelope_revision = revision;
+                }
+                state.save_keys(&keys)?;
+                update_sync_state(
+                    state,
+                    state
+                        .session
+                        .as_ref()
+                        .map(|session| session.state.revision())
+                        .unwrap_or(VaultRevision(0)),
+                    now(state)?,
+                )?;
+                return Ok(CommandResult::PasswordChanged { envelope_revision: revision });
+            }
+            Err(AppError::EnvelopeConflict) => {
+                journal.apply(PasswordChangeEvent::EnvelopeRevisionConflict)?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(AppError::EnvelopeConflict)
+}
+
+pub(crate) async fn regenerate_recovery(
+    state: &mut CoreState,
+    password: &[u8],
+) -> Result<CommandResult, AppError> {
+    state.session_state()?;
+    let store = load_store(state).await?;
+    let envelopes = store.envelopes().await?;
+    let selected = unifs_sync::select_envelope(&envelopes).ok_or(AppError::VaultNotFound)?;
+    let bytes = store.download(&selected.object).await?;
+    let opened = match open_envelope(password, &bytes, &argon2_limits(state)) {
+        Ok(opened) => opened,
+        Err(unifs_crypto::Error::Aead) => return Err(AppError::InvalidPassword),
+        Err(error) => return Err(AppError::Crypto(error)),
+    };
+    let keys = opened.into_keys();
+    let recovery_keys = [
+        RecoveryKey::generate(&mut state.rng)?,
+        RecoveryKey::generate(&mut state.rng)?,
+        RecoveryKey::generate(&mut state.rng)?,
+        RecoveryKey::generate(&mut state.rng)?,
+        RecoveryKey::generate(&mut state.rng)?,
+    ];
+    let lookups = recovery_keys
+        .each_ref()
+        .map(derive_recovery_lookup)
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+    let (mut journal, _effect) = RecoveryReplacementJournal::start(lookups.clone())?;
+    let old_objects = store.list_recovery().await?;
+    let mut new_lookups = Vec::new();
+    for (recovery, lookup) in recovery_keys.iter().zip(&lookups) {
+        let copy = seal_recovery_copy(&keys, recovery, &mut state.rng)?;
+        store.upload_recovery_object(&lookup.to_lower_hex(), &copy).await?;
+        new_lookups.push(lookup.to_lower_hex());
+    }
+    journal.apply(RecoveryReplacementEvent::NewCopiesUploaded)?;
+    journal.apply(RecoveryReplacementEvent::EnvelopeUnchanged)?;
+    journal.apply(RecoveryReplacementEvent::UserConfirmed)?;
+    for object in old_objects {
+        let Ok(text) = std::str::from_utf8(&object.name) else {
+            continue;
+        };
+        let Some(lookup) = recovery_name(text) else {
+            continue;
+        };
+        if !new_lookups.iter().any(|candidate| candidate == &lookup.to_lower_hex()) {
+            store.delete(&object).await?;
+        }
+    }
+    journal.apply(RecoveryReplacementEvent::OldCopiesDeleted)?;
+    journal.apply(RecoveryReplacementEvent::Finish)?;
+    state.recovery_present = 5;
+    state.save_keys(&keys)?;
+    emit_recovery(state, 5);
+    let secrets = recovery_keys.each_ref().map(|key| SecretString::new(key.encode()));
+    Ok(CommandResult::RecoveryKeysRegenerated { keys: RecoveryKeySet::new(secrets) })
+}
+
+pub(crate) async fn rotate(
+    state: &mut CoreState,
+    password: &[u8],
+) -> Result<CommandResult, AppError> {
+    state.session_state()?;
+    let store = load_store(state).await?;
+    let envelopes = store.envelopes().await?;
+    let selected = unifs_sync::select_envelope(&envelopes).ok_or(AppError::VaultNotFound)?;
+    let envelope_bytes = store.download(&selected.object).await?;
+    let opened = match open_envelope(password, &envelope_bytes, &argon2_limits(state)) {
+        Ok(opened) => opened,
+        Err(unifs_crypto::Error::Aead) => return Err(AppError::InvalidPassword),
+        Err(error) => return Err(AppError::Crypto(error)),
+    };
+    let current_revision = opened.revision();
+    let keys = opened.into_keys();
+    let device_id = state.device_id;
+    unifs_sync::rotation_guard(state.session_state()?, device_id, false)?;
+    let new_version = KeyVersion(
+        state
+            .session_state()?
+            .vault_key_version()
+            .0
+            .checked_add(1)
+            .ok_or(AppError::InvalidErrorCode)?,
+    );
+    let new_key = SecretKey::generate(&mut state.rng)?;
+    let (mut journal, _effect) = RotationJournal::start();
+    let summary = PendingVaultOpSummary {
+        op_id: new_uuid(&mut state.rng)?,
+        kind: PendingVaultOpKind::VaultKeyRotation,
+        started_by_device: device_id,
+        started_at: now(state)?,
+        subject_account_id: None,
+        note: None,
+    };
+    crate::commit::commit_ops(
+        state,
+        vec![
+            VaultOp::PendingOpSet { summary: summary.clone() },
+            VaultOp::RotationStarted { scope: RotationScope::VaultKey, device_id },
+        ],
+    )
+    .await?;
+    let mut dual = Vec::new();
+    for entry in keys.vault_keys() {
+        dual.push(VersionedKey::new(entry.version(), entry.key().duplicate()));
+    }
+    dual.push(VersionedKey::new(new_version, new_key.duplicate()));
+    let dual_keys = EnvelopeKeys::new(
+        dual,
+        keys.file_keys()
+            .iter()
+            .map(|entry| VersionedKey::new(entry.version(), entry.key().duplicate()))
+            .collect(),
+    )?;
+    let dual_revision = EnvelopeRevision(current_revision.0.saturating_add(1));
+    let dual_envelope = seal_envelope(
+        password,
+        dual_revision,
+        &dual_keys,
+        &argon2_policy(state),
+        &argon2_limits(state),
+        &mut state.rng,
+    )?;
+    store
+        .publish_envelope(&EnvelopeObjectName::new(dual_revision).to_string(), &dual_envelope)
+        .await?;
+    journal.apply(RotationEvent::DualKeyUploaded)?;
+
+    let session = state.session.as_ref().ok_or(AppError::VaultLocked)?;
+    let revision = session.state.revision();
+    let mut payload = session.state.to_snapshot_payload(now(state)?);
+    payload.vault_key_version = new_version;
+    payload.pending_ops.clear();
+    let snapshot_name = SnapshotObjectName::new(revision);
+    let snapshot_bytes = unifs_vault::encode_snapshot(
+        &snapshot_name,
+        &payload,
+        &new_key,
+        &encode_options(state),
+        &mut state.rng,
+    )?;
+    store.upload_vault_object(&snapshot_name.to_string(), &snapshot_bytes).await?;
+    journal.apply(RotationEvent::SnapshotWritten)?;
+    for (name, object) in store.snapshots().await? {
+        if name.revision() != revision {
+            store.delete(&object).await?;
+        }
+    }
+    for candidate in store.change_records().await? {
+        store.delete(&candidate.object).await?;
+    }
+    journal.apply(RotationEvent::OldKeyObjectsRemoved)?;
+    let single = EnvelopeKeys::new(
+        vec![VersionedKey::new(new_version, new_key.duplicate())],
+        keys.file_keys()
+            .iter()
+            .map(|entry| VersionedKey::new(entry.version(), entry.key().duplicate()))
+            .collect(),
+    )?;
+    let single_revision = EnvelopeRevision(dual_revision.0.saturating_add(1));
+    let single_envelope = seal_envelope(
+        password,
+        single_revision,
+        &single,
+        &argon2_policy(state),
+        &argon2_limits(state),
+        &mut state.rng,
+    )?;
+    store
+        .publish_envelope(&EnvelopeObjectName::new(single_revision).to_string(), &single_envelope)
+        .await?;
+    journal.apply(RotationEvent::SingleKeyUploaded)?;
+    for candidate in store.envelopes().await? {
+        if candidate.name.revision() != single_revision {
+            store.delete(&candidate.object).await?;
+        }
+    }
+    let recovery_objects = store.list_recovery().await?;
+    for object in recovery_objects {
+        if let Ok(text) = std::str::from_utf8(&object.name) {
+            if recovery_name(text).is_some() {
+                store.delete(&object).await?;
+            }
+        }
+    }
+    journal.apply(RotationEvent::RecoverySetReplaced)?;
+    journal.apply(RotationEvent::Finish)?;
+    state.recovery_present = 0;
+    let new_state = unifs_vault::VaultState::from_snapshot(payload)?;
+    if let Some(session) = state.session.as_mut() {
+        session.state = new_state;
+        session.envelope_revision = single_revision;
+    }
+    state.save_keys(&single)?;
+    state.recovery_present = 0;
+    emit_recovery(state, 0);
+    emit_sync(state, Some(revision));
+    Ok(CommandResult::VaultKeyRotated {
+        key_version: new_version,
+        envelope_revision: single_revision,
+    })
+}
