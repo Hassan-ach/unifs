@@ -72,3 +72,23 @@ pub fn with_exif_orientation(jpeg: &[u8], orientation: u16) -> Vec<u8> {
     output.extend_from_slice(&jpeg[2..]);
     output
 }
+
+pub fn rgba_png_bytes(width: u32, height: u32, pixel: image::Rgba<u8>) -> Vec<u8> {
+    let image = image::RgbaImage::from_pixel(width, height, pixel);
+    let mut bytes = Vec::new();
+    DynamicImage::ImageRgba8(image)
+        .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
+        .expect("png encoding succeeds");
+    bytes
+}
+
+pub fn decoded_dimensions(bytes: &[u8]) -> (u32, u32) {
+    let reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .expect("thumbnail carries a format");
+    reader.into_dimensions().expect("thumbnail dimensions are readable")
+}
+
+pub fn decoded_rgb(bytes: &[u8]) -> image::RgbImage {
+    image::load_from_memory(bytes).expect("thumbnail decodes").to_rgb8()
+}

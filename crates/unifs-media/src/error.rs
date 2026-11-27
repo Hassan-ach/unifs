@@ -118,12 +118,10 @@ impl Error {
         )
     }
 
-    #[cfg(test)]
     pub(crate) const fn thumbnail_encode() -> Self {
         Self::new("media.thumbnail.encode_failed", ErrorKind::Bug, ErrorDetail::ThumbnailEncode)
     }
 
-    #[cfg(test)]
     pub(crate) const fn thumbnail_budget() -> Self {
         Self::new(
             "media.thumbnail.budget_unreachable",

@@ -95,7 +95,7 @@ All operations are pure functions and accessors. They read only their arguments 
 | Operation | Input | Output | Preconditions | Postconditions | Errors |
 | --- | --- | --- | --- | --- | --- |
 | from_config | Configured maximum edge in pixels | Thumbnail policy | Edge is inside the accepted range of technical-spec.md 4.5 | Byte budget equals the 8 KiB cap from unifs-types | media.policy.edge_out_of_range |
-| new | Maximum edge in pixels, maximum encoded bytes | Thumbnail policy | Edge 1 to 4096 inclusive; bytes 512 to 8192 inclusive | Both values are retained and exposed by accessors | media.policy.edge_out_of_range, media.policy.budget_out_of_range |
+| new | Maximum edge in pixels, maximum encoded bytes | Thumbnail policy | Edge 1 to 4096 inclusive; bytes 1024 to 8192 inclusive | Both values are retained and exposed by accessors | media.policy.edge_out_of_range, media.policy.budget_out_of_range |
 | max_edge | Policy reference | Maximum long edge | Policy exists | Equals the value accepted at construction | none |
 | max_bytes | Policy reference | Maximum encoded size | Policy exists | Equals the value accepted at construction, never above 8192 | none |
 
@@ -249,7 +249,7 @@ One `thiserror` enum-or-struct error type for the crate. Each value carries:
 | media.video.corrupt | Integrity | A supported video container has malformed or missing boxes |
 | media.source.too_large | UserActionRequired | Declared or supplied dimensions exceed the source pixel limit |
 | media.policy.edge_out_of_range | UserActionRequired | Configured maximum edge is outside 1 to 4096 |
-| media.policy.budget_out_of_range | UserActionRequired | Byte budget is outside 512 to 8192 |
+| media.policy.budget_out_of_range | UserActionRequired | Byte budget is outside 1024 to 8192 |
 | media.frame.dimensions_invalid | UserActionRequired | Frame width or height is zero or the area overflows |
 | media.frame.length_mismatch | UserActionRequired | Frame byte length is not exactly width times height times three |
 | media.thumbnail.encode_failed | Bug | The JPEG encoder rejected a validly sized image |
