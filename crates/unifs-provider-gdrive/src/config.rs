@@ -26,7 +26,7 @@ impl Default for FolderNames {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct GDriveConfig {
     pub api_base_url: String,
 
@@ -45,6 +45,22 @@ pub struct GDriveConfig {
     pub cancel_poll_interval_ms: u64,
 
     pub redirect_path: String,
+}
+
+impl std::fmt::Debug for GDriveConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GDriveConfig")
+            .field("api_base_url", &self.api_base_url)
+            .field("token_base_url", &self.token_base_url)
+            .field("consent_base_url", &self.consent_base_url)
+            .field("client_id", &self.client_id)
+            .field("client_secret", &"[redacted]")
+            .field("folders", &self.folders)
+            .field("consent_timeout_ms", &self.consent_timeout_ms)
+            .field("cancel_poll_interval_ms", &self.cancel_poll_interval_ms)
+            .field("redirect_path", &self.redirect_path)
+            .finish()
+    }
 }
 
 impl GDriveConfig {

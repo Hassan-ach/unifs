@@ -132,6 +132,9 @@ async fn warn_logs_name_the_object_but_never_drive_text_or_secrets() {
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
 
+    let config = common::config(&server.uri());
+    assert!(!format!("{config:?}").contains("test-client-secret"));
+
     let provider = restored(&server);
     let id = ProviderObjectId::new("object-id".to_owned()).expect("id");
     let error = provider.delete_object(&id).await.expect_err("forbidden delete fails");
