@@ -28,7 +28,7 @@ pub use error_map::{
     map_drive_error, map_network_error, map_oauth_error, map_token_exchange_error, DriveOperation,
 };
 pub use factory::GDriveFactory;
-pub use q::{q_escape_literal, q_escape_name_eq};
+pub use q::{q_escape_literal, q_escape_name_eq, q_escape_parent};
 pub use quota::map_quota;
 pub use range::parse_308_range;
 pub use session_token::SessionToken;

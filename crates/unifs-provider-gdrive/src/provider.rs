@@ -14,7 +14,7 @@ use crate::display::pick_display_identifier;
 use crate::download::GDriveDownloadBody;
 use crate::drive::{DriveFile, DriveList, FILE_FIELDS, FOLDER_MIME_TYPE};
 use crate::error_map::{map_drive_error, DriveOperation};
-use crate::q::q_escape_name_eq;
+use crate::q::{q_escape_name_eq, q_escape_parent};
 use crate::quota::map_quota;
 use crate::session_token::SessionToken;
 use crate::upload::GDriveUploadSession;
@@ -65,9 +65,14 @@ impl GDriveProvider {
         Ok(())
     }
 
-    async fn list_files(&self, q: &str, page_token: Option<&str>) -> Result<DriveList, Error> {
+    async fn list_files(
+        &self,
+        q: &str,
+        page_token: Option<&str>,
+        page_size: u64,
+    ) -> Result<DriveList, Error> {
         let mut url = self.config.api_url(&format!(
-            "/drive/v3/files?q={q}&orderBy=createdTime&pageSize=1000&fields={FILE_FIELDS}"
+            "/drive/v3/files?q={q}&orderBy=createdTime&pageSize={page_size}&fields={FILE_FIELDS}"
         ));
         if let Some(token) = page_token {
             let encoded: String = url::form_urlencoded::byte_serialize(token.as_bytes()).collect();
@@ -85,7 +90,7 @@ impl GDriveProvider {
 
     async fn list_named(&self, parent: &str, name: &str) -> Result<Vec<DriveFile>, Error> {
         let q = q_escape_name_eq(name, parent);
-        let (files, _) = self.list_files(&q, None).await?.into_parts();
+        let (files, _) = self.list_files(&q, None, 1000).await?.into_parts();
         Ok(files.into_iter().filter(DriveFile::is_folder).collect())
     }
 
@@ -358,7 +363,8 @@ impl StorageProvider for GDriveProvider {
             let mut page_token = None;
             let mut files = Vec::new();
             loop {
-                let (page, next) = self.list_files(&q, page_token.as_deref()).await?.into_parts();
+                let (page, next) =
+                    self.list_files(&q, page_token.as_deref(), 1000).await?.into_parts();
                 files.extend(page.into_iter().filter(|file| !file.is_folder()));
                 match next {
                     Some(token) => page_token = Some(token),
@@ -377,11 +383,41 @@ impl StorageProvider for GDriveProvider {
 
     fn list_page<'a>(
         &'a self,
-        _location_id: &'a ProviderObjectId,
-        _request: &'a PageRequest,
-        _cancel: &'a CancelFlag,
+        location_id: &'a ProviderObjectId,
+        request: &'a PageRequest,
+        cancel: &'a CancelFlag,
     ) -> ProviderFuture<'a, ListPage> {
-        Box::pin(async { Err(Error::internal()) })
+        let location = location_id.as_str().to_owned();
+        let page_size = request.page_size;
+        let page_token = request.page_token.clone();
+        Box::pin(async move {
+            if cancel.is_cancelled() {
+                return Err(Error::cancelled());
+            }
+            let request =
+                unifs_provider_api::validate_page_request(page_size, page_token.as_deref())?;
+            self.verify_folder(&location).await?;
+            if cancel.is_cancelled() {
+                return Err(Error::cancelled());
+            }
+            let q = q_escape_parent(&location);
+            let (files, next_token) = self
+                .list_files(&q, request.page_token.as_deref(), request.page_size)
+                .await?
+                .into_parts();
+            if cancel.is_cancelled() {
+                return Err(Error::cancelled());
+            }
+            for file in files.iter().filter(|file| file.is_trashed()) {
+                self.untrash(file).await?;
+            }
+            let items: Vec<ObjectInfo> = files
+                .iter()
+                .filter(|file| !file.is_folder())
+                .map(DriveFile::object_info)
+                .collect::<Result<_, _>>()?;
+            unifs_provider_api::validate_list_page(&request, &items, next_token.as_deref())
+        })
     }
 
     fn delete_object(&self, object_id: &ProviderObjectId) -> ProviderFuture<'_, ()> {

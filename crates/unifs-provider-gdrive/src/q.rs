@@ -13,6 +13,11 @@ pub fn q_escape_literal(text: &str) -> String {
 }
 
 #[must_use]
+pub fn q_escape_parent(parent: &str) -> String {
+    percent_encode(&format!("{} in parents and trashed = false", q_escape_literal(parent)))
+}
+
+#[must_use]
 pub fn q_escape_name_eq(name: &str, parent: &str) -> String {
     let q = format!(
         "name = {} and {} in parents and trashed = false",
