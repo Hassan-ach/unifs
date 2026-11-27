@@ -2560,8 +2560,12 @@ dependencies = [
 name = "unifs-sync"
 version = "0.1.0"
 dependencies = [
+ "proptest",
+ "thiserror",
  "unifs-provider-api",
+ "unifs-provider-mock",
  "unifs-support",
+ "unifs-testkit",
  "unifs-types",
  "unifs-vault",
 ]

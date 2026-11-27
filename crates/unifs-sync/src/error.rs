@@ -1,0 +1,68 @@
+use std::borrow::Cow;
+
+use unifs_support::ErrorKindOf;
+use unifs_types::ErrorKind;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{code}")]
+pub struct Error {
+    code: Cow<'static, str>,
+    kind: ErrorKind,
+}
+
+const CATALOG: &[(&str, ErrorKind)] = &[
+    ("sync.name.change", ErrorKind::Integrity),
+    ("sync.name.envelope", ErrorKind::Integrity),
+    ("sync.revision.overflow", ErrorKind::Integrity),
+    ("sync.envelope.overflow", ErrorKind::Integrity),
+    ("sync.commit.empty", ErrorKind::Bug),
+    ("sync.rebase.name_too_long", ErrorKind::Integrity),
+    ("sync.rebase.suffix_exhausted", ErrorKind::Bug),
+    ("sync.poll.inconsistent", ErrorKind::Integrity),
+    ("sync.poll.out_of_order", ErrorKind::Conflict),
+    ("sync.rotation.local_pending", ErrorKind::Conflict),
+    ("sync.rotation.other_device_pending", ErrorKind::Conflict),
+    ("sync.projection.apply", ErrorKind::Transient),
+    ("sync.projection.rebuild", ErrorKind::Transient),
+];
+
+impl Error {
+    #[must_use]
+    pub fn catalog() -> &'static [(&'static str, ErrorKind)] {
+        CATALOG
+    }
+
+    #[must_use]
+    pub fn code(&self) -> &str {
+        &self.code
+    }
+
+    #[must_use]
+    pub fn stable_kind(&self) -> ErrorKind {
+        self.kind
+    }
+}
+
+impl ErrorKindOf for Error {
+    fn error_kind_of(&self) -> ErrorKind {
+        self.kind
+    }
+}
+
+impl From<unifs_vault::Error> for Error {
+    fn from(error: unifs_vault::Error) -> Self {
+        Self { code: Cow::Owned(error.code().to_owned()), kind: error.stable_kind() }
+    }
+}
+
+impl From<unifs_types::Error> for Error {
+    fn from(error: unifs_types::Error) -> Self {
+        Self { code: Cow::Owned(error.error_code().to_owned()), kind: error.error_kind() }
+    }
+}
+
+impl From<unifs_support::Error> for Error {
+    fn from(error: unifs_support::Error) -> Self {
+        Self { code: Cow::Borrowed(error.code()), kind: error.stable_kind() }
+    }
+}

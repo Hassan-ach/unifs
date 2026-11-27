@@ -1,0 +1,13 @@
+sync.name.change	Integrity
+sync.name.envelope	Integrity
+sync.revision.overflow	Integrity
+sync.envelope.overflow	Integrity
+sync.commit.empty	Bug
+sync.rebase.name_too_long	Integrity
+sync.rebase.suffix_exhausted	Bug
+sync.poll.inconsistent	Integrity
+sync.poll.out_of_order	Conflict
+sync.rotation.local_pending	Conflict
+sync.rotation.other_device_pending	Conflict
+sync.projection.apply	Transient
+sync.projection.rebuild	Transient
