@@ -3,6 +3,7 @@
 mod cbor;
 mod compaction;
 mod error;
+mod mirror;
 mod names;
 mod payload;
 mod state;
@@ -10,6 +11,7 @@ mod stored;
 
 pub use compaction::{plan_compaction, CompactionPlan, CompactionPolicy, SnapshotRef};
 pub use error::Error;
+pub use mirror::{plan_mirror, MirrorPlan};
 pub use names::{
     ChangeRecordName, EnvelopeObjectName, SnapshotObjectName, VaultObjectKind, VaultObjectName,
 };
