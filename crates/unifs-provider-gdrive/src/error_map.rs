@@ -81,11 +81,9 @@ fn oauth_error_code(body: &str) -> Option<String> {
 #[must_use]
 pub fn map_oauth_error(error: &OauthError) -> Error {
     match error.code() {
-        "oauth.wait.timeout"
-        | "oauth.wait.cancelled"
-        | "oauth.redirect.denied"
-        | "oauth.redirect.state_mismatch"
-        | "oauth.redirect.malformed" => Error::cancelled(),
+        "oauth.wait.timeout" | "oauth.wait.cancelled" | "oauth.redirect.denied" => {
+            Error::cancelled()
+        }
         "oauth.browser.failed" => Error::authorize_browser_failed(),
         "oauth.listener.bind_failed" | "oauth.listener.io_failed" => Error::transient(),
         "oauth.redirect.path_invalid" => Error::authorize_url_invalid(),
