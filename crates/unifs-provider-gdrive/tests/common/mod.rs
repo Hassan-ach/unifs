@@ -1,11 +1,14 @@
 #![allow(dead_code)]
 
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use unifs_provider_api::{AuthHost, CancelFlag, Error as ProviderError};
 use unifs_provider_gdrive::GDriveConfig;
 use unifs_support::test_util::SteppedClock;
-use unifs_support::{Clock, Error, Rng};
+use unifs_support::{Clock, Error as SupportError, Rng};
 use unifs_types::Timestamp;
 
 #[derive(Clone)]
@@ -28,7 +31,7 @@ impl TestClock {
 }
 
 impl Clock for TestClock {
-    fn now(&self) -> Result<Timestamp, Error> {
+    fn now(&self) -> Result<Timestamp, SupportError> {
         unifs_support::validate_timestamp(self.unix_ms.load(Ordering::SeqCst))
     }
 }
@@ -47,4 +50,100 @@ pub fn config(server_uri: &str) -> GDriveConfig {
 
 pub fn fixed_rng(seed: u64) -> Box<dyn Rng + Send> {
     Box::new(unifs_support::test_util::FixedSeedRng::new(seed))
+}
+
+pub struct RecordingHost {
+    clock: Arc<dyn Clock>,
+    cancel: CancelFlag,
+    opened: Mutex<Vec<String>>,
+    callback: Option<Callback>,
+}
+
+#[derive(Clone)]
+struct Callback {
+    code: String,
+}
+
+impl RecordingHost {
+    pub fn new(clock: Arc<dyn Clock>) -> Self {
+        Self { clock, cancel: CancelFlag::new(), opened: Mutex::new(Vec::new()), callback: None }
+    }
+
+    pub fn with_callback(clock: Arc<dyn Clock>, code: &str) -> Self {
+        Self {
+            clock,
+            cancel: CancelFlag::new(),
+            opened: Mutex::new(Vec::new()),
+            callback: Some(Callback { code: code.to_owned() }),
+        }
+    }
+
+    pub fn opened(&self) -> Vec<String> {
+        self.opened.lock().expect("the recording lock is healthy").clone()
+    }
+}
+
+impl AuthHost for RecordingHost {
+    fn open_url(&self, url: &[u8]) -> Result<(), ProviderError> {
+        let text =
+            String::from_utf8(url.to_vec()).map_err(|_| ProviderError::authorize_url_invalid())?;
+        self.opened.lock().expect("the recording lock is healthy").push(text.clone());
+        if let Some(callback) = &self.callback {
+            send_callback_from(&text, &callback.code);
+        }
+        Ok(())
+    }
+
+    fn cancel_flag(&self) -> &CancelFlag {
+        &self.cancel
+    }
+
+    fn clock(&self) -> &dyn Clock {
+        self.clock.as_ref()
+    }
+}
+
+fn send_callback_from(authorization_url: &str, code: &str) {
+    let Ok(url) = url::Url::parse(authorization_url) else {
+        return;
+    };
+    let state =
+        url.query_pairs().find(|(name, _)| name == "state").map(|(_, value)| value.into_owned());
+    let redirect = url
+        .query_pairs()
+        .find(|(name, _)| name == "redirect_uri")
+        .map(|(_, value)| value.into_owned());
+    let (Some(state), Some(redirect)) = (state, redirect) else {
+        return;
+    };
+    let code = code.to_owned();
+    std::thread::spawn(move || send_callback(&redirect, &code, &state));
+}
+
+fn send_callback(redirect_uri: &str, code: &str, state: &str) {
+    let Ok(url) = url::Url::parse(redirect_uri) else {
+        return;
+    };
+    let Some(host) = url.host_str() else {
+        return;
+    };
+    let Some(port) = url.port_or_known_default() else {
+        return;
+    };
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("code", code)
+        .append_pair("state", state)
+        .finish();
+    let target = format!("{}?{query}", url.path());
+    let Ok(mut stream) = TcpStream::connect((host, port)) else {
+        return;
+    };
+    let request =
+        format!("GET {target} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n");
+    if stream.write_all(request.as_bytes()).is_err() {
+        return;
+    }
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+    let mut response = Vec::new();
+    let _ = stream.read_to_end(&mut response);
 }
