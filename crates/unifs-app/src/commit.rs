@@ -1,0 +1,176 @@
+use std::path::Path;
+
+use unifs_crypto::{ContainerHeader, KeyPurpose};
+use unifs_sync::{prepare_change_record, rebase, resolve_revision_race, RevisionResolution};
+use unifs_types::{ChangeRecordHeader, Timestamp, VaultOp, VaultRevision};
+use unifs_vault::{decode_change_record, encode_change_record, DecodeLimits, EncodeOptions};
+
+use crate::error::AppError;
+use crate::ids::derived_request;
+use crate::objects::VaultStore;
+use crate::state::CoreState;
+
+const DECODE_LIMIT_BYTES: usize = 128 * 1024 * 1024;
+const MAX_RACE_ATTEMPTS: u32 = 3;
+
+pub(crate) async fn load_store(state: &mut CoreState) -> Result<VaultStore, AppError> {
+    let master = state.master_account_id()?;
+    let provider = state.provider(master)?;
+    let vault_location =
+        state.ensure_location(master, unifs_provider_api::LocationKind::Vault).await?;
+    let recovery_location =
+        state.ensure_location(master, unifs_provider_api::LocationKind::Recovery).await?;
+    Ok(VaultStore { provider, vault_location, recovery_location })
+}
+
+pub(crate) fn encode_options(state: &CoreState) -> EncodeOptions {
+    EncodeOptions::new(state.config.container_segment_size(), state.config.compression_zstd_level())
+}
+
+pub(crate) fn decode_limits() -> DecodeLimits {
+    DecodeLimits::new(DECODE_LIMIT_BYTES)
+}
+
+pub(crate) fn now(state: &CoreState) -> Result<Timestamp, AppError> {
+    Ok(state.clock.now()?)
+}
+
+fn write_thumbnails(
+    state: &CoreState,
+    assets: &[unifs_db::ThumbnailAsset],
+) -> Result<(), AppError> {
+    for asset in assets {
+        let path = state.settings.cache_dir.join(&asset.thumb_ref);
+        if let Some(parent) = path.parent() {
+            state.files.ensure_dir(parent)?;
+        }
+        state.files.write(Path::new(&path), &asset.bytes)?;
+    }
+    Ok(())
+}
+
+fn operation_ids(
+    revision: VaultRevision,
+    count: usize,
+) -> Result<Vec<unifs_types::RequestId>, AppError> {
+    (0..count)
+        .map(|index| {
+            let index = u32::try_from(index).map_err(|_| AppError::InvalidErrorCode)?;
+            Ok(derived_request(revision.0, index))
+        })
+        .collect()
+}
+
+pub(crate) fn apply_record(
+    state: &mut CoreState,
+    record: &ChangeRecordHeader,
+) -> Result<(), AppError> {
+    let ids = operation_ids(record.revision, record.operations.len())?;
+    let at = now(state)?;
+    let outcomes = state.db.apply_change_record(record, &ids, at)?;
+    let assets: Vec<_> = outcomes.into_iter().filter_map(|outcome| outcome.thumbnail).collect();
+    write_thumbnails(state, &assets)?;
+    let session = state.session.as_ref().ok_or(AppError::VaultLocked)?;
+    let next = session.state.clone().apply_change_record(record)?;
+    if let Some(session) = state.session.as_mut() {
+        session.state = next;
+    }
+    Ok(())
+}
+
+fn applied_log(state: &CoreState) -> Result<unifs_sync::AppliedLog, AppError> {
+    Ok(state.applied.clone())
+}
+
+pub(crate) async fn commit_ops(
+    state: &mut CoreState,
+    operations: Vec<VaultOp>,
+) -> Result<VaultRevision, AppError> {
+    if operations.is_empty() {
+        return Err(AppError::Sync(unifs_sync::Error::projection_apply()));
+    }
+    let keys = state.load_keys()?;
+    let store = load_store(state).await?;
+    let mut pending_ops = operations;
+    for _ in 0..MAX_RACE_ATTEMPTS {
+        let (base_state, key_version) = {
+            let session = state.session.as_ref().ok_or(AppError::VaultLocked)?;
+            (session.state.clone(), session.state.vault_key_version())
+        };
+        let intent = prepare_change_record(
+            &base_state,
+            state.device_id,
+            pending_ops.clone(),
+            state.clock.as_ref(),
+            &mut state.rng,
+        )?;
+        let key = keys.key_for_version(KeyPurpose::Vault, key_version)?;
+        let bytes = encode_change_record(
+            &intent.name,
+            &intent.record,
+            key,
+            key_version,
+            &encode_options(state),
+            &mut state.rng,
+        )?;
+        let uploaded = store.upload_vault_object(&intent.name.to_string(), &bytes).await?;
+        let local = unifs_sync::change_record_candidate(&uploaded)?;
+        let listed = store.change_records().await?;
+        match resolve_revision_race(&local, &listed)? {
+            RevisionResolution::Won { name } => {
+                apply_record(state, &intent.record)?;
+                let applied = applied_log(state)?;
+                state.applied = applied.record(intent.record.revision, name)?;
+                update_sync_state(state, intent.record.revision, intent.record.created_at)?;
+                return Ok(intent.record.revision);
+            }
+            RevisionResolution::Lost(lost) => {
+                let object_id = unifs_types::ProviderObjectId::parse_bytes(&lost.delete_object_id)
+                    .map_err(AppError::Types)?;
+                store.provider.delete_object(&object_id).await?;
+                let bytes = store.download(&lost.winner.object).await?;
+                let header = ContainerHeader::decode(&bytes)?;
+                let winner_key_version = header.key_version();
+                let vault_id = base_state.vault_id();
+                let key = keys.key_for_version(KeyPurpose::Vault, winner_key_version)?;
+                let record = decode_change_record(
+                    &lost.winner.name,
+                    key,
+                    winner_key_version,
+                    vault_id,
+                    &bytes,
+                    &decode_limits(),
+                )?;
+                apply_record(state, &record)?;
+                let applied = applied_log(state)?;
+                state.applied = applied.record(record.revision, lost.winner.name)?;
+                update_sync_state(state, record.revision, record.created_at)?;
+                let after = state.session.as_ref().ok_or(AppError::VaultLocked)?.state.clone();
+                let plan = rebase(&pending_ops, &record, &after)?;
+                if !plan.is_mergeable() {
+                    return Err(AppError::RebaseConflict);
+                }
+                pending_ops = plan.operations;
+                if pending_ops.is_empty() {
+                    return Ok(record.revision);
+                }
+            }
+        }
+    }
+    Err(AppError::RebaseConflict)
+}
+
+pub(crate) fn update_sync_state(
+    state: &mut CoreState,
+    revision: VaultRevision,
+    at: Timestamp,
+) -> Result<(), AppError> {
+    let mut sync = state.db.sync_state()?;
+    sync.remote_revision = Some(revision);
+    sync.last_poll = Some(at);
+    if let Some(session) = &state.session {
+        sync.envelope_revision = Some(session.envelope_revision);
+    }
+    state.db.set_sync_state(&sync)?;
+    Ok(())
+}

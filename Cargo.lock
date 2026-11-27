@@ -2370,6 +2370,14 @@ dependencies = [
 name = "unifs-app"
 version = "0.1.0"
 dependencies = [
+ "async-broadcast",
+ "async-channel",
+ "getrandom 0.4.3",
+ "reqwest",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
  "unifs-credstore",
  "unifs-crypto",
  "unifs-db",
@@ -2382,9 +2390,11 @@ dependencies = [
  "unifs-storage",
  "unifs-support",
  "unifs-sync",
+ "unifs-testkit",
  "unifs-types",
  "unifs-vault",
  "unifs-vfs",
+ "uuid",
 ]
 
 [[package]]

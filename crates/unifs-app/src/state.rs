@@ -1,0 +1,261 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use async_broadcast::Sender;
+use unifs_credstore::{CredStore, CredentialSlot, SecretBytes as StoreSecret};
+use unifs_crypto::{decode_keys_blob, encode_keys_blob, EnvelopeKeys, SecretBytes};
+use unifs_db::Database;
+use unifs_protocol::{FlagReason, GlobalEvent};
+use unifs_provider_api::{
+    LocationKind, ProviderFactory, ProviderObjectId, QuotaState, StorageProvider,
+};
+use unifs_support::{AppConfig, Clock};
+use unifs_sync::AppliedLog;
+use unifs_types::{AccountId, AccountRecord, DeviceId, NodeId, VaultId};
+use unifs_vault::VaultState;
+
+use crate::error::AppError;
+use crate::ids::new_uuid;
+use crate::ops::OperationRegistry;
+use crate::ports::{AppRng, Browser, LocalFiles};
+
+pub(crate) struct CoreSettings {
+    pub config: AppConfig,
+    pub cache_dir: PathBuf,
+    pub password_at_launch: bool,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct LocationIds {
+    data: Option<ProviderObjectId>,
+    vault: Option<ProviderObjectId>,
+    recovery: Option<ProviderObjectId>,
+}
+
+impl LocationIds {
+    pub(crate) fn get(&self, kind: LocationKind) -> Option<ProviderObjectId> {
+        match kind {
+            LocationKind::Data => self.data.clone(),
+            LocationKind::Vault => self.vault.clone(),
+            LocationKind::Recovery => self.recovery.clone(),
+        }
+    }
+
+    pub(crate) fn set(&mut self, kind: LocationKind, id: ProviderObjectId) {
+        match kind {
+            LocationKind::Data => self.data = Some(id),
+            LocationKind::Vault => self.vault = Some(id),
+            LocationKind::Recovery => self.recovery = Some(id),
+        }
+    }
+}
+
+pub(crate) struct AccountRuntime {
+    pub record: AccountRecord,
+    pub provider: Option<Arc<dyn StorageProvider>>,
+    pub locations: LocationIds,
+}
+
+pub(crate) struct PendingAccount {
+    pub display_identifier: String,
+    pub provider: Arc<dyn StorageProvider>,
+    pub quota: QuotaState,
+    pub locations: LocationIds,
+}
+
+pub(crate) struct VaultSession {
+    pub state: VaultState,
+    pub envelope_revision: unifs_types::EnvelopeRevision,
+}
+
+pub(crate) struct CoreState {
+    pub config: AppConfig,
+    pub settings: CoreSettings,
+    pub db: Database,
+    pub factory: Arc<dyn ProviderFactory>,
+    pub credstore: Arc<dyn CredStore>,
+    pub clock: Arc<dyn Clock>,
+    pub rng: AppRng,
+    pub files: Arc<dyn LocalFiles>,
+    pub browser: Arc<dyn Browser>,
+    pub global: Sender<GlobalEvent>,
+    pub operations: Arc<OperationRegistry>,
+    pub device_id: DeviceId,
+    pub vault_id: Option<VaultId>,
+    pub bootstrap_vault_id: VaultId,
+    pub accounts: BTreeMap<AccountId, AccountRuntime>,
+    pub pending: BTreeMap<AccountId, PendingAccount>,
+    pub session: Option<VaultSession>,
+    pub key_blob: Option<SecretBytes>,
+    pub credstore_available: bool,
+    pub recovery_present: u8,
+    pub applied: AppliedLog,
+    pub sync_paused: bool,
+    pub flag_reasons: BTreeMap<NodeId, FlagReason>,
+}
+
+impl CoreState {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        settings: CoreSettings,
+        db: Database,
+        factory: Arc<dyn ProviderFactory>,
+        credstore: Arc<dyn CredStore>,
+        clock: Arc<dyn Clock>,
+        mut rng: AppRng,
+        files: Arc<dyn LocalFiles>,
+        browser: Arc<dyn Browser>,
+        global: Sender<GlobalEvent>,
+        operations: Arc<OperationRegistry>,
+    ) -> Result<Self, AppError> {
+        let device_id = match db.device_id()? {
+            Some(device) => device,
+            None => DeviceId::from_uuid(new_uuid(&mut rng)?),
+        };
+        let vault_id = db.vault_id()?;
+        let bootstrap_vault_id = vault_id.unwrap_or(VaultId::from_uuid(new_uuid(&mut rng)?));
+        let mut accounts = BTreeMap::new();
+        if let Some(vault_id) = vault_id {
+            for record in db.accounts()? {
+                let slot = CredentialSlot::oauth_account(vault_id, record.account_id);
+                let provider = match credstore.load(&slot) {
+                    Ok(Some(bytes)) => {
+                        factory.restore(bytes.as_bytes()).ok().map(Arc::<dyn StorageProvider>::from)
+                    }
+                    _ => None,
+                };
+                accounts.insert(
+                    record.account_id,
+                    AccountRuntime { record, provider, locations: LocationIds::default() },
+                );
+            }
+        }
+        let credstore_available = credstore.probe().is_ok();
+        Ok(Self {
+            config: settings.config.clone(),
+            settings,
+            db,
+            factory,
+            credstore,
+            clock,
+            rng,
+            files,
+            browser,
+            global,
+            operations,
+            device_id,
+            vault_id,
+            bootstrap_vault_id,
+            accounts,
+            pending: BTreeMap::new(),
+            session: None,
+            key_blob: None,
+            credstore_available,
+            recovery_present: 0,
+            applied: AppliedLog::empty(),
+            sync_paused: false,
+            flag_reasons: BTreeMap::new(),
+        })
+    }
+
+    pub(crate) fn context_vault_id(&self) -> Option<VaultId> {
+        self.session.as_ref().map(|session| session.state.vault_id()).or(self.vault_id)
+    }
+
+    pub(crate) fn session_state(&self) -> Result<&VaultState, AppError> {
+        self.session.as_ref().map(|session| &session.state).ok_or(AppError::VaultLocked)
+    }
+
+    pub(crate) fn master_account_id(&self) -> Result<AccountId, AppError> {
+        if let Some(session) = &self.session {
+            if let Some(account) = session
+                .state
+                .accounts()
+                .values()
+                .find(|record| record.role == unifs_types::AccountRole::Master)
+            {
+                return Ok(account.account_id);
+            }
+        }
+        if let Ok(records) = self.db.accounts() {
+            if let Some(account) =
+                records.into_iter().find(|record| record.role == unifs_types::AccountRole::Master)
+            {
+                return Ok(account.account_id);
+            }
+        }
+        self.pending
+            .keys()
+            .next()
+            .copied()
+            .or_else(|| self.accounts.keys().next().copied())
+            .ok_or(AppError::MasterMissing)
+    }
+
+    pub(crate) fn provider(
+        &self,
+        account_id: AccountId,
+    ) -> Result<Arc<dyn StorageProvider>, AppError> {
+        if let Some(runtime) = self.accounts.get(&account_id) {
+            if let Some(provider) = &runtime.provider {
+                return Ok(Arc::clone(provider));
+            }
+        }
+        if let Some(pending) = self.pending.get(&account_id) {
+            return Ok(Arc::clone(&pending.provider));
+        }
+        Err(AppError::AccountNotFound)
+    }
+
+    pub(crate) async fn ensure_location(
+        &mut self,
+        account_id: AccountId,
+        kind: LocationKind,
+    ) -> Result<ProviderObjectId, AppError> {
+        if let Some(runtime) = self.accounts.get(&account_id) {
+            if let Some(id) = runtime.locations.get(kind) {
+                return Ok(id);
+            }
+        }
+        if let Some(pending) = self.pending.get(&account_id) {
+            if let Some(id) = pending.locations.get(kind) {
+                return Ok(id);
+            }
+        }
+        let provider = self.provider(account_id)?;
+        let id = provider.ensure_location(kind).await?;
+        if let Some(runtime) = self.accounts.get_mut(&account_id) {
+            runtime.locations.set(kind, id.clone());
+        } else if let Some(pending) = self.pending.get_mut(&account_id) {
+            pending.locations.set(kind, id.clone());
+        }
+        Ok(id)
+    }
+
+    pub(crate) fn key_slot(&self) -> CredentialSlot {
+        let vault_id = self.session.as_ref().map(|session| session.state.vault_id());
+        CredentialSlot::vault_keys(vault_id.or(self.vault_id).unwrap_or(self.bootstrap_vault_id))
+    }
+
+    pub(crate) fn save_keys(&mut self, keys: &EnvelopeKeys) -> Result<(), AppError> {
+        let blob = encode_keys_blob(keys)?;
+        let store_blob = StoreSecret::new(blob.expose().to_vec());
+        match self.credstore.store(&self.key_slot(), &store_blob) {
+            Ok(()) => self.credstore_available = true,
+            Err(_) => self.credstore_available = false,
+        }
+        self.key_blob = Some(blob);
+        Ok(())
+    }
+
+    pub(crate) fn load_keys(&self) -> Result<EnvelopeKeys, AppError> {
+        if self.credstore_available {
+            if let Ok(Some(bytes)) = self.credstore.load(&self.key_slot()) {
+                return decode_keys_blob(bytes.as_bytes()).map_err(AppError::Crypto);
+            }
+        }
+        let blob = self.key_blob.as_ref().ok_or(AppError::VaultLocked)?;
+        decode_keys_blob(blob.expose()).map_err(AppError::Crypto)
+    }
+}
