@@ -1,5 +1,6 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+mod bus;
 mod catalog;
 mod command;
 mod dto;
@@ -10,6 +11,10 @@ mod result;
 mod secret;
 mod version;
 
+pub use bus::{
+    CommandHandle, CommandRequest, CoreHandle, QueryEnvelope, QueryHandle, QueryReply,
+    QueryReplySender, RequestEventSender,
+};
 pub use catalog::MESSAGE_CATALOG;
 pub use command::{
     classify_submission, Command, CommandEnvelope, CommandKind, IdempotencyKey, ReplayState,

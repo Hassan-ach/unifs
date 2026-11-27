@@ -6,7 +6,7 @@ use crate::dto::{
     StorageStatsReport,
 };
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "query", content = "payload")]
 pub enum Query {
     ListFolder { parent_id: NodeId },
@@ -36,7 +36,7 @@ pub struct AccountList {
     pub accounts: Vec<AccountSummary>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "reply", content = "payload")]
 pub enum QueryResult {
     FolderListing(FolderListing),
