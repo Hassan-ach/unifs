@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use serde::{de::DeserializeOwned, Serialize};
 
 pub fn round_trip<T>(value: &T)

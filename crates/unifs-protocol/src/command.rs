@@ -112,4 +112,32 @@ impl CommandEnvelope {
     pub fn into_parts(self) -> (RequestId, Command) {
         (self.request_id, self.command)
     }
+
+    pub fn idempotency_key(&self) -> IdempotencyKey {
+        IdempotencyKey(self.request_id)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct IdempotencyKey(RequestId);
+
+impl IdempotencyKey {
+    pub fn request_id(&self) -> RequestId {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ReplayState {
+    FirstSubmission,
+    Replay,
+}
+
+pub fn classify_submission(original: &CommandEnvelope, candidate: &CommandEnvelope) -> ReplayState {
+    if original.request_id() == candidate.request_id() {
+        ReplayState::Replay
+    } else {
+        ReplayState::FirstSubmission
+    }
 }
