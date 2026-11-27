@@ -68,8 +68,20 @@ impl Error {
         Self::integrity("sync.envelope.overflow")
     }
 
+    pub(crate) fn name_too_long() -> Self {
+        Self::integrity("sync.rebase.name_too_long")
+    }
+
+    pub(crate) fn suffix_exhausted() -> Self {
+        Self::bug("sync.rebase.suffix_exhausted")
+    }
+
     fn integrity(code: &'static str) -> Self {
         Self { code: Cow::Borrowed(code), kind: ErrorKind::Integrity }
+    }
+
+    fn bug(code: &'static str) -> Self {
+        Self { code: Cow::Borrowed(code), kind: ErrorKind::Bug }
     }
 }
 
