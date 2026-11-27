@@ -78,6 +78,11 @@ impl RecoveryKey {
     }
 
     #[must_use]
+    pub fn secret(&self) -> &[u8] {
+        self.payload.get(1..33).unwrap_or(&[])
+    }
+
+    #[must_use]
     pub fn ct_eq(&self, other: &Self) -> bool {
         constant_time_eq(&self.payload, &other.payload)
     }

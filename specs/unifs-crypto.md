@@ -93,8 +93,8 @@ All operations are pure unless marked; the only permitted side effects are filli
 | argon2_limits_from_config | `AppConfig` reference | Accepted memory, iteration and parallelism ranges | Config validated | Equals `argon2_bounds` | none |
 | validate_argon2_policy | Policy, limits | Success | — | Every field inside its inclusive range; failure before any derivation | crypto.integrity.kdf_bounds |
 | derive_envelope_key | Password bytes, 16-byte salt, policy, limits | 32-byte secret key | Policy validated | Argon2id v1.3 output 32 bytes, then HKDF-SHA256 with label `unifs/envelope/v1` and empty salt; deterministic for equal inputs | crypto.integrity.kdf_bounds, crypto.rng.entropy_unavailable |
-| derive_recovery_lookup | Recovery key reference | 16-byte `LookupId` | Payload valid | HKDF-SHA256 with label `unifs/recovery/lookup/v1` and empty salt | none |
-| derive_recovery_copy_key | Recovery key reference | 32-byte secret key | Payload valid | HKDF-SHA256 with label `unifs/recovery/enc/v1` and empty salt | none |
+| derive_recovery_lookup | Recovery key reference | 16-byte `LookupId` | Payload valid | HKDF-SHA256 with label `unifs/recovery/lookup/v1` and empty salt | crypto.internal.derivation |
+| derive_recovery_copy_key | Recovery key reference | 32-byte secret key | Payload valid | HKDF-SHA256 with label `unifs/recovery/enc/v1` and empty salt | crypto.internal.derivation |
 | derive_file_key | File Key reference, `FileId`, `KeyVersion` | 32-byte secret key | Version non-zero | HKDF-SHA256, salt = 16 file-ID bytes, info = `unifs/file/v1` followed by the version as 4 big-endian bytes | crypto.integrity.key_version |
 | vault_object_key | Vault Key reference | Same key bytes | — | Vault objects use the Vault Key directly; the container header is the AAD, not a derivation input | none |
 
@@ -119,7 +119,9 @@ The envelope has no unauthenticated use beyond the header view: the header view 
 | recovery_key_from_payload | 35 bytes | Recovery key | — | Checksum re-verified | crypto.recovery.checksum, crypto.recovery.version |
 | encode_recovery_key | Recovery key reference | Text | — | 56 Crockford symbols in 14 dash-separated groups of 4 | none |
 | parse_recovery_key | Text | Recovery key | — | Case-insensitive, dashes and ASCII whitespace ignored, `O`/`o` to zero, `I`/`i`/`L`/`l` to one, exactly 56 symbols, checksum verified; no network access | crypto.recovery.invalid_length, crypto.recovery.invalid_char, crypto.recovery.checksum, crypto.recovery.version |
-| lookup_id_hex | Recovery key reference | 32 lowercase hex characters | — | Derives the lookup ID and formats it | none |
+| lookup_id_hex | Recovery key reference | 32 lowercase hex characters | — | Derives the lookup ID and formats it | crypto.internal.derivation |
+| recovery_checksum | First 33 payload bytes | 2-byte checksum | — | First two BLAKE3 bytes in output order | none |
+| recovery_key_secret | Recovery key reference | Shared 32-byte secret slice | Payload valid | Excludes version and checksum bytes | none |
 | seal_recovery_copy | Key lists, recovery key, `Rng` | Recovery copy bytes | Key-list shape valid | `UNFR` header with fresh 24-byte nonce; AAD is the 30-byte header; body is the same CBOR schema as the envelope body | crypto.integrity.envelope_shape, crypto.rng.entropy_unavailable |
 | open_recovery_copy | Copy bytes, recovery key | Key lists | Copy length bounds | Header, AEAD, CBOR and shape validated; wrong key fails as integrity | crypto.integrity.magic, crypto.integrity.format_version, crypto.integrity.truncated, crypto.integrity.body_too_large, crypto.integrity.aead, crypto.integrity.cbor, crypto.integrity.envelope_shape |
 
