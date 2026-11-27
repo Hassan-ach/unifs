@@ -71,7 +71,6 @@ impl Error {
         Self::new("media.image.corrupt", ErrorKind::Integrity, ErrorDetail::CorruptImage)
     }
 
-    #[cfg(test)]
     pub(crate) const fn corrupt_video() -> Self {
         Self::new("media.video.corrupt", ErrorKind::Integrity, ErrorDetail::CorruptVideo)
     }

@@ -4,6 +4,7 @@ mod error;
 mod policy;
 mod probe;
 mod thumbnail;
+mod video;
 
 pub use error::{Error, ErrorDetail};
 pub use policy::{

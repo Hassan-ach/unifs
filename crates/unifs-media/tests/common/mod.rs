@@ -92,3 +92,74 @@ pub fn decoded_dimensions(bytes: &[u8]) -> (u32, u32) {
 pub fn decoded_rgb(bytes: &[u8]) -> image::RgbImage {
     image::load_from_memory(bytes).expect("thumbnail decodes").to_rgb8()
 }
+
+pub fn mp4_box(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(payload.len() + 8);
+    bytes.extend_from_slice(&((payload.len() as u32 + 8).to_be_bytes()));
+    bytes.extend_from_slice(kind);
+    bytes.extend_from_slice(payload);
+    bytes
+}
+
+pub fn mp4_ftyp(brand: &[u8; 4]) -> Vec<u8> {
+    let mut payload = Vec::new();
+    payload.extend_from_slice(brand);
+    payload.extend_from_slice(&0u32.to_be_bytes());
+    payload.extend_from_slice(brand);
+    mp4_box(b"ftyp", &payload)
+}
+
+pub fn mp4_mvhd(version: u8, timescale: u32, duration: u64) -> Vec<u8> {
+    let length = if version == 1 { 112 } else { 100 };
+    let mut payload = vec![0u8; length];
+    payload[0] = version;
+    if version == 1 {
+        payload[20..24].copy_from_slice(&timescale.to_be_bytes());
+        payload[24..32].copy_from_slice(&duration.to_be_bytes());
+    } else {
+        payload[12..16].copy_from_slice(&timescale.to_be_bytes());
+        payload[16..20].copy_from_slice(&(duration as u32).to_be_bytes());
+    }
+    mp4_box(b"mvhd", &payload)
+}
+
+pub fn mp4_tkhd(version: u8, width: u32, height: u32) -> Vec<u8> {
+    let length = if version == 1 { 96 } else { 84 };
+    let width_offset = if version == 1 { 88 } else { 76 };
+    let mut payload = vec![0u8; length];
+    payload[0] = version;
+    payload[width_offset..width_offset + 4]
+        .copy_from_slice(&(width.saturating_mul(65536)).to_be_bytes());
+    payload[width_offset + 4..width_offset + 8]
+        .copy_from_slice(&(height.saturating_mul(65536)).to_be_bytes());
+    mp4_box(b"tkhd", &payload)
+}
+
+pub fn mp4_hdlr_video() -> Vec<u8> {
+    let mut payload = vec![0u8; 24];
+    payload[8..12].copy_from_slice(b"vide");
+    mp4_box(b"hdlr", &payload)
+}
+
+pub fn mp4_video(
+    brand: &[u8; 4],
+    version: u8,
+    timescale: u32,
+    duration: u64,
+    width: u32,
+    height: u32,
+) -> Vec<u8> {
+    let mut trak_payload = Vec::new();
+    trak_payload.extend_from_slice(&mp4_tkhd(version, width, height));
+    trak_payload.extend_from_slice(&mp4_box(b"mdia", &mp4_hdlr_video()));
+    let trak = mp4_box(b"trak", &trak_payload);
+
+    let mut moov_payload = Vec::new();
+    moov_payload.extend_from_slice(&mp4_mvhd(version, timescale, duration));
+    moov_payload.extend_from_slice(&trak);
+    let moov = mp4_box(b"moov", &moov_payload);
+
+    let mut bytes = mp4_ftyp(brand);
+    bytes.extend_from_slice(&moov);
+    bytes
+}

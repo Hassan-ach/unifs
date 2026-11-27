@@ -64,7 +64,11 @@ pub fn probe_media(bytes: &[u8]) -> Result<MediaProbe, Error> {
         return Err(Error::unsupported_format());
     }
     if let Some(kind) = infer::get(bytes) {
-        if kind.mime_type().starts_with("video/") {
+        let mime_type = kind.mime_type();
+        if mime_type == "video/mp4" || mime_type == "video/quicktime" {
+            return crate::video::probe_video(bytes);
+        }
+        if mime_type.starts_with("video/") {
             return Err(Error::unsupported_video());
         }
     }
