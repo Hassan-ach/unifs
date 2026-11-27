@@ -1,5 +1,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+mod delete;
+mod download;
 mod error;
 mod event;
 mod ids;
@@ -8,8 +10,11 @@ mod placement;
 mod ports;
 mod reservation;
 mod transform;
+mod upload;
 mod verify;
 
+pub use delete::{delete_objects, resume_delete, DeleteOutcome, DeletePorts, DeleteRequest};
+pub use download::{download, DownloadOutcome, DownloadPorts, DownloadRequest};
 pub use error::Error;
 pub use event::{
     FlagReason, FlagSink, NoFlags, NoProgress, NoRetryControl, ProgressEvent, ProgressPhase,
@@ -34,6 +39,10 @@ pub use reservation::{
 pub use transform::{
     hash_bytes, Blake3HasherFactory, ContainerTransform, CryptoTransform, EncodeRequest,
     HasherFactory, ObjectProfile, StoredHasher,
+};
+pub use upload::{
+    flag_reason_for_error, remaining_upload_parts, resume_part, upload, FinishedPart,
+    UploadOutcome, UploadPorts, UploadRequest,
 };
 pub use verify::{
     md5_hash, plan_download_ranges, validate_part_plans, validate_part_records,
