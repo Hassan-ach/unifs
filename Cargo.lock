@@ -2042,6 +2042,7 @@ dependencies = [
 name = "unifs-vfs"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "unifs-types",
 ]
 
