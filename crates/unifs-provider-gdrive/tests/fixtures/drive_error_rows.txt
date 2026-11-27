@@ -17,6 +17,7 @@
 404||location|provider.location.not_found|NotFound
 404||session|provider.upload.session_missing|NotFound
 404||delete|provider.delete.not_found|NotFound
+404||upload|provider.internal|Bug
 408||other|provider.transient|Transient
 429||other|provider.rate_limited|RateLimited
 500||other|provider.transient|Transient

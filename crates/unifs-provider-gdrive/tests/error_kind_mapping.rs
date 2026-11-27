@@ -73,7 +73,7 @@ fn every_error_row_maps_to_its_catalog_code_and_kind() {
         assert_eq!(error_kind_of(&error), kind_of(expected_kind), "row: {line}");
         rows += 1;
     }
-    assert_eq!(rows, 28);
+    assert_eq!(rows, 29);
 }
 
 #[test]

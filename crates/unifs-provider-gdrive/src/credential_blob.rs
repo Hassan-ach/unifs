@@ -1,6 +1,6 @@
 use std::fmt;
 
-use unifs_provider_api::{validate_credentials, Error, CREDENTIALS_MAX_LEN};
+use unifs_provider_api::{validate_credentials, Error};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::cbor::{decode_versioned, encode_versioned};
@@ -27,12 +27,6 @@ impl CredentialBlob {
         let bytes = Zeroizing::new(
             encode_versioned(refresh_token).ok_or_else(Error::credentials_rejected)?,
         );
-        if bytes.len() > CREDENTIALS_MAX_LEN {
-            return Err(Error::credentials_too_long(
-                length_as_u64(bytes.len()),
-                length_as_u64(CREDENTIALS_MAX_LEN),
-            ));
-        }
         Ok(Self { bytes, refresh_token: Zeroizing::new(refresh_token.to_owned()) })
     }
 
