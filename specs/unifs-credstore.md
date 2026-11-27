@@ -117,8 +117,8 @@ Identifiers are typed, so an empty or malformed identifier cannot reach the port
 | new | Byte vector | Secret value | Length within section 5.4 is checked by the port, not here | The value owns the bytes | none |
 | as_bytes | Secret value reference | Byte slice | none | Returns exactly the supplied bytes; never a copy owned by this crate | none |
 | len, is_empty | Secret value reference | Count | none | Equal to the byte count | none |
-| zeroize | Mutable secret value reference | none | none | Every byte becomes zero | none |
-| drop | Secret value | none | none | Every byte is zeroed before the allocation is released | none |
+| zeroize | Mutable secret value reference | none | none | The backing bytes become zero and the value becomes empty | none |
+| drop | Secret value | none | none | The backing bytes are zeroed before the allocation is released | none |
 
 `Debug` renders the fixed text of section 9.1. No `Display`, serialization, comparison or hash implementation exists, so a secret cannot be formatted into a message or used as a map key.
 
