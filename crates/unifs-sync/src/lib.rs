@@ -10,6 +10,7 @@ mod projection;
 mod rebase;
 mod revision;
 mod rotation;
+mod transfer;
 
 pub use commit::{prepare_change_record, CommitIntent};
 pub use envelope::{
@@ -30,3 +31,4 @@ pub use revision::{
     RevisionCandidate, RevisionResolution,
 };
 pub use rotation::{rotation_guard, rotation_pause_required, rotation_phase, RotationPhase};
+pub use transfer::upload_object;
