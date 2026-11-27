@@ -111,6 +111,30 @@ impl Error {
         Self::integrity("vault.integrity.trailing")
     }
 
+    pub(crate) fn content_type() -> Self {
+        Self::integrity("vault.integrity.content_type")
+    }
+
+    pub(crate) fn key_version() -> Self {
+        Self::integrity("vault.integrity.key_version")
+    }
+
+    pub(crate) fn vault_id() -> Self {
+        Self::integrity("vault.integrity.vault_id")
+    }
+
+    pub(crate) fn revision() -> Self {
+        Self::integrity("vault.integrity.revision")
+    }
+
+    pub(crate) fn encode_revision() -> Self {
+        Self::bug("vault.encode.revision")
+    }
+
+    pub(crate) fn decode_limit() -> Self {
+        Self::bug("vault.decode.limit")
+    }
+
     pub(crate) fn integrity(code: &'static str) -> Self {
         Self { code: Cow::Borrowed(code), kind: ErrorKind::Integrity }
     }

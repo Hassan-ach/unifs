@@ -4,6 +4,7 @@ mod cbor;
 mod error;
 mod names;
 mod payload;
+mod stored;
 
 pub use error::Error;
 pub use names::{
@@ -13,3 +14,4 @@ pub use payload::{
     decode_change_record_payload, decode_snapshot_payload, encode_change_record_payload,
     encode_snapshot_payload,
 };
+pub use stored::{decode_snapshot, encode_snapshot, DecodeLimits, EncodeOptions};
