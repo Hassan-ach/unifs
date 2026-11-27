@@ -26,6 +26,25 @@ impl GDriveProvider {
         Self { auth, config, http }
     }
 
+    async fn verify_folder(&self, location_id: &str) -> Result<(), Error> {
+        let encoded: String =
+            url::form_urlencoded::byte_serialize(location_id.as_bytes()).collect();
+        let url = self
+            .config
+            .api_url(&format!("/drive/v3/files/{encoded}?fields=id,name,mimeType,trashed"));
+        let response = self.auth.execute(|token| self.http.get(&url).bearer_auth(token)).await?;
+        let status = response.status().as_u16();
+        let body = response.text().await.map_err(|_| Error::transient())?;
+        if !(200..300).contains(&status) {
+            return Err(map_drive_error(status, &body, DriveOperation::Location));
+        }
+        let file: DriveFile = serde_json::from_str(&body).map_err(|_| Error::internal())?;
+        if !file.is_folder() || file.is_trashed() {
+            return Err(Error::location_not_found());
+        }
+        Ok(())
+    }
+
     async fn list_files(&self, q: &str, page_token: Option<&str>) -> Result<DriveList, Error> {
         let mut url = self.config.api_url(&format!(
             "/drive/v3/files?q={q}&orderBy=createdTime&pageSize=1000&fields={FILE_FIELDS}"
@@ -110,6 +129,15 @@ impl GDriveProvider {
     }
 }
 
+fn sort_find_infos(infos: &mut [ObjectInfo]) {
+    infos.sort_by(|left, right| {
+        left.created_at
+            .cmp(&right.created_at)
+            .then_with(|| left.name.cmp(&right.name))
+            .then_with(|| left.provider_object_id.cmp(&right.provider_object_id))
+    });
+}
+
 impl StorageProvider for GDriveProvider {
     fn capabilities(&self) -> Result<Capabilities, Error> {
         self.auth.require_access()?;
@@ -181,10 +209,36 @@ impl StorageProvider for GDriveProvider {
 
     fn find_by_name(
         &self,
-        _location_id: &ProviderObjectId,
-        _name: &ObjectName,
+        location_id: &ProviderObjectId,
+        name: &ObjectName,
     ) -> ProviderFuture<'_, Vec<ObjectInfo>> {
-        Box::pin(async { Err(Error::internal()) })
+        let location = location_id.as_str().to_owned();
+        let name = match std::str::from_utf8(name.as_bytes()) {
+            Ok(text) => text.to_owned(),
+            Err(_) => return Box::pin(async { Err(Error::object_name_invalid()) }),
+        };
+        Box::pin(async move {
+            unifs_provider_api::validate_object_name(name.as_bytes())?;
+            self.verify_folder(&location).await?;
+            let q = q_escape_name_eq(&name, &location);
+            let mut page_token = None;
+            let mut files = Vec::new();
+            loop {
+                let (page, next) = self.list_files(&q, page_token.as_deref()).await?.into_parts();
+                files.extend(page.into_iter().filter(|file| !file.is_folder()));
+                match next {
+                    Some(token) => page_token = Some(token),
+                    None => break,
+                }
+            }
+            for file in files.iter().filter(|file| file.is_trashed()) {
+                self.untrash(file).await?;
+            }
+            let mut infos: Vec<ObjectInfo> =
+                files.iter().map(DriveFile::object_info).collect::<Result<_, _>>()?;
+            sort_find_infos(&mut infos);
+            unifs_provider_api::validate_find_result(&infos)
+        })
     }
 
     fn list_page<'a>(
