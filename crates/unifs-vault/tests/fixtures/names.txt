@@ -1,0 +1,21 @@
+valid	envelope	envelope-00000000000000000001	1	
+valid	snapshot	snapshot-00000000000000000042	42	
+valid	snapshot	snapshot-18446744073709551615	18446744073709551615	
+valid	change	change-00000000000000000042-0a1b2c3d	42	0a1b2c3d
+valid	change	change-00000000000000000000-ffffffff	0	ffffffff
+valid	recovery	aabbccddeeff00112233445566778899		
+invalid	revision	snapshot-0000000000000000001		
+invalid	revision	snapshot-000000000000000000001		
+invalid	revision	snapshot-99999999999999999999		
+invalid	revision	snapshot-0000000000000000000a		
+invalid	revision	envelope--0000000000000000001		
+invalid	unknown	not-a-vault-object		
+invalid	unknown	Envelope-00000000000000000001		
+invalid	unknown	recovery-AABBCCDDEEFF00112233445566778899		
+invalid	unknown	aabbccddeeff0011223344556677889		
+invalid	unknown	aabbccddeeff0011223344556677889900		
+invalid	suffix	change-00000000000000000042-0A1B2C3D		
+invalid	suffix	change-00000000000000000042-0a1b2c3	
+invalid	suffix	change-00000000000000000042-0a1b2c3d0	
+invalid	suffix	change-00000000000000000042-0a1b2c3g	
+invalid	suffix	change-00000000000000000042		
