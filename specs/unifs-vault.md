@@ -483,12 +483,13 @@ Format constants are not configuration: the 20-digit revision width, 8-digit suf
 | serde | Serialization derives already present on the payload types | technical-spec.md 3.3 |
 | ciborium | Canonical CBOR value tree, encode and decode | technical-spec.md 3.3 |
 | thiserror | `vault::Error` | technical-spec.md 3.3 |
+| uuid | Pending-operation map keys and operation-ID comparison | technical-spec.md 3.3 |
 | unifs-types | Payload, record and operation types | technical-spec.md 3.1 |
 | unifs-support | `Rng`, error-kind trait | technical-spec.md 3.1 |
 | unifs-crypto | Container, compression, secret key type | technical-spec.md 3.1 |
 | proptest | Dev-dependency for replay, compaction and totality properties | technical-spec.md 3.3 |
 
-No `zstd` dependency is declared here: compression is reached through `unifs-crypto`. No `uuid` dependency is declared: identifiers and operation IDs are handled as the types crate exposes them. No `hex` dependency is declared: object-name hexadecimal is a fixed four-byte render. Any further dependency requires the AGENTS.md approval path.
+No `zstd` dependency is declared here: compression is reached through `unifs-crypto`. No `hex` dependency is declared: object-name hexadecimal is a fixed four-byte render. Any further dependency requires the AGENTS.md approval path.
 
 ---
 

@@ -135,6 +135,34 @@ impl Error {
         Self::bug("vault.decode.limit")
     }
 
+    pub(crate) fn parent_missing() -> Self {
+        Self::integrity("vault.replay.parent_missing")
+    }
+
+    pub(crate) fn parent_not_folder() -> Self {
+        Self::integrity("vault.replay.parent_not_folder")
+    }
+
+    pub(crate) fn cycle() -> Self {
+        Self::integrity("vault.replay.cycle")
+    }
+
+    pub(crate) fn not_a_file() -> Self {
+        Self::integrity("vault.replay.not_a_file")
+    }
+
+    pub(crate) fn part_index() -> Self {
+        Self::integrity("vault.replay.part_index")
+    }
+
+    pub(crate) fn account_missing() -> Self {
+        Self::integrity("vault.replay.account_missing")
+    }
+
+    pub(crate) fn invariant() -> Self {
+        Self::integrity("vault.replay.invariant")
+    }
+
     pub(crate) fn integrity(code: &'static str) -> Self {
         Self { code: Cow::Borrowed(code), kind: ErrorKind::Integrity }
     }
