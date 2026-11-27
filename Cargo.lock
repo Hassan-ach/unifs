@@ -1670,6 +1670,7 @@ dependencies = [
 name = "unifs-credstore"
 version = "0.1.0"
 dependencies = [
+ "thiserror",
  "unifs-support",
  "unifs-types",
  "zeroize",
