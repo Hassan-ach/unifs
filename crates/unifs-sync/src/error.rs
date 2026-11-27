@@ -68,6 +68,10 @@ impl Error {
         Self::integrity("sync.envelope.overflow")
     }
 
+    pub(crate) fn is_name_too_long(&self) -> bool {
+        self.code == "sync.rebase.name_too_long"
+    }
+
     pub(crate) fn name_too_long() -> Self {
         Self::integrity("sync.rebase.name_too_long")
     }
