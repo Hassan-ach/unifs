@@ -204,3 +204,23 @@ fn envelope_into_parts_returns_both_halves() {
     assert_eq!(request_id, request());
     assert_eq!(command.kind(), CommandKind::CancelOperation);
 }
+
+#[test]
+fn envelope_decode_requires_a_request_identifier() {
+    let envelope = CommandEnvelope::new(
+        request(),
+        Command::Delete { node_id: node("22222222-2222-4222-8222-222222222222") },
+    );
+    let mut bytes = Vec::new();
+    ciborium::into_writer(&envelope, &mut bytes).unwrap();
+    let mut value: ciborium::Value = ciborium::from_reader(bytes.as_slice()).unwrap();
+    match &mut value {
+        ciborium::Value::Map(entries) => {
+            entries.retain(|(key, _)| key != &ciborium::Value::Text("request_id".to_owned()));
+        }
+        other => panic!("unexpected envelope encoding {other:?}"),
+    }
+    let mut stripped = Vec::new();
+    ciborium::into_writer(&value, &mut stripped).unwrap();
+    assert!(ciborium::from_reader::<CommandEnvelope, _>(stripped.as_slice()).is_err());
+}
