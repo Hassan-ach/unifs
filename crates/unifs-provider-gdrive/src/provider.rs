@@ -21,6 +21,8 @@ use crate::rate_limit::UploadRateLimiter;
 use crate::session_token::SessionToken;
 use crate::upload::GDriveUploadSession;
 
+const FIND_PAGE_LIMIT: u32 = 10_000;
+
 pub(crate) struct GDriveProvider {
     auth: Arc<Auth>,
     config: GDriveConfig,
@@ -411,7 +413,7 @@ impl StorageProvider for GDriveProvider {
             let mut files = Vec::new();
             loop {
                 pages = pages.saturating_add(1);
-                if pages > 10_000 {
+                if pages > FIND_PAGE_LIMIT {
                     return Err(Error::transient());
                 }
                 let (page, next) =
