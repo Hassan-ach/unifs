@@ -208,7 +208,7 @@ impl ProviderFactory for GDriveFactory {
 
     fn restore(&self, credentials: &[u8]) -> Result<Box<dyn StorageProvider>, Error> {
         let blob = CredentialBlob::decode(credentials)?;
-        let refresh_token = blob.refresh_token()?;
+        let refresh_token = Zeroizing::new(blob.refresh_token().to_owned());
         let auth = Arc::new(Auth::new(AuthConfig {
             refresh_token,
             client_id: self.config.client_id.clone(),

@@ -53,7 +53,7 @@ fn quota_rows() -> Vec<(Option<serde_json::Value>, QuotaState)> {
 #[test]
 fn quota_mapping_matches_every_fixture_row() {
     let rows = quota_rows();
-    assert_eq!(rows.len(), 7);
+    assert_eq!(rows.len(), 9);
     for (storage, expected) in rows {
         assert_eq!(map_quota(storage.as_ref()), expected, "storage {storage:?}");
     }

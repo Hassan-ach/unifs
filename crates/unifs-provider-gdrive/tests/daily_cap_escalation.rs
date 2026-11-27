@@ -62,6 +62,7 @@ fn thresholds_are_exact() {
         assert!(!escalated, "observation {index} is below the duration");
     }
     assert_eq!(state.consecutive_uploads(), ESCALATION_MIN_CONSECUTIVE_UPLOADS);
+    assert_eq!(state.streak_start_ms(), Some(NOW));
     assert!(!should_escalate_rate_limit(&state, NOW + ESCALATION_MIN_STREAK_MS - 1));
     assert!(should_escalate_rate_limit(&state, NOW + ESCALATION_MIN_STREAK_MS));
 }

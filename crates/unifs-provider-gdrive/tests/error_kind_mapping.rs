@@ -2,9 +2,10 @@
 
 use std::fs;
 
+use unifs_oauth_kit::{Error as OauthError, ErrorDetail};
 use unifs_provider_api::{error_kind_of, ErrorKind};
 use unifs_provider_gdrive::{
-    map_drive_error, map_network_error, map_token_exchange_error, DriveOperation,
+    map_drive_error, map_network_error, map_oauth_error, map_token_exchange_error, DriveOperation,
 };
 
 fn operation_of(text: &str) -> DriveOperation {
@@ -97,6 +98,33 @@ fn token_exchange_errors_map_invalid_grant_to_auth_expired() {
 
     let unreadable = map_token_exchange_error("not json");
     assert_eq!(unreadable.code(), "provider.transient");
+}
+
+#[test]
+fn http_401_is_auth_expired_before_any_refresh_decision() {
+    let error = map_drive_error(401, "", DriveOperation::Stat);
+    assert_eq!(error.code(), "provider.auth.expired");
+    assert_eq!(error_kind_of(&error), ErrorKind::AuthExpired);
+}
+
+#[test]
+fn oauth_kit_codes_map_to_the_provider_catalog() {
+    let cases = [
+        (OauthError::wait_timeout(), "provider.cancelled"),
+        (OauthError::wait_cancelled(), "provider.cancelled"),
+        (OauthError::redirect_denied(), "provider.cancelled"),
+        (OauthError::state_mismatch(), "provider.cancelled"),
+        (OauthError::redirect_malformed(), "provider.cancelled"),
+        (OauthError::browser_failed(), "provider.authorize.browser_failed"),
+        (OauthError::listener_bind_failed(), "provider.transient"),
+        (OauthError::listener_io_failed(), "provider.transient"),
+        (OauthError::redirect_path_invalid(0), "provider.authorize.url_invalid"),
+        (OauthError::pkce_verifier_invalid(ErrorDetail::Length, 1), "provider.internal"),
+    ];
+    for (error, expected) in cases {
+        let mapped = map_oauth_error(&error);
+        assert_eq!(mapped.code(), expected, "oauth code {}", error.code());
+    }
 }
 
 #[test]

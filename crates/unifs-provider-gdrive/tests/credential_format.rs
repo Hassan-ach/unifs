@@ -34,14 +34,15 @@ fn version_one_blob_matches_the_golden_bytes() {
 #[test]
 fn golden_blob_decodes_to_the_refresh_token() {
     let blob = CredentialBlob::decode(&fixture()).expect("decoding works");
-    let token = blob.refresh_token().expect("the token decodes");
-    assert_eq!(token.as_str(), "refresh-token-v1");
+    assert_eq!(blob.refresh_token(), "refresh-token-v1");
 }
 
 #[test]
 fn debug_is_redacted_and_no_display_exists() {
     let blob = CredentialBlob::encode_refresh_token("refresh-token-v1").expect("encoding works");
     assert_eq!(format!("{blob:?}"), "[redacted]");
+    assert!(!blob.is_empty());
+    assert_eq!(blob.len(), 18);
 }
 
 #[test]
@@ -63,8 +64,17 @@ fn empty_and_oversized_blobs_use_the_credential_length_codes() {
 }
 
 #[test]
+fn an_empty_refresh_token_cannot_be_encoded() {
+    let error = match CredentialBlob::encode_refresh_token("") {
+        Ok(_) => panic!("an empty token must fail"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), "provider.credentials.rejected");
+}
+
+#[test]
 fn legal_length_but_unreadable_blobs_are_rejected() {
-    for bytes in [vec![1_u8], vec![2_u8, 0x60], vec![1_u8, 0x60, 0x00]] {
+    for bytes in [vec![1_u8], vec![2_u8, 0x60], vec![1_u8, 0x60], vec![1_u8, 0x60, 0x00]] {
         let error = match CredentialBlob::decode(&bytes) {
             Ok(_) => panic!("input {bytes:?} must fail"),
             Err(error) => error,
@@ -87,7 +97,7 @@ fn explicit_wipe_zeroes_the_bytes_and_keeps_the_length() {
 fn blob_boundaries_accept_two_bytes_and_reject_token_text_past_the_bound() {
     let shortest = CredentialBlob::encode_refresh_token("a").expect("one character is accepted");
     assert_eq!(shortest.len(), 3);
-    assert_eq!(shortest.refresh_token().expect("token decodes").as_str(), "a");
+    assert_eq!(shortest.refresh_token(), "a");
 
     let too_long = "a".repeat(4095);
     let error = match CredentialBlob::encode_refresh_token(&too_long) {

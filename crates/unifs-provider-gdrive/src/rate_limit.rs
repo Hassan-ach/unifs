@@ -42,10 +42,9 @@ pub fn should_escalate_rate_limit(state: &UploadRateLimitState, now_ms: i64) -> 
     if state.consecutive < ESCALATION_MIN_CONSECUTIVE_UPLOADS {
         return false;
     }
-    match state.streak_start_ms {
-        Some(start) => now_ms.saturating_sub(start) >= ESCALATION_MIN_STREAK_MS,
-        None => false,
-    }
+    state
+        .streak_start_ms
+        .is_some_and(|start| now_ms.saturating_sub(start) >= ESCALATION_MIN_STREAK_MS)
 }
 
 pub fn record_upload_success(state: &mut UploadRateLimitState) {

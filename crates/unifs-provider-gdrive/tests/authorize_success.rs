@@ -55,10 +55,7 @@ async fn full_installed_app_flow_returns_a_connected_account() {
 
     assert_eq!(account.display_identifier.as_str(), "user@example.com");
     let blob = CredentialBlob::decode(account.credentials.bytes()).expect("the blob decodes");
-    assert_eq!(
-        blob.refresh_token().expect("the refresh token decodes").as_str(),
-        "refresh-token-1"
-    );
+    assert_eq!(blob.refresh_token(), "refresh-token-1");
     assert!(account.provider.capabilities().expect("the provider works").range_reads);
 
     let opened = host.opened();

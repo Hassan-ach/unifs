@@ -125,6 +125,14 @@ async fn display_identifier_follows_the_fallback_chain() {
             Ok("user@example.com"),
         ),
         (json!({ "displayName": "User Name", "permissionId": "permission-1" }), Ok("User Name")),
+        (
+            json!({
+                "emailAddress": "",
+                "displayName": "User Name",
+                "permissionId": "permission-1"
+            }),
+            Ok("User Name"),
+        ),
         (json!({ "permissionId": "permission-1" }), Ok("permission-1")),
         (json!({}), Err("provider.internal")),
     ];

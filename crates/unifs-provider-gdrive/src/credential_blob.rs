@@ -10,6 +10,7 @@ const MAX_REFRESH_TOKEN_LEN: usize = 4095;
 #[derive(Clone, PartialEq, Eq)]
 pub struct CredentialBlob {
     bytes: Zeroizing<Vec<u8>>,
+    refresh_token: Zeroizing<String>,
 }
 
 impl CredentialBlob {
@@ -24,23 +25,28 @@ impl CredentialBlob {
                 length_as_u64(CREDENTIALS_MAX_LEN),
             ));
         }
-        Ok(Self { bytes: Zeroizing::new(bytes) })
+        Ok(Self {
+            bytes: Zeroizing::new(bytes),
+            refresh_token: Zeroizing::new(refresh_token.to_owned()),
+        })
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
         validate_credentials(bytes)?;
-        let token = decode_versioned::<String>(bytes).ok_or_else(Error::credentials_rejected)?;
-        if token.is_empty() {
+        let refresh_token =
+            decode_versioned::<String>(bytes).ok_or_else(Error::credentials_rejected)?;
+        if refresh_token.is_empty() {
             return Err(Error::credentials_rejected());
         }
-        Ok(Self { bytes: Zeroizing::new(bytes.to_vec()) })
+        Ok(Self {
+            bytes: Zeroizing::new(bytes.to_vec()),
+            refresh_token: Zeroizing::new(refresh_token),
+        })
     }
 
-    pub fn refresh_token(&self) -> Result<Zeroizing<String>, Error> {
-        match decode_versioned::<String>(self.bytes.as_slice()) {
-            Some(token) if !token.is_empty() => Ok(Zeroizing::new(token)),
-            _ => Err(Error::credentials_rejected()),
-        }
+    #[must_use]
+    pub fn refresh_token(&self) -> &str {
+        self.refresh_token.as_str()
     }
 
     #[must_use]
@@ -62,6 +68,7 @@ impl CredentialBlob {
         for byte in self.bytes.iter_mut() {
             byte.zeroize();
         }
+        self.refresh_token.zeroize();
     }
 }
 

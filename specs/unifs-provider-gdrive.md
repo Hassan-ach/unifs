@@ -37,6 +37,7 @@ The trait contract (every operation, error code, bound and rule) lives in specs/
 | --- | --- | --- |
 | Depends on | `unifs-provider-api` | Implements `ProviderFactory`, `StorageProvider`, `UploadSession`, `DownloadBody`; reuses every validation rule from specs/unifs-provider-api.md 4.1; maps every Drive outcome to a code in specs/unifs-provider-api.md 7.2 |
 | Depends on | `unifs-oauth-kit` | PKCE verifier and challenge, state value and comparison, loopback listener, await-callback with injected consent timeout, success and failure pages, browser launcher trait (specs/unifs-oauth-kit.md 4.1 through 4.5) |
+| Depends on | `unifs-support` | `Clock` and `Rng` injected into the factory (technical-spec.md 4.1; section 4.1 of this spec) |
 | Depended on by | `unifs-app` | Constructs the factory, supplies the credential store and the managed folder names, runs the contract suite against a real Drive account only when the developer opts in (technical-spec.md 6.4, 17 phase 1b) |
 | Must not be depended on by | every engine crate, every `unifs-ui-*`, `unifs-testkit` | Engine crates depend only on `unifs-provider-api` (technical-spec.md 3.2) |
 
@@ -426,12 +427,13 @@ The factory reads no `AppConfig` key directly. The composing crate (`unifs-app`)
 | ciborium | CBOR encoding for credential blob and session token | technical-spec.md 3.3 |
 | url | URL encoding for `q` strings and other query parameters | technical-spec.md 3.3 |
 | zeroize | Wipe secrets on drop | technical-spec.md 3.3 |
-| thiserror | The error enum | technical-spec.md 3.3 |
 | tracing | Structured logging | technical-spec.md 3.3 |
-| tokio | Runtime adapter only; no tokio type in any public signature | technical-spec.md 3.3, 4.6 |
-| unifs-provider-api, unifs-oauth-kit | Workspace crates (section 2.1) | Workspace |
+| tokio | In-process synchronization and the runtime adapter; no tokio type in any public signature | technical-spec.md 3.3, 4.6 |
+| unifs-provider-api, unifs-oauth-kit, unifs-support | Workspace crates (section 2.1) | Workspace |
 | wiremock | Dev-dependency for HTTP fixtures | technical-spec.md 3.3 |
 | proptest | Dev-dependency for property tests | technical-spec.md 3.3 |
+| unifs-types | Dev-dependency for test clocks | Workspace |
+| tracing-subscriber | Dev-dependency for the log gate | technical-spec.md 3.3 |
 | unifs-support `test-util` feature | Dev-dependency only, for the fixed RNG | technical-spec.md 4.1 rule 2 |
 
 Not used: `oauth2` (it draws randomness internally, against technical-spec.md 4.1 rule 2), `secrecy` (zeroize is enough), `rand`, `getrandom`. No other dependency without user approval (AGENTS.md).

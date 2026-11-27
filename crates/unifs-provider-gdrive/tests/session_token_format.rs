@@ -30,6 +30,36 @@ fn version_one_token_matches_the_golden_bytes() {
     assert_eq!(token.bytes(), fixture().as_slice());
     assert_eq!(token.session_uri(), "https://example.test/session");
     assert_eq!(token.total_size(), 31);
+    assert_eq!(token.len(), fixture().len());
+    assert!(!token.is_empty());
+}
+
+#[test]
+fn an_empty_or_oversized_session_uri_cannot_be_encoded() {
+    let empty = match SessionToken::encode("", 0) {
+        Ok(_) => panic!("an empty URI must fail"),
+        Err(error) => error,
+    };
+    assert_eq!(empty.code(), "provider.upload.session_missing");
+
+    let oversized = "a".repeat(9000);
+    let error = match SessionToken::encode(&oversized, 0) {
+        Ok(_) => panic!("an oversized URI must fail"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), "provider.upload_token.too_long");
+}
+
+#[test]
+fn a_token_with_an_empty_session_uri_is_session_missing() {
+    let bytes = hex_bytes(
+        "01 a2 6b 73 65 73 73 69 6f 6e 5f 75 72 69 60 6a 74 6f 74 61 6c 5f 73 69 7a 65 00",
+    );
+    let error = match SessionToken::decode(&bytes) {
+        Ok(_) => panic!("an empty URI must fail"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), "provider.upload.session_missing");
 }
 
 #[test]

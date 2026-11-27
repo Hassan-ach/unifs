@@ -6,3 +6,5 @@
 {"limit":null,"usage":"100"}|Unlimited||100
 |Unknown||
 |Unknown||
+"not-an-object"|Unknown||
+{"limit":"not-a-number","usage":"5"}|Unknown||5
