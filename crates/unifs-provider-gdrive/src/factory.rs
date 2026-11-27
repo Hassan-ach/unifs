@@ -13,7 +13,7 @@ use unifs_support::{Clock, Rng};
 use url::Url;
 use zeroize::Zeroizing;
 
-use crate::auth::Auth;
+use crate::auth::{expiry_instant, AccessToken, Auth};
 use crate::config::GDriveConfig;
 use crate::credential_blob::CredentialBlob;
 use crate::display::pick_display_identifier;
@@ -177,16 +177,20 @@ impl ProviderFactory for GDriveFactory {
                 self.exchange_code(&consent.code, &consent.redirect_uri, &consent.verifier).await?;
             let display = self.display_identifier(tokens.access_token.as_str()).await?;
             let blob = CredentialBlob::encode_refresh_token(tokens.refresh_token.as_str())?;
+            let now_ms = self.clock.now().map_err(|_| Error::internal())?.unix_ms;
+            let expires_at_ms = expiry_instant(now_ms, tokens.expires_in_seconds)?;
 
             let auth = Arc::new(Auth::new(
-                Zeroizing::new(tokens.refresh_token.to_string()),
+                tokens.refresh_token,
                 self.config.client_id.clone(),
                 self.config.client_secret.clone(),
                 self.config.token_url(),
                 self.http.clone(),
                 Arc::clone(&self.clock),
+                Some(AccessToken::new(tokens.access_token, expires_at_ms)),
             ));
-            let provider: Box<dyn StorageProvider> = Box::new(GDriveProvider::new(auth));
+            let provider: Box<dyn StorageProvider> =
+                Box::new(GDriveProvider::new(auth, self.config.clone(), self.http.clone()));
             Ok(ConnectedAccount {
                 display_identifier: unifs_provider_api::validate_display_identifier(&display)?,
                 credentials: unifs_provider_api::Credentials::from_bytes(blob.bytes())?,
@@ -199,14 +203,15 @@ impl ProviderFactory for GDriveFactory {
         let blob = CredentialBlob::decode(credentials)?;
         let refresh_token = blob.refresh_token()?;
         let auth = Arc::new(Auth::new(
-            Zeroizing::new(refresh_token.to_string()),
+            refresh_token,
             self.config.client_id.clone(),
             self.config.client_secret.clone(),
             self.config.token_url(),
             self.http.clone(),
             Arc::clone(&self.clock),
+            None,
         ));
-        Ok(Box::new(GDriveProvider::new(auth)))
+        Ok(Box::new(GDriveProvider::new(auth, self.config.clone(), self.http.clone())))
     }
 }
 

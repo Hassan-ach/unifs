@@ -1,21 +1,26 @@
 use std::sync::Arc;
 
+use reqwest::Client;
 use unifs_provider_api::{
     AccountInfo, ByteRange, CancelFlag, Capabilities, DownloadBody, Error, ListPage, LocationKind,
     MimeType, ObjectInfo, ObjectName, PageRequest, ProviderChecksumAlg, ProviderFuture,
-    ProviderObjectId, StorageProvider, UploadSession, UploadToken,
+    ProviderObjectId, QuotaState, StorageProvider, UploadSession, UploadToken,
 };
 
 use crate::auth::Auth;
-use crate::config::GDRIVE_PIECE_ALIGNMENT;
+use crate::config::{GDriveConfig, GDRIVE_PIECE_ALIGNMENT};
+use crate::display::pick_display_identifier;
+use crate::error_map::{map_drive_error, DriveOperation};
 
 pub(crate) struct GDriveProvider {
     auth: Arc<Auth>,
+    config: GDriveConfig,
+    http: Client,
 }
 
 impl GDriveProvider {
-    pub(crate) fn new(auth: Arc<Auth>) -> Self {
-        Self { auth }
+    pub(crate) fn new(auth: Arc<Auth>, config: GDriveConfig, http: Client) -> Self {
+        Self { auth, config, http }
     }
 }
 
@@ -30,7 +35,23 @@ impl StorageProvider for GDriveProvider {
     }
 
     fn account_info(&self) -> ProviderFuture<'_, AccountInfo> {
-        Box::pin(async { Err(Error::internal()) })
+        let url = self.config.api_url(
+            "/drive/v3/about?fields=storageQuota,user(emailAddress,displayName,permissionId)",
+        );
+        Box::pin(async move {
+            let response =
+                self.auth.execute(|token| self.http.get(&url).bearer_auth(token)).await?;
+            let status = response.status().as_u16();
+            let body = response.text().await.map_err(|_| Error::transient())?;
+            if !(200..300).contains(&status) {
+                return Err(map_drive_error(status, &body, DriveOperation::Other));
+            }
+            let value: serde_json::Value =
+                serde_json::from_str(&body).map_err(|_| Error::internal())?;
+            let user = value.get("user").ok_or_else(Error::internal)?;
+            let display_identifier = pick_display_identifier(user)?;
+            Ok(AccountInfo { display_identifier, quota: QuotaState::Unknown { used_bytes: None } })
+        })
     }
 
     fn ensure_location(&self, _kind: LocationKind) -> ProviderFuture<'_, ProviderObjectId> {

@@ -1,20 +1,47 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use reqwest::Client;
+use reqwest::{Client, RequestBuilder, Response};
+use tokio::sync::Mutex;
 use unifs_provider_api::Error;
 use unifs_support::Clock;
 use zeroize::Zeroizing;
 
-#[allow(dead_code)]
+use crate::error_map::{map_network_error, map_token_exchange_error, DriveOperation};
+use crate::token::TokenResponse;
+
+const PROACTIVE_REFRESH_WINDOW_MS: i64 = 60_000;
+
+#[derive(Clone)]
+pub(crate) struct AccessToken {
+    value: Zeroizing<String>,
+    expires_at_ms: i64,
+}
+
+impl AccessToken {
+    pub(crate) fn new(value: Zeroizing<String>, expires_at_ms: i64) -> Self {
+        Self { value, expires_at_ms }
+    }
+
+    fn is_fresh(&self, now_ms: i64) -> bool {
+        self.expires_at_ms.saturating_sub(now_ms) > PROACTIVE_REFRESH_WINDOW_MS
+    }
+}
+
+#[derive(Default)]
+struct TokenState {
+    access: Option<AccessToken>,
+}
+
 pub(crate) struct Auth {
-    pub(crate) refresh_token: Zeroizing<String>,
-    pub(crate) client_id: String,
-    pub(crate) client_secret: String,
-    pub(crate) token_url: String,
-    pub(crate) http: Client,
-    pub(crate) clock: Arc<dyn Clock>,
-    pub(crate) revoked: AtomicBool,
+    refresh_token: Zeroizing<String>,
+    client_id: String,
+    client_secret: String,
+    token_url: String,
+    http: Client,
+    clock: Arc<dyn Clock>,
+    state: Mutex<TokenState>,
+    revoked: AtomicBool,
 }
 
 impl Auth {
@@ -25,6 +52,7 @@ impl Auth {
         token_url: String,
         http: Client,
         clock: Arc<dyn Clock>,
+        initial_access: Option<AccessToken>,
     ) -> Self {
         Self {
             refresh_token,
@@ -33,6 +61,7 @@ impl Auth {
             token_url,
             http,
             clock,
+            state: Mutex::new(TokenState { access: initial_access }),
             revoked: AtomicBool::new(false),
         }
     }
@@ -48,4 +77,95 @@ impl Auth {
             Ok(())
         }
     }
+
+    pub(crate) async fn execute<F>(&self, build: F) -> Result<Response, Error>
+    where
+        F: Fn(&str) -> RequestBuilder,
+    {
+        let token = self.access_token().await?;
+        let response = build(token.as_str())
+            .send()
+            .await
+            .map_err(|_| map_network_error(DriveOperation::Other))?;
+        if response.status().as_u16() != 401 {
+            return Ok(response);
+        }
+
+        let refreshed = self.refresh_after_unauthorized(token.as_str()).await?;
+        let retried = build(refreshed.as_str())
+            .send()
+            .await
+            .map_err(|_| map_network_error(DriveOperation::Other))?;
+        if retried.status().as_u16() == 401 {
+            return Err(Error::auth_expired());
+        }
+        Ok(retried)
+    }
+
+    async fn access_token(&self) -> Result<Zeroizing<String>, Error> {
+        self.require_access()?;
+        let now_ms = self.now_ms()?;
+        let mut state = self.state.lock().await;
+        if let Some(access) = &state.access {
+            if access.is_fresh(now_ms) {
+                return Ok(access.value.clone());
+            }
+        }
+        self.refresh_in_state(&mut state, now_ms).await
+    }
+
+    async fn refresh_after_unauthorized(&self, stale: &str) -> Result<Zeroizing<String>, Error> {
+        self.require_access()?;
+        let now_ms = self.now_ms()?;
+        let mut state = self.state.lock().await;
+        if let Some(access) = &state.access {
+            if access.value.as_str() != stale && access.is_fresh(now_ms) {
+                return Ok(access.value.clone());
+            }
+        }
+        self.refresh_in_state(&mut state, now_ms).await
+    }
+
+    async fn refresh_in_state(
+        &self,
+        state: &mut TokenState,
+        now_ms: i64,
+    ) -> Result<Zeroizing<String>, Error> {
+        let form = [
+            ("grant_type", "refresh_token"),
+            ("refresh_token", self.refresh_token.as_str()),
+            ("client_id", self.client_id.as_str()),
+            ("client_secret", self.client_secret.as_str()),
+        ];
+        let response = self
+            .http
+            .post(&self.token_url)
+            .form(&form)
+            .send()
+            .await
+            .map_err(|_| map_network_error(DriveOperation::Other))?;
+        let status = response.status().as_u16();
+        let body = response.text().await.map_err(|_| Error::transient())?;
+        if !(200..300).contains(&status) {
+            return Err(map_token_exchange_error(&body));
+        }
+        let (access, expires_in_seconds) = TokenResponse::parse(&body)?.into_access()?;
+        let expires_at_ms = expiry_instant(now_ms, expires_in_seconds)?;
+        let access = AccessToken::new(access, expires_at_ms);
+        let value = access.value.clone();
+        state.access = Some(access);
+        Ok(value)
+    }
+
+    fn now_ms(&self) -> Result<i64, Error> {
+        Ok(self.clock.now().map_err(|_| Error::internal())?.unix_ms)
+    }
+}
+
+pub(crate) fn expiry_instant(now_ms: i64, expires_in_seconds: u64) -> Result<i64, Error> {
+    let millis = i64::try_from(expires_in_seconds)
+        .ok()
+        .and_then(|seconds| seconds.checked_mul(1_000))
+        .ok_or_else(Error::internal)?;
+    now_ms.checked_add(millis).ok_or_else(Error::internal)
 }
