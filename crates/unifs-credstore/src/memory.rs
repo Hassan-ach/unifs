@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::sync::{Mutex, MutexGuard};
 
 use zeroize::Zeroize;
@@ -13,11 +14,19 @@ pub enum CredStoreOperation {
     Delete,
 }
 
-#[derive(Debug)]
 pub struct MemoryCredStore {
     available: bool,
     faults: BTreeSet<CredStoreOperation>,
     entries: Mutex<BTreeMap<String, Vec<u8>>>,
+}
+
+impl fmt::Debug for MemoryCredStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MemoryCredStore")
+            .field("available", &self.available)
+            .field("faults", &self.faults)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for MemoryCredStore {
