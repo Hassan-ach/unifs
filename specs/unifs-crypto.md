@@ -356,8 +356,8 @@ States: Generated, NewCopiesUploaded, EnvelopeUploaded, UserConfirmed, OldCopies
 | Current | Event | Next | Effect |
 | --- | --- | --- | --- |
 | Generated | NewCopiesUploaded | NewCopiesUploaded | UploadNewEnvelopeIfChanged |
-| Generated or NewCopiesUploaded | EnvelopeUploaded | EnvelopeUploaded | ShowKeysForConfirmation |
-| Generated or NewCopiesUploaded | EnvelopeUnchanged | NewCopiesUploaded | ShowKeysForConfirmation |
+| NewCopiesUploaded | EnvelopeUploaded | EnvelopeUploaded | ShowKeysForConfirmation |
+| NewCopiesUploaded | EnvelopeUnchanged | NewCopiesUploaded | ShowKeysForConfirmation |
 | NewCopiesUploaded or EnvelopeUploaded | UserConfirmed | UserConfirmed | DeleteOldCopies |
 | UserConfirmed | OldCopiesDeleted | OldCopiesDeleted | FinishRecoveryReplacement |
 | OldCopiesDeleted | Finish | Done | None |

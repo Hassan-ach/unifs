@@ -6,6 +6,7 @@ mod container;
 mod envelope;
 mod error;
 mod hash;
+mod journal;
 mod key_schedule;
 mod keys;
 mod recovery;
@@ -26,6 +27,12 @@ pub use envelope::{
 };
 pub use error::Error;
 pub use hash::{hash_stored_bytes, StoredBytesHasher};
+pub use journal::{
+    PasswordChangeEffect, PasswordChangeEvent, PasswordChangeJournal, PasswordChangeState,
+    RecoveryCrashDecision, RecoveryReplacementEffect, RecoveryReplacementEvent,
+    RecoveryReplacementJournal, RecoveryReplacementState, RotationEffect, RotationEvent,
+    RotationJournal, RotationState,
+};
 pub use key_schedule::{
     derive_envelope_key, derive_file_key, derive_recovery_copy_key, derive_recovery_lookup,
     validate_argon2_policy, Argon2Limits, Argon2Policy,
