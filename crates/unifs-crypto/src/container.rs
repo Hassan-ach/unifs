@@ -405,3 +405,51 @@ fn stream_nonce(
     flag_slot.copy_from_slice(&[u8::from(is_last)]);
     Ok(nonce)
 }
+
+pub fn read_plaintext_range(
+    key: &SecretKey,
+    header: &ContainerHeader,
+    plaintext_len: u64,
+    object: &[u8],
+    start: u64,
+    length: u64,
+) -> Result<Vec<u8>, Error> {
+    let decoded = ContainerHeader::decode(object)?;
+    if &decoded != header {
+        return Err(Error::Binding);
+    }
+    let expected = container_stored_size(plaintext_len, header.segment_size)?;
+    if u64::try_from(object.len()).map_err(|_| Error::ContainerTooLarge)? != expected {
+        return Err(Error::SegmentOrder);
+    }
+    let covering = segments_covering(start, length, plaintext_len, header.segment_size)?;
+    let Some((first, last)) = covering else {
+        return Ok(Vec::new());
+    };
+    let (offset, region_len) =
+        stored_range_for_segments(first, last, plaintext_len, header.segment_size)?;
+    let region_start = usize::try_from(offset).map_err(|_| Error::ContainerTooLarge)?;
+    let region_end = region_start
+        .checked_add(usize::try_from(region_len).map_err(|_| Error::ContainerTooLarge)?)
+        .ok_or(Error::ContainerTooLarge)?;
+    let region = object.get(region_start..region_end).ok_or(Error::Truncated)?;
+    let count = segment_count(plaintext_len, header.segment_size)?;
+    let mut covering_plaintext = Vec::with_capacity(region.len());
+    let mut position = 0usize;
+    for index in first..=last {
+        let plain = segment_plaintext_len(plaintext_len, index, header.segment_size)?;
+        let segment_len = usize::try_from(plain + TAG_LEN).map_err(|_| Error::ContainerTooLarge)?;
+        let segment = region.get(position..position + segment_len).ok_or(Error::SegmentLength)?;
+        let is_last = index + 1 == count;
+        let chunk = decrypt_segment(key, header, index, is_last, segment)?;
+        covering_plaintext.extend_from_slice(&chunk);
+        position += segment_len;
+    }
+    let first_offset =
+        first.checked_mul(u64::from(header.segment_size)).ok_or(Error::SegmentOrder)?;
+    let relative_start = start.checked_sub(first_offset).ok_or(Error::SegmentOrder)?;
+    let relative_start = usize::try_from(relative_start).map_err(|_| Error::SegmentOrder)?;
+    let needed = usize::try_from(length).map_err(|_| Error::SegmentOrder)?;
+    let end = relative_start.checked_add(needed).ok_or(Error::SegmentOrder)?;
+    covering_plaintext.get(relative_start..end).map(<[u8]>::to_vec).ok_or(Error::SegmentOrder)
+}
