@@ -130,7 +130,7 @@ All public types are reachable from the library root. The bus contract stays in 
 | with_bus_capacity | command capacity, query capacity, event capacity | Builder | Channel sizes | `app.config.bus` when a capacity is zero |
 | build | builder | Running core and `CoreHandle` | Runtime started, service task and sync task spawned | `app.config.provider` when no factory is configured, `app.database.open` on database failure, `app.runtime.start` on runtime failure |
 
-Defaults: `AppConfig::defaults()`, in-memory database, a cache directory under the operating system temporary directory, a system clock, a system RNG, a system file adapter, a default browser launcher, a memory credential store only in tests (production requires an explicit OS store) and a command capacity of 64, a query capacity of 64 and a global event capacity of 256.
+Defaults: `AppConfig::defaults()`, in-memory database, a cache directory under the operating system temporary directory, a system clock, a system RNG, a system file adapter, a default browser launcher, an in-memory credential store by default (the desktop composition root injects the operating system store) and a command capacity of 64, a query capacity of 64 and a global event capacity of 256.
 
 ### 4.2 Core handle and lifetime
 
@@ -300,7 +300,7 @@ Queries never perform network access. A query on a locked vault still answers fr
 3. Generates Vault Key version one and File Key version one.
 4. Seals envelope revision one and uploads `envelope-00000000000000000001`.
 5. Generates five recovery keys, seals five recovery copies and uploads them under their lookup names.
-6. Builds snapshot revision zero with the root folder, the connected accounts and the new storage configuration; uploads `snapshot-00000000000000000000`.
+6. Builds snapshot revision zero with the root folder, the connected accounts and the new storage configuration; the root node uses the nil UUID so the frozen protocol can address it without an additional query; uploads `snapshot-00000000000000000000`.
 7. Initializes the database and rebuilds the projection from the snapshot.
 8. Stores the key blob and emits unlock and recovery events.
 
@@ -379,7 +379,7 @@ Queries never perform network access. A query on a locked vault still answers fr
 3. Stream the parts in order, verify the application hash and decrypt when needed.
 4. A mismatch flags the node, emits `FileFlagged`, and fails with an `Integrity` error. Nothing is repaired or deleted.
 5. Write the plaintext to the destination through `LocalFiles`.
-6. Partial ranges are supported by the internal download routine and the storage engine; the first-release protocol command downloads the whole file because its payload carries no range.
+6. Partial ranges are supported by the storage engine; the first-release protocol command downloads the whole file because its payload carries no range.
 
 ### 11.3 Delete
 
@@ -509,7 +509,6 @@ One `thiserror` enum. Each variant owns a stable code and maps to one of the nin
 | `async-broadcast` | Global event broadcast | technical-spec.md 3.3 |
 | `tracing` | Structured logging | technical-spec.md 3.3 |
 | `thiserror` | Application error enum | technical-spec.md 3.3 |
-| `serde` | Builder and settings wire values where needed | technical-spec.md 3.3 |
 | `uuid` | Identifier construction from injected randomness | technical-spec.md 3.3 |
 | `getrandom` | OS entropy adapter | technical-spec.md 3.3 (`rand`/`getrandom`) |
 | `reqwest` | HTTP client passed to the Google Drive factory | technical-spec.md 3.3 |
@@ -579,6 +578,7 @@ Coverage: at least 85% line coverage for the crate, with full line coverage on t
 | Keys | CBOR key blob in `CredStore`; session fallback only when the store is unavailable | technical-spec.md 7.7 |
 | Vault creation | Upload envelope, five recovery copies and snapshot revision zero before database initialization | technical-spec.md 8.1, 10.2 |
 | Initial account role | Lowest account identifier becomes master; the rest become secondary | refined here |
+| Root node identity | The root folder uses the nil UUID so the frozen protocol can address it without a new query | protocol 5.5; refined here |
 | Unlock | Always re-reads the envelope and rebuilds from the newest valid snapshot plus records | technical-spec.md 12.4 |
 | Snapshot fallback | Corrupt newest snapshot falls back to the next lower valid snapshot | blueprint.md 13.4 |
 | Corrupt change record | Stop at the last valid revision and report conflict; never repair silently | blueprint.md 13.4 |
@@ -591,11 +591,11 @@ Coverage: at least 85% line coverage for the crate, with full line coverage on t
 | Account removal | Reject master removal and any account with parts; no migration in this run | technical-spec.md 12.2; scope decision |
 | Upload buffering | Whole-file read because the storage engine receives a complete buffer | storage public API |
 | Media thumbnails | Image thumbnails rendered; video metadata probed without frame extraction | media public API; no external encoder dependency |
-| Storage journal | In-memory adapter for the storage engine's local journal; vault revisions are durable | storage public API and database schema |
+| Storage journal and reservations | In-memory adapters for the storage engine's local journal and reservations; vault revisions are durable | storage public API and database schema |
 | Migrations | No migration in this run | scope decision |
 | Sync loop | One polling task; commit and poll share the core mutex | technical-spec.md 11.4 |
 | Late winner | Rebuild the projection from the last snapshot and log | technical-spec.md 11.4 |
-| Range downloads | Internal routine accepts ranges; the protocol command has no range field | protocol 5.3 |
+| Range downloads | The storage engine accepts ranges; the protocol command has no range field and therefore requests the whole file | protocol 5.3 |
 | Error mapping | Engine code and kind pass through; app-namespaced codes for composition failures | technical-spec.md 4.3 |
 | Error context | Typed identifiers, retry-after and request identifier only | protocol 5.10 |
 | Logging | Structured spans; only identifiers, states, revisions and counts | technical-spec.md 4.4 |
