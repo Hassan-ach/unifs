@@ -1,0 +1,7 @@
+content_type = 1
+key_version = 1
+segment_size = 1024
+binding_id = abababababababababababababababab
+binding_number = 0
+seed = 3
+header = 554e464301010000000100000400abababababababababababababababab00000000000000001d0b14e4db018fedb3466f8a7b81a9899cebe8

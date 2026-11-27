@@ -1,0 +1,9 @@
+content_type = 1
+key_version = 1
+segment_size = 16
+binding_id = cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+binding_number = 5
+seed = 9
+key = 7777777777777777777777777777777777777777777777777777777777777777
+plaintext = Unifs container fixture across three segments.
+container = 554e464301010000000100000010cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd0000000000000005aeaf52febe706064c02d8a5e87afea6243ec2b69f3404281e340e661f2466ca4e7e1d4b465144b535e688854a571f1562f0048d6ccd567789f154792467e7429fafadb0562deb9e1e4d8c1e32bf6822c050b4d005232d0f8debe5664e388146de33f474c6420234141b7ba37d0b84dee09
