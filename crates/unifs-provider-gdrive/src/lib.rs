@@ -6,6 +6,7 @@ mod cbor;
 mod config;
 mod credential_blob;
 mod display;
+mod download;
 mod drive;
 mod error_map;
 mod factory;

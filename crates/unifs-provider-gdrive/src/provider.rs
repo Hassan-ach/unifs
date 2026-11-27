@@ -2,14 +2,16 @@ use std::sync::Arc;
 
 use reqwest::Client;
 use unifs_provider_api::{
-    earliest_objects, AccountInfo, ByteRange, CancelFlag, Capabilities, DownloadBody, Error,
-    ListPage, LocationKind, MimeType, ObjectInfo, ObjectName, PageRequest, ProviderChecksumAlg,
-    ProviderFuture, ProviderObjectId, StorageProvider, UploadSession, UploadToken,
+    download_plan, earliest_objects, AccountInfo, ByteRange, CancelFlag, Capabilities,
+    DownloadBody, DownloadPlan, Error, ListPage, LocationKind, MimeType, ObjectInfo, ObjectName,
+    PageRequest, ProviderChecksumAlg, ProviderFuture, ProviderObjectId, StorageProvider,
+    UploadSession, UploadToken,
 };
 
 use crate::auth::Auth;
 use crate::config::{GDriveConfig, GDRIVE_PIECE_ALIGNMENT};
 use crate::display::pick_display_identifier;
+use crate::download::GDriveDownloadBody;
 use crate::drive::{DriveFile, DriveList, FILE_FIELDS, FOLDER_MIME_TYPE};
 use crate::error_map::{map_drive_error, DriveOperation};
 use crate::q::q_escape_name_eq;
@@ -26,6 +28,22 @@ pub(crate) struct GDriveProvider {
 impl GDriveProvider {
     pub(crate) fn new(auth: Arc<Auth>, config: GDriveConfig, http: Client) -> Self {
         Self { auth, config, http }
+    }
+
+    async fn fetch_file(
+        &self,
+        object_id: &str,
+        operation: DriveOperation,
+    ) -> Result<DriveFile, Error> {
+        let encoded: String = url::form_urlencoded::byte_serialize(object_id.as_bytes()).collect();
+        let url = self.config.api_url(&format!("/drive/v3/files/{encoded}?fields={FILE_FIELDS}"));
+        let response = self.auth.execute(|token| self.http.get(&url).bearer_auth(token)).await?;
+        let status = response.status().as_u16();
+        let body = response.text().await.map_err(|_| Error::transient())?;
+        if !(200..300).contains(&status) {
+            return Err(map_drive_error(status, &body, operation));
+        }
+        serde_json::from_str(&body).map_err(|_| Error::internal())
     }
 
     async fn verify_folder(&self, location_id: &str) -> Result<(), Error> {
@@ -262,10 +280,51 @@ impl StorageProvider for GDriveProvider {
 
     fn open_download(
         &self,
-        _object_id: &ProviderObjectId,
-        _range: Option<ByteRange>,
+        object_id: &ProviderObjectId,
+        range: Option<ByteRange>,
     ) -> ProviderFuture<'_, Box<dyn DownloadBody>> {
-        Box::pin(async { Err(Error::internal()) })
+        let object = object_id.as_str().to_owned();
+        Box::pin(async move {
+            let file = self.fetch_file(&object, DriveOperation::Download).await?;
+            if file.is_trashed() {
+                return Err(Error::download_not_found());
+            }
+            let info = file.object_info()?;
+            let capabilities = self.capabilities()?;
+            let plan = download_plan(&capabilities, info.size, range)?;
+            let (start, max_len) = match plan {
+                DownloadPlan::Empty => {
+                    return Ok(Box::new(GDriveDownloadBody::empty()) as Box<dyn DownloadBody>)
+                }
+                DownloadPlan::Window { start, max_len } => (start, max_len),
+            };
+            let last = start
+                .checked_add(max_len)
+                .map(|end| end.min(info.size))
+                .and_then(|end| end.checked_sub(1))
+                .ok_or_else(Error::internal)?;
+            let encoded: String = url::form_urlencoded::byte_serialize(object.as_bytes()).collect();
+            let url = self.config.api_url(&format!("/drive/v3/files/{encoded}?alt=media"));
+            let response = self
+                .auth
+                .execute(|token| {
+                    let request = self.http.get(&url).bearer_auth(token);
+                    match range {
+                        Some(_) => request.header("Range", format!("bytes={start}-{last}")),
+                        None => request,
+                    }
+                })
+                .await?;
+            let status = response.status().as_u16();
+            if !(200..300).contains(&status) {
+                let body = response.text().await.map_err(|_| Error::transient())?;
+                return Err(map_drive_error(status, &body, DriveOperation::Download));
+            }
+            let skip = if status == 200 { start } else { 0 };
+            let remaining = info.size.saturating_sub(start).min(max_len);
+            Ok(Box::new(GDriveDownloadBody::new(response, skip, remaining))
+                as Box<dyn DownloadBody>)
+        })
     }
 
     fn stat(&self, _object_id: &ProviderObjectId) -> ProviderFuture<'_, ObjectInfo> {
