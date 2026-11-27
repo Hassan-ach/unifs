@@ -35,9 +35,13 @@ impl TokenResponse {
     }
 
     pub(crate) fn into_access(self) -> Result<(zeroize::Zeroizing<String>, u64), Error> {
+        use zeroize::Zeroize;
         let access =
             self.access_token.filter(|token| !token.is_empty()).ok_or_else(Error::internal)?;
         let expires_in_seconds = self.expires_in.ok_or_else(Error::internal)?;
+        if let Some(mut refresh_token) = self.refresh_token {
+            refresh_token.zeroize();
+        }
         Ok((zeroize::Zeroizing::new(access), expires_in_seconds))
     }
 }

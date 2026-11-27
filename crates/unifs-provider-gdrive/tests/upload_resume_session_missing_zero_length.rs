@@ -123,6 +123,46 @@ async fn an_expired_session_is_session_missing() {
 }
 
 #[tokio::test]
+async fn a_session_uri_on_another_origin_is_rejected_on_resume() {
+    let server = MockServer::start().await;
+    let token = SessionToken::encode("https://evil.test/session", 10).expect("the token encodes");
+    let provider = restored(&server);
+    let error = match provider.resume_upload(token.as_upload_token()).await {
+        Ok(_) => panic!("a foreign session URI must fail"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), "provider.upload.session_missing");
+    let requests = server.received_requests().await.expect("requests are recorded");
+    assert!(requests.is_empty());
+}
+
+#[tokio::test]
+async fn a_session_uri_on_another_origin_is_rejected_on_begin() {
+    let server = MockServer::start().await;
+    mount_token(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/upload/drive/v3/files"))
+        .and(query_param("uploadType", "resumable"))
+        .respond_with(
+            ResponseTemplate::new(200).insert_header("Location", "https://evil.test/session"),
+        )
+        .mount(&server)
+        .await;
+
+    let provider = restored(&server);
+    let location = ProviderObjectId::new("loc-id".to_owned()).expect("id");
+    let name = ObjectName::from_bytes(b"part-1").expect("name");
+    let mime = MimeType::from_bytes(b"application/octet-stream").expect("mime");
+    let error = match provider.begin_upload(&location, &name, 10, &mime).await {
+        Ok(_) => panic!("a foreign session URI must fail"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), "provider.upload.session_missing");
+    let requests = server.received_requests().await.expect("requests are recorded");
+    assert!(requests.iter().all(|request| request.method != "PUT"));
+}
+
+#[tokio::test]
 async fn a_zero_length_upload_is_begin_then_finish_with_content_length_zero() {
     let server = MockServer::start().await;
     mount_token(&server).await;

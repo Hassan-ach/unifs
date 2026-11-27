@@ -176,11 +176,11 @@ impl Auth {
             .await
             .map_err(|_| map_network_error(DriveOperation::Other))?;
         let status = response.status().as_u16();
-        let body = response.text().await.map_err(|_| Error::transient())?;
+        let body = Zeroizing::new(response.text().await.map_err(|_| Error::transient())?);
         if !(200..300).contains(&status) {
-            return Err(map_token_exchange_error(&body));
+            return Err(map_token_exchange_error(body.as_str()));
         }
-        let (access, expires_in_seconds) = TokenResponse::parse(&body)?.into_access()?;
+        let (access, expires_in_seconds) = TokenResponse::parse(body.as_str())?.into_access()?;
         let expires_at_ms = expiry_instant(now_ms, expires_in_seconds)?;
         let access = AccessToken::new(access, expires_at_ms);
         let value = access.value.clone();

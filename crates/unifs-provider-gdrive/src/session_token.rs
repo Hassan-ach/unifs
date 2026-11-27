@@ -12,7 +12,7 @@ struct SessionPayload {
     total_size: u64,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct SessionToken {
     upload_token: UploadToken,
     session_uri: Zeroizing<String>,
@@ -24,8 +24,10 @@ impl SessionToken {
         if session_uri.is_empty() {
             return Err(Error::upload_session_missing());
         }
-        let payload = SessionPayload { session_uri: session_uri.to_owned(), total_size };
-        let bytes = encode_versioned(&payload).ok_or_else(Error::upload_session_missing)?;
+        let mut payload = SessionPayload { session_uri: session_uri.to_owned(), total_size };
+        let encoded = encode_versioned(&payload);
+        payload.session_uri.zeroize();
+        let bytes = encoded.ok_or_else(Error::upload_session_missing)?;
         if bytes.len() > UPLOAD_TOKEN_MAX_LEN {
             return Err(Error::upload_token_too_long(
                 length_as_u64(bytes.len()),

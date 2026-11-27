@@ -135,11 +135,11 @@ impl GDriveFactory {
             .await
             .map_err(|_| map_network_error(DriveOperation::Other))?;
         let status = response.status().as_u16();
-        let body = response.text().await.map_err(|_| Error::transient())?;
+        let body = Zeroizing::new(response.text().await.map_err(|_| Error::transient())?);
         if !(200..300).contains(&status) {
-            return Err(crate::error_map::map_token_exchange_error(&body));
+            return Err(crate::error_map::map_token_exchange_error(body.as_str()));
         }
-        TokenResponse::parse(&body)?.into_tokens()
+        TokenResponse::parse(body.as_str())?.into_tokens()
     }
 
     async fn display_identifier(&self, access_token: &str) -> Result<String, Error> {

@@ -118,7 +118,11 @@ async fn ranged_download_returns_only_the_window() {
         .and(path("/drive/v3/files/object-id"))
         .and(query_param("alt", "media"))
         .and(header("range", "bytes=2-4"))
-        .respond_with(ResponseTemplate::new(206).set_body_bytes(b"cde".to_vec()))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("Content-Range", "bytes 2-4/10")
+                .set_body_bytes(b"cde".to_vec()),
+        )
         .mount(&server)
         .await;
 
@@ -134,6 +138,34 @@ async fn ranged_download_returns_only_the_window() {
 }
 
 #[tokio::test]
+async fn a_206_with_the_wrong_content_range_is_transient() {
+    let server = MockServer::start().await;
+    mount_token(&server).await;
+    mount_metadata(&server, 10).await;
+    Mock::given(method("GET"))
+        .and(path("/drive/v3/files/object-id"))
+        .and(query_param("alt", "media"))
+        .and(header("range", "bytes=2-4"))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("Content-Range", "bytes 3-5/10")
+                .set_body_bytes(b"def".to_vec()),
+        )
+        .mount(&server)
+        .await;
+
+    let provider = restored(&server);
+    let error = match provider
+        .open_download(&object_id(), Some(ByteRange { start: 2, max_len: 3 }))
+        .await
+    {
+        Ok(_) => panic!("the wrong window must fail"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), "provider.transient");
+}
+
+#[tokio::test]
 async fn a_range_longer_than_the_object_stops_at_the_last_byte() {
     let server = MockServer::start().await;
     mount_token(&server).await;
@@ -142,7 +174,11 @@ async fn a_range_longer_than_the_object_stops_at_the_last_byte() {
         .and(path("/drive/v3/files/object-id"))
         .and(query_param("alt", "media"))
         .and(header("range", "bytes=2-9"))
-        .respond_with(ResponseTemplate::new(206).set_body_bytes(b"cdefghij".to_vec()))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("Content-Range", "bytes 2-9/10")
+                .set_body_bytes(b"cdefghij".to_vec()),
+        )
         .mount(&server)
         .await;
 

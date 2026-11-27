@@ -5,7 +5,7 @@ use unifs_provider_api::{
     download_plan, earliest_objects, AccountInfo, ByteRange, CancelFlag, Capabilities,
     DownloadBody, DownloadPlan, Error, ListPage, LocationKind, MimeType, ObjectInfo, ObjectName,
     PageRequest, ProviderChecksumAlg, ProviderFuture, ProviderObjectId, StorageProvider,
-    UploadSession, UploadToken,
+    UploadSession, UploadToken, PAGE_TOKEN_MAX_LEN,
 };
 
 use crate::auth::Auth;
@@ -35,6 +35,20 @@ impl GDriveProvider {
         rate_limit: Arc<UploadRateLimiter>,
     ) -> Self {
         Self { auth, config, http, rate_limit }
+    }
+
+    fn session_uri_allowed(&self, session_uri: &str) -> bool {
+        let Ok(session) = url::Url::parse(session_uri) else {
+            return false;
+        };
+        let Ok(api) = url::Url::parse(&self.config.api_base_url) else {
+            return false;
+        };
+        session.scheme() == api.scheme()
+            && session.host_str() == api.host_str()
+            && session.port_or_known_default() == api.port_or_known_default()
+            && session.username().is_empty()
+            && session.password().is_none()
     }
 
     async fn fetch_file(
@@ -267,6 +281,9 @@ impl StorageProvider for GDriveProvider {
             }
             self.rate_limit.success()?;
             let session_uri = location_header.ok_or_else(Error::internal)?;
+            if !self.session_uri_allowed(&session_uri) {
+                return Err(Error::upload_session_missing());
+            }
             let token = SessionToken::encode(&session_uri, total_size)?;
             Ok(Box::new(GDriveUploadSession::new(
                 Arc::clone(&self.auth),
@@ -279,9 +296,12 @@ impl StorageProvider for GDriveProvider {
     }
 
     fn resume_upload(&self, token: &UploadToken) -> ProviderFuture<'_, Box<dyn UploadSession>> {
-        let bytes = token.bytes().to_vec();
+        let bytes = zeroize::Zeroizing::new(token.bytes().to_vec());
         Box::pin(async move {
-            let token = SessionToken::decode(&bytes)?;
+            let token = SessionToken::decode(bytes.as_slice())?;
+            if !self.session_uri_allowed(token.session_uri()) {
+                return Err(Error::upload_session_missing());
+            }
             let total_size = token.total_size();
             let session = GDriveUploadSession::new(
                 Arc::clone(&self.auth),
@@ -338,6 +358,17 @@ impl StorageProvider for GDriveProvider {
                 let body = response.text().await.map_err(|_| Error::transient())?;
                 return Err(map_drive_error(status, &body, DriveOperation::Download));
             }
+            if status == 206 {
+                let expected = format!("bytes {start}-{last}/{}", info.size);
+                let actual = response
+                    .headers()
+                    .get("content-range")
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or("");
+                if actual != expected {
+                    return Err(Error::transient());
+                }
+            }
             let skip = if status == 200 { start } else { 0 };
             let remaining = window_len;
             Ok(Box::new(GDriveDownloadBody::new(response, skip, remaining))
@@ -374,13 +405,27 @@ impl StorageProvider for GDriveProvider {
             self.verify_folder(&location).await?;
             let q = q_escape_name_eq(&name, &location);
             let mut page_token = None;
+            let mut previous_token = None;
+            let mut pages = 0_u32;
             let mut files = Vec::new();
             loop {
+                pages = pages.saturating_add(1);
+                if pages > 10_000 {
+                    return Err(Error::transient());
+                }
                 let (page, next) =
                     self.list_files(&q, page_token.as_deref(), 1000).await?.into_parts();
                 files.extend(page.into_iter().filter(|file| !file.is_folder()));
-                match next {
-                    Some(token) => page_token = Some(token),
+                match next.filter(|token| !token.is_empty()) {
+                    Some(token) => {
+                        if token.len() > PAGE_TOKEN_MAX_LEN
+                            || previous_token.as_deref() == Some(token.as_str())
+                        {
+                            return Err(Error::transient());
+                        }
+                        previous_token = Some(token.clone());
+                        page_token = Some(token);
+                    }
                     None => break,
                 }
             }

@@ -7,7 +7,7 @@ use crate::cbor::{decode_versioned, encode_versioned};
 
 const MAX_REFRESH_TOKEN_LEN: usize = 4095;
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct CredentialBlob {
     bytes: Zeroizing<Vec<u8>>,
     refresh_token: Zeroizing<String>,
