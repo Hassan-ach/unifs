@@ -2,8 +2,11 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use unifs_types::{
-    AccountId, AccountRole, AccountStatus, EncryptionMode, NodeId, NodeKind, NodeStatus, ProviderId,
+    AccountId, AccountRole, AccountStatus, AppHash, EncryptionMode, KeyVersion, NodeId, NodeKind,
+    NodeStatus, ProviderHash, ProviderId, RequestId,
 };
+
+use crate::command::CommandKind;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeSummary {
@@ -19,7 +22,7 @@ pub struct NodeSummary {
     pub has_thumbnail: bool,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountSummary {
     pub account_id: AccountId,
     pub provider: ProviderId,
@@ -43,4 +46,150 @@ impl fmt::Debug for AccountSummary {
             .field("used_capacity_bytes", &self.used_capacity_bytes)
             .finish()
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaSummary {
+    pub width_pixels: Option<u32>,
+    pub height_pixels: Option<u32>,
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FlagReason {
+    ProviderChecksumMismatch,
+    ProviderSizeMismatch,
+    ProviderModified,
+    ProviderObjectMissing,
+    AuthenticationFailed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileDetail {
+    pub node: NodeSummary,
+    pub mime_type: Option<String>,
+    pub key_version: Option<KeyVersion>,
+    pub provider_hash: Option<ProviderHash>,
+    pub app_hash: Option<AppHash>,
+    pub flagged_reason: Option<FlagReason>,
+    pub media: Option<MediaSummary>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountUsage {
+    pub account_id: AccountId,
+    pub total_capacity_bytes: Option<u64>,
+    pub used_capacity_bytes: u64,
+    pub reserved_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageStatsReport {
+    pub total_capacity_bytes: u64,
+    pub used_capacity_bytes: u64,
+    pub available_bytes: u64,
+    pub accounts: Vec<AccountUsage>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveryStatusReport {
+    pub copies_present: u8,
+    pub copies_total: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettingsSnapshot {
+    pub encryption_default: EncryptionMode,
+    pub password_at_launch: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ProgressUnit {
+    Bytes,
+    Items,
+    Steps,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Progress {
+    pub completed: u64,
+    pub total: Option<u64>,
+    pub unit: ProgressUnit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum OperationKind {
+    ConnectAccount,
+    DisconnectAccount,
+    RemoveAccount,
+    CreateVault,
+    UnlockVault,
+    UnlockWithRecoveryKey,
+    ChangePassword,
+    RegenerateRecoveryKeys,
+    RotateVaultKey,
+    UploadFiles,
+    DownloadFile,
+    CreateFolder,
+    Rename,
+    Move,
+    Delete,
+    SetEncryptionDefault,
+    CancelOperation,
+}
+
+impl From<CommandKind> for OperationKind {
+    fn from(kind: CommandKind) -> Self {
+        match kind {
+            CommandKind::ConnectAccount => Self::ConnectAccount,
+            CommandKind::DisconnectAccount => Self::DisconnectAccount,
+            CommandKind::RemoveAccount => Self::RemoveAccount,
+            CommandKind::CreateVault => Self::CreateVault,
+            CommandKind::UnlockVault => Self::UnlockVault,
+            CommandKind::UnlockWithRecoveryKey => Self::UnlockWithRecoveryKey,
+            CommandKind::ChangePassword => Self::ChangePassword,
+            CommandKind::RegenerateRecoveryKeys => Self::RegenerateRecoveryKeys,
+            CommandKind::RotateVaultKey => Self::RotateVaultKey,
+            CommandKind::UploadFiles => Self::UploadFiles,
+            CommandKind::DownloadFile => Self::DownloadFile,
+            CommandKind::CreateFolder => Self::CreateFolder,
+            CommandKind::Rename => Self::Rename,
+            CommandKind::Move => Self::Move,
+            CommandKind::Delete => Self::Delete,
+            CommandKind::SetEncryptionDefault => Self::SetEncryptionDefault,
+            CommandKind::CancelOperation => Self::CancelOperation,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum OperationState {
+    Pending,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperationSummary {
+    pub request_id: RequestId,
+    pub kind: OperationKind,
+    pub state: OperationState,
+    pub progress: Progress,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperationList {
+    pub operations: Vec<OperationSummary>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SyncState {
+    Idle,
+    Polling,
+    Committing,
+    PausedForRotation,
+    Offline,
+    Conflict,
 }

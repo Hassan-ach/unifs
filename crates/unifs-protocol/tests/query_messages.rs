@@ -1,0 +1,247 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod common;
+
+use common::{decoded, round_trip};
+use unifs_protocol::{
+    AccountList, AccountSummary, AccountUsage, FileDetail, FlagReason, FolderListing, MediaSummary,
+    NodeSummary, OperationKind, OperationList, OperationState, OperationSummary, Progress,
+    ProgressUnit, Query, QueryResult, RecoveryStatusReport, SearchResults, SettingsSnapshot,
+    StorageStatsReport,
+};
+use unifs_types::{
+    AccountId, AccountRole, AccountStatus, AppHash, EncryptionMode, KeyVersion, NodeId, NodeKind,
+    NodeStatus, ProviderChecksumAlg, ProviderHash, ProviderId, RequestId,
+};
+
+fn node_id() -> NodeId {
+    NodeId::parse_str("22222222-2222-4222-8222-222222222222").unwrap()
+}
+
+fn parent_id() -> NodeId {
+    NodeId::parse_str("55555555-5555-4555-8555-555555555555").unwrap()
+}
+
+fn account_id() -> AccountId {
+    AccountId::parse_str("11111111-1111-4111-8111-111111111111").unwrap()
+}
+
+fn request_id() -> RequestId {
+    RequestId::parse_str("44444444-4444-4444-8444-444444444444").unwrap()
+}
+
+fn node() -> NodeSummary {
+    NodeSummary {
+        node_id: node_id(),
+        parent_id: Some(parent_id()),
+        kind: NodeKind::File,
+        name: "Holiday.jpg".to_owned(),
+        size_bytes: Some(4096),
+        stored_size_bytes: Some(4096),
+        encryption_mode: Some(EncryptionMode::Encrypted),
+        status: NodeStatus::Complete,
+        part_count: 2,
+        has_thumbnail: true,
+    }
+}
+
+fn account() -> AccountSummary {
+    AccountSummary {
+        account_id: account_id(),
+        provider: ProviderId::Gdrive,
+        display_identifier: "person@example.com".to_owned(),
+        status: AccountStatus::Active,
+        role: AccountRole::Master,
+        total_capacity_bytes: Some(100_000),
+        used_capacity_bytes: Some(25_000),
+    }
+}
+
+fn progress() -> Progress {
+    Progress { completed: 25, total: Some(100), unit: ProgressUnit::Bytes }
+}
+
+fn file_detail() -> FileDetail {
+    FileDetail {
+        node: node(),
+        mime_type: Some("image/jpeg".to_owned()),
+        key_version: Some(KeyVersion(1)),
+        provider_hash: Some(ProviderHash {
+            algorithm: ProviderChecksumAlg::Md5,
+            digest: vec![7; 16],
+        }),
+        app_hash: Some(AppHash { digest: vec![9; 32] }),
+        flagged_reason: Some(FlagReason::ProviderChecksumMismatch),
+        media: Some(MediaSummary {
+            width_pixels: Some(160),
+            height_pixels: Some(120),
+            duration_ms: None,
+        }),
+    }
+}
+
+fn query_samples() -> Vec<Query> {
+    vec![
+        Query::ListFolder { parent_id: parent_id() },
+        Query::GetFile { file_id: node_id() },
+        Query::Search { text: "holiday".to_owned(), limit: Some(50) },
+        Query::ListAccounts,
+        Query::GetStorageStats,
+        Query::GetRecoveryStatus,
+        Query::GetSettings,
+        Query::GetOperations,
+    ]
+}
+
+fn result_samples() -> Vec<QueryResult> {
+    vec![
+        QueryResult::FolderListing(FolderListing { parent_id: parent_id(), entries: vec![node()] }),
+        QueryResult::File(file_detail()),
+        QueryResult::SearchResults(SearchResults {
+            text: "holiday".to_owned(),
+            matches: vec![node()],
+        }),
+        QueryResult::Accounts(AccountList { accounts: vec![account()] }),
+        QueryResult::StorageStats(StorageStatsReport {
+            total_capacity_bytes: 100_000,
+            used_capacity_bytes: 25_000,
+            available_bytes: 75_000,
+            accounts: vec![AccountUsage {
+                account_id: account_id(),
+                total_capacity_bytes: Some(100_000),
+                used_capacity_bytes: 25_000,
+                reserved_bytes: 1_000,
+            }],
+        }),
+        QueryResult::RecoveryStatus(RecoveryStatusReport { copies_present: 5, copies_total: 5 }),
+        QueryResult::Settings(SettingsSnapshot {
+            encryption_default: EncryptionMode::Plain,
+            password_at_launch: true,
+        }),
+        QueryResult::Operations(OperationList {
+            operations: vec![OperationSummary {
+                request_id: request_id(),
+                kind: OperationKind::UploadFiles,
+                state: OperationState::Running,
+                progress: progress(),
+            }],
+        }),
+    ]
+}
+
+#[test]
+fn every_query_round_trips() {
+    for query in query_samples() {
+        round_trip(&query);
+    }
+}
+
+#[test]
+fn query_encoding_uses_the_query_tag() {
+    let query = Query::Search { text: "holiday".to_owned(), limit: None };
+    let mut bytes = Vec::new();
+    ciborium::into_writer(&query, &mut bytes).unwrap();
+    let value: ciborium::Value = ciborium::from_reader(bytes.as_slice()).unwrap();
+    let map = value.as_map().unwrap();
+    let tag_key = ciborium::Value::Text("query".to_owned());
+    let tag_value =
+        map.iter().find(|(key, _)| key == &tag_key).map(|(_, value)| value.clone()).unwrap();
+    assert_eq!(tag_value, ciborium::Value::Text("Search".to_owned()));
+}
+
+#[test]
+fn every_query_result_round_trips() {
+    for result in result_samples() {
+        round_trip(&result);
+    }
+}
+
+#[test]
+fn search_result_preserves_the_original_text_and_matches() {
+    let result = QueryResult::SearchResults(SearchResults {
+        text: "holiday".to_owned(),
+        matches: vec![node()],
+    });
+    let restored: QueryResult = decoded(&result);
+    match restored {
+        QueryResult::SearchResults(SearchResults { text, matches }) => {
+            assert_eq!(text, "holiday");
+            assert_eq!(matches, vec![node()]);
+        }
+        other => panic!("unexpected result {other:?}"),
+    }
+}
+
+#[test]
+fn file_detail_preserves_hashes_media_and_flag_reason() {
+    let detail = file_detail();
+    let restored: FileDetail = decoded(&detail);
+    assert_eq!(restored, detail);
+    assert_eq!(restored.key_version, Some(KeyVersion(1)));
+    assert_eq!(restored.flagged_reason, Some(FlagReason::ProviderChecksumMismatch));
+}
+
+#[test]
+fn storage_stats_preserve_per_account_usage() {
+    let result = QueryResult::StorageStats(StorageStatsReport {
+        total_capacity_bytes: 100_000,
+        used_capacity_bytes: 25_000,
+        available_bytes: 75_000,
+        accounts: vec![AccountUsage {
+            account_id: account_id(),
+            total_capacity_bytes: Some(100_000),
+            used_capacity_bytes: 25_000,
+            reserved_bytes: 1_000,
+        }],
+    });
+    let restored: QueryResult = decoded(&result);
+    match restored {
+        QueryResult::StorageStats(stats) => {
+            assert_eq!(stats.available_bytes, 75_000);
+            assert_eq!(stats.accounts.len(), 1);
+            let usage = stats.accounts.first().unwrap();
+            assert_eq!(usage.reserved_bytes, 1_000);
+        }
+        other => panic!("unexpected result {other:?}"),
+    }
+}
+
+#[test]
+fn operation_kind_mirrors_every_command_kind() {
+    let kinds = [
+        OperationKind::ConnectAccount,
+        OperationKind::DisconnectAccount,
+        OperationKind::RemoveAccount,
+        OperationKind::CreateVault,
+        OperationKind::UnlockVault,
+        OperationKind::UnlockWithRecoveryKey,
+        OperationKind::ChangePassword,
+        OperationKind::RegenerateRecoveryKeys,
+        OperationKind::RotateVaultKey,
+        OperationKind::UploadFiles,
+        OperationKind::DownloadFile,
+        OperationKind::CreateFolder,
+        OperationKind::Rename,
+        OperationKind::Move,
+        OperationKind::Delete,
+        OperationKind::SetEncryptionDefault,
+        OperationKind::CancelOperation,
+    ];
+    assert_eq!(kinds.len(), 17);
+    for kind in kinds {
+        round_trip(&kind);
+    }
+}
+
+#[test]
+fn operation_summary_carries_progress_and_state() {
+    let summary = OperationSummary {
+        request_id: request_id(),
+        kind: OperationKind::DownloadFile,
+        state: OperationState::Completed,
+        progress: Progress { completed: 100, total: Some(100), unit: ProgressUnit::Steps },
+    };
+    let restored: OperationSummary = decoded(&summary);
+    assert_eq!(restored, summary);
+    assert_eq!(restored.progress.total, Some(100));
+}
