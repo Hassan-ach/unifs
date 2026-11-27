@@ -496,6 +496,10 @@ impl VaultState {
         {
             return Err(Error::invariant());
         }
+        let root = self.nodes.get(&self.root).ok_or_else(Error::invariant)?;
+        if root.parent_id.is_some() || root.kind != NodeKind::Folder {
+            return Err(Error::invariant());
+        }
         if rotation_from_pending(&self.pending_ops) != self.open_rotation {
             return Err(Error::rotation_pending());
         }
