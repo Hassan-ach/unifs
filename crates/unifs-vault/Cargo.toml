@@ -22,4 +22,5 @@ unifs-crypto = { path = "../unifs-crypto" }
 
 [dev-dependencies]
 proptest = "1.9.0"
+uuid = "1.29.3"
 unifs-support = { path = "../unifs-support", features = ["test-util"] }

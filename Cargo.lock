@@ -2442,6 +2442,7 @@ dependencies = [
  "unifs-crypto",
  "unifs-support",
  "unifs-types",
+ "uuid",
 ]
 
 [[package]]

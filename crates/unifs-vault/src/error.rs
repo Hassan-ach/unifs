@@ -25,7 +25,6 @@ const CATALOG: &[(&str, ErrorKind)] = &[
     ("vault.integrity.cbor_depth", ErrorKind::Integrity),
     ("vault.integrity.cbor_limit", ErrorKind::Integrity),
     ("vault.integrity.trailing", ErrorKind::Integrity),
-    ("vault.integrity.shape", ErrorKind::Integrity),
     ("vault.encode.revision", ErrorKind::Bug),
     ("vault.decode.limit", ErrorKind::Bug),
     ("vault.revision.base_mismatch", ErrorKind::Conflict),
@@ -90,6 +89,26 @@ impl Error {
 
     pub(crate) fn rng_entropy() -> Self {
         Self::bug("vault.rng.entropy_unavailable")
+    }
+
+    pub(crate) fn cbor() -> Self {
+        Self::integrity("vault.integrity.cbor")
+    }
+
+    pub(crate) fn cbor_structure() -> Self {
+        Self::integrity("vault.integrity.cbor_structure")
+    }
+
+    pub(crate) fn cbor_depth() -> Self {
+        Self::integrity("vault.integrity.cbor_depth")
+    }
+
+    pub(crate) fn cbor_limit() -> Self {
+        Self::integrity("vault.integrity.cbor_limit")
+    }
+
+    pub(crate) fn trailing() -> Self {
+        Self::integrity("vault.integrity.trailing")
     }
 
     pub(crate) fn integrity(code: &'static str) -> Self {

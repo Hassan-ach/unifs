@@ -12,7 +12,6 @@ vault.integrity.cbor_structure	Integrity
 vault.integrity.cbor_depth	Integrity
 vault.integrity.cbor_limit	Integrity
 vault.integrity.trailing	Integrity
-vault.integrity.shape	Integrity
 vault.encode.revision	Bug
 vault.decode.limit	Bug
 vault.revision.base_mismatch	Conflict
