@@ -1,6 +1,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 mod aead;
+mod container;
 mod envelope;
 mod error;
 mod key_schedule;
@@ -9,6 +10,11 @@ mod recovery;
 mod recovery_copy;
 mod secret;
 
+pub use container::{
+    container_stored_size, segment_count, segment_plaintext_len, segments_covering,
+    stored_range_for_segments, ContainerContentType, ContainerHeader, CONTAINER_HEADER_LEN,
+    CONTAINER_MAGIC, CONTAINER_NONCE_PREFIX_LEN, MAX_SEGMENT_SIZE_BYTES, MIN_SEGMENT_SIZE_BYTES,
+};
 pub use envelope::{
     open_envelope, open_envelope_header, seal_envelope, EnvelopeHeader, OpenedEnvelope,
     ENVELOPE_HEADER_LEN, ENVELOPE_MAGIC, ENVELOPE_NONCE_LEN, ENVELOPE_SALT_LEN,
