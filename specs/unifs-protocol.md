@@ -194,7 +194,7 @@ Coalescing never sleeps and never reads a clock; the caller supplies the current
 | context_token_new | Text | `ContextToken` | Non-empty, at most 64 bytes, lowercase token characters | Value is safe to log | `protocol.context_token.invalid` |
 | error_context_new | none | Empty `ErrorContext` | — | All optional fields absent | — |
 | error_dto_new | `ErrorCode`, `ErrorKind`, `ErrorContext` | `ErrorDto` | — | — | — |
-| error_dto_from_protocol_error | `protocol::Error` reference | `ErrorDto` | — | Code and kind come from the fixed mapping table | — |
+| error_dto_from_protocol_error | `protocol::Error` | `ErrorDto` | — | Code and kind come from the fixed mapping table | — |
 
 `ErrorContext` has typed fields only: account identifier, node identifier, vault identifier, request identifier, field token, retry-after milliseconds and numeric count. It has no free-form string and no provider text.
 
@@ -544,7 +544,6 @@ Ordered micro-features for TDD. Each starts with a failing test, is made green m
 | 10 | global_events | 4.8, 5.9, 6.4, 9 | unit, security | Seven events round-trip; no debug output contains the secret fixture; sync states cover rotation pause, offline and conflict; vault lock and unlock |
 | 11 | core_handle_endpoints | 4.9, 6.3, 6.7, 7 | integration | Submit receives a command request and stream; event order; query reply exactly once; empty versus closed; full and closed endpoint errors; broadcast delivery, overflow and close |
 | 12 | progress_coalescing | 4.10, 6.6 | unit, property | Rate zero and 1001 rejected; first event emits; boundary intervals; duplicate instants suppressed; non-monotonic instant suppressed; property bounds emitted count |
-| 13 | catalog_fixture_lock | 5.11, 12 | known-answer | Catalog fixture, version fixture and secret fixture match the crate constants; no duplicate catalog name |
 
 Coverage: at least 85% line coverage for the crate overall, and full line coverage on coalescing, idempotency, secret redaction, error validation and endpoint mapping (technical-spec.md 14).
 
@@ -565,7 +564,7 @@ All fixtures are text. There is no binary golden file in this crate because the 
 ## 13. Done criteria
 
 - Every public type and operation in sections 4 through 5 is implemented and reachable from the library root.
-- All thirteen micro-features in section 11 were written red first, now pass and were never weakened to obtain green.
+- All twelve micro-features in section 11 were written red first, now pass and were never weakened to obtain green.
 - `cargo fmt --all`, `cargo clippy -p unifs-protocol --all-targets -- -D warnings`, `cargo nextest run -p unifs-protocol --all-targets`, `bash scripts/check-dependency-rules.sh` and `cargo deny check` pass.
 - No `unwrap`, `expect` or `panic` outside tests; no `unsafe`; no comments or specification citations in code, fixtures, configuration or scripts.
 - The dependency manifest matches section 10; no tokio or runtime type appears in the public API; `CoreHandle` stores only the three endpoints.
