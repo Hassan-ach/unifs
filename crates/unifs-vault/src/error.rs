@@ -235,6 +235,10 @@ impl Error {
         Self::conflict("vault.compaction.gap")
     }
 
+    pub(crate) fn rotation_blocked() -> Self {
+        Self::conflict("vault.pending.rotation_blocked")
+    }
+
     pub(crate) fn conflict(code: &'static str) -> Self {
         Self { code: Cow::Borrowed(code), kind: ErrorKind::Conflict }
     }

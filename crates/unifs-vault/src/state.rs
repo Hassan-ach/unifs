@@ -4,13 +4,55 @@ use std::fmt;
 use uuid::Uuid;
 
 use unifs_types::{
-    AccountId, AccountRecord, AccountRole, ChangeRecordHeader, FileId, KeyVersion, NodeId,
-    NodeKind, NodeRecord, PartRecord, PendingVaultOpKind, PendingVaultOpSummary, RotationScope,
-    SnapshotPayload, StorageConfig, Timestamp, ValidateShape, VaultFormatVersion, VaultId, VaultOp,
-    VaultRevision,
+    AccountId, AccountRecord, AccountRole, ChangeRecordHeader, DeviceId, FileId, KeyVersion,
+    NodeId, NodeKind, NodeRecord, PartRecord, PendingVaultOpKind, PendingVaultOpSummary,
+    RotationScope, SnapshotPayload, StorageConfig, Timestamp, ValidateShape, VaultFormatVersion,
+    VaultId, VaultOp, VaultRevision,
 };
 
 use crate::error::Error;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PendingOpsSummary {
+    total: usize,
+    migrations: usize,
+    vault_key_rotations: usize,
+    recovery_set_replacements: usize,
+    master_account_moves: usize,
+    other_device_pending: bool,
+}
+
+impl PendingOpsSummary {
+    #[must_use]
+    pub fn total(&self) -> usize {
+        self.total
+    }
+
+    #[must_use]
+    pub fn migrations(&self) -> usize {
+        self.migrations
+    }
+
+    #[must_use]
+    pub fn vault_key_rotations(&self) -> usize {
+        self.vault_key_rotations
+    }
+
+    #[must_use]
+    pub fn recovery_set_replacements(&self) -> usize {
+        self.recovery_set_replacements
+    }
+
+    #[must_use]
+    pub fn master_account_moves(&self) -> usize {
+        self.master_account_moves
+    }
+
+    #[must_use]
+    pub fn other_device_pending(&self) -> bool {
+        self.other_device_pending
+    }
+}
 
 #[derive(Clone)]
 pub struct VaultState {
@@ -163,6 +205,33 @@ impl VaultState {
     #[must_use]
     pub fn open_rotation(&self) -> Option<RotationScope> {
         self.open_rotation
+    }
+
+    #[must_use]
+    pub fn pending_summary(&self, device_id: DeviceId) -> PendingOpsSummary {
+        let mut summary = PendingOpsSummary::default();
+        for pending in self.pending_ops.values() {
+            summary.total += 1;
+            match pending.kind {
+                PendingVaultOpKind::Migration => summary.migrations += 1,
+                PendingVaultOpKind::VaultKeyRotation => summary.vault_key_rotations += 1,
+                PendingVaultOpKind::RecoverySetReplacement => {
+                    summary.recovery_set_replacements += 1;
+                }
+                PendingVaultOpKind::MasterAccountMove => summary.master_account_moves += 1,
+            }
+            if pending.started_by_device != device_id {
+                summary.other_device_pending = true;
+            }
+        }
+        summary
+    }
+
+    pub fn rotation_guard(&self, device_id: DeviceId) -> Result<(), Error> {
+        if self.pending_ops.values().any(|pending| pending.started_by_device != device_id) {
+            return Err(Error::rotation_blocked());
+        }
+        Ok(())
     }
 
     pub fn apply_change_record(mut self, record: &ChangeRecordHeader) -> Result<Self, Error> {
