@@ -97,6 +97,7 @@ pub fn test_config() -> AppConfig {
     build_config([
         ("sync.poll_interval", ConfigValue::U64(20)),
         ("transport.max_retries", ConfigValue::U32(1)),
+        ("transport.piece_size", ConfigValue::U32(1)),
         ("placement.headroom", ConfigValue::U64(0)),
         ("argon2.memory_kib", ConfigValue::U32(19_456)),
         ("argon2.iterations", ConfigValue::U32(2)),
@@ -154,7 +155,10 @@ impl Harness {
         request_id: RequestId,
         command: Command,
     ) -> Vec<unifs_protocol::RequestEvent> {
-        let handle = self.submit_with_id(request_id, command);
+        self.wait(self.submit_with_id(request_id, command)).await
+    }
+
+    pub async fn wait(&self, handle: CommandHandle) -> Vec<unifs_protocol::RequestEvent> {
         let mut events = Vec::new();
         loop {
             let event = handle.event_receiver().recv().await.expect("request event");

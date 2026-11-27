@@ -667,3 +667,41 @@ fn builder_rejects_incomplete_or_invalid_configuration() {
         "app.config.gdrive"
     );
 }
+
+#[tokio::test]
+async fn cancelling_a_queued_operation_stops_it_before_it_runs() {
+    let harness = ready_harness().await;
+    harness.files.put("/in/large.bin", &vec![7u8; 100_000]);
+    harness.files.put("/in/queued.bin", b"queued");
+    let first = harness.submit(Command::UploadFiles {
+        parent_id: root_id(),
+        paths: vec![PathBuf::from("/in/large.bin")],
+        encryption: None,
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    let queued_id = harness.request_id();
+    let second = harness.submit_with_id(
+        queued_id,
+        Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/queued.bin")],
+            encryption: None,
+        },
+    );
+    let cancelled =
+        harness.submit_and_wait(Command::CancelOperation { target_request_id: queued_id }).await;
+    assert!(matches!(common::completed(&cancelled), CommandResult::OperationCancelled { .. }));
+    let first_events = harness.wait(first).await;
+    assert!(matches!(common::completed(&first_events), CommandResult::UploadCompleted { .. }));
+    let second_events = harness.wait(second).await;
+    assert_eq!(common::failed(&second_events).code.as_str(), "app.operation.cancelled");
+    let cancelled_state = match harness.query(Query::GetOperations).await {
+        QueryReply::Ok(QueryResult::Operations(list)) => list
+            .operations
+            .into_iter()
+            .find(|operation| operation.request_id == queued_id)
+            .map(|operation| operation.state),
+        other => panic!("unexpected reply {other:?}"),
+    };
+    assert_eq!(cancelled_state, Some(unifs_protocol::OperationState::Cancelled));
+}

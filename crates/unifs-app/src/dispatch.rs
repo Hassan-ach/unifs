@@ -4,7 +4,10 @@ use async_channel::Receiver;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 use tokio::sync::Mutex;
-use unifs_protocol::{CommandRequest, QueryEnvelope, QueryReply, RequestEvent, RequestEventSender};
+use unifs_protocol::{
+    Command, CommandRequest, CommandResult, QueryEnvelope, QueryReply, RequestEvent,
+    RequestEventSender,
+};
 use unifs_types::RequestId;
 
 use crate::commands;
@@ -80,8 +83,16 @@ async fn handle_command(
                 return;
             }
             operations.mark_running(request_id);
-            let terminal =
-                execute(&state, request_id, &command, &events, &new_operation.cancel).await;
+            let terminal = if let Command::CancelOperation { target_request_id } = &command {
+                match operations.cancel(*target_request_id) {
+                    Ok(()) => RequestEvent::Completed(CommandResult::OperationCancelled {
+                        target_request_id: *target_request_id,
+                    }),
+                    Err(error) => RequestEvent::Failed(error.to_dto(Some(request_id), None)),
+                }
+            } else {
+                execute(&state, request_id, &command, &events, &new_operation.cancel).await
+            };
             let _ = events.send(terminal.clone());
             operations.finish(request_id, terminal);
             tracing::info!(command = ?kind, "command.finished");

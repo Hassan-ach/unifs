@@ -15,6 +15,9 @@ pub(crate) async fn execute(
     events: &RequestEventSender,
     cancel: &CancelFlag,
 ) -> Result<CommandResult, AppError> {
+    if cancel.is_cancelled() {
+        return Err(AppError::OperationCancelled);
+    }
     match command {
         Command::ConnectAccount { provider, reconnect_account_id } => {
             accounts::connect(state, *provider, *reconnect_account_id, cancel.clone()).await
