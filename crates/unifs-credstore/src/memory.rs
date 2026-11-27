@@ -1,0 +1,60 @@
+use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard};
+
+use zeroize::Zeroize;
+
+use crate::{CredStore, CredentialSlot, Error, SecretBytes};
+
+#[derive(Debug, Default)]
+pub struct MemoryCredStore {
+    entries: Mutex<BTreeMap<String, Vec<u8>>>,
+}
+
+impl MemoryCredStore {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn entries(&self) -> Result<MutexGuard<'_, BTreeMap<String, Vec<u8>>>, Error> {
+        self.entries.lock().map_err(|_| Error::internal_lock())
+    }
+}
+
+impl CredStore for MemoryCredStore {
+    fn probe(&self) -> Result<(), Error> {
+        drop(self.entries()?);
+        Ok(())
+    }
+
+    fn store(&self, slot: &CredentialSlot, secret: &SecretBytes) -> Result<(), Error> {
+        let mut entries = self.entries()?;
+        if let Some(mut previous) = entries.insert(slot.logical_key(), secret.as_bytes().to_vec()) {
+            previous.zeroize();
+        }
+        Ok(())
+    }
+
+    fn load(&self, slot: &CredentialSlot) -> Result<Option<SecretBytes>, Error> {
+        let entries = self.entries()?;
+        Ok(entries.get(&slot.logical_key()).map(|bytes| SecretBytes::new(bytes.clone())))
+    }
+
+    fn delete(&self, slot: &CredentialSlot) -> Result<(), Error> {
+        let mut entries = self.entries()?;
+        if let Some(mut previous) = entries.remove(&slot.logical_key()) {
+            previous.zeroize();
+        }
+        Ok(())
+    }
+}
+
+impl Drop for MemoryCredStore {
+    fn drop(&mut self) {
+        if let Ok(mut entries) = self.entries.lock() {
+            for bytes in entries.values_mut() {
+                bytes.zeroize();
+            }
+        }
+    }
+}
