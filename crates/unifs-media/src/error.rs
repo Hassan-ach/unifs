@@ -51,7 +51,6 @@ impl Error {
         Self { code, kind, detail }
     }
 
-    #[cfg(test)]
     pub(crate) const fn unsupported_format() -> Self {
         Self::new(
             "media.format.unsupported",
@@ -60,7 +59,6 @@ impl Error {
         )
     }
 
-    #[cfg(test)]
     pub(crate) const fn unsupported_video() -> Self {
         Self::new(
             "media.video.unsupported",
@@ -69,7 +67,6 @@ impl Error {
         )
     }
 
-    #[cfg(test)]
     pub(crate) const fn corrupt_image() -> Self {
         Self::new("media.image.corrupt", ErrorKind::Integrity, ErrorDetail::CorruptImage)
     }
@@ -79,7 +76,6 @@ impl Error {
         Self::new("media.video.corrupt", ErrorKind::Integrity, ErrorDetail::CorruptVideo)
     }
 
-    #[cfg(test)]
     pub(crate) const fn source_too_large() -> Self {
         Self::new(
             "media.source.too_large",
