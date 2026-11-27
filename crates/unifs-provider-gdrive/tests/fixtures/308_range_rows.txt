@@ -1,0 +1,10 @@
+# Range header | total size | expected confirmed offset or session_missing
+|0|0
+bytes=0-0|1|1
+bytes=0-262143|262144|262144
+bytes=0-262143|1000000|262144
+bytes=0-|10|session_missing
+bytes=0-x|10|session_missing
+bytes=1-2|10|session_missing
+bytes 0-1|10|session_missing
+bytes=0-18446744073709551615|18446744073709551615|session_missing

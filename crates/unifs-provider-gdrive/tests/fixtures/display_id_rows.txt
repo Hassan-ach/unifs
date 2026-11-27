@@ -1,0 +1,6 @@
+# user JSON | expected display identifier or provider.internal
+{"emailAddress":"user@example.com","displayName":"User Name","permissionId":"permission-1"}|user@example.com
+{"displayName":"User Name","permissionId":"permission-1"}|User Name
+{"emailAddress":"","displayName":"User Name","permissionId":"permission-1"}|User Name
+{"permissionId":"permission-1"}|permission-1
+{}|provider.internal

@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::fs;
 use std::sync::Arc;
 
 use serde_json::json;
@@ -114,44 +115,34 @@ async fn network_failure_during_token_exchange_returns_transient() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn display_identifier_follows_the_fallback_chain() {
-    let cases = [
-        (
-            json!({
-                "emailAddress": "user@example.com",
-                "displayName": "User Name",
-                "permissionId": "permission-1"
-            }),
-            Ok("user@example.com"),
-        ),
-        (json!({ "displayName": "User Name", "permissionId": "permission-1" }), Ok("User Name")),
-        (
-            json!({
-                "emailAddress": "",
-                "displayName": "User Name",
-                "permissionId": "permission-1"
-            }),
-            Ok("User Name"),
-        ),
-        (json!({ "permissionId": "permission-1" }), Ok("permission-1")),
-        (json!({}), Err("provider.internal")),
-    ];
-    for (user, expected) in cases {
+async fn display_identifier_follows_the_fixture_fallback_chain() {
+    let text =
+        fs::read_to_string("tests/fixtures/display_id_rows.txt").expect("the fixture must exist");
+    let mut rows = 0;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (user_text, expected) = line.split_once('|').expect("fixture rows are pipe-separated");
+        let user: serde_json::Value =
+            serde_json::from_str(user_text).expect("fixture user JSON parses");
         let server = MockServer::start().await;
         mount_token(&server).await;
         mount_about(&server, user).await;
         let clock = Arc::new(common::stepped_clock());
         let host = common::RecordingHost::with_callback(clock, "test-code");
         let result = factory(common::config(&server.uri())).authorize(&host).await;
-        match expected {
-            Ok(identifier) => {
-                let account = result.expect("authorize succeeds");
-                assert_eq!(account.display_identifier.as_str(), identifier);
+        if expected == "provider.internal" {
+            match result {
+                Ok(_) => panic!("authorize must fail: {line}"),
+                Err(error) => assert_eq!(error.code(), expected, "row: {line}"),
             }
-            Err(code) => match result {
-                Ok(_) => panic!("authorize must fail with {code}"),
-                Err(error) => assert_eq!(error.code(), code),
-            },
+        } else {
+            let account = result.expect("authorize succeeds");
+            assert_eq!(account.display_identifier.as_str(), expected, "row: {line}");
         }
+        rows += 1;
     }
+    assert_eq!(rows, 5);
 }
