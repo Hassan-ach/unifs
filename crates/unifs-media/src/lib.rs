@@ -14,7 +14,9 @@ pub use probe::{
     detect_mime, probe_media, MediaKind, MediaProbe, MAX_DECODE_ALLOC_BYTES, MAX_SOURCE_EDGE,
     MAX_SOURCE_PIXELS,
 };
-pub use thumbnail::{render_thumbnail, Thumbnail, JPEG_MIME_TYPE};
+pub use thumbnail::{
+    render_frame_thumbnail, render_thumbnail, RgbFrame, Thumbnail, JPEG_MIME_TYPE,
+};
 
 #[cfg(test)]
 mod unit_tests;

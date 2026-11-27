@@ -100,7 +100,6 @@ impl Error {
         )
     }
 
-    #[cfg(test)]
     pub(crate) const fn frame_dimensions() -> Self {
         Self::new(
             "media.frame.dimensions_invalid",
@@ -109,7 +108,6 @@ impl Error {
         )
     }
 
-    #[cfg(test)]
     pub(crate) const fn frame_length() -> Self {
         Self::new(
             "media.frame.length_mismatch",

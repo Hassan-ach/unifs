@@ -8,7 +8,7 @@ use crate::error::Error;
 use crate::policy::ThumbnailPolicy;
 use crate::probe::{
     exif_orientation, is_supported_image, read_image_dimensions, MAX_DECODE_ALLOC_BYTES,
-    MAX_SOURCE_EDGE,
+    MAX_SOURCE_EDGE, MAX_SOURCE_PIXELS,
 };
 
 pub const JPEG_MIME_TYPE: &str = "image/jpeg";
@@ -123,4 +123,59 @@ fn fit_long_edge(width: u32, height: u32, max_edge: u32) -> (u32, u32) {
             .max(1)
     };
     (scaled(width), scaled(height))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RgbFrame<'a> {
+    width: u32,
+    height: u32,
+    pixels: &'a [u8],
+}
+
+impl<'a> RgbFrame<'a> {
+    pub fn new(width: u32, height: u32, pixels: &'a [u8]) -> Result<Self, Error> {
+        if width == 0 || height == 0 {
+            return Err(Error::frame_dimensions());
+        }
+        if width > MAX_SOURCE_EDGE || height > MAX_SOURCE_EDGE {
+            return Err(Error::source_too_large());
+        }
+        let area =
+            u64::from(width).checked_mul(u64::from(height)).ok_or_else(Error::frame_dimensions)?;
+        if area > MAX_SOURCE_PIXELS {
+            return Err(Error::source_too_large());
+        }
+        let expected = area
+            .checked_mul(3)
+            .and_then(|count| usize::try_from(count).ok())
+            .ok_or_else(Error::frame_dimensions)?;
+        if pixels.len() != expected {
+            return Err(Error::frame_length());
+        }
+        Ok(Self { width, height, pixels })
+    }
+
+    #[must_use]
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    #[must_use]
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    #[must_use]
+    pub fn pixels(&self) -> &'a [u8] {
+        self.pixels
+    }
+}
+
+pub fn render_frame_thumbnail(
+    frame: RgbFrame<'_>,
+    policy: &ThumbnailPolicy,
+) -> Result<Thumbnail, Error> {
+    let image = RgbImage::from_raw(frame.width, frame.height, frame.pixels.to_vec())
+        .ok_or_else(Error::frame_dimensions)?;
+    encode_with_budget(image, policy)
 }
