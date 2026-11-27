@@ -14,3 +14,12 @@ name = "unifs_protocol"
 
 [dependencies]
 unifs-types = { path = "../unifs-types" }
+serde = { version = "1.0.228", features = ["derive"] }
+zeroize = "1.9.2"
+thiserror = "2.0.17"
+async-channel = "2.5.0"
+async-broadcast = "0.7.2"
+
+[dev-dependencies]
+ciborium = "0.2.2"
+proptest = "1.9.0"

@@ -155,7 +155,7 @@ The eight queries are exactly those in technical-spec.md 5.1 and return exactly 
 
 ### 4.8 Global events
 
-The eight global events are exactly those in technical-spec.md 5.1. None carries a secret, a password, a recovery key, a token or raw provider text. `OperationProgress` is the broadcast view of progress for dashboard and file-browser activity; the per-request `Progress` remains authoritative for the submitting caller.
+The seven global events are exactly those in technical-spec.md 5.1. None carries a secret, a password, a recovery key, a token or raw provider text. `OperationProgress` is the broadcast view of progress for dashboard and file-browser activity; the per-request `Progress` remains authoritative for the submitting caller.
 
 ### 4.9 Core handle and endpoints
 
@@ -539,7 +539,7 @@ Ordered micro-features for TDD. Each starts with a failing test, is made green m
 | 7 | command_results | 4.5, 5.4, 5.7, 6.5 | unit, security | All sixteen results round-trip; recovery key result debug is redacted; unlock method distinction; node and account summaries round-trip |
 | 8 | query_catalog_and_results | 4.6, 5.5, 5.6, 5.7 | unit, known-answer | All eight queries and all eight results round-trip; account display identifier is redacted in debug; node split, encryption and integrity indicators survive |
 | 9 | request_events | 4.7, 5.8, 6.2 | unit | Four events round-trip; only completed and failed are terminal; progress payload survives |
-| 10 | global_events | 4.8, 5.9, 6.4, 9 | unit, security | Eight events round-trip; no debug output contains the secret fixture; sync states cover rotation pause, offline and conflict; vault lock and unlock |
+| 10 | global_events | 4.8, 5.9, 6.4, 9 | unit, security | Seven events round-trip; no debug output contains the secret fixture; sync states cover rotation pause, offline and conflict; vault lock and unlock |
 | 11 | core_handle_endpoints | 4.9, 6.3, 6.7, 7 | integration | Submit receives a command request and stream; event order; query reply exactly once; empty versus closed; full and closed endpoint errors; broadcast delivery, overflow and close |
 | 12 | progress_coalescing | 4.10, 6.6 | unit, property | Rate zero and 1001 rejected; first event emits; boundary intervals; duplicate instants suppressed; non-monotonic instant suppressed; property bounds emitted count |
 | 13 | catalog_fixture_lock | 5.11, 12 | known-answer | Catalog fixture, version fixture and secret fixture match the crate constants; no duplicate catalog name |
