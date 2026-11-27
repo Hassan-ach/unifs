@@ -351,7 +351,71 @@ impl VaultState {
                 touched_nodes.insert(*node_id);
                 Ok(())
             }
-            _ => Err(Error::invariant()),
+            VaultOp::PartsSet { file_id, parts } => {
+                let node = self.nodes.get(file_id).ok_or_else(Error::node_missing)?;
+                if node.kind != NodeKind::File {
+                    return Err(Error::not_a_file());
+                }
+                for (position, part_record) in parts.iter().enumerate() {
+                    part_record.validate_shape()?;
+                    if part_record.file_id != *file_id {
+                        return Err(Error::part_file());
+                    }
+                    let expected = u32::try_from(position).map_err(|_| Error::part_index())?;
+                    if part_record.part_index.0 != expected {
+                        return Err(Error::part_index());
+                    }
+                    if !self.accounts.contains_key(&part_record.account_id) {
+                        return Err(Error::account_missing());
+                    }
+                }
+                if parts.is_empty() {
+                    self.parts.remove(file_id);
+                } else {
+                    self.parts.insert(*file_id, parts.clone());
+                }
+                Ok(())
+            }
+            VaultOp::ConfigChanged { patch } => {
+                if let Some(version) = patch.vault_format_version {
+                    if version.0 < self.storage_config.vault_format_version.0 {
+                        return Err(Error::format_downgrade());
+                    }
+                    self.storage_config.vault_format_version = version;
+                    self.format_version = version;
+                }
+                if let Some(encryption_default) = patch.encryption_default {
+                    self.storage_config.encryption_default = encryption_default;
+                }
+                if let Some(segment_size) = patch.container_segment_size_bytes {
+                    self.storage_config.container_segment_size_bytes = segment_size;
+                }
+                Ok(())
+            }
+            VaultOp::PendingOpSet { summary } => {
+                self.pending_ops.insert(summary.op_id, summary.clone());
+                Ok(())
+            }
+            VaultOp::PendingOpCleared { op_id } => {
+                if self.pending_ops.remove(op_id).is_none() {
+                    return Err(Error::pending_missing());
+                }
+                Ok(())
+            }
+            VaultOp::RotationStarted { scope, device_id: _ } => {
+                if self.open_rotation.is_some() {
+                    return Err(Error::rotation_open());
+                }
+                self.open_rotation = Some(*scope);
+                Ok(())
+            }
+            VaultOp::RotationFinished { scope } => {
+                if self.open_rotation != Some(*scope) {
+                    return Err(Error::rotation_not_open());
+                }
+                self.open_rotation = None;
+                Ok(())
+            }
         }
     }
 

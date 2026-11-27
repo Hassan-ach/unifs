@@ -203,6 +203,26 @@ impl Error {
         Self::integrity("vault.replay.folder_not_empty")
     }
 
+    pub(crate) fn part_file() -> Self {
+        Self::integrity("vault.replay.part_file")
+    }
+
+    pub(crate) fn format_downgrade() -> Self {
+        Self::integrity("vault.replay.format_downgrade")
+    }
+
+    pub(crate) fn pending_missing() -> Self {
+        Self::integrity("vault.replay.pending_missing")
+    }
+
+    pub(crate) fn rotation_open() -> Self {
+        Self::integrity("vault.replay.rotation_open")
+    }
+
+    pub(crate) fn rotation_not_open() -> Self {
+        Self::integrity("vault.replay.rotation_not_open")
+    }
+
     pub(crate) fn conflict(code: &'static str) -> Self {
         Self { code: Cow::Borrowed(code), kind: ErrorKind::Conflict }
     }
