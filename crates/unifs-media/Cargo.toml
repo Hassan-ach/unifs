@@ -13,4 +13,5 @@ workspace = true
 name = "unifs_media"
 
 [dependencies]
+thiserror = "2.0.17"
 unifs-types = { path = "../unifs-types" }

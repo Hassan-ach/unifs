@@ -1701,6 +1701,7 @@ dependencies = [
 name = "unifs-media"
 version = "0.1.0"
 dependencies = [
+ "thiserror",
  "unifs-types",
 ]
 
