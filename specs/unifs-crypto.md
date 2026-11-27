@@ -481,28 +481,19 @@ Ordered micro-features for TDD. Each starts with a failing test verified to fail
 
 | # | Name | Spec section | Layer | Key cases |
 | --- | --- | --- | --- | --- |
-| 1 | error_catalog | 7 | unit | Every code's literal string and kind; no secret context; Display equals code |
-| 2 | secret_types | 4.4, 9 | unit | Redacted Debug for keys, recovery keys and key lists; shared access; zeroizing drop path exercised; no Clone on public key lists |
-| 3 | hkdf_key_schedule | 4.1, 5.3 | known-answer, unit | Fixed lookup, copy, file v1 and v3 vectors; label separation; version encoded as 4 big-endian bytes; salt uses file ID |
-| 4 | argon2_envelope_key | 4.1, 6.1 | known-answer, unit | RFC 9106 Argon2id vector; fixed in-range CLI vector; bounds below and above rejected before derivation; policy from config |
-| 5 | recovery_key_text | 5.3 | known-answer, property | Fixed payload to text golden; round trip; case, dashes, whitespace and O/I/L aliases; wrong length; invalid symbol; checksum typo; version byte |
-| 6 | recovery_derivations | 4.1, 5.4 | known-answer, unit | Lookup hex stable and distinct from copy key; two different keys never collide in fixtures; lookup cannot decrypt |
-| 7 | envelope_seal_open | 4.2, 5.1, 5.2 | known-answer, unit | Round trip; revision preserved; wrong password; golden envelope bytes from fixed salt, nonce, keys and policy |
-| 8 | envelope_bounds_and_tamper | 6.1, 6.2 | unit | Truncation at every header boundary; bad magic, version, KDF id; out-of-range parameters; body cap; flipped ciphertext, nonce, salt, revision and parameter bytes; bad CBOR; trailing bytes |
-| 9 | envelope_body_shape | 5.2 | unit | Empty vault list; three vault keys; zero or two file keys; zero key version; duplicate versions; 31- and 33-byte keys; unknown field |
-| 10 | keys_blob | 4.4, 5.2 | unit, known-answer | Blob round trip; same bytes as the envelope body schema; cap; shape and CBOR failures; Debug redaction |
-| 11 | recovery_copy | 4.3, 5.4 | known-answer, unit | Golden copy; round trip; wrong recovery key; tampered header and body; truncated; oversized body; lookup-ID object naming |
-| 12 | container_header | 4.5, 5.5 | unit, known-answer | 57-byte golden header; field round trip; every truncation; magic, version, content type, key version and segment-size bounds; binding verification and mismatch |
-| 13 | container_geometry | 5.5, 5.6, 6.3 | unit, property | Segment count for zero, one byte, exact multiple, multiple plus one; stored size; segment plaintext lengths; covering ranges at boundaries; stored offsets; overflow rejection |
-| 14 | container_roundtrip | 4.5, 5.5 | known-answer, unit, property | Empty, one byte, smaller than a segment, exact multiple, multi-segment and large plaintext; golden container; header authenticated as AAD |
-| 15 | container_tamper_truncate | 5.6, 6.2 | unit, property | Flip a ciphertext bit in every segment position; remove the final segment; truncate inside a tag; append bytes; swap segments; reorder counters; wrong key; wrong flag; binding swap |
-| 16 | container_partial_reads | 4.5, 5.5, 5.6 | unit, property | Range aligned and unaligned to segments; single-byte ranges; range ending in the final segment; empty range; out-of-bounds range; partial buffer contains only covering segments and matches the full plaintext slice |
-| 17 | vault_compression_and_hash | 4.6, 5.8, 5.9 | known-answer, unit | zstd round trip at levels 1, 3 and 22; corrupt stream; output bound exceeded; level bounds; BLAKE3 empty and `abc` vectors; incremental equals one-shot |
-| 18 | password_change_journal | 6.4 | unit | Happy path; conflict retry from Started; invalid events; resume at each state; Done terminal |
-| 19 | rotation_journal | 6.5 | unit | Every step in order; resume at every state returns the correct effect; skip and repeat rejected; Done terminal |
-| 20 | recovery_replacement_journal | 6.6 | unit | Five distinct IDs enforced; every path including EnvelopeUnchanged; rollback before confirmation; forward-only after; crash decision at every state; lookup IDs never keys |
-| 21 | property_suites | 4.2, 4.3, 4.5, 5.3 | property | Random plaintext and segment sizes round trip; every single-bit ciphertext flip fails; random recovery payloads round trip; decode never returns a payload failing its checksum; stored size and covering ranges agree |
-| 22 | secret_hygiene | 9 | security | Debug of every secret type contains no key bytes or recovery text; error Display and Debug contain no secret; captured test logs contain no fixture secret |
+| 1 | error_catalog_and_secret_types | 4.9, 7, 9 | unit | Every code's literal string and kind; no secret context; Display equals code; redacted Debug for keys and byte secrets; deterministic generation from an injected RNG; entropy failure mapping |
+| 2 | recovery_key_text | 5.3 | known-answer, unit, property | Fixed payload to text golden; round trip; case, dashes, whitespace and O/I/L aliases; wrong length; invalid symbol; checksum typo; version byte; 32 random-byte inputs round trip |
+| 3 | key_schedule | 4.1, 5.2, 5.3 | known-answer, unit | Pinned Argon2id vectors at two parameter sets; pinned lookup, copy and file-key vectors; label and salt separation; version as 4 big-endian bytes; bounds below and above rejected before derivation; policy from config |
+| 4 | key_lists_and_blob | 4.4, 5.2 | unit, property | Envelope and blob round trip; canonical field order; count, version, key-length, duplicate, unknown-field and trailing-byte rejection; 4096-byte cap; redacted Debug; random valid versions round trip |
+| 5 | envelope_seal_open | 4.2, 5.1, 5.2, 6.1 | known-answer, unit | Round trip; revision preserved; two-vault-key rotation envelope; wrong password; header view; golden envelope; policy refusal |
+| 6 | envelope_bounds_and_tamper | 6.1 | unit | Truncation at every header and tag boundary; magic, version, KDF id; out-of-range parameters; body cap; flipped ciphertext, nonce, salt, revision and in-range parameter bytes |
+| 7 | recovery_copy | 4.3, 5.4 | known-answer, unit | Golden copy; round trip; wrong recovery key; tampered header and body; truncation; oversized body; UNFR header |
+| 8 | container_header_and_geometry | 4.5, 5.5, 6.3 | unit, property | 57-byte golden header; field round trip; every truncation; magic, version, content type, key version and segment-size bounds; binding verification; segment count, stored size, segment plaintext lengths, covering ranges, stored offsets and overflow |
+| 9 | container_roundtrip | 4.5, 5.5 | known-answer, unit, property | Empty, one byte, smaller than a segment, exact multiple, multi-segment and random plaintexts; golden container; exact stored size; wrong key; random length and segment-size properties |
+| 10 | container_tamper_and_partial_reads | 5.6, 6.2 | unit, property | Flip a ciphertext bit at every segment position; remove the final segment; truncate a tag; append bytes; swap segments; wrong flag; binding and segment-size changes; covering-segment-only reads; emitted and unauthenticated ranges; range bounds; random ranges match the plaintext slice |
+| 11 | compression_and_hash | 4.6, 5.8, 5.9 | known-answer, unit, property | zstd round trip at levels 1, 3 and 22; level bounds; corrupt and truncated streams; output bound; BLAKE3 empty and `abc` vectors; incremental equals one-shot and is order-sensitive |
+| 12 | key_operation_journals | 6.4, 6.5, 6.6 | unit | Password happy path and conflict retry; rotation every step and resume; skip and repeat rejected; recovery five-distinct-ID rule; unchanged-envelope path; rollback before confirmation; forward-only after; crash decision at every state; lookup IDs never keys |
+| 13 | secret_hygiene_and_robustness | 4.2, 4.3, 4.5, 9 | security, property | Debug of every secret type contains no key bytes or recovery text; errors echo no input; arbitrary byte strings never panic the envelope header, container, recovery copy or recovery text decoders |
 
 Coverage: 100% line coverage on key schedule, header validation, recovery decode, container geometry and journal transitions; at least 85% line coverage for the crate overall (technical-spec.md 14).
 
@@ -528,7 +519,7 @@ Goldens are regenerated only by an explicit format change accepted in the spec; 
 ## 13. Done criteria
 
 - Every operation in section 4 is implemented and reachable from the crate root or documented public modules.
-- All 22 micro-features in section 11 were written red first and now pass; no test was weakened, skipped or deleted.
+- All 13 micro-features in section 11 were written red first and now pass; no test was weakened, skipped or deleted.
 - `cargo fmt --all`, `cargo clippy -p unifs-crypto --all-targets -- -D warnings`, `cargo nextest run -p unifs-crypto --all-targets`, the dependency-rule script, and `cargo deny check` pass.
 - No comments, rustdoc, or spec citations exist in code, fixtures or scripts; no `unsafe`; no `unwrap`, `expect` or `panic` outside tests.
 - No I/O, OS clock, OS CSPRNG or runtime type appears in the crate; randomness is injected.
@@ -570,4 +561,4 @@ Goldens are regenerated only by an explicit format change accepted in the spec; 
 | Crockford implementation | In-crate encoder and decoder; no new dependency | AGENTS.md dependency rule |
 | Body limits and unknown fields | Reject oversize, trailing bytes and unknown fields at format version 1 | refined here for deterministic untrusted parsing |
 | Test RNG | Injected deterministic RNG in test code only; crate has no test-util feature | technical-spec.md 4.1 |
-| Micro-feature count | 22 ordered steps from error catalog through secret hygiene | section 11 |
+| Micro-feature count | 13 ordered steps from error catalog through secret hygiene | section 11 |
