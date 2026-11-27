@@ -325,3 +325,14 @@ pub fn decode_value(bytes: &[u8]) -> ciborium::Value {
 pub fn file_id_alias(id: NodeId) -> FileId {
     FileId::from_uuid(id.as_uuid())
 }
+
+pub fn record(revision: u64, base: u64, operations: Vec<VaultOp>) -> ChangeRecordHeader {
+    ChangeRecordHeader {
+        vault_id: vault_id(),
+        revision: VaultRevision(revision),
+        base_revision: VaultRevision(base),
+        device_id: device_id(),
+        created_at: now(),
+        operations,
+    }
+}

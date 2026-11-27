@@ -163,6 +163,34 @@ impl Error {
         Self::integrity("vault.replay.invariant")
     }
 
+    pub(crate) fn account_exists() -> Self {
+        Self::integrity("vault.replay.account_exists")
+    }
+
+    pub(crate) fn account_in_use() -> Self {
+        Self::integrity("vault.replay.account_in_use")
+    }
+
+    pub(crate) fn base_mismatch() -> Self {
+        Self::conflict("vault.revision.base_mismatch")
+    }
+
+    pub(crate) fn out_of_order() -> Self {
+        Self::conflict("vault.revision.out_of_order")
+    }
+
+    pub(crate) fn revision_overflow() -> Self {
+        Self::integrity("vault.revision.overflow")
+    }
+
+    pub(crate) fn rotation_pending() -> Self {
+        Self::integrity("vault.replay.rotation_pending")
+    }
+
+    pub(crate) fn conflict(code: &'static str) -> Self {
+        Self { code: Cow::Borrowed(code), kind: ErrorKind::Conflict }
+    }
+
     pub(crate) fn integrity(code: &'static str) -> Self {
         Self { code: Cow::Borrowed(code), kind: ErrorKind::Integrity }
     }

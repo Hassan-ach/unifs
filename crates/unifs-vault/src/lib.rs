@@ -15,7 +15,7 @@ pub use payload::{
     decode_change_record_payload, decode_snapshot_payload, encode_change_record_payload,
     encode_snapshot_payload,
 };
-pub use state::VaultState;
+pub use state::{replay, VaultState};
 pub use stored::{
     decode_change_record, decode_snapshot, encode_change_record, encode_snapshot, DecodeLimits,
     EncodeOptions,

@@ -4,9 +4,10 @@ use std::fmt;
 use uuid::Uuid;
 
 use unifs_types::{
-    AccountId, AccountRecord, AccountRole, FileId, KeyVersion, NodeId, NodeKind, NodeRecord,
-    PartRecord, PendingVaultOpKind, PendingVaultOpSummary, RotationScope, SnapshotPayload,
-    StorageConfig, Timestamp, ValidateShape, VaultFormatVersion, VaultId, VaultRevision,
+    AccountId, AccountRecord, AccountRole, ChangeRecordHeader, FileId, KeyVersion, NodeId,
+    NodeKind, NodeRecord, PartRecord, PendingVaultOpKind, PendingVaultOpSummary, RotationScope,
+    SnapshotPayload, StorageConfig, Timestamp, ValidateShape, VaultFormatVersion, VaultId, VaultOp,
+    VaultRevision,
 };
 
 use crate::error::Error;
@@ -164,6 +165,116 @@ impl VaultState {
         self.open_rotation
     }
 
+    pub fn apply_change_record(mut self, record: &ChangeRecordHeader) -> Result<Self, Error> {
+        record.validate_shape()?;
+        if record.vault_id != self.vault_id {
+            return Err(Error::vault_id());
+        }
+        let expected = self.revision.0.checked_add(1).ok_or_else(Error::revision_overflow)?;
+        if record.revision.0 != expected {
+            return Err(Error::out_of_order());
+        }
+        if record.base_revision != self.revision {
+            return Err(Error::base_mismatch());
+        }
+
+        let mut touched_nodes = BTreeSet::new();
+        let mut touched_accounts = BTreeSet::new();
+        for operation in &record.operations {
+            self.apply_operation(operation, &mut touched_nodes, &mut touched_accounts)?;
+        }
+        self.revision = record.revision;
+        self.finish_record(&touched_nodes, &touched_accounts)?;
+        Ok(self)
+    }
+
+    fn apply_operation(
+        &mut self,
+        operation: &VaultOp,
+        _touched_nodes: &mut BTreeSet<NodeId>,
+        touched_accounts: &mut BTreeSet<AccountId>,
+    ) -> Result<(), Error> {
+        match operation {
+            VaultOp::AccountAdded { record } => {
+                if self.accounts.contains_key(&record.account_id) {
+                    return Err(Error::account_exists());
+                }
+                self.accounts.insert(record.account_id, record.clone());
+                touched_accounts.insert(record.account_id);
+                Ok(())
+            }
+            VaultOp::AccountUpdated { account_id, patch } => {
+                let account =
+                    self.accounts.get_mut(account_id).ok_or_else(Error::account_missing)?;
+                if let Some(display_identifier) = &patch.display_identifier {
+                    account.display_identifier = display_identifier.clone();
+                }
+                if let Some(status) = patch.status {
+                    account.status = status;
+                }
+                if let Some(role) = patch.role {
+                    account.role = role;
+                }
+                if let Some(total) = patch.total_capacity_bytes {
+                    account.total_capacity_bytes = total;
+                }
+                if let Some(used) = patch.used_capacity_bytes {
+                    account.used_capacity_bytes = used;
+                }
+                if let Some(references) = &patch.provider_references {
+                    account.provider_references = references.clone();
+                }
+                touched_accounts.insert(*account_id);
+                Ok(())
+            }
+            VaultOp::AccountRemoved { account_id } => {
+                if !self.accounts.contains_key(account_id) {
+                    return Err(Error::account_missing());
+                }
+                if self
+                    .parts
+                    .values()
+                    .flatten()
+                    .any(|part_record| part_record.account_id == *account_id)
+                {
+                    return Err(Error::account_in_use());
+                }
+                self.accounts.remove(account_id);
+                Ok(())
+            }
+            _ => Err(Error::invariant()),
+        }
+    }
+
+    fn finish_record(
+        &self,
+        touched_nodes: &BTreeSet<NodeId>,
+        touched_accounts: &BTreeSet<AccountId>,
+    ) -> Result<(), Error> {
+        for account_id in touched_accounts {
+            if let Some(account) = self.accounts.get(account_id) {
+                account.validate_shape()?;
+            }
+        }
+        for node_id in touched_nodes {
+            if let Some(node) = self.nodes.get(node_id) {
+                node.validate_shape()?;
+            }
+        }
+        if self.accounts.values().filter(|account| account.role == AccountRole::Master).count() != 1
+        {
+            return Err(Error::invariant());
+        }
+        let root = self.nodes.get(&self.root).ok_or_else(Error::invariant)?;
+        if root.parent_id.is_some() || root.kind != NodeKind::Folder {
+            return Err(Error::invariant());
+        }
+        if rotation_from_pending(&self.pending_ops) != self.open_rotation {
+            return Err(Error::rotation_pending());
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub fn to_snapshot_payload(&self, created_at: Timestamp) -> SnapshotPayload {
         SnapshotPayload {
@@ -196,6 +307,17 @@ impl fmt::Debug for VaultState {
             .field("open_rotation", &self.open_rotation)
             .finish()
     }
+}
+
+pub fn replay(
+    snapshot: &SnapshotPayload,
+    records: &[ChangeRecordHeader],
+) -> Result<VaultState, Error> {
+    let mut state = VaultState::from_snapshot(snapshot.clone())?;
+    for record in records {
+        state = state.apply_change_record(record)?;
+    }
+    Ok(state)
 }
 
 pub(crate) fn rotation_from_pending(
