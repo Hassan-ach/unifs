@@ -174,6 +174,38 @@ async fn ensure_location_creates_the_root_and_kind_folders() {
 }
 
 #[tokio::test]
+async fn vault_and_recovery_use_their_configured_folder_names() {
+    let cases = [
+        (LocationKind::Vault, "Vault", "vault-id"),
+        (LocationKind::Recovery, "Recovery", "recovery-id"),
+    ];
+    for (kind, name, id) in cases {
+        let server = MockServer::start().await;
+        mount_token(&server).await;
+        let root_q = raw_q("Unifs", "root");
+        let kind_q = raw_q(name, "root-id");
+        mount_list(
+            &server,
+            &root_q,
+            list_body(vec![file("root-id", "Unifs", "2026-01-01T00:00:00Z", false)]),
+            None,
+        )
+        .await;
+        mount_list(
+            &server,
+            &kind_q,
+            list_body(vec![file(id, name, "2026-01-02T00:00:00Z", false)]),
+            None,
+        )
+        .await;
+
+        let provider = restored(&server, factory_config("Unifs", "Data"));
+        let location = provider.ensure_location(kind).await.expect("ensure succeeds");
+        assert_eq!(location.as_str(), id);
+    }
+}
+
+#[tokio::test]
 async fn duplicate_folders_elect_the_earliest_creation_time() {
     let server = MockServer::start().await;
     mount_token(&server).await;
