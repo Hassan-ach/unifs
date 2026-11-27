@@ -15,8 +15,14 @@ pub struct CredentialBlob {
 
 impl CredentialBlob {
     pub fn encode_refresh_token(refresh_token: &str) -> Result<Self, Error> {
-        if refresh_token.is_empty() || refresh_token.len() > MAX_REFRESH_TOKEN_LEN {
+        if refresh_token.is_empty() {
             return Err(Error::credentials_rejected());
+        }
+        if refresh_token.len() > MAX_REFRESH_TOKEN_LEN {
+            return Err(Error::credentials_too_long(
+                length_as_u64(refresh_token.len()),
+                length_as_u64(MAX_REFRESH_TOKEN_LEN),
+            ));
         }
         let bytes = encode_versioned(refresh_token).ok_or_else(Error::credentials_rejected)?;
         if bytes.len() > CREDENTIALS_MAX_LEN {
