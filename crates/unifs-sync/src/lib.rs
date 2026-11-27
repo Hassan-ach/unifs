@@ -32,3 +32,4 @@ pub use revision::{
 };
 pub use rotation::{rotation_guard, rotation_pause_required, rotation_phase, RotationPhase};
 pub use transfer::upload_object;
+pub use transfer::upload_object;

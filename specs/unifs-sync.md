@@ -244,7 +244,7 @@ Envelope resolution follows the same steps over the envelope sequence. Its winne
 | Move would place a node under itself or a descendant | Conflict `Cycle` |
 | Local operation targets a node the post-winner state lacks | Conflict `NodeMissing` |
 | Local create uses an existing node identity | Conflict `NodeExists` |
-| Local create targets the absent parent of a root | Conflict `Root` |
+| Local create has no parent and would add a second root | Conflict `Root` |
 | Local parts set targets a folder or a missing node | Conflict `NotAFile` or `NodeMissing` |
 | Local delete targets a missing node | Conflict `NodeMissing` |
 | Local delete targets a folder that still has children | Conflict `FolderNotEmpty` |
@@ -298,7 +298,7 @@ The free-name search stops at the first ordinal the taken predicate accepts as f
 4. When a rotation started by the requesting device is observed, continue normally.
 5. Group listed candidates by revision and select the winner for each group.
 6. For every already applied revision that appears in the listing, compare the listed winner with the applied winner. The first difference in ascending revision order produces only a rebuild action with a late-winner reason naming the applied and arriving names.
-7. Otherwise, collect the contiguous winners from the applied-through revision plus one. Stop at the first revision with no candidate or with more than one possible next revision.
+7. Otherwise, collect the contiguous winners from the applied-through revision plus one. Stop at the first revision with no candidate.
 8. Return one apply action per collected winner, in ascending revision order, followed by the next poll instant.
 9. A late losing duplicate for an applied revision is harmless and produces no action.
 
