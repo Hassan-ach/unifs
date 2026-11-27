@@ -248,6 +248,8 @@ Envelope resolution follows the same steps over the envelope sequence. Its winne
 | Local parts set targets a folder or a missing node | Conflict `NotAFile` or `NodeMissing` |
 | Local delete targets a missing node | Conflict `NodeMissing` |
 | Local delete targets a folder that still has children | Conflict `FolderNotEmpty` |
+| Both sides change the same account | Conflict `SameAccount` |
+| Local account add uses an existing account identity | Conflict `AccountExists` |
 | Local account update or removal targets an absent account | Conflict `AccountMissing` |
 | Local account removal leaves parts referencing the account | Conflict `AccountInUse` |
 | Both sides patch the same configuration field | Conflict `ConfigField` |
