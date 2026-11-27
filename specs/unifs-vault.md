@@ -115,9 +115,9 @@ Name ordering is total: envelope, snapshot and change names order by revision; c
 
 | Operation | Input | Output | Preconditions | Postconditions | Errors |
 | --- | --- | --- | --- | --- | --- |
-| Encode snapshot payload | `SnapshotPayload` | Canonical CBOR bytes | Shape valid | Every map, including nested maps, has text keys sorted by UTF-8 byte order; arrays preserve order; no trailing bytes | vault.integrity.shape, vault.integrity.cbor |
-| Decode snapshot payload | CBOR bytes | `SnapshotPayload` | — | Structural scan passes, exactly one item, depth and item limits respected, shape valid; map order and unknown fields are accepted | vault.integrity.cbor, vault.integrity.cbor_structure, vault.integrity.cbor_depth, vault.integrity.cbor_limit, vault.integrity.trailing, vault.integrity.shape |
-| Encode change-record payload | `ChangeRecordHeader` | Canonical CBOR bytes | Shape valid | Same canonical rules | vault.integrity.shape, vault.integrity.cbor |
+| Encode snapshot payload | `SnapshotPayload` | Canonical CBOR bytes | Shape valid | Every map, including nested maps, has text keys sorted by UTF-8 byte order; arrays preserve order; no trailing bytes | the originating types shape code, vault.integrity.cbor |
+| Decode snapshot payload | CBOR bytes | `SnapshotPayload` | — | Structural scan passes, exactly one item, depth and item limits respected, shape valid; map order and unknown fields are accepted | vault.integrity.cbor, vault.integrity.cbor_structure, vault.integrity.cbor_depth, vault.integrity.cbor_limit, vault.integrity.trailing, the originating types shape code |
+| Encode change-record payload | `ChangeRecordHeader` | Canonical CBOR bytes | Shape valid | Same canonical rules | the originating types shape code, vault.integrity.cbor |
 | Decode change-record payload | CBOR bytes | `ChangeRecordHeader` | — | Same scan and shape rules | same as snapshot decode |
 
 The canonical encoder converts the value to a CBOR value tree, sorts every map, and only then writes bytes. This removes `HashMap` iteration order from the output and makes equal logical states encode to equal logical payloads.
@@ -126,9 +126,9 @@ The canonical encoder converts the value to a CBOR value tree, sorts every map, 
 
 | Operation | Input | Output | Preconditions | Postconditions | Errors |
 | --- | --- | --- | --- | --- | --- |
-| Encode snapshot | Snapshot name, `SnapshotPayload`, `SecretKey`, encode options, `Rng` | Container bytes | Name revision equals payload revision; shape valid; options inside format bounds | Logical payload compressed at the configured zstd level; container type 2; binding ID is the vault ID; binding number is the revision; key version is the payload key version | vault.encode.revision, vault.integrity.shape, vault.integrity.cbor, all crypto container and compression errors |
+| Encode snapshot | Snapshot name, `SnapshotPayload`, `SecretKey`, encode options, `Rng` | Container bytes | Name revision equals payload revision; shape valid; options inside format bounds | Logical payload compressed at the configured zstd level; container type 2; binding ID is the vault ID; binding number is the revision; key version is the payload key version | vault.encode.revision, the originating types shape code, vault.integrity.cbor, all crypto container and compression errors |
 | Decode snapshot | `SecretKey`, expected vault ID, snapshot name, bytes, decode limit | `SnapshotPayload` | Decode limit positive | Container header, authentication, content type, binding ID, binding number and key version checked; decompression bounded; payload vault ID and revision equal the expectations; shape valid | vault.decode.limit, vault.integrity.content_type, vault.integrity.key_version, vault.integrity.vault_id, vault.integrity.revision, all crypto and logical payload errors |
-| Encode change record | Change name, `ChangeRecordHeader`, `SecretKey`, `KeyVersion`, encode options, `Rng` | Container bytes | Name revision equals record revision; shape valid; key version non-zero | Logical payload compressed; container type 3; binding ID is the vault ID; binding number is the revision | vault.encode.revision, vault.integrity.shape, vault.integrity.cbor, all crypto container and compression errors |
+| Encode change record | Change name, `ChangeRecordHeader`, `SecretKey`, `KeyVersion`, encode options, `Rng` | Container bytes | Name revision equals record revision; shape valid; key version non-zero | Logical payload compressed; container type 3; binding ID is the vault ID; binding number is the revision | vault.encode.revision, the originating types shape code, vault.integrity.cbor, all crypto container and compression errors |
 | Decode change record | `SecretKey`, expected `KeyVersion`, expected vault ID, change name, bytes, decode limit | `ChangeRecordHeader` | Decode limit positive | Same checks as snapshot; header key version equals the caller's version; payload vault ID and revision equal the expectations; shape valid | same as snapshot decode |
 
 Encode options carry the container segment size from the vault's `StorageConfig` and the zstd level from `AppConfig`; the crate has no defaults of its own. The decode limit is supplied by the caller because a compressed object has no trustworthy plaintext size field; a zero limit is rejected before any decompression.
@@ -139,7 +139,7 @@ Container header checks happen before decryption, decompression, or CBOR decodin
 
 | Operation | Input | Output | Preconditions | Postconditions | Errors |
 | --- | --- | --- | --- | --- | --- |
-| State from snapshot | `SnapshotPayload` | `VaultState` | Shape valid and section 6.4 invariants hold | Maps keyed by identity; root recorded; open rotation derived from pending operations | vault.integrity.shape, vault.replay.parent_missing, vault.replay.parent_not_folder, vault.replay.cycle, vault.replay.not_a_file, vault.replay.part_file, vault.replay.part_index, vault.replay.account_missing, vault.replay.invariant |
+| State from snapshot | `SnapshotPayload` | `VaultState` | Shape valid and section 6.4 invariants hold | Maps keyed by identity; root recorded; open rotation derived from pending operations | the originating types shape code, vault.replay.parent_missing, vault.replay.parent_not_folder, vault.replay.cycle, vault.replay.not_a_file, vault.replay.part_file, vault.replay.part_index, vault.replay.account_missing, vault.replay.invariant |
 | Apply change record | Consumed `VaultState`, `ChangeRecordHeader` | New `VaultState` | Record shape valid; vault ID matches; revision is the next revision; base revision is the current revision | Every operation applied in order; end-of-record invariants hold; revision advances | vault.revision.base_mismatch, vault.revision.out_of_order, vault.revision.overflow, all replay errors of section 7 |
 | Replay | Snapshot reference, ordered change records | `VaultState` | Records form a contiguous ascending run from the snapshot revision | Equivalent to applying each record in order; an empty run returns the snapshot state | any apply error |
 | Snapshot from state | `VaultState` reference, creation `Timestamp` | `SnapshotPayload` | — | Accounts sorted by account ID, nodes by node ID, parts by file ID then part index, pending operations by operation ID; revision and key version preserved | — |
@@ -319,17 +319,17 @@ A snapshot that fails any invariant is rejected before replay. The crate never r
 
 | Operation | Preconditions | Effect | Errors |
 | --- | --- | --- | --- |
-| AccountAdded | ID absent; record shape valid | Insert full record | vault.replay.account_exists, vault.integrity.shape |
-| AccountUpdated | ID present; patch non-empty | Apply each present patch field; a present optional capacity replaces or clears the value; provider references replace the map | vault.replay.account_missing, vault.integrity.shape |
+| AccountAdded | ID absent; record shape valid | Insert full record | vault.replay.account_exists, the originating types shape code |
+| AccountUpdated | ID present; patch non-empty | Apply each present patch field; a present optional capacity replaces or clears the value; provider references replace the map | vault.replay.account_missing, the originating types shape code |
 | AccountRemoved | ID present; no part references it | Remove the account | vault.replay.account_missing, vault.replay.account_in_use |
 | NodeCreated | ID absent; parent present, existing and a folder | Insert node and parent link | vault.replay.node_exists, vault.replay.parent_missing, vault.replay.parent_not_folder, vault.replay.root |
-| NodeUpdated | ID present; patch non-empty | Apply patch fields; touched node validated at end of record | vault.replay.node_missing, vault.integrity.shape |
+| NodeUpdated | ID present; patch non-empty | Apply patch fields; touched node validated at end of record | vault.replay.node_missing, the originating types shape code |
 | NodeMoved | ID present; not root; new parent exists, is a folder, is not the node and is not a descendant | Replace parent link | vault.replay.node_missing, vault.replay.parent_missing, vault.replay.parent_not_folder, vault.replay.root, vault.replay.cycle |
 | NodeDeleted | ID present; not root; a folder has no children | Remove node; remove its parts when it is a file | vault.replay.node_missing, vault.replay.root, vault.replay.folder_not_empty |
-| PartsSet | File exists and has file kind; every part file ID matches; indices equal positions; accounts exist; each part shape valid | Replace the whole part list for the file | vault.replay.not_a_file, vault.replay.node_missing, vault.replay.part_file, vault.replay.part_index, vault.replay.account_missing, vault.integrity.shape |
-| ThumbnailSet | Node exists; bytes at most 8192 or explicit clear | Set or clear the thumbnail; touched node validated at end of record | vault.replay.node_missing, vault.integrity.shape |
-| ConfigChanged | Patch non-empty; format version not below current | Apply configuration patch; no re-encryption is implied | vault.replay.format_downgrade, vault.integrity.shape |
-| PendingOpSet | Summary shape valid | Insert or replace by operation ID | vault.integrity.shape |
+| PartsSet | File exists and has file kind; every part file ID matches; indices equal positions; accounts exist; each part shape valid | Replace the whole part list for the file | vault.replay.not_a_file, vault.replay.node_missing, vault.replay.part_file, vault.replay.part_index, vault.replay.account_missing, the originating types shape code |
+| ThumbnailSet | Node exists; bytes at most 8192 or explicit clear | Set or clear the thumbnail; touched node validated at end of record | vault.replay.node_missing, the originating types shape code |
+| ConfigChanged | Patch non-empty; format version not below current | Apply configuration patch; no re-encryption is implied | vault.replay.format_downgrade, the originating types shape code |
+| PendingOpSet | Summary shape valid | Insert or replace by operation ID | the originating types shape code |
 | PendingOpCleared | ID present | Remove the summary | vault.replay.pending_missing |
 | RotationStarted | No open rotation | Open the scope | vault.replay.rotation_open |
 | RotationFinished | An open rotation exists | Close it | vault.replay.rotation_not_open |
@@ -407,7 +407,6 @@ Errors originating in `unifs-crypto` pass through with their original code and k
 | vault.integrity.cbor_depth | Integrity | CBOR nesting exceeds 64 levels |
 | vault.integrity.cbor_limit | Integrity | CBOR contains more than 1,000,000 items |
 | vault.integrity.trailing | Integrity | Bytes follow the single top-level CBOR item |
-| vault.integrity.shape | Integrity | A types-level shape validator rejected the payload |
 | vault.encode.revision | Bug | Caller supplied an object name whose revision differs from the payload |
 | vault.decode.limit | Bug | Decode limit is zero |
 | vault.revision.base_mismatch | Conflict | Record base revision differs from the live revision |
