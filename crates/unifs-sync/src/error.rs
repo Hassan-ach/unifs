@@ -88,6 +88,14 @@ impl Error {
         Self::conflict("sync.poll.out_of_order")
     }
 
+    pub(crate) fn rotation_local_pending() -> Self {
+        Self::conflict("sync.rotation.local_pending")
+    }
+
+    pub(crate) fn rotation_other_device_pending() -> Self {
+        Self::conflict("sync.rotation.other_device_pending")
+    }
+
     fn integrity(code: &'static str) -> Self {
         Self { code: Cow::Borrowed(code), kind: ErrorKind::Integrity }
     }

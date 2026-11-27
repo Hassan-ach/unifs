@@ -184,3 +184,39 @@ pub fn delete_node(id: u128) -> unifs_types::VaultOp {
 pub fn record_name(value: u64, suffix: [u8; 4]) -> unifs_vault::ChangeRecordName {
     unifs_vault::ChangeRecordName::from_suffix(revision(value), suffix)
 }
+
+pub fn pending_op(
+    id: u128,
+    kind: unifs_types::PendingVaultOpKind,
+    started_by: u128,
+) -> unifs_types::PendingVaultOpSummary {
+    unifs_types::PendingVaultOpSummary {
+        op_id: unifs_types::VaultId::parse_str(&uid(id)).unwrap().as_uuid(),
+        kind,
+        started_by_device: device(started_by),
+        started_at: timestamp(1_700_000_000_000),
+        subject_account_id: None,
+        note: None,
+    }
+}
+
+pub fn state_with_pending(
+    nodes: Vec<unifs_types::NodeRecord>,
+    pending_ops: Vec<unifs_types::PendingVaultOpSummary>,
+) -> unifs_vault::VaultState {
+    let payload = unifs_types::SnapshotPayload {
+        vault_id: vault_id(),
+        format_version: unifs_types::VaultFormatVersion(1),
+        revision: revision(5),
+        vault_key_version: unifs_types::KeyVersion(1),
+        created_at: timestamp(1_700_000_000_000),
+        accounts: vec![master_account()],
+        nodes,
+        parts: Vec::new(),
+        storage_config: unifs_types::StorageConfig::new_vault_default(
+            unifs_types::EncryptionMode::Encrypted,
+        ),
+        pending_ops,
+    };
+    unifs_vault::VaultState::from_snapshot(payload).unwrap()
+}

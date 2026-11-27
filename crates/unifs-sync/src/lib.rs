@@ -6,6 +6,7 @@ mod name;
 mod polling;
 mod rebase;
 mod revision;
+mod rotation;
 
 pub use envelope::{
     envelope_candidate, resolve_envelope_race, select_envelope, verify_commit, CommitVerification,
@@ -22,3 +23,4 @@ pub use revision::{
     change_record_candidate, resolve_revision_race, select_revision_winner, LostRecord,
     RevisionCandidate, RevisionResolution,
 };
+pub use rotation::{rotation_guard, rotation_pause_required, rotation_phase, RotationPhase};
