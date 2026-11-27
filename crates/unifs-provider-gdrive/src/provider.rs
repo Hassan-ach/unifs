@@ -63,11 +63,7 @@ impl GDriveProvider {
         let encoded: String = url::form_urlencoded::byte_serialize(object_id.as_bytes()).collect();
         let url = self.config.api_url(&format!("/drive/v3/files/{encoded}?fields={FILE_FIELDS}"));
         let response = self.auth.execute(|token| self.http.get(&url).bearer_auth(token)).await?;
-        let status = response.status().as_u16();
-        let body = read_text(response).await?;
-        if !(200..300).contains(&status) {
-            return Err(map_drive_error(status, &body, operation));
-        }
+        let body = checked_body(response, operation).await?;
         serde_json::from_str(&body).map_err(|_| Error::internal())
     }
 
@@ -105,11 +101,7 @@ impl GDriveProvider {
             url.push_str(&encoded);
         }
         let response = self.auth.execute(|token| self.http.get(&url).bearer_auth(token)).await?;
-        let status = response.status().as_u16();
-        let body = read_text(response).await?;
-        if !(200..300).contains(&status) {
-            return Err(map_drive_error(status, &body, DriveOperation::Location));
-        }
+        let body = checked_body(response, DriveOperation::Location).await?;
         serde_json::from_str(&body).map_err(|_| Error::internal())
     }
 
@@ -128,11 +120,7 @@ impl GDriveProvider {
         });
         let response =
             self.auth.execute(|token| self.http.post(&url).bearer_auth(token).json(&body)).await?;
-        let status = response.status().as_u16();
-        let response_body = read_text(response).await?;
-        if !(200..300).contains(&status) {
-            return Err(map_drive_error(status, &response_body, DriveOperation::Location));
-        }
+        let response_body = checked_body(response, DriveOperation::Location).await?;
         let file: DriveFile =
             serde_json::from_str(&response_body).map_err(|_| Error::internal())?;
         file.folder_election_info()?;
@@ -179,6 +167,18 @@ impl GDriveProvider {
     }
 }
 
+async fn checked_body(
+    response: reqwest::Response,
+    operation: DriveOperation,
+) -> Result<String, Error> {
+    let status = response.status().as_u16();
+    let body = read_text(response).await?;
+    if !(200..300).contains(&status) {
+        return Err(map_drive_error(status, &body, operation));
+    }
+    Ok(body)
+}
+
 fn content_range_start(header: &str) -> Option<u64> {
     let rest = header.strip_prefix("bytes ")?;
     let (start, _) = rest.split_once('-')?;
@@ -211,11 +211,7 @@ impl StorageProvider for GDriveProvider {
         Box::pin(async move {
             let response =
                 self.auth.execute(|token| self.http.get(&url).bearer_auth(token)).await?;
-            let status = response.status().as_u16();
-            let body = read_text(response).await?;
-            if !(200..300).contains(&status) {
-                return Err(map_drive_error(status, &body, DriveOperation::Other));
-            }
+            let body = checked_body(response, DriveOperation::Other).await?;
             let value: serde_json::Value =
                 serde_json::from_str(&body).map_err(|_| Error::internal())?;
             let user = value.get("user").ok_or_else(Error::internal)?;
