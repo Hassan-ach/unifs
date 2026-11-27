@@ -4,10 +4,10 @@ mod common;
 
 use common::{decoded, round_trip};
 use unifs_protocol::{
-    AccountList, AccountSummary, AccountUsage, FileDetail, FlagReason, FolderListing, MediaSummary,
-    NodeSummary, OperationKind, OperationList, OperationState, OperationSummary, Progress,
-    ProgressUnit, Query, QueryResult, RecoveryStatusReport, SearchResults, SettingsSnapshot,
-    StorageStatsReport,
+    AccountList, AccountSummary, AccountUsage, CommandKind, FileDetail, FlagReason, FolderListing,
+    MediaSummary, NodeSummary, OperationKind, OperationList, OperationState, OperationSummary,
+    Progress, ProgressUnit, Query, QueryResult, RecoveryStatusReport, SearchResults,
+    SettingsSnapshot, StorageStatsReport,
 };
 use unifs_types::{
     AccountId, AccountRole, AccountStatus, AppHash, EncryptionMode, KeyVersion, NodeId, NodeKind,
@@ -208,28 +208,27 @@ fn storage_stats_preserve_per_account_usage() {
 
 #[test]
 fn operation_kind_mirrors_every_command_kind() {
-    let kinds = [
-        OperationKind::ConnectAccount,
-        OperationKind::DisconnectAccount,
-        OperationKind::RemoveAccount,
-        OperationKind::CreateVault,
-        OperationKind::UnlockVault,
-        OperationKind::UnlockWithRecoveryKey,
-        OperationKind::ChangePassword,
-        OperationKind::RegenerateRecoveryKeys,
-        OperationKind::RotateVaultKey,
-        OperationKind::UploadFiles,
-        OperationKind::DownloadFile,
-        OperationKind::CreateFolder,
-        OperationKind::Rename,
-        OperationKind::Move,
-        OperationKind::Delete,
-        OperationKind::SetEncryptionDefault,
-        OperationKind::CancelOperation,
+    let pairs = [
+        (CommandKind::ConnectAccount, OperationKind::ConnectAccount),
+        (CommandKind::DisconnectAccount, OperationKind::DisconnectAccount),
+        (CommandKind::RemoveAccount, OperationKind::RemoveAccount),
+        (CommandKind::CreateVault, OperationKind::CreateVault),
+        (CommandKind::UnlockVault, OperationKind::UnlockVault),
+        (CommandKind::UnlockWithRecoveryKey, OperationKind::UnlockWithRecoveryKey),
+        (CommandKind::ChangePassword, OperationKind::ChangePassword),
+        (CommandKind::RegenerateRecoveryKeys, OperationKind::RegenerateRecoveryKeys),
+        (CommandKind::RotateVaultKey, OperationKind::RotateVaultKey),
+        (CommandKind::UploadFiles, OperationKind::UploadFiles),
+        (CommandKind::DownloadFile, OperationKind::DownloadFile),
+        (CommandKind::CreateFolder, OperationKind::CreateFolder),
+        (CommandKind::Rename, OperationKind::Rename),
+        (CommandKind::Move, OperationKind::Move),
+        (CommandKind::Delete, OperationKind::Delete),
+        (CommandKind::SetEncryptionDefault, OperationKind::SetEncryptionDefault),
+        (CommandKind::CancelOperation, OperationKind::CancelOperation),
     ];
-    assert_eq!(kinds.len(), 17);
-    for kind in kinds {
-        round_trip(&kind);
+    for (command, operation) in pairs {
+        assert_eq!(OperationKind::from(command), operation);
     }
 }
 

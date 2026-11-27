@@ -25,6 +25,8 @@ fn rate_zero_and_above_the_configured_maximum_are_rejected() {
 #[test]
 fn the_first_observation_always_emits() {
     let mut coalescer = ProgressCoalescer::new(10).unwrap();
+    assert_eq!(coalescer.max_events_per_second(), 10);
+    assert_eq!(coalescer.min_interval_ms(), 100);
     assert_eq!(coalescer.observe(at(0), progress(1)), Some(progress(1)));
 }
 

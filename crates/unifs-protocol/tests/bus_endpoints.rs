@@ -57,6 +57,8 @@ fn submit_delivers_the_envelope_and_returns_a_live_stream() {
 
     let command_request = fixture.commands.try_recv().unwrap();
     assert_eq!(command_request.envelope().request_id(), handle.request_id());
+    assert!(!command_request.events().is_closed());
+    assert!(!handle.event_receiver().is_closed());
     let (_, events) = command_request.into_parts();
 
     events.send(RequestEvent::Accepted).unwrap();
@@ -98,6 +100,7 @@ fn submit_reports_a_closed_command_endpoint() {
 fn query_delivers_one_reply_and_then_closes() {
     let fixture = fixture(1, 1, 1);
     let handle = fixture.core.query(Query::GetSettings).unwrap();
+    assert!(!handle.reply_receiver().is_closed());
     let query_envelope = fixture.queries.try_recv().unwrap();
     let (query, reply) = query_envelope.into_parts();
     assert!(matches!(query, Query::GetSettings));

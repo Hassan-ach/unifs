@@ -48,6 +48,16 @@ fn empty_secret_is_representable_and_redacted() {
 }
 
 #[test]
+fn borrowed_and_owned_text_convert_into_secrets() {
+    let from_str: SecretString = "alpha".into();
+    let from_string: SecretString = String::from("bravo").into();
+    assert_eq!(from_str.expose_secret(), "alpha");
+    assert_eq!(from_string.expose_secret(), "bravo");
+    assert_eq!(format!("{from_str:?}"), REDACTION);
+    assert_eq!(format!("{from_string:?}"), REDACTION);
+}
+
+#[test]
 fn secret_round_trips_and_reencodes_identically() {
     let secret = fixture_secret();
     round_trip(&secret);
