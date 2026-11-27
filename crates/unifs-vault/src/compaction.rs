@@ -152,9 +152,13 @@ pub fn plan_compaction(
     }
 
     let snapshot_to_write = if existing_target { None } else { Some(target_name) };
-    let mut change_records_to_delete: Vec<ChangeRecordName> =
-        records.iter().copied().filter(|record| record.revision() <= live_revision).collect();
-    change_records_to_delete.sort();
+    let change_records_to_delete: Vec<ChangeRecordName> = records
+        .iter()
+        .copied()
+        .filter(|record| record.revision() <= live_revision)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
 
     let mut all_snapshots: BTreeSet<SnapshotObjectName> =
         snapshots.iter().map(|snapshot| snapshot.name).collect();
