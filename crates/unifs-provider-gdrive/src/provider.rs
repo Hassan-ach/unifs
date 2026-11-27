@@ -16,6 +16,7 @@ use crate::drive::{DriveFile, DriveList, FILE_FIELDS, FOLDER_MIME_TYPE};
 use crate::error_map::{map_drive_error, DriveOperation};
 use crate::q::{q_escape_name_eq, q_escape_parent};
 use crate::quota::map_quota;
+use crate::rate_limit::UploadRateLimiter;
 use crate::session_token::SessionToken;
 use crate::upload::GDriveUploadSession;
 
@@ -23,11 +24,17 @@ pub(crate) struct GDriveProvider {
     auth: Arc<Auth>,
     config: GDriveConfig,
     http: Client,
+    rate_limit: Arc<UploadRateLimiter>,
 }
 
 impl GDriveProvider {
-    pub(crate) fn new(auth: Arc<Auth>, config: GDriveConfig, http: Client) -> Self {
-        Self { auth, config, http }
+    pub(crate) fn new(
+        auth: Arc<Auth>,
+        config: GDriveConfig,
+        http: Client,
+        rate_limit: Arc<UploadRateLimiter>,
+    ) -> Self {
+        Self { auth, config, http, rate_limit }
     }
 
     async fn fetch_file(
@@ -252,9 +259,13 @@ impl StorageProvider for GDriveProvider {
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_owned);
             let body = response.text().await.map_err(|_| Error::transient())?;
+            if status == 403 && crate::error_map::is_rate_limit_reason(&body) {
+                return Err(self.rate_limit.rate_limited_error()?);
+            }
             if !(200..300).contains(&status) {
                 return Err(map_drive_error(status, &body, DriveOperation::Location));
             }
+            self.rate_limit.success()?;
             let session_uri = location_header.ok_or_else(Error::internal)?;
             let token = SessionToken::encode(&session_uri, total_size)?;
             Ok(Box::new(GDriveUploadSession::new(
@@ -262,6 +273,7 @@ impl StorageProvider for GDriveProvider {
                 self.http.clone(),
                 token,
                 total_size,
+                Arc::clone(&self.rate_limit),
             )) as Box<dyn UploadSession>)
         })
     }
@@ -276,6 +288,7 @@ impl StorageProvider for GDriveProvider {
                 self.http.clone(),
                 token,
                 total_size,
+                Arc::clone(&self.rate_limit),
             )
             .resume()
             .await?;

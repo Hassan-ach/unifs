@@ -14,6 +14,7 @@ mod provider;
 mod q;
 mod quota;
 mod range;
+mod rate_limit;
 mod session_token;
 mod token;
 mod upload;
@@ -31,4 +32,8 @@ pub use factory::GDriveFactory;
 pub use q::{q_escape_literal, q_escape_name_eq, q_escape_parent};
 pub use quota::map_quota;
 pub use range::parse_308_range;
+pub use rate_limit::{
+    record_upload_success, should_escalate_rate_limit, UploadRateLimitState,
+    ESCALATED_RETRY_AFTER_MS, ESCALATION_MIN_CONSECUTIVE_UPLOADS, ESCALATION_MIN_STREAK_MS,
+};
 pub use session_token::SessionToken;

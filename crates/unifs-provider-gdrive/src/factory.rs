@@ -19,6 +19,7 @@ use crate::credential_blob::CredentialBlob;
 use crate::display::pick_display_identifier;
 use crate::error_map::{map_drive_error, map_network_error, map_oauth_error, DriveOperation};
 use crate::provider::GDriveProvider;
+use crate::rate_limit::UploadRateLimiter;
 use crate::token::TokenResponse;
 
 pub struct GDriveFactory {
@@ -190,8 +191,13 @@ impl ProviderFactory for GDriveFactory {
                 clock: Arc::clone(&self.clock),
                 initial_access: Some(AccessToken::new(tokens.access_token, expires_at_ms)),
             }));
-            let provider: Box<dyn StorageProvider> =
-                Box::new(GDriveProvider::new(auth, self.config.clone(), self.http.clone()));
+            let rate_limit = Arc::new(UploadRateLimiter::new(Arc::clone(&self.clock)));
+            let provider: Box<dyn StorageProvider> = Box::new(GDriveProvider::new(
+                auth,
+                self.config.clone(),
+                self.http.clone(),
+                rate_limit,
+            ));
             Ok(ConnectedAccount {
                 display_identifier: unifs_provider_api::validate_display_identifier(&display)?,
                 credentials: unifs_provider_api::Credentials::from_bytes(blob.bytes())?,
@@ -213,7 +219,8 @@ impl ProviderFactory for GDriveFactory {
             clock: Arc::clone(&self.clock),
             initial_access: None,
         }));
-        Ok(Box::new(GDriveProvider::new(auth, self.config.clone(), self.http.clone())))
+        let rate_limit = Arc::new(UploadRateLimiter::new(Arc::clone(&self.clock)));
+        Ok(Box::new(GDriveProvider::new(auth, self.config.clone(), self.http.clone(), rate_limit)))
     }
 }
 

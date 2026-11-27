@@ -64,6 +64,10 @@ fn map_not_found(operation: DriveOperation) -> Error {
     }
 }
 
+pub(crate) fn is_rate_limit_reason(body: &str) -> bool {
+    matches!(drive_reason(body).as_deref(), Some("userRateLimitExceeded" | "rateLimitExceeded"))
+}
+
 pub(crate) fn drive_reason(body: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     value.pointer("/error/errors/0/reason").and_then(serde_json::Value::as_str).map(str::to_owned)

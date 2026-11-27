@@ -9,8 +9,10 @@ use unifs_provider_api::{
 use crate::auth::Auth;
 use crate::config::GDRIVE_PIECE_ALIGNMENT;
 use crate::drive::DriveFile;
+use crate::error_map::is_rate_limit_reason;
 use crate::error_map::{map_drive_error, map_network_error, DriveOperation};
 use crate::range::parse_308_range;
+use crate::rate_limit::UploadRateLimiter;
 use crate::session_token::SessionToken;
 
 enum UploadStatus {
@@ -25,11 +27,18 @@ pub(crate) struct GDriveUploadSession {
     total_size: u64,
     offset: u64,
     completion: Option<DriveFile>,
+    rate_limit: Arc<UploadRateLimiter>,
 }
 
 impl GDriveUploadSession {
-    pub(crate) fn new(auth: Arc<Auth>, http: Client, token: SessionToken, total_size: u64) -> Self {
-        Self { auth, http, token, total_size, offset: 0, completion: None }
+    pub(crate) fn new(
+        auth: Arc<Auth>,
+        http: Client,
+        token: SessionToken,
+        total_size: u64,
+        rate_limit: Arc<UploadRateLimiter>,
+    ) -> Self {
+        Self { auth, http, token, total_size, offset: 0, completion: None, rate_limit }
     }
 
     pub(crate) async fn resume(mut self) -> Result<Self, Error> {
@@ -55,10 +64,14 @@ impl GDriveUploadSession {
                     .header("Content-Range", "bytes */*")
             })
             .await?;
-        self.classify_status(response).await
+        self.classify_status(response, false).await
     }
 
-    async fn classify_status(&self, response: reqwest::Response) -> Result<UploadStatus, Error> {
+    async fn classify_status(
+        &self,
+        response: reqwest::Response,
+        counts_as_upload: bool,
+    ) -> Result<UploadStatus, Error> {
         let status = response.status().as_u16();
         let range = response
             .headers()
@@ -66,14 +79,23 @@ impl GDriveUploadSession {
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
         let body = response.text().await.map_err(|_| Error::transient())?;
+        if counts_as_upload && status == 403 && is_rate_limit_reason(&body) {
+            return Err(self.rate_limit.rate_limited_error()?);
+        }
         match status {
             308 => {
                 let offset = parse_308_range(range.as_deref(), self.total_size)?;
                 confirmed_offset_accepted(GDRIVE_PIECE_ALIGNMENT, self.total_size, offset)?;
+                if counts_as_upload {
+                    self.rate_limit.success()?;
+                }
                 Ok(UploadStatus::InProgress(offset))
             }
             200 | 201 => {
                 let file: DriveFile = serde_json::from_str(&body).map_err(|_| Error::internal())?;
+                if counts_as_upload {
+                    self.rate_limit.success()?;
+                }
                 Ok(UploadStatus::Complete(file))
             }
             _ => Err(map_drive_error(status, &body, DriveOperation::Session)),
@@ -97,9 +119,13 @@ impl GDriveUploadSession {
             .await?;
         let status = response.status().as_u16();
         let body = response.text().await.map_err(|_| Error::transient())?;
+        if status == 403 && is_rate_limit_reason(&body) {
+            return Err(self.rate_limit.rate_limited_error()?);
+        }
         if !(200..300).contains(&status) {
             return Err(map_drive_error(status, &body, DriveOperation::Session));
         }
+        self.rate_limit.success()?;
         serde_json::from_str(&body).map_err(|_| Error::internal())
     }
 }
@@ -162,7 +188,7 @@ impl UploadSession for GDriveUploadSession {
                 self.auth.refresh_after_unauthorized(token.as_str()).await?;
                 return Err(Error::transient());
             }
-            match self.classify_status(response).await? {
+            match self.classify_status(response, true).await? {
                 UploadStatus::InProgress(new_offset) => {
                     self.offset = new_offset;
                     Ok(new_offset)

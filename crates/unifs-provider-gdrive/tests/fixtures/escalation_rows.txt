@@ -1,0 +1,8 @@
+# prior_count|elapsed_ms|expected_escalation
+0|0|false
+1|0|false
+2|0|false
+2|1799999|false
+2|1800000|true
+2|3600000|true
+5|1800000|true
