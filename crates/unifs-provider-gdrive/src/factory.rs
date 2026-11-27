@@ -14,6 +14,7 @@ use url::Url;
 use zeroize::Zeroizing;
 
 use crate::auth::{expiry_instant, AccessToken, Auth, AuthConfig};
+use crate::body::read_text;
 use crate::config::GDriveConfig;
 use crate::credential_blob::CredentialBlob;
 use crate::display::pick_display_identifier;
@@ -135,7 +136,7 @@ impl GDriveFactory {
             .await
             .map_err(|_| map_network_error(DriveOperation::Other))?;
         let status = response.status().as_u16();
-        let body = Zeroizing::new(crate::body::read_text(response).await?);
+        let body = Zeroizing::new(read_text(response).await?);
         if !(200..300).contains(&status) {
             return Err(crate::error_map::map_token_exchange_error(body.as_str()));
         }
@@ -154,7 +155,7 @@ impl GDriveFactory {
             .await
             .map_err(|_| map_network_error(DriveOperation::Other))?;
         let status = response.status().as_u16();
-        let body = crate::body::read_text(response).await?;
+        let body = read_text(response).await?;
         if !(200..300).contains(&status) {
             return Err(map_drive_error(status, &body, DriveOperation::Other));
         }

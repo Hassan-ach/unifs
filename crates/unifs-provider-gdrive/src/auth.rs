@@ -7,6 +7,7 @@ use unifs_provider_api::Error;
 use unifs_support::Clock;
 use zeroize::Zeroizing;
 
+use crate::body::read_text;
 use crate::error_map::{map_network_error, map_token_exchange_error, DriveOperation};
 use crate::token::TokenResponse;
 
@@ -176,7 +177,7 @@ impl Auth {
             .await
             .map_err(|_| map_network_error(DriveOperation::Other))?;
         let status = response.status().as_u16();
-        let body = Zeroizing::new(crate::body::read_text(response).await?);
+        let body = Zeroizing::new(read_text(response).await?);
         if !(200..300).contains(&status) {
             return Err(map_token_exchange_error(body.as_str()));
         }

@@ -7,6 +7,7 @@ use unifs_provider_api::{
 };
 
 use crate::auth::Auth;
+use crate::body::read_text;
 use crate::config::GDRIVE_PIECE_ALIGNMENT;
 use crate::drive::DriveFile;
 use crate::error_map::is_rate_limit_reason;
@@ -78,7 +79,7 @@ impl GDriveUploadSession {
             .get("range")
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
-        let body = crate::body::read_text(response).await?;
+        let body = read_text(response).await?;
         if counts_as_upload && status == 403 && is_rate_limit_reason(&body) {
             return Err(self.rate_limit.rate_limited_error()?);
         }
@@ -118,7 +119,7 @@ impl GDriveUploadSession {
             })
             .await?;
         let status = response.status().as_u16();
-        let body = crate::body::read_text(response).await?;
+        let body = read_text(response).await?;
         if status == 403 && is_rate_limit_reason(&body) {
             return Err(self.rate_limit.rate_limited_error()?);
         }
