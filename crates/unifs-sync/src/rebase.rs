@@ -57,7 +57,6 @@ struct RemoteTouch {
     accounts: BTreeSet<AccountId>,
     config_fields: u8,
     pending: BTreeSet<String>,
-    rotation: bool,
 }
 
 #[derive(Clone)]
@@ -217,9 +216,7 @@ fn collect_remote(winner: &ChangeRecordHeader) -> RemoteTouch {
             VaultOp::PendingOpCleared { op_id } => {
                 remote.pending.insert(op_id.to_string());
             }
-            VaultOp::RotationStarted { .. } | VaultOp::RotationFinished { .. } => {
-                remote.rotation = true;
-            }
+            VaultOp::RotationStarted { .. } | VaultOp::RotationFinished { .. } => {}
         }
     }
     remote

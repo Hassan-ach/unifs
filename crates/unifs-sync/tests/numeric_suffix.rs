@@ -69,6 +69,13 @@ fn next_free_name_returns_two_when_nothing_is_taken() {
 }
 
 #[test]
+fn an_ordinal_below_two_is_rejected() {
+    let error = suffixed_name("photo.jpg", 1).unwrap_err();
+    assert_eq!(error.code(), "sync.rebase.suffix_exhausted");
+    assert_eq!(error.stable_kind(), ErrorKind::Bug);
+}
+
+#[test]
 fn a_suffixed_name_beyond_the_scalar_bound_is_rejected() {
     let name = "a".repeat(255);
     let error = suffixed_name(&name, 2).unwrap_err();
