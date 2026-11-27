@@ -48,8 +48,39 @@ pub fn config(server_uri: &str) -> GDriveConfig {
     config
 }
 
+pub fn config_with_consent_timeout(server_uri: &str, timeout_ms: u64) -> GDriveConfig {
+    let mut config = config(server_uri);
+    config.consent_timeout_ms = timeout_ms;
+    config
+}
+
 pub fn fixed_rng(seed: u64) -> Box<dyn Rng + Send> {
     Box::new(unifs_support::test_util::FixedSeedRng::new(seed))
+}
+
+pub struct FailingHost {
+    clock: Arc<dyn Clock>,
+    cancel: CancelFlag,
+}
+
+impl FailingHost {
+    pub fn new(clock: Arc<dyn Clock>) -> Self {
+        Self { clock, cancel: CancelFlag::new() }
+    }
+}
+
+impl AuthHost for FailingHost {
+    fn open_url(&self, _url: &[u8]) -> Result<(), ProviderError> {
+        Err(ProviderError::authorize_browser_failed())
+    }
+
+    fn cancel_flag(&self) -> &CancelFlag {
+        &self.cancel
+    }
+
+    fn clock(&self) -> &dyn Clock {
+        self.clock.as_ref()
+    }
 }
 
 pub struct RecordingHost {
@@ -60,8 +91,9 @@ pub struct RecordingHost {
 }
 
 #[derive(Clone)]
-struct Callback {
-    code: String,
+enum Callback {
+    Code(String),
+    Denial,
 }
 
 impl RecordingHost {
@@ -74,7 +106,16 @@ impl RecordingHost {
             clock,
             cancel: CancelFlag::new(),
             opened: Mutex::new(Vec::new()),
-            callback: Some(Callback { code: code.to_owned() }),
+            callback: Some(Callback::Code(code.to_owned())),
+        }
+    }
+
+    pub fn with_denial(clock: Arc<dyn Clock>) -> Self {
+        Self {
+            clock,
+            cancel: CancelFlag::new(),
+            opened: Mutex::new(Vec::new()),
+            callback: Some(Callback::Denial),
         }
     }
 
@@ -89,7 +130,7 @@ impl AuthHost for RecordingHost {
             String::from_utf8(url.to_vec()).map_err(|_| ProviderError::authorize_url_invalid())?;
         self.opened.lock().expect("the recording lock is healthy").push(text.clone());
         if let Some(callback) = &self.callback {
-            send_callback_from(&text, &callback.code);
+            send_callback_from(&text, callback);
         }
         Ok(())
     }
@@ -103,7 +144,7 @@ impl AuthHost for RecordingHost {
     }
 }
 
-fn send_callback_from(authorization_url: &str, code: &str) {
+fn send_callback_from(authorization_url: &str, callback: &Callback) {
     let Ok(url) = url::Url::parse(authorization_url) else {
         return;
     };
@@ -116,11 +157,20 @@ fn send_callback_from(authorization_url: &str, code: &str) {
     let (Some(state), Some(redirect)) = (state, redirect) else {
         return;
     };
-    let code = code.to_owned();
-    std::thread::spawn(move || send_callback(&redirect, &code, &state));
+    let query = match callback {
+        Callback::Code(code) => url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("code", code)
+            .append_pair("state", &state)
+            .finish(),
+        Callback::Denial => url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("error", "access_denied")
+            .append_pair("state", &state)
+            .finish(),
+    };
+    std::thread::spawn(move || send_callback(&redirect, &query));
 }
 
-fn send_callback(redirect_uri: &str, code: &str, state: &str) {
+fn send_callback(redirect_uri: &str, query: &str) {
     let Ok(url) = url::Url::parse(redirect_uri) else {
         return;
     };
@@ -130,10 +180,6 @@ fn send_callback(redirect_uri: &str, code: &str, state: &str) {
     let Some(port) = url.port_or_known_default() else {
         return;
     };
-    let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("code", code)
-        .append_pair("state", state)
-        .finish();
     let target = format!("{}?{query}", url.path());
     let Ok(mut stream) = TcpStream::connect((host, port)) else {
         return;
