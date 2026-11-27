@@ -114,7 +114,7 @@ A Lost resolution carries the winner's change-record name and provider object id
 | --- | --- | --- | --- | --- | --- |
 | Envelope candidate | `ObjectInfo` | Envelope candidate | Object name is a valid envelope name | Revision parsed from the name | vault.name.unknown, vault.name.revision, sync.name.envelope |
 | Select envelope | Envelope candidates | Optional candidate | — | Highest revision wins; equal revisions choose the earliest provider creation time; equal times choose the smaller provider object id | — |
-| Resolve envelope race | Local envelope candidate, listed candidates | Won or Lost | Local candidate is part of the race listing | Highest revision wins; Lost names the winner revision, winner object id, the caller's own object to delete, and the retry revision | sync.envelope.overflow |
+| Resolve envelope race | Local envelope candidate, listed candidates | Won or Lost | Local candidate is part of the race listing | Highest revision wins; Lost names the winner revision, winner object id, the caller's own object to delete, and the retry revision | sync.envelope.missing, sync.envelope.overflow |
 | Verify commit | Published envelope head, re-read envelope head | Current or Reencrypt | Both heads carry revision and key version | Any key-version difference returns Reencrypt with the observed version; equal versions return Current regardless of revision | — |
 
 Envelope selection is separate from change-log selection because an envelope revision is a separate sequence from a vault revision (specs/unifs-types.md 5.1). The highest revision is authoritative even when it was created after a lower one. A same-revision race uses the same earliest-creation rule as the change log, which technical-spec.md 11.3 requires.
@@ -344,6 +344,7 @@ Errors originating in `unifs-vault`, `unifs-types` or `unifs-support` pass throu
 | sync.name.envelope | Integrity | An object name cannot be parsed as an envelope name |
 | sync.revision.missing | Integrity | The local candidate is absent from the race listing |
 | sync.revision.overflow | Integrity | The winner revision is the u64 maximum and cannot be extended |
+| sync.envelope.missing | Integrity | The local envelope candidate is absent from the race listing |
 | sync.envelope.overflow | Integrity | The winning envelope revision is the u64 maximum and cannot be extended |
 | sync.commit.empty | Bug | Change-record preparation was called with no operations |
 | sync.rebase.name_too_long | Integrity | A suffixed name would exceed the node-name scalar bound |

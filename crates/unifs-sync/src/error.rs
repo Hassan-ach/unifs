@@ -15,6 +15,7 @@ const CATALOG: &[(&str, ErrorKind)] = &[
     ("sync.name.envelope", ErrorKind::Integrity),
     ("sync.revision.missing", ErrorKind::Integrity),
     ("sync.revision.overflow", ErrorKind::Integrity),
+    ("sync.envelope.missing", ErrorKind::Integrity),
     ("sync.envelope.overflow", ErrorKind::Integrity),
     ("sync.commit.empty", ErrorKind::Bug),
     ("sync.rebase.name_too_long", ErrorKind::Integrity),
@@ -47,12 +48,24 @@ impl Error {
         Self::integrity("sync.name.change")
     }
 
+    pub(crate) fn name_envelope() -> Self {
+        Self::integrity("sync.name.envelope")
+    }
+
     pub(crate) fn revision_missing() -> Self {
         Self::integrity("sync.revision.missing")
     }
 
     pub(crate) fn revision_overflow() -> Self {
         Self::integrity("sync.revision.overflow")
+    }
+
+    pub(crate) fn envelope_missing() -> Self {
+        Self::integrity("sync.envelope.missing")
+    }
+
+    pub(crate) fn envelope_overflow() -> Self {
+        Self::integrity("sync.envelope.overflow")
     }
 
     fn integrity(code: &'static str) -> Self {
