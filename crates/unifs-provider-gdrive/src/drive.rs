@@ -32,9 +32,6 @@ pub(crate) struct DriveFile {
 
     #[serde(default)]
     trashed: bool,
-
-    #[serde(default)]
-    parents: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -68,11 +65,6 @@ impl DriveFile {
 
     pub(crate) fn is_folder(&self) -> bool {
         self.mime_type.as_deref() == Some(FOLDER_MIME_TYPE)
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn parents(&self) -> &[String] {
-        &self.parents
     }
 
     pub(crate) fn folder_election_info(&self) -> Result<ObjectInfo, Error> {
