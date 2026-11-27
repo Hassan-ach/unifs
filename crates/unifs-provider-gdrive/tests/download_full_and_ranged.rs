@@ -154,6 +154,23 @@ async fn a_start_past_the_end_is_an_empty_body_without_a_media_call() {
 }
 
 #[tokio::test]
+async fn a_zero_length_object_delivers_an_empty_body_without_a_media_call() {
+    let server = MockServer::start().await;
+    mount_token(&server).await;
+    mount_metadata(&server, 0).await;
+
+    let provider = restored(&server);
+    let mut body = provider.open_download(&object_id(), None).await.expect("open succeeds");
+    let chunk = body.read_chunk(16, &CancelFlag::new()).await.expect("read succeeds");
+    assert!(chunk.is_empty());
+
+    let requests = server.received_requests().await.expect("requests are recorded");
+    assert!(requests
+        .iter()
+        .all(|request| !request.url.query_pairs().any(|(name, _)| name == "alt")));
+}
+
+#[tokio::test]
 async fn an_absent_object_is_download_not_found() {
     let server = MockServer::start().await;
     mount_token(&server).await;

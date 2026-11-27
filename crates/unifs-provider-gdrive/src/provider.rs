@@ -308,6 +308,9 @@ impl StorageProvider for GDriveProvider {
                 return Err(Error::download_not_found());
             }
             let info = file.object_info()?;
+            if info.size == 0 {
+                return Ok(Box::new(GDriveDownloadBody::empty()) as Box<dyn DownloadBody>);
+            }
             let capabilities = self.capabilities()?;
             let plan = download_plan(&capabilities, info.size, range)?;
             let (start, max_len) = match plan {
