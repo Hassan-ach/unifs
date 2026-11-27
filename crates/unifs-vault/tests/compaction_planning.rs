@@ -2,6 +2,8 @@
 
 mod support;
 
+use proptest::prelude::*;
+
 use support::*;
 
 use unifs_types::{ErrorKind, VaultRevision};
@@ -277,4 +279,47 @@ fn a_future_snapshot_creation_time_has_zero_age() {
     )
     .unwrap();
     assert!(plan.is_empty());
+}
+
+proptest! {
+    #[test]
+    fn compaction_planning_is_deterministic(
+        base in 0u64..50,
+        count in 0u64..10,
+        keep in 1u32..5,
+        max_records in 1u32..10,
+        max_age in 1u64..100_000,
+        suffix_seed in any::<u64>(),
+    ) {
+        let records: Vec<ChangeRecordName> = (0..count)
+            .map(|offset| {
+                let suffix = suffix_seed.wrapping_add(offset).to_le_bytes();
+                ChangeRecordName::from_suffix(
+                    VaultRevision(base + 1 + offset),
+                    [suffix[0], suffix[1], suffix[2], suffix[3]],
+                )
+            })
+            .collect();
+        let snapshots = if base == 0 {
+            Vec::new()
+        } else {
+            vec![snapshot_ref(base, NOW_MS - i64::try_from(max_age / 2).unwrap_or(0))]
+        };
+        let live = VaultRevision(base + count);
+        let policy = policy(max_records, max_age, keep);
+
+        let first = plan_compaction(&policy, timestamp(NOW_MS), &snapshots, &records, live).unwrap();
+        let second = plan_compaction(&policy, timestamp(NOW_MS), &snapshots, &records, live).unwrap();
+        prop_assert_eq!(&first, &second);
+        prop_assert_eq!(first.target_revision(), live);
+
+        if let Some(name) = first.snapshot_to_write() {
+            prop_assert_eq!(name.revision(), live);
+        }
+        prop_assert!(!first.snapshots_to_delete().contains(&snapshot_name(live.0)));
+
+        let mut sorted = first.change_records_to_delete().to_vec();
+        sorted.sort();
+        prop_assert_eq!(first.change_records_to_delete(), sorted.as_slice());
+    }
 }
