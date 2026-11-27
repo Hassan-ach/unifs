@@ -26,22 +26,22 @@ fn fixture() -> Vec<u8> {
 
 #[test]
 fn version_one_token_matches_the_golden_bytes() {
-    let token =
-        SessionToken::encode_session_uri("https://example.test/session").expect("encoding works");
+    let token = SessionToken::encode("https://example.test/session", 31).expect("encoding works");
     assert_eq!(token.bytes(), fixture().as_slice());
     assert_eq!(token.session_uri(), "https://example.test/session");
+    assert_eq!(token.total_size(), 31);
 }
 
 #[test]
 fn golden_token_decodes_to_the_session_uri() {
     let token = SessionToken::decode(&fixture()).expect("decoding works");
     assert_eq!(token.session_uri(), "https://example.test/session");
+    assert_eq!(token.total_size(), 31);
 }
 
 #[test]
 fn debug_is_redacted() {
-    let token =
-        SessionToken::encode_session_uri("https://example.test/session").expect("encoding works");
+    let token = SessionToken::encode("https://example.test/session", 31).expect("encoding works");
     assert_eq!(format!("{token:?}"), "[redacted]");
 }
 
@@ -77,7 +77,7 @@ fn legal_length_but_unreadable_tokens_are_session_missing() {
 #[test]
 fn explicit_wipe_zeroes_both_the_token_and_the_uri() {
     let mut token =
-        SessionToken::encode_session_uri("https://example.test/session").expect("encoding works");
+        SessionToken::encode("https://example.test/session", 31).expect("encoding works");
     let length = token.bytes().len();
     token.wipe();
     assert_eq!(token.bytes().len(), length);

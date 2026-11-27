@@ -1,19 +1,31 @@
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
 use unifs_provider_api::{validate_upload_token, Error, UploadToken, UPLOAD_TOKEN_MAX_LEN};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::cbor::{decode_versioned, encode_versioned};
 
+#[derive(Deserialize, Serialize)]
+struct SessionPayload {
+    session_uri: String,
+    total_size: u64,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct SessionToken {
     upload_token: UploadToken,
     session_uri: Zeroizing<String>,
+    total_size: u64,
 }
 
 impl SessionToken {
-    pub fn encode_session_uri(session_uri: &str) -> Result<Self, Error> {
-        let bytes = encode_versioned(session_uri).ok_or_else(Error::upload_session_missing)?;
+    pub fn encode(session_uri: &str, total_size: u64) -> Result<Self, Error> {
+        if session_uri.is_empty() {
+            return Err(Error::upload_session_missing());
+        }
+        let payload = SessionPayload { session_uri: session_uri.to_owned(), total_size };
+        let bytes = encode_versioned(&payload).ok_or_else(Error::upload_session_missing)?;
         if bytes.len() > UPLOAD_TOKEN_MAX_LEN {
             return Err(Error::upload_token_too_long(
                 length_as_u64(bytes.len()),
@@ -23,18 +35,32 @@ impl SessionToken {
         Ok(Self {
             upload_token: UploadToken::from_bytes(&bytes)?,
             session_uri: Zeroizing::new(session_uri.to_owned()),
+            total_size,
         })
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
         let upload_token = validate_upload_token(bytes)?;
-        let session_uri = decode_versioned(bytes).ok_or_else(Error::upload_session_missing)?;
-        Ok(Self { upload_token, session_uri })
+        let payload: SessionPayload =
+            decode_versioned(bytes).ok_or_else(Error::upload_session_missing)?;
+        if payload.session_uri.is_empty() {
+            return Err(Error::upload_session_missing());
+        }
+        Ok(Self {
+            upload_token,
+            session_uri: Zeroizing::new(payload.session_uri),
+            total_size: payload.total_size,
+        })
     }
 
     #[must_use]
     pub fn session_uri(&self) -> &str {
         self.session_uri.as_str()
+    }
+
+    #[must_use]
+    pub fn total_size(&self) -> u64 {
+        self.total_size
     }
 
     #[must_use]

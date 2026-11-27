@@ -29,14 +29,18 @@ impl CredentialBlob {
 
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
         validate_credentials(bytes)?;
-        if decode_versioned(bytes).is_none() {
+        let token = decode_versioned::<String>(bytes).ok_or_else(Error::credentials_rejected)?;
+        if token.is_empty() {
             return Err(Error::credentials_rejected());
         }
         Ok(Self { bytes: Zeroizing::new(bytes.to_vec()) })
     }
 
     pub fn refresh_token(&self) -> Result<Zeroizing<String>, Error> {
-        decode_versioned(self.bytes.as_slice()).ok_or_else(Error::credentials_rejected)
+        match decode_versioned::<String>(self.bytes.as_slice()) {
+            Some(token) if !token.is_empty() => Ok(Zeroizing::new(token)),
+            _ => Err(Error::credentials_rejected()),
+        }
     }
 
     #[must_use]

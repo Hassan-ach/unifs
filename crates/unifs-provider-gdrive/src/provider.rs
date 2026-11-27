@@ -233,7 +233,7 @@ impl StorageProvider for GDriveProvider {
                 return Err(map_drive_error(status, &body, DriveOperation::Location));
             }
             let session_uri = location_header.ok_or_else(Error::internal)?;
-            let token = SessionToken::encode_session_uri(&session_uri)?;
+            let token = SessionToken::encode(&session_uri, total_size)?;
             Ok(Box::new(GDriveUploadSession::new(
                 Arc::clone(&self.auth),
                 self.http.clone(),
@@ -243,8 +243,21 @@ impl StorageProvider for GDriveProvider {
         })
     }
 
-    fn resume_upload(&self, _token: &UploadToken) -> ProviderFuture<'_, Box<dyn UploadSession>> {
-        Box::pin(async { Err(Error::internal()) })
+    fn resume_upload(&self, token: &UploadToken) -> ProviderFuture<'_, Box<dyn UploadSession>> {
+        let bytes = token.bytes().to_vec();
+        Box::pin(async move {
+            let token = SessionToken::decode(&bytes)?;
+            let total_size = token.total_size();
+            let session = GDriveUploadSession::new(
+                Arc::clone(&self.auth),
+                self.http.clone(),
+                token,
+                total_size,
+            )
+            .resume()
+            .await?;
+            Ok(Box::new(session) as Box<dyn UploadSession>)
+        })
     }
 
     fn open_download(

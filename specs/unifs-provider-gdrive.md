@@ -177,12 +177,13 @@ The blob is wiped on drop. `Debug` renders `[redacted]`. No `Display` impl.
 
 ### 5.2 Upload session token
 
-Version-prefixed CBOR (via `ciborium`). Carries the resumable session URI.
+Version-prefixed CBOR (via `ciborium`). Carries the resumable session URI and the total size the session was started with.
 
 | Field | Size | Notes |
 | --- | --- | --- |
 | version | 1 byte | Value 1 in first release |
 | session_uri | variable | UTF-8, 1 to 8191 bytes after the version byte. Total token length 2 to 8192 inclusive |
+| total_size | variable | Unsigned CBOR integer. The total byte count given to `begin_upload`; required so a restored session can enforce piece and finish rules |
 
 The token is wiped on drop. `Debug` renders `[redacted]`. No `Display` impl.
 
@@ -526,7 +527,7 @@ The following Google behaviours cannot be fully proven with `wiremock`. Each mus
 | OAuth scope and flow | `drive.file`, installed-app, system browser, loopback redirect, PKCE S256, `access_type=offline`, `prompt=consent` | technical-spec.md 6.3 |
 | Permanent client id | Embedded constant; overridable for testing | technical-spec.md 6.3 |
 | Credential blob | Version-prefixed CBOR carrying only the refresh token; no access token, no URLs | technical-spec.md 6.3, 7.7; default, not overruled |
-| Session token | Version-prefixed CBOR carrying the session URI | default, not overruled |
+| Session token | Version-prefixed CBOR carrying the session URI and total size; the total size is required to resume with the contract's piece and finish rules | user decision during implementation |
 | Access token lifecycle | In-memory only; proactive refresh 60 s before expiry; single-flight refresh then retry once on 401; refresh lock per provider (per account), not per factory | technical-spec.md 7.7; default, not overruled |
 | 401 mid-send_piece | Provider does single-flight refresh, returns provider.transient; core re-queries offset and resends | default, not overruled |
 | Refresh network error | provider.transient | default, not overruled |

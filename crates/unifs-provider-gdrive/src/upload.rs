@@ -32,6 +32,17 @@ impl GDriveUploadSession {
         Self { auth, http, token, total_size, offset: 0, completion: None }
     }
 
+    pub(crate) async fn resume(mut self) -> Result<Self, Error> {
+        match self.status().await? {
+            UploadStatus::InProgress(offset) => self.offset = offset,
+            UploadStatus::Complete(file) => {
+                self.offset = self.total_size;
+                self.completion = Some(file);
+            }
+        }
+        Ok(self)
+    }
+
     async fn status(&self) -> Result<UploadStatus, Error> {
         let uri = self.token.session_uri();
         let response = self
@@ -76,7 +87,7 @@ impl GDriveUploadSession {
         let response = self
             .auth
             .execute(|token| {
-                let request = self.http.put(uri).bearer_auth(token);
+                let request = self.http.put(uri).bearer_auth(token).header("Content-Length", "0");
                 match content_range.as_deref() {
                     Some(value) => request.header("Content-Range", value),
                     None => request,
@@ -169,6 +180,10 @@ impl UploadSession for GDriveUploadSession {
         Box::pin(async move {
             let session = *self;
             if let Some(file) = &session.completion {
+                return file.object_info();
+            }
+            if session.offset == session.total_size {
+                let file = session.finalize_empty().await?;
                 return file.object_info();
             }
             match session.status().await? {
