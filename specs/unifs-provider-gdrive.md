@@ -477,7 +477,7 @@ Coverage: 100 % line coverage on error mapping, credential/token encoding, 308 R
 | Asset | Location | Purpose |
 | --- | --- | --- |
 | credential_blob_v1.cbor.hex | crates/unifs-provider-gdrive/tests/fixtures/ | Version-1 CBOR credential blob with a sample refresh token; round-trip golden |
-| session_token_v1.cbor.hex | crates/unifs-provider-gdrive/tests/fixtures/ | Version-1 CBOR session token with a sample session URI; round-trip golden |
+| session_token_v1.cbor.hex | crates/unifs-provider-gdrive/tests/fixtures/ | Version-1 CBOR session token with a sample session URI and total size; round-trip golden |
 | drive_error_rows.txt | crates/unifs-provider-gdrive/tests/fixtures/ | One row per section 7.1 case: HTTP status, Drive reason, operation kind, expected provider code and kind |
 | quota_rows.txt | crates/unifs-provider-gdrive/tests/fixtures/ | One row per section 6.3 case: storageQuota JSON fields, expected quota state and used bytes |
 | display_id_rows.txt | crates/unifs-provider-gdrive/tests/fixtures/ | One row per section 6.4 case: user JSON fields, expected display identifier or authorize error |
