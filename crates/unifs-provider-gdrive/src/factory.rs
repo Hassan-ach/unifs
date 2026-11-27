@@ -176,6 +176,7 @@ impl ProviderFactory for GDriveFactory {
             let consent = self.consent(host)?;
             let tokens =
                 self.exchange_code(&consent.code, &consent.redirect_uri, &consent.verifier).await?;
+            drop(consent);
             let display = self.display_identifier(tokens.access_token.as_str()).await?;
             let blob = CredentialBlob::encode_refresh_token(tokens.refresh_token.as_str())?;
             let now_ms = self.clock.now().map_err(|_| Error::internal())?.unix_ms;
