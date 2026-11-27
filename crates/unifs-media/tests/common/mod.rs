@@ -163,3 +163,10 @@ pub fn mp4_video(
     bytes.extend_from_slice(&moov);
     bytes
 }
+
+pub fn image_bytes(width: u32, height: u32, format: ImageFormat) -> Vec<u8> {
+    let image = DynamicImage::ImageRgb8(patterned_image(width, height));
+    let mut bytes = Vec::new();
+    image.write_to(&mut Cursor::new(&mut bytes), format).expect("image encoding succeeds");
+    bytes
+}

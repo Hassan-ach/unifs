@@ -1912,6 +1912,7 @@ dependencies = [
  "image",
  "infer",
  "kamadak-exif",
+ "proptest",
  "thiserror",
  "unifs-types",
 ]

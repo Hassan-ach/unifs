@@ -334,6 +334,7 @@ Coverage floor: at least 85 percent line coverage for the crate, with every erro
 | --- | --- | --- |
 | landscape.png | crates/unifs-media/tests/fixtures/ | Small 32 by 16 image with distinct regions for orientation and dimension checks |
 | orientation_6.jpg | crates/unifs-media/tests/fixtures/ | Small JPEG carrying EXIF orientation 6; stored 40 by 20, displayed 20 by 40 |
+| oversized.png | crates/unifs-media/tests/fixtures/ | Valid PNG header declaring 100,000 by 100,000 pixels for the source pixel limit path |
 | mp4 metadata builders | crates/unifs-media/tests/common/ | Generated ISO base media boxes for duration, dimensions, version 0 and version 1 headers, and malformed lengths |
 | RGB frame builders | crates/unifs-media/tests/common/ | Deterministic gradient and noise frames for budget and determinism checks |
 | truncated and random bytes | generated in tests | Corrupt and unsupported input boundaries |

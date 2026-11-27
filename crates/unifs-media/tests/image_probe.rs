@@ -2,6 +2,7 @@
 
 mod common;
 
+use image::ImageFormat;
 use unifs_media::{detect_mime, probe_media, MediaKind};
 use unifs_types::ErrorKind;
 
@@ -66,5 +67,39 @@ fn a_png_beyond_the_source_pixel_limit_returns_the_stable_size_error() {
     let png = common::fixture("oversized.png");
     let error = probe_media(&png).expect_err("oversized dimensions are rejected");
     assert_eq!(error.code(), "media.source.too_large");
+    assert_eq!(error.kind(), ErrorKind::UserActionRequired);
+}
+
+#[test]
+fn every_supported_image_container_reports_its_mime_and_dimensions() {
+    let cases = [
+        (ImageFormat::Png, "image/png"),
+        (ImageFormat::Jpeg, "image/jpeg"),
+        (ImageFormat::Gif, "image/gif"),
+        (ImageFormat::WebP, "image/webp"),
+        (ImageFormat::Bmp, "image/bmp"),
+        (ImageFormat::Tiff, "image/tiff"),
+    ];
+    for (format, mime) in cases {
+        let bytes = common::image_bytes(9, 5, format);
+        assert_eq!(detect_mime(&bytes), Some(mime), "{format:?}");
+        let probe = probe_media(&bytes).expect("format is supported");
+        assert_eq!(probe.kind(), MediaKind::Image);
+        assert_eq!(probe.mime_type(), mime);
+        assert_eq!(
+            (probe.metadata().width_pixels, probe.metadata().height_pixels),
+            (Some(9), Some(5))
+        );
+    }
+}
+
+#[test]
+fn a_recognized_but_undecodable_image_format_returns_the_stable_unsupported_error() {
+    let icon = [
+        0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x10, 0x10, 0x00, 0x00, 0x01, 0x00, 0x20, 0x00, 0x68,
+        0x04, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00,
+    ];
+    let error = probe_media(&icon).expect_err("ico has no enabled decoder");
+    assert_eq!(error.code(), "media.format.unsupported");
     assert_eq!(error.kind(), ErrorKind::UserActionRequired);
 }
