@@ -41,6 +41,14 @@ impl Error {
     pub fn stable_kind(&self) -> ErrorKind {
         self.kind
     }
+
+    pub(crate) fn name_change() -> Self {
+        Self::integrity("sync.name.change")
+    }
+
+    fn integrity(code: &'static str) -> Self {
+        Self { code: Cow::Borrowed(code), kind: ErrorKind::Integrity }
+    }
 }
 
 impl ErrorKindOf for Error {
