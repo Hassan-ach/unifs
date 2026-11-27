@@ -180,3 +180,7 @@ pub fn move_node(id: u128, parent: u128) -> unifs_types::VaultOp {
 pub fn delete_node(id: u128) -> unifs_types::VaultOp {
     unifs_types::VaultOp::NodeDeleted { node_id: node_id(id) }
 }
+
+pub fn record_name(value: u64, suffix: [u8; 4]) -> unifs_vault::ChangeRecordName {
+    unifs_vault::ChangeRecordName::from_suffix(revision(value), suffix)
+}

@@ -80,8 +80,20 @@ impl Error {
         Self::bug("sync.rebase.suffix_exhausted")
     }
 
+    pub(crate) fn poll_inconsistent() -> Self {
+        Self::integrity("sync.poll.inconsistent")
+    }
+
+    pub(crate) fn poll_out_of_order() -> Self {
+        Self::conflict("sync.poll.out_of_order")
+    }
+
     fn integrity(code: &'static str) -> Self {
         Self { code: Cow::Borrowed(code), kind: ErrorKind::Integrity }
+    }
+
+    fn conflict(code: &'static str) -> Self {
+        Self { code: Cow::Borrowed(code), kind: ErrorKind::Conflict }
     }
 
     fn bug(code: &'static str) -> Self {

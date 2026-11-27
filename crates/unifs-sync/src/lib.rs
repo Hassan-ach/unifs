@@ -3,6 +3,7 @@
 mod envelope;
 mod error;
 mod name;
+mod polling;
 mod rebase;
 mod revision;
 
@@ -12,6 +13,10 @@ pub use envelope::{
 };
 pub use error::Error;
 pub use name::{next_free_name, suffixed_name};
+pub use polling::{
+    plan_poll, AppliedLog, PollAction, PollInput, PollPlan, PollState, RebuildReason,
+    RotationObservation,
+};
 pub use rebase::{rebase, RebaseConflict, RebaseConflictReason, RebasePlan};
 pub use revision::{
     change_record_candidate, resolve_revision_race, select_revision_winner, LostRecord,
