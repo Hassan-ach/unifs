@@ -1,12 +1,14 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 mod cbor;
+mod compaction;
 mod error;
 mod names;
 mod payload;
 mod state;
 mod stored;
 
+pub use compaction::{plan_compaction, CompactionPlan, CompactionPolicy, SnapshotRef};
 pub use error::Error;
 pub use names::{
     ChangeRecordName, EnvelopeObjectName, SnapshotObjectName, VaultObjectKind, VaultObjectName,

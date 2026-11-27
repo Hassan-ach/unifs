@@ -223,6 +223,18 @@ impl Error {
         Self::integrity("vault.replay.rotation_not_open")
     }
 
+    pub(crate) fn compaction_policy() -> Self {
+        Self::bug("vault.compaction.policy")
+    }
+
+    pub(crate) fn compaction_stale() -> Self {
+        Self::integrity("vault.compaction.stale")
+    }
+
+    pub(crate) fn compaction_gap() -> Self {
+        Self::conflict("vault.compaction.gap")
+    }
+
     pub(crate) fn conflict(code: &'static str) -> Self {
         Self { code: Cow::Borrowed(code), kind: ErrorKind::Conflict }
     }

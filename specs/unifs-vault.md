@@ -354,7 +354,7 @@ The age is the saturating difference between the supplied current time and the n
 2. Select the newest snapshot by revision; for equal revisions use the later creation time.
 3. Reject a live revision below the newest snapshot revision.
 4. Build the set of distinct record revisions above the newest snapshot revision and require the set to be exactly the consecutive integers from base plus one through the live revision. Duplicates are allowed; holes and revisions above the live revision are rejected.
-5. Evaluate the trigger. When not triggered, return an empty plan at the live revision.
+5. Evaluate the trigger. When not triggered, return an empty plan at the live revision, except that a snapshot already present at the live revision makes the plan a clean-up: no snapshot is written, but folded records and excess snapshots are still listed.
 6. Target the live revision. The snapshot to write is absent when a snapshot with that name is already listed.
 7. Delete every supplied change record with revision at or below the target.
 8. Keep the newest policy number of snapshots, counting the target whether it is already listed or will be written; delete the rest.
@@ -571,6 +571,7 @@ Goldens are regenerated only by an explicit format change accepted in this spec.
 | Apply atomicity | Consume the state so a failed record cannot leave a partial state observable | refined here |
 | Replay strictness | No silent repair; missing or contradictory references fail | blueprint.md 13.4 |
 | Account removal | Rejected while parts reference the account | technical-spec.md 12.2 |
+| Format downgrade guard | Compared generically; inert while format version 1 is the only accepted value | refined here |
 | Node deletion | Folder must be empty; file parts removed with the node | refined here for explicit logs |
 | Pending clear | Clearing an absent operation is an error | refined here for log consistency |
 | Rotation markers | Start and finish paired; open rotation requires a VaultKeyRotation pending operation at record end | technical-spec.md 11.4 |
@@ -579,6 +580,7 @@ Goldens are regenerated only by an explicit format change accepted in this spec.
 | Compaction target | Live revision; skip the write when the target snapshot already exists | technical-spec.md 8.4 |
 | Compaction retention | Keep the newest configured count, counting the target; never delete the target | technical-spec.md 8.4 |
 | Compaction gap | Conflict, because sync can supply the missing record | refined here |
+| Compaction clean-up | A target snapshot already at the live revision skips the write but still lists folded records and excess snapshots | refined here |
 | Duplicate compaction | Same target and deletion sets; second writer skips the write | technical-spec.md 8.4 |
 | Mirror semantics | Set difference on kind plus exact name; master is truth | technical-spec.md 8.6 |
 | Backup disable | Delete half of a mirror against an empty master | technical-spec.md 8.6 |
