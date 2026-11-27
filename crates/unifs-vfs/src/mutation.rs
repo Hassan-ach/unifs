@@ -115,11 +115,11 @@ impl Tree {
             return Err(Error::RootProtected);
         }
         let new_parent = self.nodes.get(&request.new_parent_id).ok_or(Error::NodeNotFound)?;
-        if new_parent.kind != NodeKind::Folder {
-            return Err(Error::ParentNotFolder);
-        }
         if request.new_parent_id == request.node_id {
             return Err(Error::MoveIntoSelf);
+        }
+        if new_parent.kind != NodeKind::Folder {
+            return Err(Error::ParentNotFolder);
         }
         if self.is_in_subtree(request.node_id, request.new_parent_id) {
             return Err(Error::MoveIntoDescendant);

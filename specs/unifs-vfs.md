@@ -112,7 +112,7 @@ Every mutation returns a result even when the operation is a legal no-op; a no-o
 | create folder | New folder request | Created node result | Parent exists and is a folder; identifier is unused; name valid and unique among siblings | One `NodeCreated` for a folder record | node.not_found, node.exists, parent.not_folder, name.invalid, name.duplicate, timestamp.invalid, node.invalid |
 | create file | New file request | Created node result | Same as folder, and the file record passes the types shape rule | One `NodeCreated` for a file record | same as folder |
 | rename | Rename request | Renamed node result | Node exists and is not the root; name valid and unique among siblings; timestamp valid | One `NodeUpdated` with the new name and modification time, or an empty batch when the name is unchanged | node.not_found, node.root_protected, name.invalid, name.duplicate, timestamp.invalid, timestamp.before_creation |
-| move | Move request | Moved node result | Node exists and is not the root; target parent exists and is a folder; target is neither the node nor a descendant; name unique in the target; timestamp valid | `NodeMoved` followed by `NodeUpdated` with the modification time, or an empty batch when the parent is unchanged | node.not_found, node.root_protected, parent.not_folder, move.into_self, move.into_descendant, name.duplicate, timestamp.invalid, timestamp.before_creation |
+| move | Move request | Moved node result | Node exists and is not the root; target parent exists and is a folder; target is neither the node nor a descendant; name unique in the target; timestamp valid | `NodeMoved` followed by `NodeUpdated` with the modification time, or an empty batch when the parent is unchanged | node.not_found, node.root_protected, move.into_self, parent.not_folder, move.into_descendant, name.duplicate, timestamp.invalid, timestamp.before_creation |
 | delete subtree | Identifier | Deleted subtree result | Node exists and is not the root | One `NodeDeleted` per node in the subtree, in section 6.5 order | node.not_found, node.root_protected |
 
 ### 4.3 Queries
@@ -239,8 +239,8 @@ The node identifier, parent and kind never change in a rename.
 1. Resolve the node; absence is node.not_found.
 2. Reject the root with node.root_protected.
 3. Resolve the target parent; absence is node.not_found.
-4. Reject a target parent that is a file with parent.not_folder.
-5. Reject the node itself as the target with move.into_self.
+4. Reject the node itself as the target with move.into_self.
+5. Reject a target parent that is a file with parent.not_folder.
 6. Reject a target inside the node's subtree with move.into_descendant. Descendant detection walks the target's ancestor chain to the root.
 7. When the target equals the current parent, return the old and new parent with an empty batch.
 8. Reject a child of the target that already holds the moved node's name with name.duplicate.

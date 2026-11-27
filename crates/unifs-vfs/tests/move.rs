@@ -74,6 +74,12 @@ fn move_into_the_moved_node_directly_is_rejected_as_self() {
 }
 
 #[test]
+fn move_file_into_itself_reports_self_before_parent_kind() {
+    let tree = tree();
+    assert_eq!(tree.move_node(request(4, 4)).unwrap_err(), Error::MoveIntoSelf);
+}
+
+#[test]
 fn move_to_missing_parent_is_rejected() {
     let tree = tree();
     assert_eq!(tree.move_node(request(4, 99)).unwrap_err(), Error::NodeNotFound);
