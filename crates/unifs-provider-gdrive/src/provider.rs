@@ -327,8 +327,18 @@ impl StorageProvider for GDriveProvider {
         })
     }
 
-    fn stat(&self, _object_id: &ProviderObjectId) -> ProviderFuture<'_, ObjectInfo> {
-        Box::pin(async { Err(Error::internal()) })
+    fn stat(&self, object_id: &ProviderObjectId) -> ProviderFuture<'_, ObjectInfo> {
+        let object = object_id.as_str().to_owned();
+        Box::pin(async move {
+            let file = self.fetch_file(&object, DriveOperation::Stat).await?;
+            let file = if file.is_trashed() {
+                self.untrash(&file).await?;
+                self.fetch_file(&object, DriveOperation::Stat).await?
+            } else {
+                file
+            };
+            file.object_info()
+        })
     }
 
     fn find_by_name(
@@ -374,8 +384,33 @@ impl StorageProvider for GDriveProvider {
         Box::pin(async { Err(Error::internal()) })
     }
 
-    fn delete_object(&self, _object_id: &ProviderObjectId) -> ProviderFuture<'_, ()> {
-        Box::pin(async { Err(Error::internal()) })
+    fn delete_object(&self, object_id: &ProviderObjectId) -> ProviderFuture<'_, ()> {
+        let object = object_id.as_str().to_owned();
+        Box::pin(async move {
+            let encoded: String = url::form_urlencoded::byte_serialize(object.as_bytes()).collect();
+            let url = self.config.api_url(&format!("/drive/v3/files/{encoded}"));
+            let response =
+                self.auth.execute(|token| self.http.delete(&url).bearer_auth(token)).await?;
+            let status = response.status().as_u16();
+            let body = response.text().await.map_err(|_| Error::transient())?;
+            if (200..300).contains(&status) {
+                return Ok(());
+            }
+            if status == 404 {
+                return Err(Error::delete_not_found());
+            }
+            if status == 403 {
+                let reason = crate::error_map::drive_reason(&body);
+                if matches!(reason.as_deref(), Some("insufficientPermissions" | "forbidden")) {
+                    tracing::warn!(
+                        object_id = %object,
+                        "Drive refused a permanent delete; treating the object as absent"
+                    );
+                    return Err(Error::delete_not_found());
+                }
+            }
+            Err(map_drive_error(status, &body, DriveOperation::Delete))
+        })
     }
 
     fn revoke(&self) -> ProviderFuture<'_, ()> {

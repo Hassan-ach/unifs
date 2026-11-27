@@ -64,7 +64,7 @@ fn map_not_found(operation: DriveOperation) -> Error {
     }
 }
 
-fn drive_reason(body: &str) -> Option<String> {
+pub(crate) fn drive_reason(body: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     value.pointer("/error/errors/0/reason").and_then(serde_json::Value::as_str).map(str::to_owned)
 }
