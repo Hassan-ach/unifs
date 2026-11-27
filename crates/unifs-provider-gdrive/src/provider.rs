@@ -2,15 +2,17 @@ use std::sync::Arc;
 
 use reqwest::Client;
 use unifs_provider_api::{
-    AccountInfo, ByteRange, CancelFlag, Capabilities, DownloadBody, Error, ListPage, LocationKind,
-    MimeType, ObjectInfo, ObjectName, PageRequest, ProviderChecksumAlg, ProviderFuture,
-    ProviderObjectId, StorageProvider, UploadSession, UploadToken,
+    earliest_objects, AccountInfo, ByteRange, CancelFlag, Capabilities, DownloadBody, Error,
+    ListPage, LocationKind, MimeType, ObjectInfo, ObjectName, PageRequest, ProviderChecksumAlg,
+    ProviderFuture, ProviderObjectId, StorageProvider, UploadSession, UploadToken,
 };
 
 use crate::auth::Auth;
 use crate::config::{GDriveConfig, GDRIVE_PIECE_ALIGNMENT};
 use crate::display::pick_display_identifier;
+use crate::drive::{DriveFile, DriveList, FILE_FIELDS, FOLDER_MIME_TYPE};
 use crate::error_map::{map_drive_error, DriveOperation};
+use crate::q::q_escape_name_eq;
 use crate::quota::map_quota;
 
 pub(crate) struct GDriveProvider {
@@ -22,6 +24,89 @@ pub(crate) struct GDriveProvider {
 impl GDriveProvider {
     pub(crate) fn new(auth: Arc<Auth>, config: GDriveConfig, http: Client) -> Self {
         Self { auth, config, http }
+    }
+
+    async fn list_files(&self, q: &str, page_token: Option<&str>) -> Result<DriveList, Error> {
+        let mut url = self.config.api_url(&format!(
+            "/drive/v3/files?q={q}&orderBy=createdTime&pageSize=1000&fields={FILE_FIELDS}"
+        ));
+        if let Some(token) = page_token {
+            let encoded: String = url::form_urlencoded::byte_serialize(token.as_bytes()).collect();
+            url.push_str("&pageToken=");
+            url.push_str(&encoded);
+        }
+        let response = self.auth.execute(|token| self.http.get(&url).bearer_auth(token)).await?;
+        let status = response.status().as_u16();
+        let body = response.text().await.map_err(|_| Error::transient())?;
+        if !(200..300).contains(&status) {
+            return Err(map_drive_error(status, &body, DriveOperation::Location));
+        }
+        serde_json::from_str(&body).map_err(|_| Error::internal())
+    }
+
+    async fn list_named(&self, parent: &str, name: &str) -> Result<Vec<DriveFile>, Error> {
+        let q = q_escape_name_eq(name, parent);
+        let (files, _) = self.list_files(&q, None).await?.into_parts();
+        Ok(files.into_iter().filter(DriveFile::is_folder).collect())
+    }
+
+    async fn create_folder(&self, parent: &str, name: &str) -> Result<(), Error> {
+        let url = self.config.api_url(&format!("/drive/v3/files?fields={FILE_FIELDS}"));
+        let body = serde_json::json!({
+            "name": name,
+            "mimeType": FOLDER_MIME_TYPE,
+            "parents": [parent]
+        });
+        let response =
+            self.auth.execute(|token| self.http.post(&url).bearer_auth(token).json(&body)).await?;
+        let status = response.status().as_u16();
+        let response_body = response.text().await.map_err(|_| Error::transient())?;
+        if !(200..300).contains(&status) {
+            return Err(map_drive_error(status, &response_body, DriveOperation::Location));
+        }
+        let file: DriveFile =
+            serde_json::from_str(&response_body).map_err(|_| Error::internal())?;
+        file.object_info()?;
+        Ok(())
+    }
+
+    async fn untrash(&self, file: &DriveFile) -> Result<(), Error> {
+        tracing::warn!(
+            object_id = %file.id(),
+            object_name = %file.name(),
+            "untrashing a trashed Drive item"
+        );
+        let encoded_id: String =
+            url::form_urlencoded::byte_serialize(file.id().as_bytes()).collect();
+        let url =
+            self.config.api_url(&format!("/drive/v3/files/{encoded_id}?fields={FILE_FIELDS}"));
+        let body = serde_json::json!({ "trashed": false });
+        let response =
+            self.auth.execute(|token| self.http.patch(&url).bearer_auth(token).json(&body)).await?;
+        if !(200..300).contains(&response.status().as_u16()) {
+            return Err(Error::transient());
+        }
+        Ok(())
+    }
+
+    async fn ensure_named(&self, parent: &str, name: &str) -> Result<ProviderObjectId, Error> {
+        let mut files = self.list_named(parent, name).await?;
+        if files.is_empty() {
+            self.create_folder(parent, name).await?;
+            files = self.list_named(parent, name).await?;
+        }
+        if files.is_empty() {
+            return Err(Error::internal());
+        }
+        let infos: Vec<ObjectInfo> =
+            files.iter().map(DriveFile::folder_election_info).collect::<Result<_, _>>()?;
+        for file in files.iter().filter(|file| file.is_trashed()) {
+            self.untrash(file).await?;
+        }
+        let winners = earliest_objects(&infos);
+        let winner = winners.first().ok_or_else(Error::internal)?;
+        ProviderObjectId::parse_bytes(&winner.provider_object_id)
+            .map_err(|_| Error::object_id_invalid())
     }
 }
 
@@ -55,8 +140,17 @@ impl StorageProvider for GDriveProvider {
         })
     }
 
-    fn ensure_location(&self, _kind: LocationKind) -> ProviderFuture<'_, ProviderObjectId> {
-        Box::pin(async { Err(Error::internal()) })
+    fn ensure_location(&self, kind: LocationKind) -> ProviderFuture<'_, ProviderObjectId> {
+        let root_name = self.config.folders.root.clone();
+        let kind_name = match kind {
+            LocationKind::Data => self.config.folders.data.clone(),
+            LocationKind::Vault => self.config.folders.vault.clone(),
+            LocationKind::Recovery => self.config.folders.recovery.clone(),
+        };
+        Box::pin(async move {
+            let root = self.ensure_named("root", &root_name).await?;
+            self.ensure_named(root.as_str(), &kind_name).await
+        })
     }
 
     fn begin_upload<'a>(
