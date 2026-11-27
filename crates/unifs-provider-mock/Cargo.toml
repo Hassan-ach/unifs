@@ -18,14 +18,11 @@ time = { version = "0.3.44", features = ["macros", "formatting"] }
 unifs-provider-api = { path = "../unifs-provider-api" }
 
 [dev-dependencies]
-# Test-only: the failing-clock test must construct the clock port's error.
-# User decision 2026-11-26 on specs/unifs-provider-mock.md §10 conflicts.
+
 unifs-support = { path = "../unifs-support" }
-# The clock port returns `unifs_types::Timestamp`; naming it is required by the
-# test clock's trait impl. Runtime code still reaches types only via provider-api.
+
 unifs-types = { path = "../unifs-types" }
-# Test-only log capture (spec §11 item 23); no library code depends on tracing.
-# User decision 2026-11-26 on specs/unifs-provider-mock.md §10 conflicts.
+
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", features = ["fmt", "registry"] }
 proptest = "1.9.0"

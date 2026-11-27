@@ -1,5 +1,3 @@
-//! specs/unifs-provider-api.md §11 micro-feature 10: closed error catalog.
-
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 use unifs_provider_api::{error_kind_of, retry_after_ms, Error};
@@ -80,7 +78,6 @@ fn catalog_errors() -> Vec<Error> {
 
 #[test]
 fn only_constructors_can_build_an_error() {
-    // specs/unifs-provider-api.md §7.1: variants stay private; builders stay in the crate.
     let source = include_str!("../src/error.rs");
     assert!(source.contains("enum Catalog {"), "catalog variants must be private");
     assert!(!source.contains("pub enum Error"), "Error must not be a public enum");
@@ -92,22 +89,19 @@ fn only_constructors_can_build_an_error() {
 
 #[test]
 fn error_context_does_not_carry_a_location_kind() {
-    // specs/unifs-provider-api.md §7.1: context is numeric, with no location kind.
     let source = include_str!("../src/error.rs");
     assert!(!source.contains("location_kind"), "error context still carries a location kind");
 }
 
 #[test]
 fn session_busy_is_absent_from_the_catalog() {
-    // specs/unifs-provider-api.md §6.6, §7.2: overlap cannot be expressed, so the code is gone.
     for line in FIXTURE.lines() {
         assert!(!line.contains("session_busy"), "retired code still listed: {line}");
     }
 }
 
 #[test]
-fn every_section_7_2_code_maps_to_exactly_one_kind() {
-    // specs/unifs-provider-api.md §7.2 and fixtures/error_kinds.txt.
+fn every_error_code_maps_to_exactly_one_kind() {
     let mut rows = 0;
     for line in FIXTURE.lines() {
         let line = line.trim();
@@ -120,7 +114,7 @@ fn every_section_7_2_code_maps_to_exactly_one_kind() {
         assert_eq!(error_kind_of(&error), parse_kind(parts[1]), "fixture row: {line}");
         rows += 1;
     }
-    assert_eq!(rows, 39, "fixture must cover every section 7.2 code");
+    assert_eq!(rows, 39, "fixture must cover every rule code");
 }
 
 #[test]

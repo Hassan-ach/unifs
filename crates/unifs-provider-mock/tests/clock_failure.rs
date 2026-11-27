@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §5.3, §6.2: a failed host clock read creates no account.
-
 mod common;
 
 use unifs_provider_api::ProviderFactory;

@@ -1,6 +1,3 @@
-//! Tests for specs/unifs-oauth-kit.md §11 micro-feature 14
-//! (browser_launcher, §4.5, §6.1).
-
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::cell::RefCell;
@@ -12,7 +9,6 @@ use unifs_oauth_kit::{
 };
 use unifs_types::Timestamp;
 
-/// A recording launcher (§12): captures every URL it is asked to open.
 struct RecordingLauncher {
     opened: Rc<RefCell<Vec<String>>>,
     fail: bool,
@@ -28,7 +24,6 @@ impl BrowserLauncher for RecordingLauncher {
     }
 }
 
-/// The trait is called once with the URL unchanged (§4.5; §11 item 14).
 #[test]
 fn launcher_is_called_once_with_the_url_unchanged() {
     let opened = Rc::new(RefCell::new(Vec::new()));
@@ -40,7 +35,6 @@ fn launcher_is_called_once_with_the_url_unchanged() {
     assert_eq!(log.first().map(String::as_str), Some(url));
 }
 
-/// A failing launcher gives `oauth.browser.failed` (§4.5).
 #[test]
 fn failing_launcher_gives_browser_failed() {
     let mut launcher = RecordingLauncher { opened: Rc::new(RefCell::new(Vec::new())), fail: true };
@@ -48,8 +42,6 @@ fn failing_launcher_gives_browser_failed() {
     assert_eq!(err.code(), "oauth.browser.failed");
 }
 
-/// A failed open closes the session, as §6.1 step 4 requires the caller to
-/// do, and no code is returned.
 #[test]
 fn failed_open_closes_the_session() {
     struct ClosedPort {
@@ -97,16 +89,13 @@ fn failed_open_closes_the_session() {
         Box::new(ClosedPort { listener_open: listener_open.clone() }),
     )
     .unwrap();
-    // The provider's flow: build the URL from the redirect URI, try to
-    // open it, and on failure close the session (§6.1 step 4).
+
     let result = launcher.open(&session.redirect_uri());
     assert!(result.unwrap_err().code() == "oauth.browser.failed");
     close_session(session);
     assert!(!*listener_open.borrow(), "session stayed open after a failed open");
 }
 
-/// The default launcher type exists and is constructible (§4.5). Its real
-/// open is covered by the manual Linux smoke test (§11, §13).
 #[test]
 fn default_launcher_exists() {
     let mut launcher = DefaultBrowserLauncher;

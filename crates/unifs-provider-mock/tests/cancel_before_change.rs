@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §6.1: a flag already set at the start of send or read changes nothing.
-
 mod common;
 
 use unifs_provider_api::{
@@ -51,7 +49,6 @@ fn a_flag_set_at_the_start_of_send_leaves_the_offset_unchanged() {
         "the cancelled send stored nothing"
     );
 
-    // The session continues normally once the flag is clear again.
     common::block_on(session.send_piece(0, &[7u8; 100], &CancelFlag::new()))
         .expect("send after cancel");
     assert_eq!(common::block_on(session.confirmed_offset()).expect("full piece"), 100);
@@ -71,6 +68,5 @@ fn a_flag_set_at_the_start_of_read_adds_no_bytes() {
         Some("provider.cancelled")
     );
 
-    // The cancelled read added no bytes: the plan continues where it was.
     assert_eq!(common::block_on(body.read_chunk(16, &CancelFlag::new())).expect("continues"), b"c");
 }

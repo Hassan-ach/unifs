@@ -1,8 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §4.2, §6.1: the failing RNG's zero-length fill succeeds and any longer
-//! fill reports entropy failure and leaves the destination unchanged.
-
 use unifs_support::Rng;
 use unifs_testkit::build_failing_rng;
 

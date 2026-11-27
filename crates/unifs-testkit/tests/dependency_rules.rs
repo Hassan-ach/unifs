@@ -1,10 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §2.1, §11: the dependency script fails a normal edge from a workspace
-//! package to `unifs-testkit`, accepts this crate's dev edge, still accepts
-//! this repository's own tree, and fails closed when it cannot inspect a
-//! package.
-
 #[cfg(unix)]
 use std::ffi::OsStr;
 #[cfg(unix)]
@@ -14,8 +9,6 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::Command;
 
-/// Copies the real dependency script into a fresh fake workspace and writes
-/// one crate per member. Returns the workspace directory (spec §11).
 #[cfg(unix)]
 fn make_workspace(members: &[(&str, &str)]) -> PathBuf {
     let unique = format!(
@@ -53,9 +46,6 @@ fn make_workspace(members: &[(&str, &str)]) -> PathBuf {
     workspace
 }
 
-/// Runs the script inside `workspace`. `path` replaces `PATH` when given, so a
-/// test can put a fake `cargo` in front of the real one. Returns
-/// `(succeeded, combined_output)` (spec §11).
 #[cfg(unix)]
 fn run_script_at(workspace: &Path, path: Option<&OsStr>) -> (bool, String) {
     let mut command = Command::new("bash");
@@ -66,8 +56,7 @@ fn run_script_at(workspace: &Path, path: Option<&OsStr>) -> (bool, String) {
     if let Some(path) = path {
         command.env("PATH", path);
     }
-    // A parent `cargo test --features ...` can leak feature flags into the
-    // script's cargo calls; clear them (see support's feature gate test).
+
     for (key, _) in std::env::vars_os() {
         if key.to_string_lossy().starts_with("CARGO_FEATURE_") {
             command.env_remove(key);
@@ -83,7 +72,6 @@ fn run_script_at(workspace: &Path, path: Option<&OsStr>) -> (bool, String) {
     (output.status.success(), combined)
 }
 
-/// Runs the script in a fresh workspace that is removed afterwards.
 #[cfg(unix)]
 fn run_script(members: &[(&str, &str)]) -> (bool, String) {
     let workspace = make_workspace(members);
@@ -123,8 +111,6 @@ fn a_dev_edge_to_testkit_is_accepted() {
     assert!(ok, "a dev edge to unifs-testkit is accepted: {output}");
 }
 
-/// A manifest `cargo metadata` cannot read must fail the script instead of
-/// leaving it with no packages to check (§3.2 rule 5).
 #[cfg(unix)]
 #[test]
 fn a_manifest_cargo_cannot_read_fails_the_script() {
@@ -136,9 +122,6 @@ fn a_manifest_cargo_cannot_read_fails_the_script() {
     assert!(output.contains("cargo metadata failed"), "the failure names the cause: {output}");
 }
 
-/// A package the script cannot inspect must be a violation: otherwise a
-/// broken or ambiguous `cargo tree` silently satisfies every rule (§3.2
-/// rule 5).
 #[cfg(unix)]
 #[test]
 fn an_uninspectable_package_fails_the_script() {
@@ -175,13 +158,7 @@ fn an_uninspectable_package_fails_the_script() {
 fn this_repositorys_own_tree_is_accepted() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let script = repo.join("scripts/check-dependency-rules.sh");
-    // No `CARGO_NET_OFFLINE` here: this test runs `cargo metadata` on the real
-    // repo, which resolves target-specific deps (e.g. `wasi` via `mio` under
-    // `cfg(target_os = "wasi")`). The sparse registry index entry for a
-    // target-specific dep may not be cached in CI, so offline mode would fail
-    // with "failed to download … but --offline was specified". The fake
-    // workspace tests below still use offline mode because their manifests have
-    // no external deps.
+
     let output = Command::new("bash")
         .arg(script)
         .current_dir(repo)
@@ -193,10 +170,9 @@ fn this_repositorys_own_tree_is_accepted() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(output.status.success(), "this repository passes: {combined}");
-    // This crate's dev edge to unifs-provider-mock stays accepted (spec §11).
+
     assert!(combined.contains("OK"), "the script reports OK: {combined}");
-    // Every workspace member is inspected: a `cargo tree` that fails for a
-    // package leaves its rules unchecked and must not pass silently (§3.2).
+
     assert!(
         !combined.contains("cannot verify"),
         "every workspace member is inspected without a cargo tree failure: {combined}"

@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §5.2, §6.2: deterministic accounts, credentials, and cancel.
-
 mod common;
 
 use unifs_provider_api::{ProviderFactory, CREDENTIALS_MAX_LEN};
@@ -47,5 +45,5 @@ fn authorize_allocates_sequential_accounts_and_redacts_credentials() {
     for byte in encoded.split_whitespace() {
         laid_out.push(u8::from_str_radix(byte, 16).expect("hex byte"));
     }
-    assert_eq!(first.credentials.bytes(), laid_out.as_slice(), "spec §12 credential layout");
+    assert_eq!(first.credentials.bytes(), laid_out.as_slice(), "credential byte layout");
 }

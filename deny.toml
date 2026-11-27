@@ -4,8 +4,7 @@ db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 yanked = "deny"
 unmaintained = "workspace"
-# cargo-deny 0.22: scope of unsound advisories that fail the check.
-# "all" covers every crate in the graph (the previous lint level was "deny").
+
 unsound = "all"
 
 [licenses]
@@ -26,8 +25,7 @@ exceptions = []
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
-# Path dependencies between unpublished workspace crates have no version
-# requirement, but are legitimate; only deny wildcards from public crates.
+
 allow-wildcard-paths = true
 highlight = "all"
 deny = []

@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §6.7, §6.8: the fail-after limits on send and on download bodies.
-
 mod common;
 
 use proptest::prelude::*;
@@ -42,10 +40,9 @@ fn the_failing_send_returns_transient_and_stays_inside_the_piece() {
     let error = common::block_on(session.send_piece(0, &piece, &CancelFlag::new()))
         .expect_err("failing send");
     assert_eq!(error.code(), "provider.transient");
-    // The greatest multiple of 4 in (0, 6] is 4.
+
     assert_eq!(common::block_on(session.confirmed_offset()).expect("offset"), 4);
 
-    // The session is open: the remainder completes the object.
     common::block_on(session.send_piece(4, &piece[4..], &CancelFlag::new())).expect("rest");
     let info = common::block_on(session.finish()).expect("finish");
     assert_eq!(info.size, 10);
@@ -74,19 +71,16 @@ fn sends_within_the_limit_succeed_and_the_offset_stays_without_a_step() {
     let mut session = begin(account.provider.as_ref(), 2 * alignment);
     factory.arm_fail_after_upload(&credentials, alignment + 100).expect("arm");
 
-    // An end within the limit succeeds and leaves the limit armed.
     assert_eq!(
         common::block_on(session.send_piece(0, &head, &CancelFlag::new())).expect("within limit"),
         alignment
     );
 
-    // end 2A > N: the arm fires, but no accepted offset lies in (A, A + 100].
     let error = common::block_on(session.send_piece(alignment, &head, &CancelFlag::new()))
         .expect_err("failing send");
     assert_eq!(error.code(), "provider.transient");
     assert_eq!(common::block_on(session.confirmed_offset()).expect("offset unchanged"), alignment);
 
-    // A later arm replaces an unspent limit (§4.4).
     factory.arm_fail_after_upload(&credentials, 2 * alignment).expect("re-arm");
     assert_eq!(
         common::block_on(session.send_piece(alignment, &head, &CancelFlag::new()))
@@ -114,7 +108,6 @@ fn a_download_body_returns_at_most_n_then_transient_then_continues() {
     let id =
         unifs_provider_api::ProviderObjectId::parse_bytes(&info.provider_object_id).expect("id");
 
-    // The arm attaches to the next body opened and opening spends the assignment.
     factory.arm_fail_after_download(&credentials, 2).expect("arm");
     let mut limited = common::block_on(account.provider.open_download(&id, None)).expect("open");
     let mut unlimited = common::block_on(account.provider.open_download(&id, None)).expect("open");
@@ -143,9 +136,6 @@ fn a_download_body_returns_at_most_n_then_transient_then_continues() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
-    /// spec §6.7: the failing send's offset passes confirmed_offset_accepted,
-    /// stays inside the attempted piece, is at most N, and the stored prefix
-    /// completes the object with the rest of the piece.
     #[test]
     fn failing_send_stores_a_prefix_that_completes_the_object(
         piece in proptest::collection::vec(any::<u8>(), 1..64),

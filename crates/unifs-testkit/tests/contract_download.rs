@@ -1,10 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §6.2.3, cases 14–17: a new full read returns `abc`, the range window and
-//! the empty tails hold on a range-enabled factory while the unsupported branch
-//! reports `provider.download.range_unsupported`, and the missing ids report the
-//! catalog's not-found codes.
-
 mod common;
 
 use unifs_testkit::{Outcome, Token};
@@ -37,7 +32,6 @@ fn the_range_window_and_empty_tails_hold() {
 
 #[test]
 fn the_unsupported_branch_reports_range_unsupported_and_still_reads() {
-    // The second branch of section 6.2.3: a factory with range reads off.
     let (factory, _host, account) = common::connect_off(common::standard_quota());
     let report = common::run_contract(common::contract_input(&factory, account));
 

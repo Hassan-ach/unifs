@@ -1,5 +1,3 @@
-//! Vault record shapes (specs/unifs-types.md §5.5–5.9).
-
 use std::collections::HashMap;
 use std::fmt;
 
@@ -23,7 +21,6 @@ use crate::validate::ValidateShape;
 pub const THUMBNAIL_MAX_BYTES: usize = crate::serde_byte_vec::THUMBNAIL_DECODE_MAX;
 pub const NAME_MAX_SCALARS: usize = 255;
 
-/// Connected storage account row (spec §5.5).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountRecord {
     pub account_id: AccountId,
@@ -51,7 +48,6 @@ impl fmt::Debug for AccountRecord {
     }
 }
 
-/// Partial update of an [`AccountRecord`]. At least one field must be set.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountRecordPatch {
     pub display_identifier: Option<String>,
@@ -63,7 +59,6 @@ pub struct AccountRecordPatch {
 }
 
 impl AccountRecordPatch {
-    /// True when the patch sets at least one account field.
     #[must_use]
     pub fn has_change(&self) -> bool {
         self.display_identifier.is_some()
@@ -114,7 +109,6 @@ impl ValidateShape for AccountRecord {
     }
 }
 
-/// Optional image or media dimensions stored on a node.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaMetadata {
     pub width_pixels: Option<u32>,
@@ -128,7 +122,6 @@ impl ValidateShape for MediaMetadata {
     }
 }
 
-/// File or folder row (spec §5.6).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeRecord {
     pub node_id: NodeId,
@@ -172,7 +165,6 @@ impl fmt::Debug for NodeRecord {
     }
 }
 
-/// Partial update of a [`NodeRecord`]. At least one field must be set.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeRecordPatch {
     pub name: Option<String>,
@@ -190,7 +182,6 @@ pub struct NodeRecordPatch {
 }
 
 impl NodeRecordPatch {
-    /// True when the patch sets at least one node field.
     #[must_use]
     pub fn has_change(&self) -> bool {
         self.name.is_some()
@@ -311,7 +302,6 @@ impl ValidateShape for NodeRecord {
     }
 }
 
-/// One byte range of a file stored on a provider (spec §5.8).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartRecord {
     pub file_id: FileId,
@@ -346,7 +336,6 @@ impl ValidateShape for PartRecord {
     }
 }
 
-/// In-progress vault operation recorded in the snapshot (spec §5.9).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingVaultOpSummary {
     #[serde(with = "serde_uuid")]
@@ -370,7 +359,6 @@ impl ValidateShape for PendingVaultOpSummary {
     }
 }
 
-/// Full vault snapshot body (spec §5.10).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotPayload {
     pub vault_id: VaultId,

@@ -1,5 +1,3 @@
-//! Opaque credentials and upload tokens (specs/unifs-provider-api.md §5.6).
-
 use std::fmt;
 
 use zeroize::{Zeroize, Zeroizing};
@@ -9,12 +7,10 @@ use crate::error::Error;
 pub const CREDENTIALS_MAX_LEN: usize = 4096;
 pub const UPLOAD_TOKEN_MAX_LEN: usize = 8192;
 
-/// Opaque authorization bytes. Wiped on drop and on explicit request.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Credentials(Zeroizing<Vec<u8>>);
 
 impl Credentials {
-    /// Length-checked constructor; the bytes are never interpreted here.
     #[must_use = "parse errors must be handled"]
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.is_empty() {
@@ -47,7 +43,6 @@ impl Credentials {
         self.0.is_empty()
     }
 
-    /// Replaces the bytes with zeroes without changing the length.
     pub fn wipe(&mut self) {
         for byte in self.0.iter_mut() {
             byte.zeroize();
@@ -61,12 +56,10 @@ impl fmt::Debug for Credentials {
     }
 }
 
-/// Opaque resumable-upload token. Wiped on drop and on explicit request.
 #[derive(Clone, PartialEq, Eq)]
 pub struct UploadToken(Zeroizing<Vec<u8>>);
 
 impl UploadToken {
-    /// Length-checked constructor; the bytes are never interpreted here.
     #[must_use = "parse errors must be handled"]
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.is_empty() {
@@ -99,7 +92,6 @@ impl UploadToken {
         self.0.is_empty()
     }
 
-    /// Replaces the bytes with zeroes without changing the length.
     pub fn wipe(&mut self) {
         for byte in self.0.iter_mut() {
             byte.zeroize();

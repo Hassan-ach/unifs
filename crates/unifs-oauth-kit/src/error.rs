@@ -1,16 +1,8 @@
-//! Closed OAuth-kit error catalog (specs/unifs-oauth-kit.md §7).
-//!
-//! Context is numeric or a static detail token only. Display and Debug show
-//! the code, the detail token and the numeric context, never a code value,
-//! verifier, state, URL, path or provider text. Wrapped support errors keep
-//! their own codes and kinds (§7.1).
-
 use std::fmt;
 
 use unifs_support::ErrorKindOf;
 use unifs_types::ErrorKind;
 
-/// Static detail token for an OAuth-kit error (§7.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorDetail {
     Length,
@@ -46,11 +38,8 @@ impl ErrorDetail {
     }
 }
 
-/// Maximum redirect-path length, fixed by §5.3 as a security limit. The
-/// byte rule and the error context share one definition.
 pub const REDIRECT_PATH_MAX: u64 = crate::limits::REDIRECT_PATH_MAX_BYTES as u64;
 
-/// Numeric context of an error: the actual length and the fixed maximum (§7.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ErrorContext {
     code: &'static str,
@@ -98,7 +87,6 @@ impl fmt::Display for ErrorContext {
     }
 }
 
-/// Private catalog. Callers build [`Error`] only through its constructors.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 enum Catalog {
     #[error("{context}")]
@@ -109,7 +97,7 @@ enum Catalog {
     ListenerBindFailed { context: Box<ErrorContext> },
     #[error("{context}")]
     ListenerIoFailed { context: Box<ErrorContext> },
-    /// The caller is not on the runtime shape the default adapter needs.
+
     #[error("{context}")]
     ListenerRuntimeUnavailable { context: Box<ErrorContext> },
     #[error("{context}")]
@@ -124,12 +112,11 @@ enum Catalog {
     StateMismatch { context: Box<ErrorContext> },
     #[error("{context}")]
     RedirectMalformed { context: Box<ErrorContext> },
-    /// Wrapped support error; keeps its own code, token and kind (§7.1).
+
     #[error("{0}")]
     Support(unifs_support::Error),
 }
 
-/// One error value per OAuth-kit failure (§7.2).
 #[derive(Clone, PartialEq, Eq, thiserror::Error)]
 #[error(transparent)]
 pub struct Error {
@@ -137,7 +124,6 @@ pub struct Error {
 }
 
 impl Error {
-    /// Stable bus code (§7.2).
     #[must_use]
     pub fn code(&self) -> &'static str {
         match &self.inner {
@@ -156,7 +142,6 @@ impl Error {
         }
     }
 
-    /// Static detail token (§7.2).
     #[must_use]
     pub fn detail(&self) -> &'static str {
         match &self.inner {
@@ -175,7 +160,6 @@ impl Error {
         }
     }
 
-    /// Numeric context, safe for the bus (§7.1).
     #[must_use]
     pub fn context(&self) -> Option<&ErrorContext> {
         match &self.inner {
@@ -194,19 +178,16 @@ impl Error {
         }
     }
 
-    /// The actual length carried by a length error, if any.
     #[must_use]
     pub fn length(&self) -> Option<u64> {
         self.context().and_then(ErrorContext::actual)
     }
 
-    /// The 128-byte redirect-path maximum carried by `path_invalid` (§5.3).
     #[must_use]
     pub fn max_redirect_path(&self) -> Option<u64> {
         self.context().and_then(ErrorContext::maximum).filter(|m| *m == REDIRECT_PATH_MAX)
     }
 
-    /// The verifier length check has two failure shapes (§5.1, §7.2).
     #[must_use]
     pub fn pkce_verifier_invalid(detail: ErrorDetail, actual_length: usize) -> Self {
         Self {
@@ -250,7 +231,6 @@ impl Error {
         }
     }
 
-    /// The default adapter needs a current multi-thread runtime (§4.6).
     #[must_use]
     pub fn listener_runtime_unavailable() -> Self {
         Self {
@@ -318,14 +298,12 @@ impl Error {
     }
 }
 
-/// Wraps a support error, keeping its code, token and kind (§7.1).
 impl From<unifs_support::Error> for Error {
     fn from(inner: unifs_support::Error) -> Self {
         Self { inner: Catalog::Support(inner) }
     }
 }
 
-/// Cross-crate kind, derived only from the closed catalog (§7.2).
 fn error_kind_of(error: &Error) -> ErrorKind {
     match &error.inner {
         Catalog::PkceVerifierInvalid { .. } | Catalog::RedirectPathInvalid { .. } => ErrorKind::Bug,
@@ -349,7 +327,6 @@ impl ErrorKindOf for Error {
 }
 
 impl Error {
-    /// The stable kind of §7.2.
     #[must_use]
     pub fn kind(&self) -> ErrorKind {
         error_kind_of(self)

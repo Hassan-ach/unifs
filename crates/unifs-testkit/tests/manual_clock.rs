@@ -1,8 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §4.1, §5.1, §6.1: the manual clock is shared, moveable by signed deltas,
-//! and rejects out-of-range instants without moving the current one.
-
 use unifs_support::Clock;
 use unifs_testkit::{build_manual_clock, clock_advance, clock_set};
 
@@ -41,8 +38,6 @@ fn clones_observe_one_instant() {
     assert_eq!(clock.now().expect("in range").unix_ms, 1_000);
 }
 
-/// spec §6.3: the manual clock is safe to share, so overlapping advances on
-/// clones must all land; no update may be lost between a read and a write.
 #[test]
 fn concurrent_advances_on_clones_all_land() {
     use std::sync::Arc;

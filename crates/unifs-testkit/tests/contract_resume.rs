@@ -1,15 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §6.2.2, cases 11–13: a two-piece resume completes on the original and
-//! the restored provider, a wrong-offset send is rejected with its context, and
-//! a finish before any byte leaves the session open.
-
 mod common;
 
 use unifs_testkit::{Outcome, Token};
 
-/// The resume payload: byte at index i is the remainder of i divided by 251
-/// (spec §5.3).
 fn resume_payload(alignment: u64) -> Vec<u8> {
     (0..alignment + 1).map(|index| (index % 251) as u8).collect()
 }
@@ -62,9 +56,6 @@ fn the_resume_payload_skips_no_index_of_the_remainder_rule() {
     assert_eq!(resume_payload(0).len(), 1, "alignment 1 in the second config gives one byte");
 }
 
-/// An alignment whose twice is not representable cannot build section 5.3's
-/// objects: both resume cases fail with the capabilities code instead of
-/// aborting the run (spec §5.3, §6.2.2).
 #[test]
 fn an_absurd_alignment_fails_the_resume_cases_instead_of_aborting() {
     let (factory, _host, account) =
@@ -90,9 +81,6 @@ fn an_absurd_alignment_fails_the_resume_cases_instead_of_aborting() {
     assert_eq!(bad.actual, Token::Code("provider.capabilities.alignment"));
 }
 
-/// An alignment past the suite's fixture ceiling cannot build section 5.3's
-/// objects within one chunk: both resume cases fail with the capabilities code
-/// instead of attempting the allocation (spec §6.2.2, §14 decision log).
 #[test]
 fn an_alignment_past_the_chunk_cap_fails_the_resume_cases() {
     let (factory, _host, account) = common::connect_config(

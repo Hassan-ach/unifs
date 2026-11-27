@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Enforces technical-spec.md section 3.2 dependency rules and the
-# dev-dependency-only rule of specs/unifs-testkit.md section 2.1 via `cargo tree`.
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -10,22 +9,15 @@ violations=0
 note() { echo "dependency-rules: $*" >&2; }
 fail() { note "FAIL: $*"; violations=$((violations + 1)); }
 
-# Read the metadata once. A rule that cannot be checked must not pass
-# silently, so a failed read stops the script before any rule runs.
 if ! METADATA_JSON="$(cargo metadata --format-version=1)"; then
   note "FAIL: cargo metadata failed; the dependency rules cannot be verified"
   exit 1
 fi
 
-# Only workspace members are subject to the rules. The dependency graph also
-# holds third-party crates, and several of those names exist at more than one
-# version, so `cargo tree -p <name>` is ambiguous for them. Keep the
-# unambiguous `name@version` spec for the tree calls.
 PACKAGES=()
 SPECS=()
 while IFS= read -r spec; do
-  # Git Bash on Windows keeps the CR from CRLF jq output. That CR is not a
-  # valid package character, so cargo tree and the rule 2 name compare fail.
+
   spec="${spec%$'\r'}"
   [[ -z "$spec" ]] && continue
   SPECS+=("$spec")
@@ -76,16 +68,14 @@ has_dependency() {
   fi
   local tree
   if ! tree="$(cargo tree -p "$spec" --edges normal 2>&1)"; then
-    # An unchecked rule is not a satisfied rule: count it once per package
-    # rather than once per rule that consults it.
+
     if ! already_unverified "$from"; then
       UNVERIFIED+=("$from")
       fail "cannot verify \`$from\` (cargo tree failed): $tree"
     fi
     return 1
   fi
-  # Match only dependency lines (indented), not the crate root line.
-  # ASCII prefixes are what cargo prints when stdout is not a terminal.
+
   grep -E '^[[:space:]]|[├└│|`+]' <<<"$tree" | grep -qE "${to} v"
 }
 
@@ -115,7 +105,6 @@ ENGINE=(
   unifs-vfs
 )
 
-# Rule 1: only unifs-desktop may depend on unifs-ui-*.
 for pkg in "${PACKAGES[@]}"; do
   [[ "$pkg" == "unifs-desktop" ]] && continue
   for ui in "${UI_CRATES[@]}"; do
@@ -125,10 +114,8 @@ for pkg in "${PACKAGES[@]}"; do
   done
 done
 
-# Rule 2: unifs-ui-* may depend only on unifs-protocol and unifs-types.
 for ui in "${UI_CRATES[@]}"; do
-  # Skip UI crates that aren't in this workspace — a test fixture may not
-  # include them, and `direct_workspace_deps` would return nothing anyway.
+
   has_package "$ui" || continue
   deps=()
   while IFS= read -r dep; do
@@ -136,8 +123,7 @@ for ui in "${UI_CRATES[@]}"; do
     [[ -z "$dep" ]] && continue
     deps+=("$dep")
   done < <(direct_workspace_deps "$ui")
-  # Guard against the empty-array nounset pitfall: `${deps[@]}` with
-  # `set -u` is an unbound variable when `deps` has no elements.
+
   for dep in ${deps[@]+"${deps[@]}"}; do
     if [[ "$dep" != "unifs-protocol" && "$dep" != "unifs-types" ]]; then
       fail "rule 2 — \`$ui\` has forbidden workspace dependency \`$dep\`"
@@ -145,7 +131,6 @@ for ui in "${UI_CRATES[@]}"; do
   done
 done
 
-# Rule 3: engine crates never depend on concrete providers (only unifs-app wires them).
 for eng in "${ENGINE[@]}"; do
   has_package "$eng" || continue
   for prov in "${PROVIDER_IMPL[@]}"; do
@@ -155,7 +140,6 @@ for eng in "${ENGINE[@]}"; do
   done
 done
 
-# Rule 4: unifs-testkit is a dev-dependency only (specs/unifs-testkit.md 2.1).
 for pkg in "${PACKAGES[@]}"; do
   [[ "$pkg" == "unifs-testkit" ]] && continue
   if has_dependency "$pkg" "unifs-testkit"; then

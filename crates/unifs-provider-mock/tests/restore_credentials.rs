@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §5.2, §6.3: restore validates length, version, and registry ownership.
-
 mod common;
 
 use unifs_provider_api::ProviderFactory;

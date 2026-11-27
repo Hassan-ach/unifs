@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §4.4, §7.3: one-shot armed faults fire once and refuse disallowed codes.
-
 mod common;
 
 use unifs_provider_api::{
@@ -22,11 +20,9 @@ fn one_shot_rate_limit_on_account_info_fires_once_with_the_armed_retry_after() {
     assert_eq!(error.code(), "provider.rate_limited");
     assert_eq!(retry_after_ms(&error), Some(500), "the armed retry-after is transported");
 
-    // The arm is spent: the following call succeeds.
     let info = common::block_on(account.provider.account_info()).expect("following call");
     assert_eq!(info.display_identifier.as_str(), "user-1@mock.local");
 
-    // A second arm without a retry-after reports none.
     factory
         .arm_failure(&credentials, "account_info", "provider.rate_limited", None)
         .expect("arm without retry-after");
@@ -43,7 +39,6 @@ fn arming_a_code_the_operation_does_not_allow_is_refused() {
     let account = common::block_on(factory.authorize(&host)).expect("account");
     let credentials = account.credentials.bytes().to_vec();
 
-    // Section 7.3: capabilities allows only provider.capabilities.alignment.
     assert_eq!(
         factory
             .arm_failure(&credentials, "capabilities", "provider.rate_limited", None)
@@ -56,7 +51,6 @@ fn arming_a_code_the_operation_does_not_allow_is_refused() {
         "the following capabilities call still succeeds"
     );
 
-    // An unknown operation name is refused the same way.
     assert_eq!(
         factory
             .arm_failure(&credentials, "not_an_operation", "provider.transient", None)
@@ -65,7 +59,6 @@ fn arming_a_code_the_operation_does_not_allow_is_refused() {
         Some("provider.internal")
     );
 
-    // A code outside the operation's section 7.3 row is refused.
     assert_eq!(
         factory
             .arm_failure(&credentials, "revoke", "provider.cancelled", None)

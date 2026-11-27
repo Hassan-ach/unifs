@@ -1,5 +1,3 @@
-//! In-crate unit tests (specs/unifs-types.md §11).
-
 use uuid::Uuid;
 
 use crate::enums::{NodeKind, NodeStatus, PartStatus, ProviderChecksumAlg};
@@ -34,7 +32,6 @@ fn error_kind_has_nine_variants() {
 
 #[test]
 fn parse_uuid_rejects_wrong_length() {
-    // specs/unifs-types.md §4.2 — wrong length → Integrity
     let err = VaultId::parse_str("not-a-uuid").unwrap_err();
     assert_eq!(err.error_kind(), ErrorKind::Integrity);
     assert_eq!(err.error_code(), "types.parse.uuid.invalid_format");
@@ -178,7 +175,6 @@ fn node_name_rejects_non_nfc() {
 
 #[test]
 fn validate_codes_name_record_and_field() {
-    // specs/unifs-types.md §7.3 — types.validate.<record>.<field>
     let err = folder_with_mime().validate_shape().unwrap_err();
     assert_eq!(err.error_kind(), ErrorKind::Integrity);
     assert_eq!(err.error_code(), "types.validate.node.mime_type");
@@ -353,7 +349,6 @@ fn part_provider_object_id_max_len() {
 
 #[test]
 fn provider_object_id_rejects_invalid_utf8_bytes() {
-    // specs/unifs-types.md §4.2 — invalid UTF-8 at the byte boundary
     let err = ProviderObjectId::parse_bytes(&[0xff]).unwrap_err();
     assert_eq!(err.detail, ErrorDetail::ParseProviderObjectIdInvalidUtf8);
     assert_eq!(err.error_code(), "types.parse.provider_object_id.invalid_utf8");
@@ -361,7 +356,6 @@ fn provider_object_id_rejects_invalid_utf8_bytes() {
 
 #[test]
 fn unknown_enum_wire_value_is_bug() {
-    // specs/unifs-types.md §7.3 — types.internal.invalid_enum
     let err = AccountRole::try_from("owner".to_owned()).unwrap_err();
     assert_eq!(err.error_kind(), ErrorKind::Bug);
     assert_eq!(err.error_code(), "types.internal.invalid_enum");

@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §9: no tracing events across flows, and rendered errors carry no bytes.
-
 mod common;
 
 use std::sync::{Arc, Mutex};
@@ -12,7 +10,6 @@ use unifs_provider_api::{
     CancelFlag, LocationKind, MimeType, ObjectName, ProviderFactory, ProviderObjectId, QuotaState,
 };
 
-/// A layer that records every event's rendered text (spec §11 item 23).
 #[derive(Clone, Default)]
 struct Capture {
     events: Arc<Mutex<Vec<String>>>,
@@ -31,7 +28,6 @@ where
 
 const PAYLOAD: &[u8] = b"topsecret123";
 
-/// Authorizes, uploads the secret payload, downloads it back, and renders errors.
 fn run_all_flows() -> Vec<String> {
     let capture = Capture::default();
     let subscriber = tracing_subscriber::registry().with(capture.clone());
@@ -60,7 +56,6 @@ fn run_all_flows() -> Vec<String> {
         let bytes = common::block_on(body.read_chunk(64, &CancelFlag::new())).expect("read");
         assert_eq!(bytes, PAYLOAD, "the flow round-trips");
 
-        // Rendered provider errors must not contain the payload either.
         let missing = ProviderObjectId::new("m999".to_owned()).expect("id");
         let stat_error = common::block_on(provider.stat(&missing)).expect_err("stat error");
         let restore_error = match factory.restore(&common::fabricated_credentials(42)) {
@@ -81,5 +76,5 @@ fn run_all_flows() -> Vec<String> {
 #[test]
 fn no_tracing_events_across_authorize_upload_and_download() {
     let events = run_all_flows();
-    assert!(events.is_empty(), "the crate must emit no log events (spec §9); captured: {events:?}");
+    assert!(events.is_empty(), "the crate must emit no log events; captured: {events:?}");
 }

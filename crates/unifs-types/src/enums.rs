@@ -1,5 +1,3 @@
-//! Domain enumerations (specs/unifs-types.md §5.2).
-
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
@@ -32,27 +30,27 @@ macro_rules! wire_enum {
 }
 
 wire_enum! {
-    /// Cloud provider identifier. v1 allows `gdrive` only.
+
     ProviderId { Gdrive => "gdrive" }
 }
 
 wire_enum! {
-    /// Role of an account inside the vault.
+
     AccountRole { Master => "master", Secondary => "secondary", Backup => "backup" }
 }
 
 wire_enum! {
-    /// Whether the account can currently be used.
+
     AccountStatus { Active => "active", Disconnected => "disconnected" }
 }
 
 wire_enum! {
-    /// File or folder.
+
     NodeKind { File => "file", Folder => "folder" }
 }
 
 wire_enum! {
-    /// Lifecycle of a node.
+
     NodeStatus {
         Complete => "complete",
         Flagged => "flagged",
@@ -62,7 +60,7 @@ wire_enum! {
 }
 
 wire_enum! {
-    /// Lifecycle of one file part.
+
     PartStatus {
         Pending => "pending",
         Complete => "complete",
@@ -72,17 +70,17 @@ wire_enum! {
 }
 
 wire_enum! {
-    /// How file bytes are stored.
+
     EncryptionMode { Encrypted => "encrypted", Plain => "plain" }
 }
 
 wire_enum! {
-    /// Provider checksum algorithm.
+
     ProviderChecksumAlg { Md5 => "md5" }
 }
 
 wire_enum! {
-    /// Kind of operation recorded as pending in a snapshot.
+
     PendingVaultOpKind {
         Migration => "migration",
         VaultKeyRotation => "vault_key_rotation",
@@ -92,6 +90,6 @@ wire_enum! {
 }
 
 wire_enum! {
-    /// Scope of a key rotation. v1 is vault key only.
+
     RotationScope { VaultKey => "vault_key" }
 }

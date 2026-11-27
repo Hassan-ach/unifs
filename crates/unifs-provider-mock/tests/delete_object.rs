@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §4.3, §6.5: trait delete removes a visible object and moves used back.
-
 mod common;
 
 use unifs_provider_api::{
@@ -49,7 +47,6 @@ fn delete_removes_the_object_and_subtracts_its_size() {
         Some("provider.stat.not_found")
     );
 
-    // A second delete of the same id is provider.delete.not_found.
     assert_eq!(
         common::block_on(provider.delete_object(&id)).err().map(|error| error.code()),
         Some("provider.delete.not_found")

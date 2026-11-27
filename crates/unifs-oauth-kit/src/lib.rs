@@ -1,6 +1,3 @@
-//! Generic PKCE, state, loopback listener, default browser launcher.
-//!
-//! Detailed behavior: [specs/unifs-oauth-kit.md](../../specs/unifs-oauth-kit.md).
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 #![forbid(unsafe_code)]
 

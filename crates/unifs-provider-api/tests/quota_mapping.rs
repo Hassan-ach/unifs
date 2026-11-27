@@ -1,5 +1,3 @@
-//! specs/unifs-provider-api.md §11 micro-feature 4: quota mapping.
-
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use unifs_provider_api::{quota_vault_fields, QuotaState};
@@ -27,7 +25,6 @@ fn state_from_row(parts: &[&str]) -> QuotaState {
 
 #[test]
 fn quota_states_map_to_exactly_the_account_record_fields() {
-    // specs/unifs-provider-api.md §6.8 and fixtures/quota_mapping.txt.
     let mut rows = 0;
     for line in FIXTURE.lines() {
         let line = line.trim();
@@ -38,14 +35,10 @@ fn quota_states_map_to_exactly_the_account_record_fields() {
         let state = state_from_row(&parts);
         let expected =
             (parse_optional(parts.get(3).unwrap()), parse_optional(parts.get(4).unwrap()));
-        assert_eq!(
-            quota_vault_fields(&state),
-            expected,
-            "fixture row: {line}, specs/unifs-provider-api.md §6.8"
-        );
+        assert_eq!(quota_vault_fields(&state), expected, "fixture row: {line}, quota mapping");
         rows += 1;
     }
-    assert_eq!(rows, 6, "fixture must cover every section 5.2 state");
+    assert_eq!(rows, 6, "fixture must cover every quota state");
 }
 
 #[test]

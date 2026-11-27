@@ -22,8 +22,7 @@ unifs-types = { path = "../unifs-types" }
 
 [dev-dependencies]
 proptest = "1.9.0"
-# Test-only log capture. Library code must not depend on tracing
-# (specs/unifs-support.md §10).
+
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", features = ["fmt"] }
 
@@ -31,4 +30,3 @@ tracing-subscriber = { version = "0.3.20", features = ["fmt"] }
 name = "support_micro_features"
 path = "tests/support_micro_features.rs"
 required-features = ["test-util"]
-

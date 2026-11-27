@@ -1,5 +1,3 @@
-//! specs/unifs-provider-api.md §11 micro-feature 8: earliest and find order.
-
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use unifs_provider_api::{
@@ -30,7 +28,6 @@ fn ids(items: &[ObjectInfo]) -> Vec<String> {
 
 #[test]
 fn earliest_objects_keeps_all_earliest_ties_in_key_order() {
-    // specs/unifs-provider-api.md §6.4 and fixtures/find_order.txt.
     let items: Vec<ObjectInfo> = FIXTURE
         .lines()
         .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
@@ -55,7 +52,6 @@ fn earliest_objects_keeps_all_earliest_ties_in_key_order() {
 
 #[test]
 fn earliest_id_ties_follow_raw_bytes() {
-    // specs/unifs-provider-api.md §6.4: the id key is the raw bytes, with no text decoding.
     let mut high = info("2026-01-01T00:00:00Z", "placeholder", "same.bin");
     let mut low = high.clone();
     high.provider_object_id = vec![0xff];

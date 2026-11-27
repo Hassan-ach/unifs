@@ -1,6 +1,3 @@
-//! Cases 18–20: duplicate names, the page walk, and the missing location
-//! (spec §6.2.4).
-
 use std::collections::HashSet;
 
 use unifs_provider_api::{validate_find_result, validate_list_page, CancelFlag, PageRequest};
@@ -9,9 +6,6 @@ use super::support::{build_row, missing_id, octet_stream, stat_after_finish, sui
 use super::Ctx;
 use crate::report::{CaseRow, Token};
 
-/// Case 18 (spec §6.2.4): two one-byte objects named `dup` (payloads `d` and
-/// `e`) finish, and find returns exactly those two infos accepted by
-/// `validate_find_result`. The two creation times may be equal.
 pub(super) async fn case_find_duplicates(ctx: &mut Ctx) -> CaseRow {
     let case = "find_duplicates";
     let Some(data_id) = ctx.data_id.clone() else {
@@ -53,7 +47,6 @@ pub(super) async fn case_find_duplicates(ctx: &mut Ctx) -> CaseRow {
         Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
     };
     if let Err(error) = validate_find_result(&found) {
-        // Unsorted results are their own detail (spec §6.2).
         if error.code() == "provider.find.unsorted" {
             return CaseRow::failed(case, "order", Token::Ok, Token::Code(error.code()));
         }
@@ -76,17 +69,12 @@ pub(super) async fn case_find_duplicates(ctx: &mut Ctx) -> CaseRow {
     CaseRow::passed(case)
 }
 
-/// Case 19 (spec §6.2.4): a page-size-1 walk of the Data id with no starting
-/// token follows next-page tokens until one is absent, stopping after the page
-/// cap. Its ids are unique and contain every finished id; the unfinished names
-/// stay absent from find; order is not compared.
 pub(super) async fn case_list_pages(ctx: &mut Ctx) -> CaseRow {
     let case = "list_pages";
     let Some(data_id) = ctx.data_id.clone() else {
         return CaseRow::skipped(case);
     };
 
-    // The unfinished names `hidden` and `badoff` are absent from find (spec §6.2.4).
     for suffix in ["hidden", "badoff"] {
         let Some(name) = suite_name(&ctx.prefix, suffix) else {
             return build_row(case, "provider.object_name.invalid");
@@ -131,7 +119,6 @@ pub(super) async fn case_list_pages(ctx: &mut Ctx) -> CaseRow {
             return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code()));
         }
         for item in &page.items {
-            // The walk's ids are unique (spec §6.2.4).
             if !seen.insert(item.provider_object_id.clone()) {
                 return CaseRow::failed(case, "missing_id", Token::Equal, Token::Differ);
             }
@@ -140,7 +127,7 @@ pub(super) async fn case_list_pages(ctx: &mut Ctx) -> CaseRow {
         match page.next_token.clone() {
             Some(next) => {
                 token = Some(next);
-                // The walk stops after the page cap even if a token remains.
+
                 if pages >= ctx.page_cap {
                     capped = true;
                     break;
@@ -150,19 +137,14 @@ pub(super) async fn case_list_pages(ctx: &mut Ctx) -> CaseRow {
         }
     }
 
-    // Every id the suite has finished so far is in the walk (spec §6.2.4).
     let all_seen = ctx.finished.iter().all(|(_, id)| seen.contains(id.as_str().as_bytes()));
     if !all_seen {
-        // Stopping at the cap is a `page_cap` failure; an exhausted walk that
-        // missed a finished id is a `missing_id` failure (spec §6.2.4).
         let detail = if capped { "page_cap" } else { "missing_id" };
         return CaseRow::failed(case, detail, Token::Equal, Token::Differ);
     }
     CaseRow::passed(case)
 }
 
-/// Case 20 (spec §6.2.4): a list of the `missing-location` id with page size 1
-/// and no token returns `provider.location.not_found`.
 pub(super) async fn case_list_missing_location(ctx: &mut Ctx) -> CaseRow {
     let case = "list_missing_location";
     let Some(id) = missing_id("missing-location") else {

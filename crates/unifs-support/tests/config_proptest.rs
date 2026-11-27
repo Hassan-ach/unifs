@@ -1,5 +1,3 @@
-//! Property tests for config validation (specs/unifs-support.md §11 MF8).
-
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use proptest::prelude::*;

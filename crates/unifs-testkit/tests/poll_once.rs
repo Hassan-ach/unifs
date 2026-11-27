@@ -1,8 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §4.3, §7.1, §7.2: poll_once returns an immediately ready output, and a
-//! pending future is reported as `testkit.contract.pending` after one poll.
-
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14,7 +11,6 @@ use unifs_types::ErrorKind;
 
 type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
-/// A future that is never ready and counts every poll.
 struct AlwaysPending {
     polls: Arc<AtomicUsize>,
 }

@@ -1,39 +1,27 @@
-//! Fixed response pages and full HTTP responses (specs/unifs-oauth-kit.md
-//! §4.4, §5.7).
-//!
-//! The pages are fixed bytes embedded from the test fixtures, which are the
-//! single source of truth (§12). No response contains a value from the
-//! request, so the pages cannot carry injected markup.
-
-/// The fixed success page shown after a verified callback (§5.7).
 #[must_use]
 pub fn success_page() -> &'static [u8] {
     include_bytes!("../tests/fixtures/success_page.html")
 }
 
-/// The fixed failure page shown after a denied or malformed callback (§5.7).
 #[must_use]
 pub fn failure_page() -> &'static [u8] {
     include_bytes!("../tests/fixtures/failure_page.html")
 }
 
-/// The response §5.7 prescribes for one classification outcome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Response {
-    /// 200 with the success page.
     SuccessPage,
-    /// 400 with the failure page.
+
     FailurePage,
-    /// 404 empty: path mismatch, wait continues.
+
     NotFound,
-    /// 405 empty: method other than GET, wait continues.
+
     MethodNotAllowed,
-    /// 400 empty: malformed request line or header block, wait continues.
+
     BadRequest,
 }
 
 impl Response {
-    /// Maps one classification outcome to its response (§5.7, §6.2).
     #[must_use]
     pub fn for_outcome(outcome: &crate::classify::RequestOutcome) -> Self {
         use crate::classify::{CallbackOutcome, RequestOutcome};
@@ -48,7 +36,6 @@ impl Response {
         }
     }
 
-    /// The exact status line of §5.7.
     #[must_use]
     fn status_line(self) -> &'static str {
         match self {
@@ -60,7 +47,6 @@ impl Response {
         }
     }
 
-    /// The headers of §5.7 in the prescribed order.
     #[must_use]
     fn headers(self) -> String {
         match self {
@@ -77,7 +63,6 @@ impl Response {
         }
     }
 
-    /// The body bytes of §5.7: the fixed pages, or nothing.
     #[must_use]
     fn body(self) -> &'static [u8] {
         match self {
@@ -87,7 +72,6 @@ impl Response {
         }
     }
 
-    /// The whole response as it goes onto the connection (§5.7).
     #[must_use]
     pub fn to_bytes(self) -> Vec<u8> {
         let mut bytes = Vec::new();

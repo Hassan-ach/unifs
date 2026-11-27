@@ -1,5 +1,3 @@
-//! Pure validation shared by provider implementations (specs/unifs-provider-api.md §4.1).
-
 use std::collections::HashSet;
 
 use unifs_types::{ProviderChecksumAlg, ProviderObjectId, ProviderTimestamp};
@@ -12,19 +10,16 @@ use crate::values::{
     OBJECT_NAME_MAX_LEN, PAGE_SIZE_MAX, PAGE_TOKEN_MAX_LEN,
 };
 
-/// Accepts 1 to 4096 opaque credential bytes (spec §4.1).
 #[must_use = "parse errors must be handled"]
 pub fn validate_credentials(bytes: &[u8]) -> Result<Credentials, Error> {
     Credentials::from_bytes(bytes)
 }
 
-/// Accepts 1 to 8192 opaque upload-token bytes (spec §4.1).
 #[must_use = "parse errors must be handled"]
 pub fn validate_upload_token(bytes: &[u8]) -> Result<UploadToken, Error> {
     UploadToken::from_bytes(bytes)
 }
 
-/// Accepts 1 to 255 bytes of ASCII letters, digits, `.`, `_`, or `-` (spec §4.1).
 #[must_use = "parse errors must be handled"]
 pub fn validate_object_name(bytes: &[u8]) -> Result<ObjectName, Error> {
     let valid_char =
@@ -35,7 +30,6 @@ pub fn validate_object_name(bytes: &[u8]) -> Result<ObjectName, Error> {
     Ok(ObjectName::new(bytes.to_vec()))
 }
 
-/// Accepts one printable `type/subtype` of at most 255 bytes (spec §4.1).
 #[must_use = "parse errors must be handled"]
 pub fn validate_mime_type(bytes: &[u8]) -> Result<MimeType, Error> {
     let printable = bytes.iter().all(|byte| (33..=126).contains(byte));
@@ -51,7 +45,6 @@ pub fn validate_mime_type(bytes: &[u8]) -> Result<MimeType, Error> {
     Ok(MimeType::new(bytes.to_vec()))
 }
 
-/// Accepts HTTPS URLs and loopback HTTP URLs of at most 4096 bytes (spec §4.1).
 #[must_use = "parse errors must be handled"]
 pub fn validate_browser_url(bytes: &[u8]) -> Result<BrowserUrl, Error> {
     let https = bytes.starts_with(b"https://");
@@ -61,7 +54,6 @@ pub fn validate_browser_url(bytes: &[u8]) -> Result<BrowserUrl, Error> {
     Ok(BrowserUrl::new(bytes.to_vec()))
 }
 
-/// The host is exactly `127.0.0.1` or `localhost`, then a delimiter or the end.
 fn loopback_http(bytes: &[u8]) -> bool {
     const HOSTS: [&[u8]; 2] = [b"http://127.0.0.1", b"http://localhost"];
     HOSTS.iter().any(|host| {
@@ -72,7 +64,6 @@ fn loopback_http(bytes: &[u8]) -> bool {
     })
 }
 
-/// Accepts non-empty display text of at most 320 characters (spec §4.1).
 #[must_use = "parse errors must be handled"]
 pub fn validate_display_identifier(text: &str) -> Result<DisplayIdentifier, Error> {
     let count = text.chars().count();
@@ -82,7 +73,6 @@ pub fn validate_display_identifier(text: &str) -> Result<DisplayIdentifier, Erro
     Ok(DisplayIdentifier::new(text.to_owned()))
 }
 
-/// Accepts a positive alignment and the v1 `md5` checksum algorithm (spec §5.3).
 #[must_use = "parse errors must be handled"]
 pub fn validate_capabilities(
     piece_alignment: u64,
@@ -95,7 +85,6 @@ pub fn validate_capabilities(
     Ok(Capabilities { piece_alignment, checksum_algorithm, range_reads })
 }
 
-/// Checks untrusted object metadata in the field order of spec §5.4.
 #[must_use = "parse errors must be handled"]
 pub fn validate_object_info(info: &ObjectInfo) -> Result<ObjectInfo, Error> {
     if ProviderObjectId::parse_bytes(&info.provider_object_id).is_err() {
@@ -114,7 +103,6 @@ pub fn validate_object_info(info: &ObjectInfo) -> Result<ObjectInfo, Error> {
     Ok(info.clone())
 }
 
-/// Accepts page size 1 to 1000 and an optional text token of at most 1024 bytes (spec §4.1).
 #[must_use = "parse errors must be handled"]
 pub fn validate_page_request(
     page_size: u64,
@@ -128,7 +116,6 @@ pub fn validate_page_request(
     Ok(PageRequest { page_size, page_token: page_token.map(str::to_owned) })
 }
 
-/// Validates one list page against its request (spec §4.1).
 #[must_use = "parse errors must be handled"]
 pub fn validate_list_page(
     request: &PageRequest,

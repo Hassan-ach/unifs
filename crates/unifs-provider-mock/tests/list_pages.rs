@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §5.2, §6.9, §7.2: page windows over the sorted children of one location.
-
 mod common;
 
 use unifs_provider_api::{
@@ -68,11 +66,9 @@ fn the_callers_page_size_limits_the_page_and_tokens_continue_in_order() {
     );
     assert_eq!(third.next_token, None, "no children remain");
 
-    // A token that was issued may be reused and skips again (§6.9).
     let again = page(provider, &data, 2, Some("4"), &cancel).expect("reuse");
     assert_eq!(ids(&again).len(), 1);
 
-    // One large page returns everything with no next token.
     let all = page(provider, &data, 10, None, &cancel).expect("all");
     assert_eq!(all.items.len(), 5);
     assert_eq!(all.next_token, None);
@@ -111,7 +107,6 @@ fn a_1025_byte_token_uses_page_token_too_long() {
         Some("provider.list.page_token.too_long")
     );
 
-    // A page size of 0 is a page-request rejection.
     assert_eq!(
         page(provider, &data, 0, None, &cancel).err().map(|error| error.code()),
         Some("provider.list.page_size")

@@ -1,4 +1,3 @@
-# specs/unifs-provider-api.md §12: code|kind, in §7.2 table order
 provider.credentials.empty|Integrity
 provider.credentials.too_long|Integrity
 provider.upload_token.empty|Integrity

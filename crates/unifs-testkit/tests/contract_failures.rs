@@ -1,10 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §6.2's failure details, driven through trait-only doubles. The wrapper
-//! delegates to the real mock provider and perturbs one operation per run, so
-//! every report row's failure branch is exercised without mock fault methods
-//! (spec §1.2). Also covers the clock's overflow and Debug edges (spec §5.1, §9).
-
 mod common;
 
 use std::cell::Cell;
@@ -20,54 +15,50 @@ use unifs_support::Clock;
 use unifs_testkit::{build_manual_clock, clock_advance, kind_of, Outcome, Token};
 use unifs_types::ErrorKind;
 
-/// What one run perturbs; every other operation delegates to the inner mock.
 #[derive(Clone, Copy, PartialEq)]
 enum Quirk {
-    /// Every provider operation fails.
     AllErr,
-    /// `send_piece` fails.
+
     SendErr,
-    /// `finish` reports no checksum.
+
     FinishNoChecksum,
-    /// `stat` reports a different creation-time string.
+
     StatTime,
-    /// `stat` reports a different name.
+
     StatName,
-    /// `stat` reports a different size.
+
     StatSize,
-    /// `find_by_name` results come back in reverse order.
+
     UnsortedFind,
-    /// `ensure_location` returns a different id on every second call.
+
     EnsureDrift,
-    /// `ensure_location` always returns the same id for every kind.
+
     EnsureSameId,
-    /// `capabilities` reports a piece alignment of zero.
+
     CapabilitiesZero,
-    /// `find_by_name` reports one fabricated visible object.
+
     FindFabricates,
-    /// Bodies opened after the first one read the wrong bytes.
+
     WrongRead,
-    /// `delete_object` fails.
+
     DeleteErr,
-    /// `resume_upload` fails.
+
     ResumeErr,
-    /// `confirmed_offset` reports one byte too many.
+
     WrongOffset,
-    /// `list_page` fails.
+
     ListErr,
 }
 
-/// The failing error every perturbed operation reports.
 fn perturbed() -> Error {
     Error::transient()
 }
 
-/// A provider that delegates to the mock and perturbs one operation.
 struct Wrapper {
     inner: Box<dyn StorageProvider>,
     quirk: Quirk,
     bodies_opened: AtomicU64,
-    /// Counts `ensure_location` calls for the id-drift quirks.
+
     ensures: AtomicU64,
 }
 
@@ -103,9 +94,8 @@ impl StorageProvider for Wrapper {
         if matches!(self.quirk, Quirk::EnsureSameId | Quirk::EnsureDrift) {
             let ordinal = self.ensures.fetch_add(1, Ordering::SeqCst);
             let id = match self.quirk {
-                // Every kind reports the same id (spec §6.2: the ids differ).
                 Quirk::EnsureSameId => "m-same",
-                // The two ensures of one kind drift apart (spec §6.2).
+
                 Quirk::EnsureDrift if ordinal.is_multiple_of(2) => "m-drift-b",
                 _ => "m-drift-a",
             };
@@ -193,8 +183,6 @@ impl StorageProvider for Wrapper {
             return Box::pin(std::future::ready(Err(perturbed())));
         }
         if self.quirk == Quirk::FindFabricates {
-            // One fabricated but valid-looking object with the requested name
-            // (spec §6.2: unfinished names are absent from find).
             let fabricated = ObjectInfo {
                 provider_object_id: b"fabricated".to_vec(),
                 name: name.as_bytes().to_vec(),
@@ -240,7 +228,6 @@ impl StorageProvider for Wrapper {
     }
 
     fn revoke(&self) -> ProviderFuture<'_, ()> {
-        // The suite never calls revoke (spec §1.2); the wrapper only forwards it.
         self.inner.revoke()
     }
 }
@@ -251,7 +238,6 @@ impl Wrapper {
     }
 }
 
-/// A session that delegates to the mock's and perturbs one operation.
 struct WrapperSession {
     inner: Box<dyn UploadSession>,
     quirk: Quirk,
@@ -294,7 +280,6 @@ impl UploadSession for WrapperSession {
     }
 }
 
-/// A body that delegates to the mock's and may read the wrong bytes once.
 struct WrapperBody {
     inner: Box<dyn DownloadBody>,
     broken: bool,
@@ -307,13 +292,11 @@ impl DownloadBody for WrapperBody {
         max_len: u64,
         cancel: &'a CancelFlag,
     ) -> ProviderFuture<'a, Vec<u8>> {
-        // The cancel flag is upstream of any read substitution (spec §6.2.5).
         if cancel.is_cancelled() {
             return self.inner.read_chunk(max_len, cancel);
         }
         if self.broken {
             if self.read.replace(true) {
-                // The wrong bytes once; then an empty read so a full read ends.
                 return Box::pin(std::future::ready(Ok(Vec::new())));
             }
             return Box::pin(std::future::ready(Ok(b"unexpected".to_vec())));
@@ -322,7 +305,6 @@ impl DownloadBody for WrapperBody {
     }
 }
 
-/// A factory whose restored providers carry the wrapper's quirk.
 struct WrapperFactory {
     inner: Arc<unifs_provider_mock::MockFactory>,
     quirk: Quirk,
@@ -349,7 +331,6 @@ impl ProviderFactory for WrapperFactory {
     }
 }
 
-/// Runs the suite against the mock with one perturbed operation.
 fn run_with(quirk: Quirk) -> unifs_testkit::ContractReport {
     let (factory, _host, account) = common::connect(common::standard_quota());
     let input = unifs_testkit::ContractInput {
@@ -367,7 +348,6 @@ fn run_with(quirk: Quirk) -> unifs_testkit::ContractReport {
     common::run_contract(input)
 }
 
-/// One operation kind, for the ordinal-failing wrapper below.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Op {
     EnsureLocation,
@@ -384,7 +364,6 @@ enum Op {
     ReadChunk,
 }
 
-/// Per-operation call counters.
 struct OpCounters {
     ensure_location: AtomicU64,
     begin_upload: AtomicU64,
@@ -419,7 +398,6 @@ impl Default for OpCounters {
     }
 }
 
-/// Which operation fails from which call ordinal on (spec §6.2).
 #[derive(Clone, Copy)]
 struct OpConfig {
     op: Op,
@@ -447,7 +425,6 @@ impl OpConfig {
     }
 }
 
-/// A provider that delegates to the mock and fails one operation kind.
 struct OpWrapper {
     inner: Box<dyn StorageProvider>,
     cfg: OpConfig,
@@ -564,7 +541,6 @@ impl StorageProvider for OpWrapper {
     }
 }
 
-/// A session that fails one operation kind (spec §6.2).
 struct OpSession {
     inner: Box<dyn UploadSession>,
     cfg: OpConfig,
@@ -603,7 +579,6 @@ impl UploadSession for OpSession {
     }
 }
 
-/// A body whose reads fail when its read is the failing call.
 struct OpBody {
     inner: Box<dyn DownloadBody>,
     cfg: OpConfig,
@@ -623,11 +598,9 @@ impl DownloadBody for OpBody {
     }
 }
 
-/// Runs the suite with one operation kind failing from a call ordinal on.
 fn run_failing(op: Op, from: u64) -> unifs_testkit::ContractReport {
     let (factory, _host, account) = common::connect(common::standard_quota());
-    // One counter set is shared by the input provider and every provider the
-    // factory restores, so ordinals count across both (spec §6.2).
+
     let counters = Arc::new(OpCounters::default());
     let cfg = OpConfig { op, from };
     let input = unifs_testkit::ContractInput {
@@ -640,7 +613,6 @@ fn run_failing(op: Op, from: u64) -> unifs_testkit::ContractReport {
     common::run_contract(input)
 }
 
-/// A factory whose restored providers carry the ordinal-failure configuration.
 struct OpFactory {
     inner: Arc<unifs_provider_mock::MockFactory>,
     cfg: OpConfig,
@@ -662,7 +634,6 @@ impl ProviderFactory for OpFactory {
     }
 }
 
-/// Asserts one row failed with the given detail.
 fn assert_failed(report: &unifs_testkit::ContractReport, case: &str, detail: &str) {
     let row = report
         .rows
@@ -682,14 +653,13 @@ fn a_provider_that_fails_every_operation_reports_code_rows() {
         assert_eq!(row.expected, Token::Ok);
         assert_eq!(row.actual, Token::Code("provider.transient"));
     }
-    // Cases 16 and 17 expect the not-found codes, so a transient error is a
-    // code failure with both codes on the row (spec §6.2).
+
     for case in ["download_missing", "stat_missing"] {
         assert_failed(&report, case, "code");
     }
-    // Case 26 always runs; without the Data id its cleanup cannot proceed.
+
     assert_failed(&report, "cleanup", "cleanup");
-    // The dependents of the failed cases are skipped and make no provider call.
+
     assert_failed(&report, "upload_empty", "skipped_dependency");
     assert_failed(&report, "resume_partial", "skipped_dependency");
     assert_failed(&report, "find_duplicates", "skipped_dependency");
@@ -730,12 +700,11 @@ fn a_stat_that_disagrees_with_finish_reports_time_name_and_size() {
 #[test]
 fn unsorted_find_results_report_the_order_detail() {
     let report = run_with(Quirk::UnsortedFind);
-    // Case 18 finds two `dup` objects; their reversed order is an order failure.
+
     assert_failed(&report, "find_duplicates", "order");
-    // Case 21 requires case 18, so it runs as a skipped dependency here.
+
     assert_failed(&report, "delete_one", "skipped_dependency");
-    // Case 26 deletes the finished ids before it finds, so its finds are empty
-    // and cleanup passes.
+
     let row = report.rows.iter().find(|row| row.case == "cleanup").unwrap();
     assert_eq!(row.outcome, Outcome::Passed, "{row:?}");
 }
@@ -743,8 +712,7 @@ fn unsorted_find_results_report_the_order_detail() {
 #[test]
 fn wrong_reads_report_bytes_failures_after_the_short_upload() {
     let report = run_with(Quirk::WrongRead);
-    // The first body belongs to case 9, whose read is the correct `abc`; every
-    // body opened later reads the wrong bytes once (spec §6.2.3, §6.2.4).
+
     let row = report.rows.iter().find(|row| row.case == "upload_short").unwrap();
     assert_eq!(row.outcome, Outcome::Passed, "{row:?}");
     assert_failed(&report, "download_full", "bytes");
@@ -757,7 +725,7 @@ fn wrong_reads_report_bytes_failures_after_the_short_upload() {
 fn a_failing_delete_reports_code_and_cleanup_details() {
     let report = run_with(Quirk::DeleteErr);
     assert_failed(&report, "delete_one", "code");
-    // Case 22 requires case 21, so it runs as a skipped dependency here.
+
     assert_failed(&report, "delete_missing", "skipped_dependency");
     assert_failed(&report, "cleanup", "cleanup");
 }
@@ -789,7 +757,6 @@ fn the_clock_debug_renders_the_count_and_overflow_is_rejected() {
     let clock = build_manual_clock(0).expect("zero is accepted");
     assert_eq!(format!("{clock:?}"), "ManualClock(0)");
 
-    // An advance that wraps is rejected and leaves the instant (spec §5.1).
     let max = build_manual_clock(32_503_680_000_000).expect("the maximum is accepted");
     clock_advance(&max, i64::MAX).expect_err("the addition wraps");
     assert_eq!(max.now().expect("unchanged").unix_ms, 32_503_680_000_000);
@@ -802,7 +769,6 @@ fn every_testkit_error_maps_to_the_bug_kind() {
     assert_eq!(kind_of(&unifs_testkit::Error::InputPageCap { page_cap: 0 }), ErrorKind::Bug);
 }
 
-/// The suite needs the quota type only for the harness call above.
 #[test]
 fn the_standard_quota_shape_is_finite() {
     assert!(matches!(common::standard_quota(), QuotaState::Finite { .. }));
@@ -815,7 +781,7 @@ fn drifting_ensure_ids_report_an_id_failure() {
     let row = report.rows.iter().find(|row| row.case == "ensure_data").unwrap();
     assert_eq!(row.expected, Token::Equal);
     assert_eq!(row.actual, Token::Differ);
-    // Cases 6 and 7 drift too; cases 8 and later are skipped dependencies.
+
     assert_failed(&report, "ensure_vault", "id");
     assert_failed(&report, "ensure_recovery", "id");
     assert_failed(&report, "upload_empty", "skipped_dependency");
@@ -824,7 +790,7 @@ fn drifting_ensure_ids_report_an_id_failure() {
 #[test]
 fn an_ensure_matching_another_kind_reports_an_id_failure() {
     let report = run_with(Quirk::EnsureSameId);
-    // Case 5 is stable across its two calls; case 6's id equals the Data id.
+
     let row = report.rows.iter().find(|row| row.case == "ensure_data").unwrap();
     assert_eq!(row.outcome, Outcome::Passed, "{row:?}");
     assert_failed(&report, "ensure_vault", "id");
@@ -852,9 +818,6 @@ fn a_fabricated_find_result_reports_hidden_missing_id_and_cleanup() {
 
 #[test]
 fn one_failing_operation_reports_code_rows_where_its_case_runs() {
-    // Each entry fails one operation kind from a call ordinal on, with every
-    // earlier call delegating to the healthy mock, so the target case runs and
-    // reports its code failure (spec §6.2).
     let cases: &[(Op, u64, &str, &str, &str)] = &[
         (Op::EnsureLocation, 1, "identify", "ensure_data", "code"),
         (Op::BeginUpload, 1, "identify", "upload_empty", "code"),

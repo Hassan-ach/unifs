@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §5.5, §6.5: account info reports the quota copied at authorize.
-
 mod common;
 
 use unifs_provider_api::{ProviderFactory, QuotaState};

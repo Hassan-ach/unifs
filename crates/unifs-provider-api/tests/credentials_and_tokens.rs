@@ -1,5 +1,3 @@
-//! specs/unifs-provider-api.md §11 micro-feature 1: credentials and tokens.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use unifs_provider_api::{validate_credentials, validate_upload_token, Credentials, Error};
@@ -13,7 +11,7 @@ fn credentials_accept_only_lengths_one_through_4096() {
             assert_eq!(
                 accepted.unwrap_err(),
                 Error::credentials_empty(0, 4096),
-                "specs/unifs-provider-api.md §4.1 credentials length"
+                "empty credentials are rejected"
             );
         } else {
             assert_eq!(accepted.unwrap().bytes(), bytes.as_slice());
@@ -24,7 +22,7 @@ fn credentials_accept_only_lengths_one_through_4096() {
     assert_eq!(
         validate_credentials(&too_long).unwrap_err(),
         Error::credentials_too_long(4097, 4096),
-        "specs/unifs-provider-api.md §5.1 credentials bound"
+        "overlong credentials are rejected"
     );
 }
 
@@ -37,7 +35,7 @@ fn upload_tokens_accept_only_lengths_one_through_8192() {
             assert_eq!(
                 accepted.unwrap_err(),
                 Error::upload_token_empty(0, 8192),
-                "specs/unifs-provider-api.md §4.1 token length"
+                "empty upload tokens are rejected"
             );
         } else {
             assert_eq!(accepted.unwrap().bytes(), bytes.as_slice());
@@ -48,13 +46,12 @@ fn upload_tokens_accept_only_lengths_one_through_8192() {
     assert_eq!(
         validate_upload_token(&too_long).unwrap_err(),
         Error::upload_token_too_long(8193, 8192),
-        "specs/unifs-provider-api.md §5.1 token bound"
+        "overlong upload tokens are rejected"
     );
 }
 
 #[test]
 fn length_errors_use_the_length_detail_token() {
-    // specs/unifs-provider-api.md §7.1: all four length codes use `length`.
     for error in [
         Error::credentials_empty(0, 4096),
         Error::credentials_too_long(4097, 4096),
@@ -74,6 +71,6 @@ fn secrets_are_redacted_and_wipe_to_same_length_of_zeroes() {
     let mut clone = credentials.clone();
     assert_eq!(clone.bytes(), &[7, 8, 9]);
     clone.wipe();
-    assert_eq!(clone.bytes(), &[0, 0, 0], "specs/unifs-provider-api.md §5.6");
+    assert_eq!(clone.bytes(), &[0, 0, 0]);
     assert_eq!(credentials.bytes(), &[7, 8, 9], "each clone wipes its own bytes");
 }

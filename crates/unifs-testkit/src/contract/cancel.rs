@@ -1,5 +1,3 @@
-//! Cases 23–25: the pre-set cancel flag on send, read, and list (spec §6.2.5).
-
 use unifs_provider_api::{
     validate_find_result, validate_list_page, CancelFlag, PageRequest, DOWNLOAD_CHUNK_MAX,
 };
@@ -8,8 +6,6 @@ use super::support::{build_row, finished_id, octet_stream, read_full, suite_name
 use super::Ctx;
 use crate::report::{CaseRow, Token};
 
-/// Case 23 (spec §6.2.5): a flag set before the send returns `provider.cancelled`,
-/// the resumed token reports confirmed offset 0, and find of `cancel` is empty.
 pub(super) async fn case_cancel_send(ctx: &mut Ctx) -> CaseRow {
     let case = "cancel_send";
     let Some(data_id) = ctx.data_id.clone() else {
@@ -27,7 +23,7 @@ pub(super) async fn case_cancel_send(ctx: &mut Ctx) -> CaseRow {
         Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
     };
     let token = session.token().clone();
-    // The flag is set before the call (spec §6.2.5).
+
     let cancel = CancelFlag::new();
     cancel.set();
     match session.send_piece(0, b"x", &cancel).await {
@@ -45,17 +41,14 @@ pub(super) async fn case_cancel_send(ctx: &mut Ctx) -> CaseRow {
             }
         }
     }
-    // Resume of that token reports confirmed offset 0 (spec §6.2.5).
+
     let resumed = match ctx.provider.resume_upload(&token).await {
         Ok(session) => session,
         Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),
     };
     match resumed.confirmed_offset().await {
         Ok(0) => {}
-        // The comparison of the reported offset is a value check: no provider
-        // call failed, so the actual is `differ`, not a provider code.
-        // Rendering a successful call's wrong value as `equal`/`differ` is a
-        // user decision, recorded in the spec §14 decision log.
+
         Ok(_) => {
             return CaseRow::failed(case, "code", Token::Equal, Token::Differ);
         }
@@ -63,7 +56,6 @@ pub(super) async fn case_cancel_send(ctx: &mut Ctx) -> CaseRow {
     }
     drop(resumed);
 
-    // Find of `cancel` is empty (spec §6.2.5).
     match ctx.provider.find_by_name(&data_id, &name).await {
         Ok(found) => {
             if let Err(error) = validate_find_result(&found) {
@@ -81,9 +73,6 @@ pub(super) async fn case_cancel_send(ctx: &mut Ctx) -> CaseRow {
     CaseRow::passed(case)
 }
 
-/// Case 24 (spec §6.2.5): a read of a new full body of the short object with the
-/// flag set returns `provider.cancelled`; a later open without the flag still
-/// returns `abc`.
 pub(super) async fn case_cancel_read(ctx: &mut Ctx) -> CaseRow {
     let case = "cancel_read";
     let Some(id) = finished_id(ctx, "short") else {
@@ -111,7 +100,7 @@ pub(super) async fn case_cancel_read(ctx: &mut Ctx) -> CaseRow {
             }
         }
     }
-    // A later open without the flag still returns `abc` (spec §6.2.5).
+
     match read_full(ctx.provider.as_ref(), &id, 3).await {
         Ok(bytes) => {
             if bytes != b"abc" {
@@ -123,8 +112,6 @@ pub(super) async fn case_cancel_read(ctx: &mut Ctx) -> CaseRow {
     CaseRow::passed(case)
 }
 
-/// Case 25 (spec §6.2.5): a page request with the flag set returns
-/// `provider.cancelled` and no page; a later list without the flag returns a page.
 pub(super) async fn case_cancel_list(ctx: &mut Ctx) -> CaseRow {
     let case = "cancel_list";
     let Some(data_id) = ctx.data_id.clone() else {
@@ -149,7 +136,7 @@ pub(super) async fn case_cancel_list(ctx: &mut Ctx) -> CaseRow {
             }
         }
     }
-    // A later list without the flag returns a page (spec §6.2.5).
+
     let page = match ctx.provider.list_page(&data_id, &request, &CancelFlag::new()).await {
         Ok(page) => page,
         Err(error) => return CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())),

@@ -1,12 +1,9 @@
-//! Local `AppConfig` (specs/unifs-support.md §4.5, §5.1, §6.1).
-
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
 
-/// Typed value supplied by `unifs-app` after TOML decoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigValue {
     U32(u32),
@@ -14,7 +11,6 @@ pub enum ConfigValue {
     I32(i32),
 }
 
-/// Accepted range for one Argon2 header field (spec §5.1 rows 1–3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoundedU32 {
     min: u32,
@@ -37,7 +33,6 @@ impl BoundedU32 {
     }
 }
 
-/// Immutable local configuration (not vault `StorageConfig`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "AppConfigWire")]
 pub struct AppConfig {
@@ -61,8 +56,6 @@ pub struct AppConfig {
     bus_progress_max_rate: u32,
 }
 
-/// Nested tables matching config.toml grouping (spec §5.1). Absent fields stay
-/// `None` so [`build_config`] applies defaults; unknown keys are ignored (§6.1).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct AppConfigWire {
@@ -220,7 +213,6 @@ enum FieldKind {
     I32,
 }
 
-/// Each field row carries its own setter, so row order cannot misroute a value.
 macro_rules! setter {
     ($name:ident, $field:ident, $variant:ident, $key:literal) => {
         fn $name(config: &mut AppConfig, value: FieldResolved) -> Result<(), Error> {
@@ -515,10 +507,8 @@ const FIELDS: &[FieldSpec] = &[
 ];
 
 impl AppConfig {
-    /// Default tree matching specs/unifs-support.md §5.1.
     #[must_use]
     pub fn defaults() -> Self {
-        // Known-valid defaults (spec §5.1); validated once via `build_config` in tests.
         Self {
             argon2_memory_kib: 65_536,
             argon2_iterations: 3,
@@ -632,7 +622,6 @@ impl AppConfig {
     }
 }
 
-/// Accepted Argon2 bounds for header validation before derivation (spec §4.5).
 #[must_use]
 pub fn argon2_bounds(_config: &AppConfig) -> (BoundedU32, BoundedU32, BoundedU32) {
     (BoundedU32::new(19_456, 524_288), BoundedU32::new(2, 10), BoundedU32::new(1, 16))
@@ -698,8 +687,6 @@ fn validate_i32(spec: &FieldSpec, value: i32) -> Result<FieldResolved, Error> {
     }
 }
 
-/// Merges supplied key paths with defaults; unknown keys are ignored (spec §6.1).
-/// Keys may be borrowed or owned, so `unifs-app` can pass decoded TOML keys directly.
 pub fn build_config<S: AsRef<str>>(
     supplied: impl IntoIterator<Item = (S, ConfigValue)>,
 ) -> Result<AppConfig, Error> {

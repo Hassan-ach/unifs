@@ -1,6 +1,3 @@
-//! The loopback session and its driver loop (specs/unifs-oauth-kit.md
-//! §4.3, §6.1, §6.3, §6.4, §6.5).
-
 use std::num::NonZeroU16;
 
 use unifs_support::{validate_timestamp, Clock};
@@ -13,23 +10,14 @@ use crate::redirect::validate_redirect_path;
 use crate::secret::SecretValue;
 use crate::wait::{StepResult, WaitEvent, WaitMachine, WaitOutcome, WaitState};
 
-/// Allowed consent-timeout range in milliseconds (§8). The value comes from
-/// the caller's configuration; the kit enforces the same bounds.
 pub const CONSENT_TIMEOUT_DEFAULT_MS: u64 = 300_000;
 pub const CONSENT_TIMEOUT_MIN_MS: u64 = 1_000;
 pub const CONSENT_TIMEOUT_MAX_MS: u64 = 3_600_000;
 
-/// Allowed cancel-poll interval in milliseconds (§8). The value comes from
-/// the caller's configuration; the tokio adapter enforces the same bounds.
 pub const CANCEL_POLL_INTERVAL_DEFAULT_MS: u64 = 250;
 pub const CANCEL_POLL_INTERVAL_MIN_MS: u64 = 10;
 pub const CANCEL_POLL_INTERVAL_MAX_MS: u64 = 5_000;
 
-/// Enforces the cancel-poll-interval bounds of §8.
-///
-/// # Errors
-///
-/// `support.config.out_of_range` when the value is outside §8.
 pub fn validate_cancel_poll_interval(ms: u64) -> Result<u64, unifs_support::Error> {
     if (CANCEL_POLL_INTERVAL_MIN_MS..=CANCEL_POLL_INTERVAL_MAX_MS).contains(&ms) {
         Ok(ms)
@@ -42,8 +30,6 @@ pub fn validate_cancel_poll_interval(ms: u64) -> Result<u64, unifs_support::Erro
     }
 }
 
-/// One listening socket bound to 127.0.0.1 with an OS-assigned port, owned
-/// by one caller until the wait ends or the session drops (§3, §6.5).
 pub struct LoopbackSession {
     port: Box<dyn LoopbackPort>,
     port_number: NonZeroU16,
@@ -52,14 +38,11 @@ pub struct LoopbackSession {
 }
 
 impl LoopbackSession {
-    /// The redirect URI of this session: `http://127.0.0.1:` + the bound
-    /// port + the redirect path (§4.3, §5.3).
     #[must_use]
     pub fn redirect_uri(&self) -> String {
         crate::redirect::redirect_uri_text(self.port_number, &self.redirect_path)
     }
 
-    /// The OS-assigned port of the bound socket (§4.6).
     #[must_use]
     pub fn port_number(&self) -> u16 {
         self.port_number.get()
@@ -67,8 +50,6 @@ impl LoopbackSession {
 }
 
 impl Drop for LoopbackSession {
-    /// Dropping an open session closes the listener the same way
-    /// `close_session` does (§4.3).
     fn drop(&mut self) {
         if self.listener_open {
             self.port.close_listener();
@@ -77,15 +58,6 @@ impl Drop for LoopbackSession {
     }
 }
 
-/// Begins a loopback session (§4.3, §6.4): reads the cancellation check
-/// once before binding — a set check returns `oauth.wait.cancelled` and
-/// binds nothing — then validates the redirect path, then binds the
-/// listening socket with an OS-assigned port.
-///
-/// # Errors
-///
-/// `oauth.wait.cancelled`, `oauth.redirect.path_invalid` or
-/// `oauth.listener.bind_failed`.
 pub fn begin_loopback(
     redirect_path: &str,
     cancel: &mut dyn FnMut() -> bool,
@@ -104,18 +76,6 @@ pub fn begin_loopback(
     })
 }
 
-/// Awaits the one redirect (§4.3): consumes the session, drives the pure
-/// wait state machine of §6.3 over the port, and closes the listener before
-/// returning, in every outcome. The deadline is the clock reading at the
-/// start plus the consent timeout; a deadline outside the timestamp bounds
-/// returns the wrapped support clock error (§6.4).
-///
-/// # Errors
-///
-/// `oauth.wait.timeout`, `oauth.wait.cancelled`, `oauth.redirect.denied`,
-/// `oauth.redirect.state_mismatch`, `oauth.redirect.malformed`,
-/// `oauth.listener.io_failed`, and the wrapped support errors for the
-/// consent-timeout bounds and the clock (§7.2, §8).
 pub fn await_callback(
     session: LoopbackSession,
     expected_state: &SecretValue,
@@ -127,9 +87,6 @@ pub fn await_callback(
 }
 
 impl LoopbackSession {
-    /// The driver loop of §6.3. The session drops at return, which closes
-    /// the listener (§4.3); the outcome is computed first, so the listener
-    /// closes before the operation returns.
     fn await_one_callback(
         mut self,
         expected_state: &SecretValue,
@@ -144,8 +101,6 @@ impl LoopbackSession {
         let mut machine = WaitMachine::new(&self.redirect_path, expected_state);
         let mut state = WaitState::Listening;
         let outcome = loop {
-            // Each port outcome is one event of §6.3; the machine alone
-            // decides where the wait goes and how it ends.
             let event = match state {
                 WaitState::Listening => match self.port.accept_until(deadline, cancel) {
                     Accepted::Connection => WaitEvent::Accepted,
@@ -169,8 +124,6 @@ impl LoopbackSession {
                     state = next;
                 }
                 StepResult::End { outcome: end, response } => {
-                    // The response is written, or the write fails: the
-                    // outcome does not change (§6.3).
                     if let Some(response) = response {
                         let _ = self.port.write_response(&response.to_bytes());
                     }
@@ -179,8 +132,6 @@ impl LoopbackSession {
             }
         };
 
-        // The listener is closed before the operation returns, in every
-        // outcome (§4.3, §6.3); the session drop closes anything left open.
         drop(self);
 
         match outcome {
@@ -195,23 +146,15 @@ impl LoopbackSession {
     }
 }
 
-/// Closes a session the caller no longer needs (§4.3): dropping an open
-/// session closes the listener the same way. Callers that fail after
-/// `begin_loopback` and before `await_callback` — for example when the
-/// browser cannot open — call this or drop the session (§6.1).
 pub fn close_session(session: LoopbackSession) {
     drop(session);
 }
 
-/// Writes a keep-waiting response and closes the connection (§6.3 row:
-/// response written, or write failed, close connection, back to Listening).
 fn write_and_close(port: &mut dyn LoopbackPort, response: Response) {
     let _ = port.write_response(&response.to_bytes());
     port.close_connection();
 }
 
-/// The deadline is the clock reading plus the consent timeout, validated
-/// against the timestamp bounds of specs/unifs-types.md §5.3 (§6.4).
 fn compute_deadline(start: Timestamp, consent_timeout_ms: u64) -> Result<Timestamp, Error> {
     let consent =
         i64::try_from(consent_timeout_ms).map_err(|_| unifs_support::Error::invalid_timestamp())?;
@@ -220,7 +163,6 @@ fn compute_deadline(start: Timestamp, consent_timeout_ms: u64) -> Result<Timesta
     validate_timestamp(unix_ms).map_err(Error::from)
 }
 
-/// Enforces the consent-timeout bounds of §8.
 fn validate_consent_timeout(ms: u64) -> Result<u64, unifs_support::Error> {
     if (CONSENT_TIMEOUT_MIN_MS..=CONSENT_TIMEOUT_MAX_MS).contains(&ms) {
         Ok(ms)

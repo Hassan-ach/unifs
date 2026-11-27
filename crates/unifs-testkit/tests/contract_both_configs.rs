@@ -1,10 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §8, §11: the same suite passes on the Drive stand-in factory (alignment
-//! 262144, range reads on) and on alignment 1 with range reads off — the second
-//! run takes the range_unsupported branch — and both runs accept whichever quota
-//! shape the factory reports.
-
 mod common;
 
 use unifs_provider_api::QuotaState;
@@ -44,8 +39,7 @@ fn the_suite_passes_on_alignment_one_with_range_reads_off() {
         for row in &report.rows {
             assert_eq!(row.outcome, Outcome::Passed, "row {} failed: {row:?}", row.case);
         }
-        // The second run takes the range_unsupported branch and still passes the
-        // range case (spec §11).
+
         assert_eq!(report.rows[14].case, "download_range");
         assert_eq!(report.rows[14].outcome, Outcome::Passed);
     }

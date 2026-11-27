@@ -1,11 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §6.3: restore of one factory's credential reaches the same store.
-//!
-//! The same-store behavior belongs to §6.3, introduced (and red-verified) with
-//! §11 item 3; this item adds the end-to-end verification after a finished upload.
-//! Byte identity is checked through the stat checksum until download exists (§11 item 14).
-
 mod common;
 
 use unifs_provider_api::{CancelFlag, LocationKind, MimeType, ObjectName, ProviderFactory};
@@ -33,7 +27,6 @@ fn restore_of_finished_upload_stats_the_same_object() {
     let stat = common::block_on(restored.stat(&object_id)).expect("stat after restore");
     assert_eq!(stat, info);
 
-    // The same bytes are still rejected by another factory (§6.3).
     let second = common::default_factory(common::clock(0));
     assert_eq!(
         second.restore(&credentials).err().map(|error| error.code()),

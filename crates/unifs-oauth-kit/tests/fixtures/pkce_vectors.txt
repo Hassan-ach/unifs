@@ -1,12 +1,3 @@
-# PKCE known answers (spec §11 items 4 and 5, §12).
-#
-# Format: kind|input|expected
-# Lines starting with '#' and blank lines are ignored.
-#
-# rfc7636: input is the verifier, expected is its S256 challenge.
 rfc7636|dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk|E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
-#
-# bytes: input is one hex byte value repeated 32 times, expected is the
-# verifier text. 32 zero bytes give 43 A; 32 FF bytes give 42 '_' then 8.
 bytes|00|AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 bytes|ff|__________________________________________8

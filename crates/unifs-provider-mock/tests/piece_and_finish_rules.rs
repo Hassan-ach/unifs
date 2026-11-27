@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §6.1, §6.6: piece rules, offset matching, and the open-session finish rule.
-
 mod common;
 
 use unifs_provider_api::{
@@ -76,8 +74,6 @@ fn a_mismatched_offset_stores_nothing_and_piece_rules_come_first() {
     assert_eq!(mismatch.map(|error| error.code()), Some("provider.upload.offset_mismatch"));
     assert_eq!(common::block_on(session.confirmed_offset()).expect("offset"), 0);
 
-    // Section 6.1 step 3 runs before step 4: an empty piece at a wrong offset
-    // reports the piece rule, not the offset mismatch.
     let rule_first = common::block_on(session.send_piece(999, &[], &setup.cancel)).err();
     assert_eq!(rule_first.map(|error| error.code()), Some("provider.upload.piece_rule"));
 }
@@ -93,8 +89,6 @@ fn finish_before_declared_size_returns_incomplete_and_makes_nothing_visible() {
         common::DEFAULT_ALIGNMENT
     );
 
-    // Finish consumes the session handle; the provider-side session staying open
-    // is proven by the resume cases of §11 item 10.
     let early = common::block_on(session.finish()).err();
     assert_eq!(early.map(|error| error.code()), Some("provider.upload.incomplete"));
 

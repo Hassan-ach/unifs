@@ -1,14 +1,10 @@
-//! One-shot armed faults (spec §4.4, §7.3).
-
 use unifs_provider_api::{Error, CREDENTIALS_MAX_LEN, PAGE_TOKEN_MAX_LEN, UPLOAD_TOKEN_MAX_LEN};
 
-/// One armed one-shot fault waiting for the next matching operation (spec §4.4).
 pub(crate) struct Arm {
     pub(crate) operation: &'static str,
     pub(crate) error: Error,
 }
 
-/// The operations and the codes an `arm_failure` may use (spec §7.3).
 const ALLOWED: &[(&str, &[&str])] = &[
     (
         "authorize",
@@ -178,7 +174,6 @@ const ALLOWED: &[(&str, &[&str])] = &[
 ];
 
 impl Arm {
-    /// Builds one arm, refusing pairs outside section 7.3 with provider.internal.
     pub(crate) fn build(
         operation: &str,
         code: &str,
@@ -194,7 +189,7 @@ impl Arm {
         if !allowed {
             return Err(Error::internal());
         }
-        // Retry-after is stored only for the rate and quota codes (spec §4.4).
+
         let retry_after = match code {
             "provider.rate_limited" | "provider.quota_exceeded" => retry_after_ms,
             _ => None,
@@ -203,7 +198,6 @@ impl Arm {
     }
 }
 
-/// Builds the catalog error for an armed code (spec §7.1: closed catalog).
 fn build_error(code: &str, retry_after_ms: Option<u64>) -> Result<Error, Error> {
     let max_credentials = u64::try_from(CREDENTIALS_MAX_LEN).map_err(|_| Error::internal())?;
     let max_token = u64::try_from(UPLOAD_TOKEN_MAX_LEN).map_err(|_| Error::internal())?;
@@ -246,7 +240,7 @@ fn build_error(code: &str, retry_after_ms: Option<u64>) -> Result<Error, Error> 
         "provider.delete.not_found" => Error::delete_not_found(),
         "provider.download.not_found" => Error::download_not_found(),
         "provider.location.not_found" => Error::location_not_found(),
-        // Every allowed code has a build arm; this is defensive completeness.
+
         _ => return Err(Error::internal()),
     };
     Ok(error)

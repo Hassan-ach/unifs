@@ -1,5 +1,3 @@
-//! Integration tests for specs/unifs-support.md §11 micro-features.
-
 #![cfg(feature = "test-util")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -43,8 +41,6 @@ use unifs_support::{
 use unifs_types::{
     BindingId, CloudObjectName, Error as TypesError, ErrorKind, LookupId, ProviderObjectId, VaultId,
 };
-
-// MF1 clock_contract (§4.1, §6.4)
 
 struct FixedClock {
     unix_ms: i64,
@@ -91,8 +87,6 @@ fn equal_timestamps_allowed() {
     let clock = FixedClock { unix_ms: 42 };
     assert_eq!(clock.now().unwrap(), clock.now().unwrap());
 }
-
-// MF2 rng_fill_bytes
 
 #[test]
 fn rng_zero_length_no_op() {
@@ -148,8 +142,6 @@ proptest! {
     }
 }
 
-// MF3 rng_next_u64
-
 #[test]
 fn next_u64_matches_big_endian_bytes() {
     let seed = fixtures::fixed_seed_seed();
@@ -177,8 +169,6 @@ fn next_u64_propagates_entropy_failure() {
     assert!(rng.next_u64().is_err());
 }
 
-// MF4 error_kind_trait
-
 fn all_constructible_types_errors() -> Vec<TypesError> {
     vec![
         VaultId::parse_str("not-a-uuid").unwrap_err(),
@@ -197,8 +187,6 @@ fn error_kind_trait_maps_integrity_or_bug_only() {
         assert!(matches!(kind, ErrorKind::Integrity | ErrorKind::Bug), "unexpected kind {kind:?}");
     }
 }
-
-// MF5 support_error_values
 
 #[test]
 fn support_error_codes_and_context() {
@@ -224,8 +212,6 @@ fn error_accessors_expose_only_stable_data() {
     assert!(plain.context().is_none());
 }
 
-// MF6 config_defaults
-
 #[test]
 fn config_defaults_match_fixture() {
     let cfg = AppConfig::defaults();
@@ -239,8 +225,6 @@ fn config_defaults_match_fixture() {
     let built = build_config(std::iter::empty::<(&str, ConfigValue)>()).unwrap();
     assert_eq!(built, cfg);
 }
-
-// MF7 config_merge_unknown_keys
 
 #[test]
 fn unknown_keys_ignored() {
@@ -268,8 +252,6 @@ fn merge_order_independent() {
     assert_eq!(a, b);
 }
 
-// MF8 config_range_validation — spot + property per field table
-
 #[test]
 fn build_config_accepts_owned_string_keys() {
     let key = String::from("transport.max_retries");
@@ -289,8 +271,6 @@ fn wrong_type_rejected() {
     let err = build_config([("transport.backoff_base", ConfigValue::U32(1))]).unwrap_err();
     assert_eq!(err.code(), "support.config.invalid_type");
 }
-
-// MF9 config_relation_validation
 
 #[test]
 fn backoff_base_greater_than_cap_rejected() {
@@ -321,8 +301,6 @@ fn keep_snapshots_zero_rejected() {
     let err = build_config([("compaction.keep_snapshots", ConfigValue::U32(0))]).unwrap_err();
     assert_eq!(err.code(), "support.config.out_of_range");
 }
-
-// MF10 config_accessors_and_bounds
 
 #[test]
 fn accessors_return_merged_values() {
@@ -357,8 +335,6 @@ fn retry_policy_accessors_match_config() {
     assert_eq!(policy.backoff_cap(), cfg.transport_backoff_cap());
 }
 
-// MF11 retry_transient_and_rate_limited
-
 #[test]
 fn transient_retries_until_max() {
     let policy = RetryPolicy::from(&AppConfig::defaults());
@@ -370,8 +346,6 @@ fn transient_retries_until_max() {
     assert!(matches!(fail, unifs_support::RetryAction::Fail));
 }
 
-// MF12 retry_special_kinds — table driven via fixture
-
 #[test]
 fn retry_table_fixture() {
     for row in fixtures::parse_retry_table() {
@@ -380,8 +354,6 @@ fn retry_table_fixture() {
         assert_eq!(action, row.expected, "{row:?}");
     }
 }
-
-// MF13 backoff_bound
 
 #[test]
 fn backoff_attempt_zero_is_base() {
@@ -405,8 +377,6 @@ proptest! {
         prop_assert!(bound <= policy.backoff_cap());
     }
 }
-
-// MF14 jittered_delay
 
 struct FixedDrawRng(u64);
 
@@ -488,8 +458,6 @@ fn combined_decision_jitters_retry_only() {
         retry_decision_with_jitter(ErrorKind::Transient, 0, None, &policy, &mut failing).is_err()
     );
 }
-
-// MF15 feature_and_log_gate
 
 static CAPTURE: Mutex<Option<Vec<String>>> = Mutex::new(None);
 

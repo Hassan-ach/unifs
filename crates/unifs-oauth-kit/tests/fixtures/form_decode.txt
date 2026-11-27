@@ -1,8 +1,3 @@
-# Form-decoding cases (spec §11 item 8, §12).
-#
-# Format: input|expected
-# "!malformed" in the expected column means the component must be rejected
-# as malformed (§5.6). An empty input column is the empty component.
 a+b%20c|a b c
 %2F|/
 %4|!malformed

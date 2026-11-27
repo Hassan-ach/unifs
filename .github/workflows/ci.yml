@@ -57,7 +57,7 @@ jobs:
       - name: cargo audit
         run: cargo audit --db "${{ runner.temp }}/cargo-audit-advisory-db"
 
-      - name: Dependency rules (technical-spec 3.2)
+      - name: Dependency rules
         run: bash scripts/check-dependency-rules.sh
 
       - name: Install cargo-llvm-cov

@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §5.5, §6.5: quota pins, reported used movement, and finite-total rejection.
-
 mod common;
 
 use unifs_provider_api::{
@@ -67,12 +65,9 @@ fn begin_past_a_finite_total_is_rejected_and_creates_no_session() {
         "no retry-after on a plain quota rejection"
     );
 
-    // The rejected begin allocated no session: the next token is session 1 (§5.2).
     let mut session = begin_session(account.provider.as_ref(), &vault, 500);
     assert_eq!(&session.token().bytes()[9..17], &1u64.to_be_bytes());
 
-    // Send re-checks the current quota, so a shrunken total rejects the send.
-    // The piece passes the piece rules (it is the final piece), then §6.5 rejects it.
     factory.set_quota(account.credentials.bytes(), finite(100, 0)).expect("set quota");
     let cancel = CancelFlag::new();
     let piece = vec![0u8; 500];
@@ -81,7 +76,6 @@ fn begin_past_a_finite_total_is_rejected_and_creates_no_session() {
     assert_eq!(send_error.code(), "provider.quota_exceeded");
     assert_eq!(common::block_on(session.confirmed_offset()).expect("offset"), 0);
 
-    // Used already past the total rejects any new object, including zero bytes.
     factory.set_quota(account.credentials.bytes(), finite(10, 20)).expect("set quota");
     let error = common::block_on(account.provider.begin_upload(&vault, &name, 0, &mime))
         .err()
@@ -104,8 +98,6 @@ fn a_delete_after_the_pin_reduces_reported_used_below_the_pin() {
     let id =
         unifs_provider_api::ProviderObjectId::parse_bytes(&info.provider_object_id).expect("id");
 
-    // Pin used at 80 while the object sum is 100. Deleting the object makes the
-    // sum 0, so reported used is 80 + 0 - 100 (spec §5.5).
     factory.set_quota(credentials.as_slice(), finite(common::DEFAULT_TOTAL, 80)).expect("pin");
     common::block_on(provider.delete_object(&id)).expect("delete");
     assert_eq!(

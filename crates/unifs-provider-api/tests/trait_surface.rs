@@ -1,5 +1,3 @@
-//! specs/unifs-provider-api.md §11 micro-feature 11: trait surface.
-
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 use std::future::Future;

@@ -1,9 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §6.2.4, cases 18–20: two `dup` objects are found and accepted, the
-//! page-size-1 walk contains every finished id and stops at the cap, and the
-//! missing location is refused with `provider.location.not_found`.
-
 mod common;
 
 use unifs_testkit::{Outcome, Token};
@@ -49,9 +45,6 @@ fn the_missing_location_is_refused() {
 
 #[test]
 fn a_small_page_cap_still_walks_every_finished_id() {
-    // Six ids are finished by case 18, so a cap of 6 pages must not trip
-    // `page_cap` (spec §6.2.4: stopping at the cap fails only when a finished id
-    // was not seen).
     let (factory, _host, account) = common::connect(common::standard_quota());
     let mut input = common::contract_input(&factory, account);
     input.page_cap = 6;

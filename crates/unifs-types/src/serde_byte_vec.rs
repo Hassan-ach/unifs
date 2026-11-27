@@ -1,11 +1,8 @@
-//! Byte vectors as CBOR byte strings (digest, thumbnails).
-
 use std::fmt;
 
 use serde::de::{self, SeqAccess, Visitor};
 use serde::{Deserializer, Serializer};
 
-/// Must match `records::THUMBNAIL_MAX_BYTES` (spec §5.6).
 pub const THUMBNAIL_DECODE_MAX: usize = 8192;
 
 const DIGEST_DECODE_MAX: usize = 32;

@@ -1,5 +1,3 @@
-//! Vault operation variants (specs/unifs-types.md §5.12).
-
 use std::collections::HashSet;
 use std::hash::Hash;
 
@@ -17,7 +15,6 @@ use crate::records::{
 use crate::serde_uuid;
 use crate::validate::ValidateShape;
 
-/// One mutation applied while replaying a change record (spec §5.12).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "PascalCase")]
 pub enum VaultOp {
@@ -83,7 +80,6 @@ where
 }
 
 impl VaultOp {
-    /// Node ids touched by this op, first-seen order, duplicates removed (spec §4.5).
     #[must_use]
     pub fn affected_node_ids(&self) -> Vec<NodeId> {
         let mut out = Vec::new();
@@ -107,7 +103,6 @@ impl VaultOp {
         out
     }
 
-    /// Account ids touched by this op, first-seen order, duplicates removed (spec §4.5).
     #[must_use]
     pub fn affected_account_ids(&self) -> Vec<AccountId> {
         let mut out = Vec::new();

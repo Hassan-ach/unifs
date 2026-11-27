@@ -1,8 +1,5 @@
-//! Support crate errors (specs/unifs-support.md §7).
-
 use unifs_types::ErrorKind;
 
-/// Configuration or port failure inside `unifs-support`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{code}")]
 pub struct Error {
@@ -11,7 +8,6 @@ pub struct Error {
     context: Option<ErrorContext>,
 }
 
-/// Static detail token for a support error (no free-form text).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorDetail {
     InvalidType,
@@ -22,7 +18,6 @@ pub enum ErrorDetail {
     EntropyUnavailable,
 }
 
-/// Safe structured context: key path and optional numeric bounds only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErrorContext {
     key_path: &'static str,

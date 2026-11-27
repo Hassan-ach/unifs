@@ -1,5 +1,3 @@
-//! UUID as 16-byte CBOR byte string (specs/unifs-types.md §5.1).
-
 use std::fmt;
 
 use serde::de::{self, SeqAccess, Visitor};

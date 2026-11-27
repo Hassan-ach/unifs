@@ -1,9 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §6.2 cases 21–22: deleting the first duplicate leaves the survivor
-//! readable and the deleted id unstattable, and a second delete of that id
-//! reports `provider.delete.not_found`.
-
 mod common;
 
 use unifs_testkit::{Outcome, Token};

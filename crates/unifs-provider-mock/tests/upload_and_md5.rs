@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §5.4, §6.6: uploads stay hidden until finish and carry the MD5 of their bytes.
-
 mod common;
 
 use unifs_provider_api::{
@@ -9,7 +7,6 @@ use unifs_provider_api::{
     ProviderHash, ProviderObjectId, StorageProvider,
 };
 
-/// Reads one `<input-hex>;<digest-hex>` vector per non-comment line (spec §12).
 fn md5_fixture() -> Vec<(Vec<u8>, String)> {
     let text = std::include_str!("fixtures/md5_vectors.txt");
     text.lines()
@@ -52,14 +49,12 @@ fn upload_is_hidden_until_finish_then_visible_with_the_fixture_md5() {
     let mut session =
         common::block_on(account.provider.begin_upload(&vault, &name, 3, &mime)).expect("session");
 
-    // Token layout of section 5.2: version 1, account 1, session 1, big-endian.
     let token = session.token();
     assert_eq!(token.len(), 17);
     assert_eq!(token.bytes()[0], 1);
     assert_eq!(&token.bytes()[1..9], &1u64.to_be_bytes());
     assert_eq!(&token.bytes()[9..17], &1u64.to_be_bytes());
 
-    // The future object id is not visible while the session is open (spec §6.6).
     let future = ProviderObjectId::new("m3".to_owned()).expect("id");
     assert_eq!(
         common::block_on(account.provider.stat(&future)).err().map(|error| error.code()),

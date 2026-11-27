@@ -1,12 +1,9 @@
-//! Retry and backoff policy (specs/unifs-support.md §4.4, §6.2–6.3).
-
 use unifs_types::ErrorKind;
 
 use crate::config::AppConfig;
 use crate::error::Error;
 use crate::rng::Rng;
 
-/// Snapshot of transport retry knobs from a validated [`AppConfig`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RetryPolicy {
     max_retries: u32,
@@ -31,7 +28,6 @@ impl RetryPolicy {
     }
 }
 
-/// Outcome of a retry decision (spec §5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryAction {
     Retry { delay_ms: u64 },
@@ -50,8 +46,6 @@ impl From<&AppConfig> for RetryPolicy {
     }
 }
 
-/// Pure retry table (spec §6.2). For Transient/RateLimited retries, [`retry_decision_with_jitter`]
-/// supplies the real delay; the `delay_ms` placeholder here is zero.
 #[must_use]
 pub fn retry_decision(
     kind: ErrorKind,
@@ -78,7 +72,6 @@ pub fn retry_decision(
     }
 }
 
-/// Exponential backoff bound before jitter (spec §6.3).
 #[must_use]
 pub fn backoff_bound(attempt: u32, policy: &RetryPolicy) -> u64 {
     let base = policy.backoff_base;
@@ -88,7 +81,6 @@ pub fn backoff_bound(attempt: u32, policy: &RetryPolicy) -> u64 {
     product.min(cap)
 }
 
-/// Full jitter: uniform delay in `0..=backoff_bound` (spec §6.3).
 pub fn jittered_delay(attempt: u32, policy: &RetryPolicy, rng: &mut dyn Rng) -> Result<u64, Error> {
     let bound = backoff_bound(attempt, policy);
     let span = bound.saturating_add(1);
@@ -96,7 +88,6 @@ pub fn jittered_delay(attempt: u32, policy: &RetryPolicy, rng: &mut dyn Rng) -> 
     Ok(draw % span)
 }
 
-/// Combines [`retry_decision`] with jitter when the action is `Retry`.
 pub fn retry_decision_with_jitter(
     kind: ErrorKind,
     attempt: u32,

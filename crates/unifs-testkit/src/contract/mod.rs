@@ -1,8 +1,3 @@
-//! The provider contract suite (specs/unifs-testkit.md §4.3, §6.2). It awaits
-//! each provider future and never polls on a timer; a case whose required
-//! earlier case did not pass reports `skipped_dependency` and makes no
-//! provider call (spec §6.2).
-
 mod cancel;
 mod cleanup;
 mod delete;
@@ -35,8 +30,6 @@ use crate::error::Error;
 use crate::input::{validate_input, ContractInput};
 use crate::report::{CaseRow, ContractReport, Outcome};
 
-/// Case names in section 6.2 order, fixed for v1 (spec §5.4). Index 0 is
-/// unused: case numbers start at 1 and index the table directly.
 const CASE_NAMES: [&str; 27] = [
     "",
     "identify",
@@ -67,39 +60,34 @@ const CASE_NAMES: [&str; 27] = [
     "cleanup",
 ];
 
-/// State one run carries from case to case (spec §6.2).
 struct Ctx {
     factory: Arc<dyn ProviderFactory>,
     provider: Box<dyn StorageProvider>,
     credentials: Vec<u8>,
-    /// The validated name prefix (spec §5.3).
+
     prefix: Vec<u8>,
-    /// Case 3's display identifier, which case 4's restore must match.
+
     display: Option<DisplayIdentifier>,
-    /// The managed folder ids from cases 5 through 7 (spec §6.2).
+
     data_id: Option<ProviderObjectId>,
     vault_id: Option<ProviderObjectId>,
     recovery_id: Option<ProviderObjectId>,
-    /// The objects this run finished, by suite name (spec §6.2.4, §6.2.6).
+
     finished: Vec<(&'static str, ProviderObjectId)>,
-    /// Case 2's reported piece alignment (spec §6.2.1, used by cases 11–13).
+
     alignment: Option<u64>,
-    /// Case 2's reported range-read flag (spec §6.2.1, used by case 15).
+
     range_reads: Option<bool>,
-    /// The validated page cap (spec §5.3, used by case 19).
+
     page_cap: u64,
-    /// The payload byte of each finished `dup` object (spec §6.2.4, case 21).
+
     dup_payloads: Vec<(ProviderObjectId, u8)>,
-    /// The ids case 21 deleted; case 22 and cleanup skip them (spec §6.2).
+
     deleted: Vec<ProviderObjectId>,
-    /// Case 4's restored provider (spec §6.2, used by cases 11–13).
+
     restored: Option<Box<dyn StorageProvider>>,
 }
 
-/// Runs the 26 contract cases in order (spec §4.3, §6.2). The prefix and the
-/// page cap are checked first; a rejected input returns `testkit.input.invalid`
-/// and makes no provider call. Cleanup deletes only finished file ids this run
-/// created; it never deletes location folders, never revokes, never authorizes.
 pub async fn run_provider_contract(input: ContractInput) -> Result<ContractReport, Error> {
     validate_input(&input)?;
     let mut ctx = Ctx {
@@ -121,9 +109,6 @@ pub async fn run_provider_contract(input: ContractInput) -> Result<ContractRepor
     };
     let mut rows: Vec<CaseRow> = Vec::new();
 
-    // Runs one case when its required earlier cases passed; otherwise the row is
-    // `skipped_dependency` and no provider call happens (spec §6.2). A required
-    // case passed when its own row, already pushed, is a passed row.
     macro_rules! step {
         ($n:literal, $deps:expr, $body:expr) => {{
             let deps: &[usize] = &$deps;
@@ -196,7 +181,7 @@ pub async fn run_provider_contract(input: ContractInput) -> Result<ContractRepor
     step!(23, [5], case_cancel_send(&mut ctx).await);
     step!(24, [5, 9], case_cancel_read(&mut ctx).await);
     step!(25, [5], case_cancel_list(&mut ctx).await);
-    // Case 26 always runs (spec §6.2).
+
     step!(26, [], case_cleanup(&mut ctx).await);
 
     Ok(ContractReport { rows })

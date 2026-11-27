@@ -1,5 +1,3 @@
-//! specs/unifs-provider-api.md §11 micro-feature 9: pages, ranges, chunks.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use unifs_provider_api::{
@@ -84,7 +82,7 @@ fn list_page_checks_items_count_ids_and_next_token() {
 }
 
 #[test]
-fn download_plan_applies_the_ordered_section_6_3_rules() {
+fn download_plan_applies_ordered_rules() {
     let object_size = 100;
 
     let unsupported =

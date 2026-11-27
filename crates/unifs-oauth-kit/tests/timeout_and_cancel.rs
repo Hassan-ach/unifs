@@ -1,6 +1,3 @@
-//! Tests for specs/unifs-oauth-kit.md §11 micro-feature 13
-//! (timeout_and_cancel, §6.4, §8).
-
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::cell::RefCell;
@@ -20,12 +17,10 @@ use unifs_types::Timestamp;
 const REDIRECT_PATH: &str = "/oauth/callback";
 const STATE: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 
-/// The expected state as the secret value the driver takes (§9).
 fn expected_state() -> SecretValue {
     SecretValue::from_bytes(STATE.as_bytes().to_vec())
 }
 
-/// Clock at the very edge of the supported UTC range (§6.4).
 struct MaxClock;
 
 impl Clock for MaxClock {
@@ -47,7 +42,6 @@ enum ScriptStep {
     AcceptDeadline,
 }
 
-/// State the test keeps a handle to, shared with the fake port (§12).
 #[derive(Default)]
 struct Shared {
     bound: bool,
@@ -105,7 +99,6 @@ impl LoopbackPort for SharedPort {
     }
 }
 
-/// One cancellation check shared by begin, the driver and the port.
 struct CancelCheck {
     state: Rc<RefCell<bool>>,
 }
@@ -125,8 +118,6 @@ impl CancelCheck {
     }
 }
 
-/// The clock advanced past the deadline with no connection gives timeout
-/// (§6.4; §11 item 13).
 #[test]
 fn deadline_without_connection_gives_timeout() {
     let shared = Rc::new(RefCell::new(Shared {
@@ -148,8 +139,6 @@ fn deadline_without_connection_gives_timeout() {
     assert_eq!(err.code(), "oauth.wait.timeout");
 }
 
-/// Cancellation already set at begin binds nothing and returns cancelled
-/// (§6.4; §11 item 13).
 #[test]
 fn cancelled_before_begin_binds_nothing() {
     let shared = Rc::new(RefCell::new(Shared {
@@ -169,8 +158,6 @@ fn cancelled_before_begin_binds_nothing() {
     assert!(!shared.borrow().bound, "begin bound a listener despite cancellation");
 }
 
-/// Cancellation set during the wait gives cancelled and closes the listener
-/// (§6.4; §11 item 13).
 #[test]
 fn cancelled_during_wait_closes_listener() {
     let shared = Rc::new(RefCell::new(Shared {
@@ -182,7 +169,7 @@ fn cancelled_during_wait_closes_listener() {
     let session =
         begin_loopback(REDIRECT_PATH, &mut check, Box::new(SharedPort::new(shared.clone())))
             .unwrap();
-    // The user aborts while the kit is waiting.
+
     cancel.set();
     let err = await_callback(
         session,
@@ -196,8 +183,6 @@ fn cancelled_during_wait_closes_listener() {
     assert!(!shared.borrow().listener_open, "listener stayed open after cancellation");
 }
 
-/// A deadline outside the timestamp bounds gives the wrapped clock error
-/// (§6.4; §11 item 13).
 #[test]
 fn deadline_outside_bounds_gives_wrapped_clock_error() {
     let shared = Rc::new(RefCell::new(Shared::default()));
@@ -216,8 +201,6 @@ fn deadline_outside_bounds_gives_wrapped_clock_error() {
     assert_eq!(err.code(), "support.clock.invalid_timestamp");
 }
 
-/// The consent timeout reads from the caller's value with the defaults and
-/// bounds of §8.
 #[test]
 fn consent_timeout_bounds() {
     assert_eq!(CONSENT_TIMEOUT_DEFAULT_MS, 300_000);
@@ -230,9 +213,9 @@ fn consent_timeout_bounds() {
     }));
     let cancel = CancelCheck::new();
     let mut check = cancel.closure();
-    // 999 is out of range.
+
     let session = begin_loopback(REDIRECT_PATH, &mut check, Box::new(SharedPort::new(shared)));
-    // The session is only dropped if begin failed; on success the wait runs.
+
     let err = match session {
         Ok(session) => {
             await_callback(session, &expected_state(), 999, &mut check, &NormalClock).unwrap_err()
@@ -243,7 +226,6 @@ fn consent_timeout_bounds() {
     assert_eq!(err.detail(), "out_of_range");
 }
 
-/// The upper consent-timeout bound is accepted (§8).
 #[test]
 fn consent_timeout_upper_bound_accepted() {
     let shared = Rc::new(RefCell::new(Shared {
@@ -254,7 +236,7 @@ fn consent_timeout_upper_bound_accepted() {
     let mut check = cancel.closure();
     let session =
         begin_loopback(REDIRECT_PATH, &mut check, Box::new(SharedPort::new(shared))).unwrap();
-    // Validation passes; the wait itself ends with the scripted timeout.
+
     let err = await_callback(
         session,
         &expected_state(),
@@ -266,8 +248,6 @@ fn consent_timeout_upper_bound_accepted() {
     assert_eq!(err.code(), "oauth.wait.timeout");
 }
 
-/// The cancel-poll interval reads from the caller's value with the defaults
-/// and bounds of §8; the tokio adapter uses it (§8, §4.6).
 #[test]
 fn cancel_poll_interval_bounds() {
     assert_eq!(CANCEL_POLL_INTERVAL_DEFAULT_MS, 250);

@@ -1,7 +1,3 @@
-//! `StorageProvider` implementation for the in-memory mock (spec §4.3).
-//!
-//! Micro-features fill one operation at a time in the order of spec §11.
-
 use unifs_provider_api::{
     download_plan, earliest_objects, validate_find_result, validate_list_page, validate_mime_type,
     validate_object_info, validate_object_name, validate_page_request, AccountInfo, ByteRange,
@@ -17,7 +13,6 @@ use crate::session::MockUploadSession;
 use crate::state::{location_name, Account, StoredSession, ROOT_NAME};
 use crate::support::ready;
 
-/// A provider bound to one authorized account (spec §6.1).
 pub(crate) struct MockProvider {
     pub(crate) factory: MockFactory,
     pub(crate) account: u64,
@@ -29,7 +24,6 @@ impl MockProvider {
     }
 }
 
-/// The first folder in the provider-api earliest subsequence (spec §6.4).
 fn winner_id(children: Vec<ObjectInfo>) -> Result<ProviderObjectId, Error> {
     let winners = earliest_objects(&children);
     let winner = winners.first().ok_or_else(Error::object_id_invalid)?;
@@ -37,7 +31,6 @@ fn winner_id(children: Vec<ObjectInfo>) -> Result<ProviderObjectId, Error> {
         .map_err(|_| Error::object_id_invalid())
 }
 
-/// Lists, creates when empty, relists, and keeps the earliest folder (spec §6.4).
 fn ensure_named(
     account: &mut Account,
     parent: Option<String>,
@@ -56,7 +49,7 @@ impl StorageProvider for MockProvider {
     fn capabilities(&self) -> Result<Capabilities, Error> {
         let mut state = self.factory.lock()?;
         let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
-        // Section 6.1 step 2: a revoked account refuses every operation but revoke.
+
         if account.revoked {
             return Err(Error::auth_expired());
         }
@@ -96,7 +89,7 @@ impl StorageProvider for MockProvider {
             if let Some(arm) = account.armed.take_if(|arm| arm.operation == "ensure_location") {
                 return Err(arm.error);
             }
-            // The stamp is part of the body, after revoke and the one-shot arm (§6.1).
+
             let stamp = stamp_from_clock(state.clock.as_ref())?;
             let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             let root = ensure_named(account, None, ROOT_NAME, &stamp)?;
@@ -117,7 +110,7 @@ impl StorageProvider for MockProvider {
             if account.revoked {
                 return Err(Error::auth_expired());
             }
-            // Section 6.6: name and MIME validation, then the location check.
+
             validate_object_name(name.as_bytes())?;
             validate_mime_type(mime.as_bytes())?;
             if !account.is_folder(location_id.as_str()) {
@@ -126,7 +119,7 @@ impl StorageProvider for MockProvider {
             if let Some(arm) = account.armed.take_if(|arm| arm.operation == "begin_upload") {
                 return Err(arm.error);
             }
-            // Finite-total rejection before the session exists (spec §6.5).
+
             account.quota_allows(total_size)?;
             let token = account.next_session_token()?;
             account.sessions.push(StoredSession {
@@ -187,9 +180,9 @@ impl StorageProvider for MockProvider {
                 })
                 .ok_or_else(Error::download_not_found)?;
             let object_size = stored.info.size;
-            // A rejected plan opens no body (spec §6.8).
+
             let plan = download_plan(&capabilities, object_size, range)?;
-            // Opening spends the assignment; the limit attaches to this body (§6.8).
+
             let limit = account.fail_after_download.take();
             Ok(Box::new(MockDownloadBody {
                 factory: self.factory.clone(),
@@ -237,8 +230,7 @@ impl StorageProvider for MockProvider {
             if let Some(arm) = account.armed.take_if(|arm| arm.operation == "find_by_name") {
                 return Err(arm.error);
             }
-            // Every visible child with that name, in the provider-api sort key
-            // of creation time, name bytes, then id bytes (spec §4.3, §6.9).
+
             let mut children = account.children(Some(location_id.as_str()), name.as_bytes());
             Account::sort_by_find_key(&mut children);
             validate_find_result(&children)
@@ -253,7 +245,6 @@ impl StorageProvider for MockProvider {
         cancel: &'a CancelFlag,
     ) -> ProviderFuture<'a, ListPage> {
         let result = self.factory.lock().and_then(|mut state| {
-            // Section 6.1 step 1: an already-set flag cancels before anything else.
             if cancel.is_cancelled() {
                 return Err(Error::cancelled());
             }
@@ -261,7 +252,7 @@ impl StorageProvider for MockProvider {
             if account.revoked {
                 return Err(Error::auth_expired());
             }
-            // Section 6.1 step 3: page-request checks run unchanged.
+
             let request = validate_page_request(request.page_size, request.page_token.as_deref())?;
             if !account.is_folder(location_id.as_str()) {
                 return Err(Error::location_not_found());
@@ -270,7 +261,6 @@ impl StorageProvider for MockProvider {
                 return Err(arm.error);
             }
 
-            // Children in the provider-api sort key (spec §6.9).
             let mut children = account.children_of(location_id.as_str());
             Account::sort_by_find_key(&mut children);
 
@@ -332,7 +322,6 @@ impl StorageProvider for MockProvider {
 
     fn revoke(&self) -> ProviderFuture<'_, ()> {
         let result = self.factory.lock().and_then(|mut state| {
-            // Sections 6.1 step 2 and 6.10: revoke never refuses a revoked account.
             let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             if let Some(arm) = account.armed.take_if(|arm| arm.operation == "revoke") {
                 return Err(arm.error);

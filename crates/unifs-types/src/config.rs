@@ -1,5 +1,3 @@
-//! Vault-replicated storage configuration (specs/unifs-types.md §5.4).
-
 use serde::{Deserialize, Serialize};
 
 use crate::enums::EncryptionMode;
@@ -9,7 +7,6 @@ use crate::validate::ValidateShape;
 
 pub const DEFAULT_SEGMENT_SIZE_BYTES: u32 = 1_048_576;
 
-/// Vault-replicated storage settings (spec §5.4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageConfig {
     pub vault_format_version: VaultFormatVersion,
@@ -18,7 +15,6 @@ pub struct StorageConfig {
 }
 
 impl StorageConfig {
-    /// Storage settings for a newly created vault.
     #[must_use]
     pub fn new_vault_default(encryption_default: EncryptionMode) -> Self {
         Self {
@@ -29,7 +25,6 @@ impl StorageConfig {
     }
 }
 
-/// Partial update of [`StorageConfig`]. An empty patch is rejected on `ConfigChanged`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageConfigPatch {
     pub vault_format_version: Option<VaultFormatVersion>,
@@ -38,7 +33,6 @@ pub struct StorageConfigPatch {
 }
 
 impl StorageConfigPatch {
-    /// True when the patch sets no storage field.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.vault_format_version.is_none()

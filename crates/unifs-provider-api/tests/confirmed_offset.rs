@@ -1,5 +1,3 @@
-//! specs/unifs-provider-api.md §11 micro-feature 7: confirmed offset.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use unifs_provider_api::{confirmed_offset_accepted, Error};
@@ -12,7 +10,7 @@ fn confirmed_offset_accepts_zero_aligned_middle_and_total() {
         assert_eq!(
             confirmed_offset_accepted(alignment, total, offset),
             Ok(()),
-            "specs/unifs-provider-api.md §6.2 checks 3 and 4"
+            "confirmed offset is within range"
         );
     }
 }

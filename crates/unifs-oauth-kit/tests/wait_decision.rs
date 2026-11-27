@@ -1,6 +1,3 @@
-//! Tests for specs/unifs-oauth-kit.md §11 micro-feature 11
-//! (wait_decision, §6.3, §6.4): every row of the §6.3 table.
-
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use unifs_oauth_kit::{
@@ -11,7 +8,6 @@ use unifs_oauth_kit::{
 const REDIRECT_PATH: &str = "/oauth/callback";
 const STATE: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 
-/// The expected state as the secret value the machine takes (§9).
 fn expected_state() -> SecretValue {
     SecretValue::from_bytes(STATE.as_bytes().to_vec())
 }
@@ -20,12 +16,10 @@ fn valid_request() -> Vec<u8> {
     format!("GET /oauth/callback?code=xyz&state={STATE} HTTP/1.1\r\nHost: x\r\n\r\n").into_bytes()
 }
 
-/// The request-bytes event carries the request as a secret value (§9).
 fn request_event(bytes: Vec<u8>) -> WaitEvent {
     WaitEvent::RequestBytesComplete(SecretValue::from_bytes(bytes))
 }
 
-/// Listening + connection accepted moves to Reading (§6.3 row 1).
 #[test]
 fn accepted_moves_to_reading() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
@@ -39,8 +33,6 @@ fn accepted_moves_to_reading() {
     }
 }
 
-/// Listening + deadline reached closes the listener and ends with timeout
-/// (§6.3 row 2).
 #[test]
 fn deadline_while_listening_ends_with_timeout() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
@@ -54,7 +46,6 @@ fn deadline_while_listening_ends_with_timeout() {
     }
 }
 
-/// Listening + cancellation observed ends with cancelled (§6.3 row 3).
 #[test]
 fn cancelled_while_listening_ends_with_cancelled() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
@@ -65,7 +56,6 @@ fn cancelled_while_listening_ends_with_cancelled() {
     ));
 }
 
-/// Listening + accept I/O failure ends with listener I/O failed (§6.3 row 4).
 #[test]
 fn accept_failure_ends_with_io_failed() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
@@ -76,13 +66,11 @@ fn accept_failure_ends_with_io_failed() {
     ));
 }
 
-/// Reading + complete request classifies per §6.2; a keep-waiting outcome
-/// writes its response and returns to Listening (§6.3 rows 5 and 7).
 #[test]
 fn keep_waiting_classification_returns_to_listening() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
     machine.step(WaitEvent::Accepted);
-    // Wrong path: 404, keep waiting.
+
     let step = machine.step(request_event(b"GET /other HTTP/1.1\r\n\r\n".to_vec())).unwrap();
     match step {
         unifs_oauth_kit::StepResult::Continue { state, response } => {
@@ -93,8 +81,6 @@ fn keep_waiting_classification_returns_to_listening() {
     }
 }
 
-/// Reading + request bytes complete on the redirect path with a valid query
-/// ends with the success outcome and the success page (§6.3 row 5, §6.2 rule 8).
 #[test]
 fn valid_callback_ends_with_success() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
@@ -112,7 +98,6 @@ fn valid_callback_ends_with_success() {
     }
 }
 
-/// A denial ends with denied and the failure page (§6.2 rule 6).
 #[test]
 fn denial_ends_with_denied() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
@@ -129,8 +114,6 @@ fn denial_ends_with_denied() {
     }
 }
 
-/// A malformed callback on the redirect path ends with malformed and the
-/// failure page (§6.2 rule 4).
 #[test]
 fn malformed_callback_ends_with_malformed() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
@@ -143,7 +126,6 @@ fn malformed_callback_ends_with_malformed() {
     ));
 }
 
-/// Reading + connection dropped returns to Listening (§6.3 row 6).
 #[test]
 fn dropped_connection_returns_to_listening() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
@@ -158,8 +140,6 @@ fn dropped_connection_returns_to_listening() {
     }
 }
 
-/// A deadline reached while Reading closes the connection and ends with
-/// timeout (§6.3; §11 item 11).
 #[test]
 fn deadline_while_reading_ends_with_timeout() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
@@ -168,7 +148,6 @@ fn deadline_while_reading_ends_with_timeout() {
     assert!(matches!(step, unifs_oauth_kit::StepResult::End { outcome: WaitOutcome::Timeout, .. }));
 }
 
-/// A cancellation observed while Reading ends with cancelled (§6.3).
 #[test]
 fn cancelled_while_reading_ends_with_cancelled() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
@@ -180,8 +159,6 @@ fn cancelled_while_reading_ends_with_cancelled() {
     ));
 }
 
-/// A valid callback received before a deadline event wins: after End, the
-/// deadline event is ignored (§11 item 11).
 #[test]
 fn valid_callback_before_deadline_wins() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
@@ -191,7 +168,7 @@ fn valid_callback_before_deadline_wins() {
         step,
         unifs_oauth_kit::StepResult::End { outcome: WaitOutcome::Success(_), .. }
     ));
-    // After End, every event is ignored and produces no effect (§6.3).
+
     assert!(machine.step(WaitEvent::Deadline).is_none());
     assert!(machine.step(WaitEvent::Accepted).is_none());
     assert!(machine.step(request_event(valid_request())).is_none());
@@ -200,7 +177,6 @@ fn valid_callback_before_deadline_wins() {
     assert!(machine.step(WaitEvent::AcceptIoFailed).is_none());
 }
 
-/// The machine reports its live state, then `None` once the wait ends (§6.3).
 #[test]
 fn state_reports_live_then_ended() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
@@ -212,7 +188,6 @@ fn state_reports_live_then_ended() {
     assert!(machine.step(WaitEvent::Accepted).is_none());
 }
 
-/// After End through cancellation, no event has any effect either (§6.3).
 #[test]
 fn after_cancelled_end_events_are_ignored() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
@@ -221,8 +196,6 @@ fn after_cancelled_end_events_are_ignored() {
     assert!(machine.step(WaitEvent::Deadline).is_none());
 }
 
-/// The defensive rows: events the driver never generates are ignored with
-/// the state unchanged (§6.3).
 #[test]
 fn listening_ignores_request_bytes_and_drops() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
@@ -244,9 +217,6 @@ fn listening_ignores_request_bytes_and_drops() {
     }
 }
 
-/// The defensive rows while Reading: an accept I/O failure keeps the state,
-/// and a second accept stays in Reading (§6.3; the driver never generates
-/// these events).
 #[test]
 fn reading_keeps_state_on_driver_impossible_events() {
     let mut machine = WaitMachine::new(REDIRECT_PATH, &expected_state());
@@ -270,8 +240,6 @@ fn reading_keeps_state_on_driver_impossible_events() {
     }
 }
 
-/// The classification result the machine consults matches classify_request
-/// for the same bytes (§4.4, §6.3).
 #[test]
 fn machine_classification_matches_classifier() {
     let request = b"POST /oauth/callback HTTP/1.1\r\n\r\n".to_vec();

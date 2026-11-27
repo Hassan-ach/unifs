@@ -1,5 +1,3 @@
-//! The planned download body (spec §6.8).
-
 use unifs_provider_api::{
     validate_chunk_size, CancelFlag, DownloadBody, DownloadPlan, Error, ProviderFuture,
 };
@@ -8,20 +6,19 @@ use crate::factory::MockFactory;
 use crate::state::{Account, FactoryState};
 use crate::support::ready;
 
-/// One planned download window over the current object contents (spec §6.8).
 pub(crate) struct MockDownloadBody {
     pub(crate) factory: MockFactory,
     pub(crate) account: u64,
     pub(crate) object_id: String,
-    /// Fixed at open; later object growth does not extend it (spec §6.8).
+
     pub(crate) plan: DownloadPlan,
-    /// Object size used to build `plan`. The owed length is at most the bytes then remaining.
+
     pub(crate) object_size: u64,
-    /// Bytes of the window already returned.
+
     pub(crate) position: u64,
-    /// The fail-after limit attached at open; spent by one transient read (spec §6.8).
+
     pub(crate) limit: Option<u64>,
-    /// Set when the plan can no longer be delivered; every later read fails (spec §6.8).
+
     pub(crate) short: bool,
 }
 
@@ -39,7 +36,6 @@ impl DownloadBody for MockDownloadBody {
 }
 
 impl MockDownloadBody {
-    /// Spec §6.1 order: cancel, revoked, chunk size, armed fault, then the body.
     fn read_locked(
         &mut self,
         state: &mut FactoryState,
@@ -66,7 +62,6 @@ impl MockDownloadBody {
         self.read_window(account, start, plan_len, max_len)
     }
 
-    /// Delivers the next slice of the length fixed at open (spec §6.8).
     fn read_window(
         &mut self,
         account: &Account,
@@ -94,7 +89,6 @@ impl MockDownloadBody {
         self.take_limited(stored.bytes.as_slice(), start, owed, max_len)
     }
 
-    /// Applies the fail-after cap, then copies the next bytes of the owed window.
     fn take_limited(
         &mut self,
         bytes: &[u8],

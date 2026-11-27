@@ -1,14 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §4.2: with this crate's `test-util` feature off, the fixed RNG and the
-//! failing RNG are absent while the manual clock stays available.
-
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-/// Compiles a tiny consumer crate against this crate without `test-util`.
-/// Returns `(succeeded, combined_output)`.
 fn probe(name: &str, source: &str) -> (bool, String) {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let crate_path = manifest_dir.to_string_lossy().replace('\\', "\\\\");
@@ -39,8 +34,7 @@ fn probe(name: &str, source: &str) -> (bool, String) {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut command = Command::new(cargo);
     command.current_dir(&probe_dir).env("CARGO_TARGET_DIR", probe_dir.join("target"));
-    // A parent `cargo test --features ...` can leak feature flags into the test
-    // process; clear them so the probe really builds with default features off.
+
     for (key, _) in std::env::vars_os() {
         if key.to_string_lossy().starts_with("CARGO_FEATURE_") {
             command.env_remove(key);

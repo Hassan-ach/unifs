@@ -1,13 +1,9 @@
-//! Integration tests for specs/unifs-oauth-kit.md §11 micro-feature 1
-//! (secret_values, §3, §9, §5.1).
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::fmt::Debug;
 
 use unifs_oauth_kit::SecretValue;
 
-/// The verifier, state and code wrapper: `Debug` is `[redacted]` (§9).
 #[test]
 fn debug_is_redacted() {
     let secret = SecretValue::from_bytes(b"43 chars of secret material".to_vec());
@@ -15,7 +11,6 @@ fn debug_is_redacted() {
     assert_eq!(format!("{rendered:?}"), "[redacted]");
 }
 
-/// Explicit wipe leaves the length and zeroes the bytes (§9 zeroization).
 #[test]
 fn explicit_wipe_zeroes_but_keeps_length() {
     let mut secret = SecretValue::from_bytes(vec![0xAB_u8; 7]);
@@ -26,7 +21,6 @@ fn explicit_wipe_zeroes_but_keeps_length() {
     assert!(secret.bytes().iter().all(|byte| *byte == 0));
 }
 
-/// Wiping an empty value is a no-op.
 #[test]
 fn wipe_empty_is_noop() {
     let mut secret = SecretValue::from_bytes(Vec::new());
@@ -34,7 +28,6 @@ fn wipe_empty_is_noop() {
     assert_eq!(secret.len(), 0);
 }
 
-/// Length and byte access round-trip through the constructor (§5.1).
 #[test]
 fn bytes_round_trip() {
     let raw = vec![1_u8, 2, 3, 4];
@@ -43,7 +36,6 @@ fn bytes_round_trip() {
     assert!(!secret.is_empty());
 }
 
-/// A drop must not panic and the value must be clonable as an owned value (§6.5).
 #[test]
 fn clone_and_drop() {
     let secret = SecretValue::from_bytes(vec![7_u8; 43]);
@@ -53,8 +45,6 @@ fn clone_and_drop() {
     drop(secret);
 }
 
-/// Equality is length-checked and byte-wise; `ct_eq` is the explicit
-/// constant-time form (§4.2, §9).
 #[test]
 fn equality_matches_bytes() {
     let a = SecretValue::from_bytes(b"secret".to_vec());

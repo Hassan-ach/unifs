@@ -1,5 +1,3 @@
-//! Change record header aggregate (specs/unifs-types.md §5.11).
-
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
@@ -9,7 +7,6 @@ use crate::time::Timestamp;
 use crate::validate::ValidateShape;
 use crate::vault_op::VaultOp;
 
-/// Header of one vault change record (spec §5.11).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangeRecordHeader {
     pub vault_id: VaultId,

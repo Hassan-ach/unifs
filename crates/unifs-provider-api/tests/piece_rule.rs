@@ -1,5 +1,3 @@
-//! specs/unifs-provider-api.md §11 micro-feature 5: piece rule.
-
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 use unifs_provider_api::{piece_accepted, Error};
@@ -21,7 +19,6 @@ fn expected_error(
 
 #[test]
 fn piece_rule_matches_every_known_answer_row() {
-    // specs/unifs-provider-api.md §6.1 and fixtures/piece_rule.txt.
     let mut rows = 0;
     for line in FIXTURE.lines() {
         let line = line.trim();
@@ -36,15 +33,15 @@ fn piece_rule_matches_every_known_answer_row() {
         let result = piece_accepted(alignment, total, offset, piece);
 
         if parts[4] == "accepted" {
-            assert!(result.is_ok(), "fixture row: {line}, spec §6.1");
+            assert!(result.is_ok(), "fixture row: {line}, piece rule");
         } else {
             let error = result.unwrap_err();
             let expected = expected_error(parts[5], alignment, total, offset, piece);
-            assert_eq!(error, expected, "fixture row: {line}, spec §6.1");
+            assert_eq!(error, expected, "fixture row: {line}, piece rule");
         }
         rows += 1;
     }
-    assert_eq!(rows, 8, "fixture must cover every section 6.1 rule");
+    assert_eq!(rows, 8, "fixture must cover every piece rule row");
 }
 
 #[test]

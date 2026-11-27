@@ -1,5 +1,3 @@
-//! In-crate unit tests (specs/unifs-support.md §11).
-
 use unifs_types::ErrorKind;
 
 use crate::config::{build_config, AppConfig};
@@ -59,7 +57,6 @@ fn deserialization_validates_relations() {
     assert!(err.to_string().contains("support.config.relation_violation"), "{err}");
 }
 
-/// specs/unifs-support.md §5.1: config.toml groups keys by prefix (`[transport]`).
 #[test]
 fn nested_transport_table_overrides_max_retries() {
     let cfg = deserialize_config(Node::Map(vec![(

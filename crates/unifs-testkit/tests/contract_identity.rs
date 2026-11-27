@@ -1,10 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §6.2 cases 1–4, §6.2.1: the mock identifies as `gdrive`, capabilities
-//! pass their checks with alignment at least 1 and algorithm md5, account info
-//! and restore return the same display identifier and an accepted quota shape,
-//! and restore of empty credentials fails with the provider's own code.
-
 mod common;
 
 use unifs_testkit::{Outcome, Token};
@@ -20,7 +15,7 @@ fn identity_capabilities_account_info_and_restore_pass() {
     let cases = ["identify", "capabilities", "account_info", "restore"];
     for (index, name) in cases.iter().enumerate() {
         let row = &report.rows[index];
-        assert_eq!(row.case, *name, "case {index} is {name} in section 6.2 order");
+        assert_eq!(row.case, *name, "case {index} is {name} in expected order");
         assert_eq!(row.outcome, Outcome::Passed, "case {name} passes on the mock");
         assert_eq!(row.detail, "ok", "a passed row has detail ok");
         assert_eq!(row.expected, Token::Ok, "a passed row expects ok");
@@ -46,8 +41,6 @@ fn restore_of_empty_credentials_fails_with_the_provider_code() {
     }
 }
 
-/// A factory that restores a provider whose display identifier differs from
-/// case 3's fails case 4 as a display comparison (spec §6.2 case 4).
 #[test]
 fn a_restored_display_identifier_that_differs_fails_the_display_check() {
     let (factory, _host, account) = common::connect(common::standard_quota());
@@ -64,7 +57,7 @@ fn a_restored_display_identifier_that_differs_fails_the_display_check() {
 }
 
 #[test]
-fn the_report_holds_every_case_in_section_6_2_order() {
+fn the_report_holds_every_case_in_expected_order() {
     let (factory, _host, account) = common::connect(common::standard_quota());
     let report = common::run_contract(common::contract_input(&factory, account));
 
@@ -96,8 +89,8 @@ fn the_report_holds_every_case_in_section_6_2_order() {
         "cancel_list",
         "cleanup",
     ];
-    assert_eq!(names.len(), 26, "section 6.2 has 26 cases");
+    assert_eq!(names.len(), 26, "expected 26 cases");
     for (row, name) in report.rows.iter().zip(names) {
-        assert_eq!(row.case, name, "rows follow section 6.2 order");
+        assert_eq!(row.case, name, "rows follow expected order");
     }
 }

@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §6.10: revoke is idempotent; later trait calls are auth.expired.
-
 mod common;
 
 use unifs_provider_api::{
@@ -52,7 +50,6 @@ fn the_second_revoke_succeeds_and_later_stat_is_expired() {
         Some("provider.auth.expired")
     );
 
-    // The object remains in the registry: a state fault on its id still works.
     factory
         .set_created_at(&credentials, &id, "2001-09-09T01:46:40.123Z")
         .expect("the object is still registered");

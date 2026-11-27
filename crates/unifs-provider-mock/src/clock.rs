@@ -1,5 +1,3 @@
-//! UTC stamp formatting from an injected clock (spec §5.3).
-
 use time::{format_description::FormatItem, macros::format_description, OffsetDateTime};
 
 use unifs_provider_api::{Clock, Error, ProviderTimestamp};
@@ -7,7 +5,6 @@ use unifs_provider_api::{Clock, Error, ProviderTimestamp};
 const STAMP_FORMAT: &[FormatItem<'static>] =
     format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z");
 
-/// Reads the injected clock and formats its millisecond count (spec §5.3).
 pub(crate) fn stamp_from_clock(clock: &dyn Clock) -> Result<ProviderTimestamp, Error> {
     let now = clock.now().map_err(|_| Error::internal())?;
     stamp_from_millis(now.unix_ms)

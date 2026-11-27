@@ -6,8 +6,6 @@
     clippy::panic
 )]
 
-//! Deterministic test doubles shared by the mock provider's tests.
-
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -20,7 +18,6 @@ use unifs_types::Timestamp;
 pub const DEFAULT_ALIGNMENT: u64 = 262_144;
 pub const DEFAULT_TOTAL: u64 = 16_106_127_360;
 
-/// A well-formed 9-byte credential this run never authorized (spec §5.2).
 pub fn fabricated_credentials(account: u64) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(9);
     bytes.push(1);
@@ -32,14 +29,12 @@ pub fn clock(millis: i64) -> Arc<dyn Clock> {
     Arc::new(TestClock::new(millis))
 }
 
-/// A clock whose `now` always fails (spec §5.3).
 pub fn failing_clock() -> Arc<dyn Clock> {
     let clock = TestClock::new(0);
     clock.fail();
     clock.shared()
 }
 
-/// Clock with an adjustable millisecond count and an optional read failure.
 pub struct TestClock {
     millis: Arc<AtomicI64>,
     fail: Arc<AtomicBool>,
@@ -72,7 +67,6 @@ impl Clock for TestClock {
     }
 }
 
-/// Lent authorization host. The mock must never call `open_url`.
 pub struct TestHost {
     clock: Arc<dyn Clock>,
     cancel: CancelFlag,
@@ -126,7 +120,6 @@ pub fn factory_with(
     build_factory(clock, alignment, range_reads, quota).expect("valid factory configuration")
 }
 
-/// Provider futures are immediately ready; no runtime is needed to drive them.
 pub fn block_on<F: Future>(future: F) -> F::Output {
     let waker = Waker::noop();
     let mut context = Context::from_waker(waker);

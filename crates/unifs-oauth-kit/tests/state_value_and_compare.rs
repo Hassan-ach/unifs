@@ -1,6 +1,3 @@
-//! Tests for specs/unifs-oauth-kit.md §11 micro-feature 6
-//! (state_value_and_compare, §4.2, §5.1).
-
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use proptest::prelude::*;
@@ -8,7 +5,6 @@ use unifs_oauth_kit::{generate_state, states_match};
 use unifs_support::Error as SupportError;
 use unifs_support::Rng;
 
-/// Fills every byte with one constant (§12).
 struct ConstantRng(u8);
 
 impl Rng for ConstantRng {
@@ -18,7 +14,6 @@ impl Rng for ConstantRng {
     }
 }
 
-/// State is 43 base64url characters from 32 random bytes (§5.1).
 #[test]
 fn state_is_forty_three_base64url_characters() {
     let state = generate_state(&mut ConstantRng(0x3C)).unwrap();
@@ -26,14 +21,12 @@ fn state_is_forty_three_base64url_characters() {
     assert!(state.bytes().iter().all(|c| c.is_ascii_alphanumeric() || *c == b'-' || *c == b'_'));
 }
 
-/// Equal values match (§4.2).
 #[test]
 fn equal_states_match() {
     let state = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
     assert!(states_match(state, state));
 }
 
-/// A single flipped bit does not match (§4.2).
 #[test]
 fn single_flipped_bit_does_not_match() {
     let expected = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -49,25 +42,21 @@ fn single_flipped_bit_does_not_match() {
     assert!(!states_match(expected, &flipped));
 }
 
-/// A shorter value does not match (§4.2).
 #[test]
 fn shorter_value_does_not_match() {
     assert!(!states_match(&"A".repeat(43), &"A".repeat(42)));
 }
 
-/// A longer value does not match (§4.2).
 #[test]
 fn longer_value_does_not_match() {
     assert!(!states_match(&"A".repeat(43), &"A".repeat(44)));
 }
 
-/// Empty values do not match (§4.2).
 #[test]
 fn empty_values_do_not_match() {
     assert!(!states_match("", ""));
 }
 
-// Property: match is symmetric and reflexive (§11 item 6).
 proptest! {
     #[test]
     fn match_is_symmetric_and_reflexive(

@@ -1,5 +1,3 @@
-//! Identity newtypes (specs/unifs-types.md §5.2).
-
 use std::cmp::Ordering;
 use std::fmt;
 use std::str::FromStr;
@@ -11,7 +9,7 @@ use crate::error::{Error, ErrorDetail};
 
 macro_rules! define_uuid_id {
     ($name:ident) => {
-        #[doc = concat!(stringify!($name), " identity (specs/unifs-types.md §5.2).")]
+        #[doc = concat!(stringify!($name), " identity.")]
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         pub struct $name(#[serde(with = "crate::serde_uuid")] Uuid);
 
@@ -81,15 +79,13 @@ define_uuid_id!(NodeId);
 define_uuid_id!(DeviceId);
 define_uuid_id!(RequestId);
 
-/// File nodes use the same wire type as [`NodeId`] (spec §5.13).
 pub type FileId = NodeId;
 
-/// Pending op identifier (spec §5.9).
 pub type PendingOpId = Uuid;
 
 macro_rules! define_hex16_id {
     ($name:ident, $prefix:literal, $len_detail:ident, $hex_detail:ident) => {
-        #[doc = concat!(stringify!($name), " as 16 wire bytes (specs/unifs-types.md §5.2).")]
+        #[doc = concat!(stringify!($name), " as 16 wire bytes.")]
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         pub struct $name(#[serde(with = "serde_bytes")] [u8; 16]);
 
@@ -243,7 +239,6 @@ define_hex16_id!(
     ParseCloudObjectNameInvalidHex
 );
 
-/// Opaque provider object id (spec §5.2 parse table).
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ProviderObjectId(String);
@@ -251,7 +246,6 @@ pub struct ProviderObjectId(String);
 impl ProviderObjectId {
     pub const MAX_LEN: usize = 256;
 
-    /// Accepts a UTF-8 string of at most [`Self::MAX_LEN`] bytes.
     #[must_use = "parse errors must be handled"]
     pub fn new(s: String) -> Result<Self, Error> {
         if s.len() > Self::MAX_LEN {
@@ -260,7 +254,6 @@ impl ProviderObjectId {
         Ok(Self(s))
     }
 
-    /// Decodes provider bytes. Rejects non-UTF-8 and lengths above [`Self::MAX_LEN`].
     #[must_use = "parse errors must be handled"]
     pub fn parse_bytes(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() > Self::MAX_LEN {

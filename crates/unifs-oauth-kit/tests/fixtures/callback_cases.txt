@@ -1,36 +1,14 @@
-# Callback classification cases (spec §11 item 9, §12).
-#
-# Format: method|target|version|headers|expected
-# Lines starting with '#' and blank lines are ignored.
-#
-# target: request target. @STATE expands to the expected state; @long expands
-#   to a target that makes the request line 4097 bytes including the CRLF.
-# headers: "ok", or "bare-lf" for a header block with a bare LF (§5.4).
-# expected: malformed, not-get, wrong-path, callback-malformed, denied,
-#   state-mismatch, success:<code>.
-#
-# Rule 8: GET on the redirect path with a valid query.
 GET|/oauth/callback?code=xyz&state=@STATE|HTTP/1.1|ok|success:xyz
-# Rule 3: the path does not equal the redirect path.
 GET|/other?code=xyz&state=@STATE|HTTP/1.1|ok|wrong-path
-# Rule 2: the method is not GET.
 POST|/oauth/callback?code=xyz&state=@STATE|HTTP/1.1|ok|not-get
-# Rule 4: a repeated code, a repeated state, a missing state, and a missing
-# code without error are all malformed.
 GET|/oauth/callback?code=a&code=b&state=@STATE|HTTP/1.1|ok|callback-malformed
 GET|/oauth/callback?code=a&state=@STATE&state=@STATE|HTTP/1.1|ok|callback-malformed
 GET|/oauth/callback?code=xyz|HTTP/1.1|ok|callback-malformed
 GET|/oauth/callback?state=@STATE|HTTP/1.1|ok|callback-malformed
-# Rule 6: error present and the state matches.
 GET|/oauth/callback?error=access_denied&state=@STATE|HTTP/1.1|ok|denied
-# Rules 5 and 7: the state differs.
 GET|/oauth/callback?error=access_denied&state=wrong|HTTP/1.1|ok|state-mismatch
 GET|/oauth/callback?code=xyz&state=wrong|HTTP/1.1|ok|state-mismatch
-# Rule 8 with unknown parameters: they are ignored (§5.5).
 GET|/oauth/callback?code=xyz&state=@STATE&scope=drive.file&foo=bar|HTTP/1.1|ok|success:xyz
-# Rule 1: the request line exceeds 4096 bytes including the CRLF.
 GET|@long|HTTP/1.1|ok|malformed
-# Rule 1: only HTTP/1.0 and HTTP/1.1 are accepted.
 GET|/oauth/callback?code=xyz&state=@STATE|HTTP/2.0|ok|malformed
-# Rule 1: a bare LF ends no line.
 GET|/oauth/callback|HTTP/1.1|bare-lf|malformed

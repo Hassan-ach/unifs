@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §4.3, §6.6: resume reopens the live session; lost tokens are session_missing.
-
 mod common;
 
 use unifs_provider_api::{
@@ -68,7 +66,6 @@ fn unknown_dropped_and_finished_tokens_return_session_missing() {
     let vault = vault_of(account.provider.as_ref());
     let credentials = account.credentials.bytes().to_vec();
 
-    // A well-formed 17-byte token this account never issued.
     assert_eq!(
         common::block_on(account.provider.resume_upload(&forged_token(99)))
             .err()
@@ -76,7 +73,6 @@ fn unknown_dropped_and_finished_tokens_return_session_missing() {
         Some("provider.upload.session_missing")
     );
 
-    // A dropped session: the old handle and resume both lose the token.
     let name = ObjectName::from_bytes(b"dropped.bin").expect("name");
     let mime = MimeType::from_bytes(b"application/octet-stream").expect("mime");
     let session =
@@ -94,7 +90,6 @@ fn unknown_dropped_and_finished_tokens_return_session_missing() {
         Some("provider.upload.session_missing")
     );
 
-    // Unknown credential bytes change nothing.
     assert_eq!(
         factory
             .drop_session(&common::fabricated_credentials(42), &token)
@@ -103,7 +98,6 @@ fn unknown_dropped_and_finished_tokens_return_session_missing() {
         Some("provider.credentials.rejected")
     );
 
-    // A token whose finish already succeeded is gone.
     let name = ObjectName::from_bytes(b"done.bin").expect("name");
     let mime = MimeType::from_bytes(b"application/octet-stream").expect("mime");
     let session =

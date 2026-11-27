@@ -1,6 +1,3 @@
-//! IDs, domain types, vault operation types, shared value types. No I/O.
-//!
-//! Detailed behavior: [specs/unifs-types.md](../../specs/unifs-types.md).
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 mod change_record;

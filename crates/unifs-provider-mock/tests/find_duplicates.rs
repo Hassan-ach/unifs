@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §4.3, §6.9: find returns every visible same-named child in sort-key order.
-
 mod common;
 
 use unifs_provider_api::{
@@ -9,7 +7,6 @@ use unifs_provider_api::{
     StorageProvider,
 };
 
-/// Uploads `name` into the vault with `total` bytes and finishes it.
 fn upload_into_vault(
     provider: &dyn StorageProvider,
     name: &[u8],
@@ -46,8 +43,6 @@ fn two_finished_objects_are_returned_in_sort_key_order() {
     .expect("find");
     assert_eq!(found, vec![first.clone(), second.clone()], "id order at equal stamps");
 
-    // The sort key starts with creation time: moving the first object later
-    // flips the result order.
     factory
         .set_created_at(
             &credentials,
@@ -93,7 +88,7 @@ fn an_unfinished_upload_is_absent() {
     let provider = account.provider;
 
     let finished = upload_into_vault(provider.as_ref(), b"dup.bin", 3, b"aaa");
-    // Same name, never finished: invisible to find (spec §6.6).
+
     let name = ObjectName::from_bytes(b"dup.bin").expect("name");
     let mime = MimeType::from_bytes(b"application/octet-stream").expect("mime");
     let vault = common::block_on(provider.ensure_location(LocationKind::Vault)).expect("vault");
@@ -106,7 +101,6 @@ fn an_unfinished_upload_is_absent() {
     .expect("find");
     assert_eq!(found, vec![finished]);
 
-    // A location id that ensure did not return is provider.location.not_found.
     let bogus = ProviderObjectId::new("m999".to_owned()).expect("id");
     assert_eq!(
         common::block_on(provider.find_by_name(&bogus, &name)).err().map(|error| error.code()),

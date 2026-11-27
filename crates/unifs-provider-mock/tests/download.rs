@@ -1,14 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §6.8: open plans a fixed window; reads return its bytes from the current contents.
-
 mod common;
 
 use unifs_provider_api::{
     ByteRange, CancelFlag, LocationKind, MimeType, ObjectName, ProviderFactory,
 };
 
-/// Uploads `abc` into the vault and returns the factory, credentials, and object id.
 fn uploaded_abc(
     range_reads: bool,
 ) -> (unifs_provider_mock::MockFactory, Vec<u8>, unifs_provider_api::ProviderObjectId) {
@@ -50,18 +47,15 @@ fn no_range_reads_the_whole_object_in_chunks() {
         Vec::<u8>::new()
     );
 
-    // A fresh body reads one byte at a time through the window.
     let mut body = common::block_on(provider.open_download(&id, None)).expect("open");
     assert_eq!(common::block_on(body.read_chunk(1, &CancelFlag::new())).expect("a"), b"a");
     assert_eq!(common::block_on(body.read_chunk(16, &CancelFlag::new())).expect("bc"), b"bc");
 
-    // A mid-object window reads only its own bytes.
     let mut body =
         common::block_on(provider.open_download(&id, Some(ByteRange { start: 1, max_len: 2 })))
             .expect("window open");
     assert_eq!(common::block_on(body.read_chunk(16, &CancelFlag::new())).expect("bc"), b"bc");
 
-    // A maximum past the bytes still in the object delivers that remainder (spec §6.8).
     let mut body =
         common::block_on(provider.open_download(&id, Some(ByteRange { start: 0, max_len: 10 })))
             .expect("long window");
@@ -110,7 +104,6 @@ fn ranges_disabled_returns_range_unsupported() {
             .expect("range rejected");
     assert_eq!(error.code(), "provider.download.range_unsupported");
 
-    // Without ranges the whole object still opens.
     let mut body = common::block_on(provider.open_download(&id, None)).expect("whole open");
     assert_eq!(common::block_on(body.read_chunk(16, &CancelFlag::new())).expect("read"), b"abc");
 }

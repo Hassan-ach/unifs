@@ -1,13 +1,6 @@
-//! Base64url without padding (specs/unifs-oauth-kit.md §5.2).
-//!
-//! The URL-safe alphabet `A`–`Z`, `a`–`z`, `0`–`9`, `-`, `_`, without padding;
-//! input of n bytes gives ceil(n × 8 / 6) characters.
-
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 
-/// Encodes bytes as base64url without padding (§5.2). The transform is
-/// internal: §4 defines no operation that exposes it.
 #[must_use]
 pub(crate) fn base64url_no_pad(input: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(input)
@@ -15,15 +8,11 @@ pub(crate) fn base64url_no_pad(input: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! Known-answer vectors for base64url without padding (spec §11 item 3,
-    //! §5.2). RFC 4648 section 10 vectors with `-` and `_` substitution,
-    //! plus the `FB FF` case which gives `-_8`.
 
     use std::fs;
 
     use super::base64url_no_pad;
 
-    /// Decodes a hex column of the fixture; an empty string is no bytes.
     fn hex_bytes(hex: &str) -> Vec<u8> {
         hex.as_bytes()
             .chunks(2)
@@ -34,7 +23,6 @@ mod tests {
             .collect()
     }
 
-    /// The §12 fixture holds the RFC 4648 vectors and `FB FF` (§11 item 3).
     #[test]
     fn fixture_vectors() {
         let text = fs::read_to_string("tests/fixtures/base64url_vectors.txt")
@@ -71,7 +59,6 @@ mod tests {
         }
     }
 
-    /// No padding character ever appears in an output (§5.2).
     #[test]
     fn output_never_contains_padding() {
         for length in 0..64_u32 {
@@ -87,7 +74,6 @@ mod tests {
         }
     }
 
-    /// Output length follows ceil(n * 8 / 6) characters (§5.2).
     #[test]
     fn output_length_matches_formula() {
         for length in 0..64_u32 {

@@ -1,5 +1,3 @@
-//! Factory construction and the `ProviderFactory` port (spec §4.1, §4.2).
-
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use unifs_provider_api::{
@@ -17,13 +15,11 @@ use crate::state::{
 };
 use crate::support::ready;
 
-/// One in-memory factory. Two factories share no state (spec §1.2, §6.1).
 #[derive(Clone)]
 pub struct MockFactory {
     pub(crate) state: Arc<Mutex<FactoryState>>,
 }
 
-/// Builds a factory from injected services and configuration (spec §4.1, §5.1).
 pub fn build_factory(
     clock: Arc<dyn Clock>,
     piece_alignment: u64,
@@ -50,7 +46,6 @@ impl MockFactory {
         self.state.lock().map_err(|_| Error::internal())
     }
 
-    /// Inserts one visible folder (spec §4.4, §6.4). `None` selects the managed root.
     pub fn insert_folder(
         &self,
         credentials: &[u8],
@@ -91,7 +86,6 @@ impl MockFactory {
         account.create_folder(Some(parent_id), name.as_bytes(), stamp)
     }
 
-    /// Arms one one-shot fault for the next matching operation (spec §4.4, §7.3).
     pub fn arm_failure(
         &self,
         credentials: &[u8],
@@ -100,10 +94,10 @@ impl MockFactory {
         retry_after_ms: Option<u64>,
     ) -> Result<(), Error> {
         validate_credentials(credentials)?;
-        // A disallowed pair leaves the queue unchanged (spec §4.4).
+
         let arm = Arm::build(operation, code, retry_after_ms)?;
         let mut state = self.lock()?;
-        // Factory-level: the next authorize fails, and only an issued credential may arm it (§4.4, §6.2).
+
         if operation == "authorize" {
             let known =
                 state.accounts.iter().any(|account| account.matches_credentials(credentials));
@@ -120,7 +114,6 @@ impl MockFactory {
         Ok(())
     }
 
-    /// Arms the upload fail-after limit; a later arm replaces an unspent one (spec §4.4).
     pub fn arm_fail_after_upload(&self, credentials: &[u8], limit: u64) -> Result<(), Error> {
         validate_credentials(credentials)?;
         let mut state = self.lock()?;
@@ -131,7 +124,6 @@ impl MockFactory {
         Ok(())
     }
 
-    /// Arms the download fail-after limit for the next opened body (spec §4.4, §6.8).
     pub fn arm_fail_after_download(&self, credentials: &[u8], limit: u64) -> Result<(), Error> {
         validate_credentials(credentials)?;
         let mut state = self.lock()?;
@@ -142,7 +134,6 @@ impl MockFactory {
         Ok(())
     }
 
-    /// Replaces one visible object's bytes, size, MD5, and modified time (spec §4.4, §6.11).
     pub fn modify_object(
         &self,
         credentials: &[u8],
@@ -159,7 +150,7 @@ impl MockFactory {
         if !known {
             return Err(Error::stat_not_found());
         }
-        // A clock failure leaves the object unchanged (spec §6.11).
+
         let stamp = stamp_from_clock(state.clock.as_ref())?;
         let account = state
             .account_mut_by_credentials(credentials)
@@ -178,7 +169,6 @@ impl MockFactory {
         Ok(())
     }
 
-    /// Removes one visible object outside the trait (spec §4.4, §6.5).
     pub fn delete_external(
         &self,
         credentials: &[u8],
@@ -200,7 +190,6 @@ impl MockFactory {
         Ok(())
     }
 
-    /// Replaces one visible object's creation time (spec §4.4, §6.11).
     pub fn set_created_at(
         &self,
         credentials: &[u8],
@@ -226,7 +215,6 @@ impl MockFactory {
         Ok(())
     }
 
-    /// Replaces one account's quota mode and total (spec §4.4, §6.5).
     pub fn set_quota(&self, credentials: &[u8], quota: QuotaState) -> Result<(), Error> {
         validate_credentials(credentials)?;
         let mut state = self.lock()?;
@@ -237,7 +225,6 @@ impl MockFactory {
         Ok(())
     }
 
-    /// Removes one live session (spec §4.4, §6.6).
     pub fn drop_session(&self, credentials: &[u8], token: &[u8]) -> Result<(), Error> {
         validate_credentials(credentials)?;
         let mut state = self.lock()?;
@@ -277,12 +264,11 @@ impl ProviderFactory for MockFactory {
 
 impl MockFactory {
     fn authorize_impl(&self, host: &dyn AuthHost) -> Result<ConnectedAccount, Error> {
-        // One lock for the whole call, so other factory operations cannot interleave (spec §6.1).
         let mut state = self.lock()?;
         if host.cancel_flag().is_cancelled() {
             return Err(Error::cancelled());
         }
-        // Section 6.2 step 2: an armed authorize failure returns that code.
+
         if let Some(arm) = state.authorize_arm.take() {
             return Err(arm.error);
         }

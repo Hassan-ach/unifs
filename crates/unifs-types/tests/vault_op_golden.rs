@@ -1,4 +1,3 @@
-//! VaultOp CBOR round-trips by group (specs/unifs-types.md §11 items 13–16).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use uuid::Uuid;

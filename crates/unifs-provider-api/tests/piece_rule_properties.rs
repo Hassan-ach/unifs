@@ -1,5 +1,3 @@
-//! specs/unifs-provider-api.md §11 micro-feature 6: piece-rule properties.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use proptest::prelude::*;
@@ -32,7 +30,7 @@ fn expected_outcome(alignment: u64, total_size: u64, offset: u64, piece_length: 
 
 proptest! {
     #[test]
-    fn accepted_pieces_satisfy_the_section_6_1_invariants(
+    fn accepted_pieces_satisfy_invariants(
         alignment in 1u64..=64,
         total_size in 1u64..=4096,
         offset in 0u64..=4096,
@@ -41,11 +39,11 @@ proptest! {
         let end = offset.saturating_add(piece_length);
         match piece_accepted(alignment, total_size, offset, piece_length) {
             Ok(()) => {
-                prop_assert!(piece_length > 0, "spec §6.1 check 2");
-                prop_assert!(end <= total_size, "spec §6.1 check 4");
+                prop_assert!(piece_length > 0, "positive piece length");
+                prop_assert!(end <= total_size, "piece end stays within total size");
                 prop_assert!(
                     end == total_size || piece_length.is_multiple_of(alignment),
-                    "spec §6.1 check 5"
+                    "piece alignment holds"
                 );
             }
             Err(error) => {
@@ -72,7 +70,7 @@ proptest! {
     ) {
         let result = piece_accepted(alignment, total_size, offset, piece_length);
         match expected_outcome(alignment, total_size, offset, piece_length) {
-            Expected::Accepted => prop_assert!(result.is_ok(), "spec §6.1 check 6"),
+            Expected::Accepted => prop_assert!(result.is_ok(), "accepted piece must validate"),
             Expected::Alignment => {
                 prop_assert_eq!(result.unwrap_err(), Error::capabilities_alignment());
             }
@@ -92,6 +90,6 @@ proptest! {
     ) {
         prop_assume!(offset.checked_add(piece_length).is_none());
         let error = piece_accepted(1, total_size, offset, piece_length).unwrap_err();
-        prop_assert_eq!(error.detail(), "overflow", "spec §6.1 check 3");
+        prop_assert_eq!(error.detail(), "overflow", "overflow detail");
     }
 }

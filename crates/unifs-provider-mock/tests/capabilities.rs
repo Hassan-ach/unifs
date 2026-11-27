@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §4.1, §5.1: capabilities are fixed per factory and copied to accounts.
-
 mod common;
 
 use unifs_provider_api::{ProviderChecksumAlg, ProviderFactory};

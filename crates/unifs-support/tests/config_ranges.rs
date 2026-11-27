@@ -1,5 +1,3 @@
-//! Per-field range validation (specs/unifs-support.md §11 MF8).
-
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use unifs_support::{build_config, ConfigValue};
@@ -47,7 +45,7 @@ fn cases() -> Vec<RangeCase> {
         RangeCase {
             key: "transport.max_retries",
             valid: ConfigValue::U32(5),
-            below: ConfigValue::U32(0), // zero is allowed; skip below test
+            below: ConfigValue::U32(0),
             above: ConfigValue::U32(256),
         },
         RangeCase {
@@ -78,7 +76,7 @@ fn cases() -> Vec<RangeCase> {
             key: "compaction.max_age",
             valid: ConfigValue::U64(604_800_000),
             below: ConfigValue::U64(0),
-            above: ConfigValue::U64(u64::MAX), // max is unbounded above; skip above test
+            above: ConfigValue::U64(u64::MAX),
         },
         RangeCase {
             key: "compaction.keep_snapshots",

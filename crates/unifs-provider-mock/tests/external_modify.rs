@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §6.8, §6.11: external modify, external delete, and the short-read rule.
-
 mod common;
 
 use md5::{Digest, Md5};
@@ -45,7 +43,6 @@ fn uploaded() -> Setup {
 fn modify_replaces_bytes_size_md5_and_modified_time_only() {
     let setup = uploaded();
 
-    // Move the creation stamp away from the factory clock reading.
     setup
         .factory
         .set_created_at(&setup.credentials, &setup.id, "2001-09-09T01:46:40.123Z")
@@ -106,7 +103,7 @@ fn external_delete_makes_stat_and_trait_delete_miss() {
         common::block_on(provider.delete_object(&setup.id)).err().map(|error| error.code()),
         Some("provider.delete.not_found")
     );
-    // The external delete subtracts the size at deletion (spec §6.5).
+
     let quota = common::block_on(provider.account_info()).expect("account info").quota;
     assert_eq!(quota, QuotaState::Finite { total_bytes: common::DEFAULT_TOTAL, used_bytes: 0 });
 }
@@ -130,7 +127,6 @@ fn a_shrink_after_open_makes_the_next_read_short() {
         "no further read of that body succeeds"
     );
 
-    // A new body plans against the new size.
     let mut fresh = common::block_on(provider.open_download(&setup.id, None)).expect("reopen");
     assert_eq!(
         common::block_on(fresh.read_chunk(16, &CancelFlag::new())).expect("new plan"),

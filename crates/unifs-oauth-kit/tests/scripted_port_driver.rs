@@ -1,7 +1,3 @@
-//! Tests for specs/unifs-oauth-kit.md §11 micro-feature 12
-//! (scripted_port_driver, §4.3, §4.6, §6.1): the driver loop over a
-//! scripted fake port and a fixed clock.
-
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::cell::RefCell;
@@ -20,7 +16,6 @@ const REDIRECT_PATH: &str = "/oauth/callback";
 const STATE: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const CONSENT_MS: u64 = 300_000;
 
-/// The expected state as the secret value the driver takes (§9).
 fn expected_state() -> SecretValue {
     SecretValue::from_bytes(STATE.as_bytes().to_vec())
 }
@@ -37,7 +32,6 @@ fn no_cancel() -> bool {
     false
 }
 
-/// One scripted step of the fake port (§12).
 enum ScriptStep {
     AcceptConnection,
     AcceptDeadline,
@@ -48,15 +42,12 @@ enum ScriptStep {
     Write(ResponseWritten),
 }
 
-/// A scripted loopback port: each port operation pops the next step and
-/// records the call (§12).
 struct ScriptedPort {
     port_number: NonZeroU16,
     steps: VecDeque<ScriptStep>,
     listener_open: bool,
     connection_open: bool,
-    /// Shared so a test can inspect the calls after the session took the
-    /// port. An extra call would show up here (§6.3, §11 item 12).
+
     calls: Rc<RefCell<Vec<&'static str>>>,
 }
 
@@ -71,7 +62,6 @@ impl ScriptedPort {
         }
     }
 
-    /// The shared call log, captured before the port moves into the session.
     fn calls(&self) -> Rc<RefCell<Vec<&'static str>>> {
         Rc::clone(&self.calls)
     }
@@ -146,7 +136,6 @@ impl LoopbackPort for ScriptedPort {
     }
 }
 
-/// Success returns the code (§11 item 12).
 #[test]
 fn success_returns_the_code() {
     let request =
@@ -165,7 +154,6 @@ fn success_returns_the_code() {
     assert_eq!(code.bytes(), b"xyz");
 }
 
-/// A wrong path followed by a valid callback succeeds (§11 item 12).
 #[test]
 fn wrong_path_then_valid_callback_succeeds() {
     let wrong = b"GET /other HTTP/1.1\r\n\r\n".to_vec();
@@ -187,8 +175,6 @@ fn wrong_path_then_valid_callback_succeeds() {
     assert_eq!(code.bytes(), b"abc");
 }
 
-/// A denial returns denied, writes the failure page and closes the
-/// listener (§11 item 12).
 #[test]
 fn denial_returns_denied_and_closes_port() {
     let denial = format!("GET /oauth/callback?error=x&state={STATE} HTTP/1.1\r\n\r\n").into_bytes();
@@ -212,7 +198,6 @@ fn denial_returns_denied_and_closes_port() {
     );
 }
 
-/// A state mismatch returns the integrity error (§6.2 rule 7).
 #[test]
 fn state_mismatch_returns_integrity_error() {
     let request = b"GET /oauth/callback?code=xyz&state=wrong HTTP/1.1\r\n\r\n".to_vec();
@@ -230,8 +215,6 @@ fn state_mismatch_returns_integrity_error() {
     assert_eq!(err.code(), "oauth.redirect.state_mismatch");
 }
 
-/// The port is never called after End: leftover steps are never consumed
-/// (§6.3, §11 item 12).
 #[test]
 fn port_never_called_after_end() {
     let denial = format!("GET /oauth/callback?error=x&state={STATE} HTTP/1.1\r\n\r\n").into_bytes();
@@ -250,8 +233,7 @@ fn port_never_called_after_end() {
     let err = await_callback(session, &expected_state(), CONSENT_MS, &mut no_cancel, &FixedClock)
         .unwrap_err();
     assert_eq!(err.code(), "oauth.redirect.denied");
-    // The steps after End stayed in the script: exactly one accept, one
-    // read and one write happened, then the listener closed.
+
     assert_eq!(
         *calls.borrow(),
         vec!["bind", "accept", "read", "write", "close_listener"],
@@ -259,7 +241,6 @@ fn port_never_called_after_end() {
     );
 }
 
-/// A write failure after success still returns the code (§6.3, §11 item 12).
 #[test]
 fn write_failure_after_success_still_returns_code() {
     let request =
@@ -278,7 +259,6 @@ fn write_failure_after_success_still_returns_code() {
     assert_eq!(code.bytes(), b"abc");
 }
 
-/// The redirect URI uses the bound port and the validated path (§4.3, §5.3).
 #[test]
 fn redirect_uri_uses_bound_port() {
     let port = ScriptedPort::new(54_321, vec![]);
@@ -286,8 +266,6 @@ fn redirect_uri_uses_bound_port() {
     assert_eq!(session.redirect_uri(), "http://127.0.0.1:54321/oauth/callback");
 }
 
-/// A dropped connection keeps the wait alive: the next accept is polled
-/// (§6.3 row 6).
 #[test]
 fn dropped_connection_keeps_waiting() {
     let valid = format!("GET /oauth/callback?code=abc&state={STATE} HTTP/1.1\r\n\r\n").into_bytes();
@@ -307,7 +285,6 @@ fn dropped_connection_keeps_waiting() {
     assert_eq!(code.bytes(), b"abc");
 }
 
-/// An accept I/O failure ends the wait as transient (§6.3 row 4).
 #[test]
 fn accept_io_failure_is_transient() {
     let port = ScriptedPort::new(49_152, vec![ScriptStep::AcceptIoFailed]);
@@ -317,8 +294,6 @@ fn accept_io_failure_is_transient() {
     assert_eq!(err.code(), "oauth.listener.io_failed");
 }
 
-/// Cancellation reported by the port while listening ends with cancelled
-/// and closes the listener (§6.3 row 3; §6.4).
 #[test]
 fn port_reported_cancellation_ends_with_cancelled() {
     let port = ScriptedPort::new(49_152, vec![ScriptStep::AcceptCancelled]);
@@ -328,7 +303,6 @@ fn port_reported_cancellation_ends_with_cancelled() {
     assert_eq!(err.code(), "oauth.wait.cancelled");
 }
 
-/// A deadline reached with no connection ends with timeout (§6.3 row 2).
 #[test]
 fn deadline_without_connection_is_timeout() {
     let port = ScriptedPort::new(49_152, vec![ScriptStep::AcceptDeadline]);

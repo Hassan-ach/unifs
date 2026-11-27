@@ -1,19 +1,3 @@
-//! The default tokio adapter of the loopback port (specs/unifs-oauth-kit.md
-//! §4.6, §6.4, §5.4).
-//!
-//! The adapter is the only place where sockets, time-based waiting and
-//! cancellation polling happen. No tokio type appears in any public
-//! signature; the adapter captures the current runtime handle at
-//! construction. It requires a multi-thread runtime (unifs-app owns one;
-//! technical-spec.md §4.6) and is driven from synchronous code: either a
-//! blocking thread or async code on that runtime, where `block_in_place`
-//! keeps the worker available. The cancellation check is observed at the
-//! cancel-poll interval, so a set check is seen within one interval.
-//!
-//! The wall-clock anchor for the injected-clock deadline comes from the
-//! injected `Clock`; the adapter never reads the operating-system wall
-//! clock (§1.2).
-
 use std::future::Future;
 use std::num::NonZeroU16;
 use std::time::Duration;
@@ -30,23 +14,6 @@ use crate::port::{Accepted, LoopbackPort, ReadOutcome, ResponseWritten};
 use crate::secret::SecretValue;
 use crate::session::validate_cancel_poll_interval;
 
-/// The default loopback port on the current tokio runtime.
-///
-/// The §4.6 trait is synchronous, so the adapter drives the runtime with
-/// `Handle::block_on`. Construct it inside the target runtime's context
-/// (`Runtime::enter` or `block_on`) with the IO and time drivers enabled,
-/// then call its methods from a blocking thread, or from async code on a
-/// multi-thread runtime: the adapter then uses `block_in_place`, so the
-/// worker thread is replaced while it waits. A `current_thread` runtime is
-/// rejected at construction because it cannot drive IO or timers while the
-/// only runtime thread is blocked. Pass the same clock the caller gives to
-/// `await_callback`, so the deadline anchor and the wait agree.
-///
-/// # Errors
-///
-/// A cancel-poll interval outside the §8 bounds, no current tokio runtime or
-/// a `current_thread` runtime (`oauth.listener.runtime_unavailable`), or a
-/// failing injected clock.
 pub fn default_loopback_port(
     cancel_poll_ms: u64,
     clock: &dyn Clock,
@@ -68,8 +35,6 @@ pub fn default_loopback_port(
     })
 }
 
-/// The default loopback port (§4.6): one listener plus one current
-/// connection, driven on the captured tokio runtime.
 pub struct TokioLoopbackPort {
     handle: Handle,
     cancel_poll: Duration,
@@ -80,12 +45,6 @@ pub struct TokioLoopbackPort {
 }
 
 impl TokioLoopbackPort {
-    /// The monotonic instant of an injected-clock deadline (§4.6).
-    ///
-    /// A deadline beyond the representable timer range waits a bounded long
-    /// time instead of panicking. No legitimate deadline reaches the clamp:
-    /// the consent timeout is at most one hour (§8), and `await_callback`
-    /// validates the timestamp before the port sees it.
     fn deadline_instant(&self, deadline: unifs_types::Timestamp) -> Instant {
         let delta = deadline.unix_ms.saturating_sub(self.anchor_unix_ms);
         let ms = u64::try_from(delta.max(0)).unwrap_or(0);
@@ -95,11 +54,6 @@ impl TokioLoopbackPort {
     }
 }
 
-/// Drives a future on the captured runtime from synchronous code.
-///
-/// Returns `None` when the adapter is called from async code on a
-/// `current_thread` runtime, where blocking would stop the only driver.
-/// Callers map `None` to their operation's failure outcome.
 fn drive<F: Future>(handle: &Handle, future: F) -> Option<F::Output> {
     match Handle::try_current() {
         Ok(current) if current.runtime_flavor() == RuntimeFlavor::MultiThread => {
@@ -134,15 +88,14 @@ impl LoopbackPort for TokioLoopbackPort {
             let Some(listener) = self.listener.as_ref() else {
                 return Accepted::IoFailed;
             };
-            // The async block captures only locals; the accepted stream comes
-            // back and is stored afterwards.
+
             drive(&handle, async move {
                 let mut poll = {
                     let mut poll = tokio::time::interval(cancel_poll);
                     poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                     poll
                 };
-                poll.tick().await; // the first tick fires immediately
+                poll.tick().await;
                 loop {
                     tokio::select! {
                         result = listener.accept() => {
@@ -197,16 +150,13 @@ impl LoopbackPort for TokioLoopbackPort {
             let mut chunk = [0_u8; 1024];
             loop {
                 if blank_line_at(&buffer).is_some() || buffer.len() >= REQUEST_MAX {
-                    // Truncate to the read limit; the classifier answers
-                    // rule 1 when the blank line never arrived (§5.4).
                     buffer.truncate(REQUEST_MAX);
                     return ReadOutcome::Complete(SecretValue::from_bytes(buffer));
                 }
                 tokio::select! {
                     result = stream.read(&mut chunk) => {
                         match result {
-                            // EOF drops the connection (§4.6); partial bytes
-                            // are not a complete request.
+
                             Ok(0) => return ReadOutcome::Dropped,
                             Ok(n) => {
                                 let room = REQUEST_MAX - buffer.len();
@@ -254,7 +204,6 @@ impl LoopbackPort for TokioLoopbackPort {
     }
 }
 
-/// The byte position of the first `\r\n\r\n`, if present.
 fn blank_line_at(bytes: &[u8]) -> Option<usize> {
     bytes.windows(4).position(|window| window == b"\r\n\r\n")
 }

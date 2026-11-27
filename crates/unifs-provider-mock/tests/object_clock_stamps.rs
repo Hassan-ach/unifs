@@ -1,12 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §5.3, §6.6, §6.11: object stamps from the factory clock and the creation-time fault.
-
 mod common;
 
 use unifs_provider_api::{LocationKind, MimeType, ObjectName, ProviderFactory, ProviderObjectId};
 
-/// Reads one `<millis> <stamp-text>` vector per non-comment line (spec §12).
 fn clock_fixture() -> Vec<(i64, &'static str)> {
     std::include_str!("fixtures/clock_stamps.txt")
         .lines()

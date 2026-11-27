@@ -1,5 +1,3 @@
-//! In-memory state owned by one factory (spec §3, §5.2, §5.5).
-
 use std::sync::Arc;
 
 use unifs_provider_api::{
@@ -10,7 +8,6 @@ use unifs_provider_api::{
 
 use crate::faults::Arm;
 
-/// The section 5.4 checksum of stored bytes: MD5 under the provider algorithm.
 pub(crate) fn md5_checksum(bytes: &[u8]) -> ProviderHash {
     use md5::{Digest, Md5};
     let mut hasher = Md5::new();
@@ -19,7 +16,6 @@ pub(crate) fn md5_checksum(bytes: &[u8]) -> ProviderHash {
     ProviderHash { algorithm: ProviderChecksumAlg::Md5, digest: digest.to_vec() }
 }
 
-/// 9 bytes: version and account counter (spec §5.2).
 pub(crate) fn credential_bytes(number: u64) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(9);
     bytes.push(1);
@@ -27,7 +23,6 @@ pub(crate) fn credential_bytes(number: u64) -> Vec<u8> {
     bytes
 }
 
-/// Parses a version-1 credential into its account counter (spec §5.6).
 pub(crate) fn parse_credential(bytes: &[u8]) -> Option<u64> {
     let (version, counter) = bytes.split_first()?;
     if *version != 1 || counter.len() != 8 {
@@ -38,7 +33,6 @@ pub(crate) fn parse_credential(bytes: &[u8]) -> Option<u64> {
     Some(u64::from_be_bytes(array))
 }
 
-/// Managed root name and the three kind names (spec §5.4).
 pub(crate) fn location_name(kind: LocationKind) -> &'static [u8] {
     match kind {
         LocationKind::Data => b"data",
@@ -49,14 +43,12 @@ pub(crate) fn location_name(kind: LocationKind) -> &'static [u8] {
 
 pub(crate) const ROOT_NAME: &[u8] = b"unifs";
 
-/// Whether a stored object is a folder or a finished file (spec §5.4).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StoredKind {
     Folder,
     File,
 }
 
-/// A visible folder or finished file (spec §3, §5.4).
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct StoredObject {
     pub(crate) info: ObjectInfo,
@@ -65,7 +57,6 @@ pub(crate) struct StoredObject {
     pub(crate) bytes: Vec<u8>,
 }
 
-/// One live upload session (spec §6.6).
 pub(crate) struct StoredSession {
     pub(crate) token: Vec<u8>,
     pub(crate) location: String,
@@ -75,30 +66,29 @@ pub(crate) struct StoredSession {
     pub(crate) buffer: Vec<u8>,
 }
 
-/// One successful authorize result (spec §3, §6.2).
 pub(crate) struct Account {
     pub(crate) number: u64,
     pub(crate) display_identifier: DisplayIdentifier,
     pub(crate) credentials: Vec<u8>,
-    /// Alignment and range reads copied at authorize (spec §5.1).
+
     pub(crate) alignment: u64,
     pub(crate) range_reads: bool,
-    /// Quota mode, finite total, and the pinned used number (spec §5.5).
+
     pub(crate) quota: QuotaState,
     pub(crate) pin_sum: u64,
     pub(crate) object_counter: u64,
     pub(crate) session_counter: u64,
     pub(crate) objects: Vec<StoredObject>,
     pub(crate) sessions: Vec<StoredSession>,
-    /// The unspent upload fail-after limit (spec §6.7).
+
     pub(crate) fail_after_upload: Option<u64>,
-    /// The unspent download limit, attached at the next open (spec §6.8).
+
     pub(crate) fail_after_download: Option<u64>,
-    /// Page-token texts this account issued (§5.2: `0` is never issued).
+
     pub(crate) issued_page_tokens: Vec<String>,
-    /// Set by the first revoke; refuses later trait calls (spec §6.10).
+
     pub(crate) revoked: bool,
-    /// The one unspent armed one-shot fault (spec §4.4).
+
     pub(crate) armed: Option<Arm>,
 }
 
@@ -107,12 +97,10 @@ impl Account {
         self.credentials.as_slice() == bytes
     }
 
-    /// Sum of finished file sizes; folders are 0 (spec §5.5).
     pub(crate) fn object_sum(&self) -> u64 {
         self.objects.iter().map(|stored| stored.info.size).sum()
     }
 
-    /// Replaces mode and total. A used number pins the current object sum (spec §6.5).
     pub(crate) fn set_quota(&mut self, quota: QuotaState) {
         self.pin_sum = match quota {
             QuotaState::Unknown { used_bytes: None } => 0,
@@ -121,7 +109,6 @@ impl Account {
         self.quota = quota;
     }
 
-    /// Reported used is pinned used plus the current object sum minus the sum at the pin (spec §5.5).
     pub(crate) fn reported_quota(&self) -> QuotaState {
         let current = self.object_sum();
         let moved = |used: u64| used.saturating_add(current).saturating_sub(self.pin_sum);
@@ -139,10 +126,8 @@ impl Account {
         }
     }
 
-    /// Finite-total rejection for begin and send (spec §6.5).
     pub(crate) fn quota_allows(&self, declared_total: u64) -> Result<(), Error> {
         let QuotaState::Finite { total_bytes, used_bytes } = self.reported_quota() else {
-            // Unlimited and unknown quota do not reject for size (spec §6.5).
             return Ok(());
         };
         if used_bytes.saturating_add(declared_total) > total_bytes {
@@ -156,7 +141,6 @@ impl Account {
         format!("m{}", self.object_counter)
     }
 
-    /// The next 17-byte upload token: version, account counter, session counter (spec §5.2).
     pub(crate) fn next_session_token(&mut self) -> Result<UploadToken, Error> {
         self.session_counter = self.session_counter.saturating_add(1);
         let mut bytes = Vec::with_capacity(17);
@@ -188,7 +172,6 @@ impl Account {
         self.sessions.iter_mut().find(|session| session.token.as_slice() == token)
     }
 
-    /// Orders visible objects by the provider-api find key (spec §6.9).
     pub(crate) fn sort_by_find_key(items: &mut [ObjectInfo]) {
         items.sort_by(|left, right| {
             (&left.created_at, left.name.as_slice(), left.provider_object_id.as_slice()).cmp(&(
@@ -209,7 +192,6 @@ impl Account {
             .collect()
     }
 
-    /// Every visible child of one location, any name (spec §6.9).
     pub(crate) fn children_of(&self, parent: &str) -> Vec<ObjectInfo> {
         self.objects
             .iter()
@@ -243,7 +225,6 @@ impl Account {
         Ok(object_id)
     }
 
-    /// Makes a finished upload visible with the field rules of section 5.4.
     pub(crate) fn create_file(
         &mut self,
         parent: String,
@@ -273,7 +254,6 @@ impl Account {
     }
 }
 
-/// Factory-wide mutable state behind one lock (spec §6.1).
 pub(crate) struct FactoryState {
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) alignment: u64,
@@ -281,7 +261,7 @@ pub(crate) struct FactoryState {
     pub(crate) initial_quota: QuotaState,
     pub(crate) account_counter: u64,
     pub(crate) accounts: Vec<Account>,
-    /// The factory-level authorize arm (spec §6.2).
+
     pub(crate) authorize_arm: Option<Arm>,
 }
 

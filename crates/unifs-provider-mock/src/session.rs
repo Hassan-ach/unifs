@@ -1,5 +1,3 @@
-//! The resumable upload session (spec §6.6, §6.7).
-
 use unifs_provider_api::{
     confirmed_offset_accepted, piece_accepted, CancelFlag, Error, ObjectInfo, ProviderFuture,
     UploadSession, UploadToken,
@@ -10,7 +8,6 @@ use crate::factory::MockFactory;
 use crate::state::md5_checksum;
 use crate::support::ready;
 
-/// The greatest D in `start..=cap` that `confirmed_offset_accepted` allows (spec §6.7).
 fn fail_after_offset(alignment: u64, total_size: u64, start: u64, cap: u64) -> u64 {
     if alignment == 0 {
         return start;
@@ -35,7 +32,6 @@ fn fail_after_offset(alignment: u64, total_size: u64, start: u64, cap: u64) -> u
     best
 }
 
-/// One live upload session over the factory state (spec §6.6).
 pub(crate) struct MockUploadSession {
     pub(crate) factory: MockFactory,
     pub(crate) account: u64,
@@ -76,7 +72,6 @@ impl UploadSession for MockUploadSession {
         cancel: &'a CancelFlag,
     ) -> ProviderFuture<'a, u64> {
         let result = self.factory.lock().and_then(|mut state| {
-            // Section 6.1 step 1: an already-set flag cancels before any change.
             if cancel.is_cancelled() {
                 return Err(Error::cancelled());
             }
@@ -91,24 +86,23 @@ impl UploadSession for MockUploadSession {
                     .ok_or_else(Error::upload_session_missing)?;
                 (session.total_size, session.confirmed)
             };
-            // Section 6.1 step 3: provider-api piece rules before any store.
+
             piece_accepted(alignment, total_size, offset, piece.len() as u64)?;
-            // Section 6.1 step 4: only the confirmed offset stores bytes.
+
             if offset != confirmed {
                 return Err(Error::upload_offset_mismatch(confirmed, offset));
             }
-            // Section 6.1 step 5: a one-shot arm is spent before quota or fail-after.
+
             if let Some(arm) = account.armed.take_if(|arm| arm.operation == "send_piece") {
                 return Err(arm.error);
             }
-            // Section 6.5: the send re-checks the current quota and stores nothing.
+
             account.quota_allows(total_size)?;
-            // Section 6.7: the first send whose accepted end is greater than the
-            // limit fails with the greatest accepted offset inside the piece.
+
             if let Some(limit) = account.fail_after_upload {
                 let end = confirmed.saturating_add(piece.len() as u64);
                 if end > limit {
-                    account.fail_after_upload = None; // the arm is spent by this send
+                    account.fail_after_upload = None;
                     let new_offset =
                         fail_after_offset(alignment, total_size, confirmed, limit.min(end));
                     if new_offset > confirmed {
@@ -140,7 +134,6 @@ impl UploadSession for MockUploadSession {
 }
 
 impl MockUploadSession {
-    /// Makes the object visible or leaves the session untouched (spec §6.6).
     fn finish_impl(self) -> Result<ObjectInfo, Error> {
         let mut state = self.factory.lock()?;
         let (index, total_size, location, name, buffer) = {
@@ -168,7 +161,7 @@ impl MockUploadSession {
                 session.buffer.clone(),
             )
         };
-        // A clock failure while finish is choosing stamps (spec §6.6).
+
         let stamp = stamp_from_clock(state.clock.as_ref())?;
         let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
         let checksum = md5_checksum(&buffer);

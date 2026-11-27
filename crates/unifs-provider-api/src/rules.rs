@@ -1,5 +1,3 @@
-//! Pure provider rules shared by implementations (specs/unifs-provider-api.md §6).
-
 use std::collections::HashSet;
 
 use crate::error::Error;
@@ -8,7 +6,6 @@ use crate::values::{
     ByteRange, Capabilities, DownloadPlan, ObjectInfo, QuotaState, DOWNLOAD_CHUNK_MAX,
 };
 
-/// Maps quota state to the optional account-record fields (spec §6.8).
 #[must_use = "vault quota fields are derived from QuotaState"]
 pub fn quota_vault_fields(quota: &QuotaState) -> (Option<u64>, Option<u64>) {
     match quota {
@@ -18,7 +15,6 @@ pub fn quota_vault_fields(quota: &QuotaState) -> (Option<u64>, Option<u64>) {
     }
 }
 
-/// Applies the ordered piece checks of spec §6.1.
 #[must_use = "piece acceptance errors must be handled"]
 pub fn piece_accepted(
     alignment: u64,
@@ -54,7 +50,6 @@ fn piece_error(
     Error::piece_rule(detail, alignment, total_size, offset, piece_length)
 }
 
-/// Applies the ordered confirmed-offset checks of spec §6.2.
 #[must_use = "confirmed-offset errors must be handled"]
 pub fn confirmed_offset_accepted(
     alignment: u64,
@@ -76,7 +71,6 @@ pub fn confirmed_offset_accepted(
     Ok(())
 }
 
-/// Applies the ordered download-plan checks of spec §6.3.
 #[must_use = "download-plan errors must be handled"]
 pub fn download_plan(
     capabilities: &Capabilities,
@@ -98,7 +92,6 @@ pub fn download_plan(
     Ok(DownloadPlan::Window { start: range.start, max_len: range.max_len })
 }
 
-/// Accepts a read-chunk maximum of 1 to 16777216 bytes (spec §4.8, §5.1).
 #[must_use = "chunk-size errors must be handled"]
 pub fn validate_chunk_size(supplied: u64) -> Result<(), Error> {
     if supplied == 0 || supplied > DOWNLOAD_CHUNK_MAX {
@@ -108,7 +101,6 @@ pub fn validate_chunk_size(supplied: u64) -> Result<(), Error> {
     }
 }
 
-/// Keeps every item tied at the earliest provider creation time (spec §6.4).
 #[must_use = "the ordered subsequence is the result"]
 pub fn earliest_objects(items: &[ObjectInfo]) -> Vec<ObjectInfo> {
     let Some(first) = items.first() else {
@@ -127,7 +119,6 @@ pub fn earliest_objects(items: &[ObjectInfo]) -> Vec<ObjectInfo> {
     selected.into_iter().cloned().collect()
 }
 
-/// Validates item shape, unique ids, and strict full-key order (spec §4.1, §6.4).
 #[must_use = "find-result errors must be handled"]
 pub fn validate_find_result(items: &[ObjectInfo]) -> Result<Vec<ObjectInfo>, Error> {
     for item in items {

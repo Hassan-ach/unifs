@@ -1,4 +1,3 @@
-//! Property tests (specs/unifs-types.md §11 item 18).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use proptest::prelude::*;

@@ -1,8 +1,2 @@
 [profile.default]
 failure-output = "final"
-
-# Note: nextest overrides cannot enable cargo features (the old `args` key here
-# was silently ignored). The `test-util`-gated targets of unifs-support and
-# unifs-testkit run only when the feature is passed explicitly, e.g.
-#   cargo nextest run --workspace --all-targets --features unifs-testkit/test-util
-# CI runs that command; see .github/workflows/ci.yml.

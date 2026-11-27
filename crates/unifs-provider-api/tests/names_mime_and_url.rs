@@ -1,16 +1,10 @@
-//! specs/unifs-provider-api.md §11 micro-feature 2: names, MIME types, URLs.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use unifs_provider_api::{validate_browser_url, validate_mime_type, validate_object_name, Error};
 
 #[test]
 fn object_names_are_one_to_255_ascii_name_bytes() {
-    assert_eq!(
-        validate_object_name(b"").unwrap_err(),
-        Error::object_name_invalid(),
-        "specs/unifs-provider-api.md §5.1"
-    );
+    assert_eq!(validate_object_name(b"").unwrap_err(), Error::object_name_invalid());
     for accepted in [b"a".as_slice(), b"a.b_c-d".as_slice(), b"0123".as_slice(), &vec![b'a'; 255]] {
         assert_eq!(validate_object_name(accepted).unwrap().as_bytes(), accepted);
     }
@@ -70,7 +64,6 @@ fn browser_urls_accept_https_or_loopback_http_only() {
 
 #[test]
 fn loopback_host_must_end_at_a_delimiter() {
-    // specs/unifs-provider-api.md §5.1: the host ends at the string, `/`, `:`, `?`, or `#`.
     for rejected in [b"http://localhost.evil".as_slice(), b"http://127.0.0.1.evil.com".as_slice()] {
         assert_eq!(validate_browser_url(rejected).unwrap_err(), Error::authorize_url_invalid());
     }
@@ -91,7 +84,7 @@ fn url_errors_never_expose_the_url_or_a_length() {
     let error = validate_browser_url(url).unwrap_err();
     assert_eq!(error.code(), "provider.authorize.url_invalid");
     assert_eq!(error.detail(), "url_invalid");
-    assert_eq!(error.context().actual(), None, "specs/unifs-provider-api.md §7.1");
+    assert_eq!(error.context().actual(), None);
     assert!(!format!("{error:?}").contains("secret-website"));
     assert!(!format!("{error}").contains("s3cr3t"));
 }

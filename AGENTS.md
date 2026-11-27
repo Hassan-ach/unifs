@@ -12,7 +12,7 @@ Unifs is a Rust desktop app that unifies several cloud storage accounts into one
 | [technical-spec.md](technical-spec.md) | **How** it is built (crates, formats, CI, tests) |
 | `specs/<crate-name>.md` | **Per-crate** detail (you author each before work on that crate) |
 
-Follow all three. Do not copy long passages from them into code comments; cite spec sections in tests instead.
+Follow all three. Do not restate them in code, configuration, scripts, or fixtures; keep traceability in docs, review notes, and commit messages.
 
 ## Conflict rule
 
@@ -28,7 +28,7 @@ Before any code in `crates/<crate-name>/`, `specs/<crate-name>.md` must exist. I
 
 Red → green → refactor. Every behavior starts with a failing test (wrong reason verified). Minimum code to pass, then refactor with tests green. One behavior at a time; no production code without a failing test.
 
-Derive tests from specs; cite the spec section in a comment or test name. Follow phase order and first-tests in technical-spec §17 and test layers in §14 (unit, property, known-answer/golden, integration, crash injection, fuzzing, contract). Never weaken, skip or delete a test to green a build.
+Derive tests from specs; use behavior-focused test names and typed fixture rows instead of citations. Follow phase order and first-tests in technical-spec §17 and test layers in §14 (unit, property, known-answer/golden, integration, crash injection, fuzzing, contract). Never weaken, skip or delete a test to green a build.
 
 ## Micro-feature workflow
 
@@ -48,6 +48,8 @@ Never batch micro-features in one commit, never commit without approval, never s
 
 ## Spec rules (easy to break)
 
+- No comments or Rust-specific documentation in code: no `//`, `/* */`, `///`, `//!`, or `#[doc]`. Code must be self-explanatory through names, types, constructors, pure functions, module boundaries, and tests.
+- No spec citations in code, configuration, scripts, or fixtures. Exempt: shebangs and generated file headers. Markdown docs remain canonical.
 - Crate dependency rules (technical-spec §3.2) and UI isolation via `unifs-protocol`.
 - Time, randomness, network, filesystem, credential store and browser: injected abstractions only.
 - Decision logic stays pure.
@@ -79,7 +81,7 @@ Install `cargo-nextest`, `cargo-deny`, `cargo-audit`, and `cargo-llvm-cov` local
 
 ## Definition of done (micro-feature)
 
-Failing tests written first and now passing; all commands above pass; no spec conflict; user approved; committed.
+Failing tests written first and now passing; all commands above pass; no comments, rustdoc, or spec citations added; no spec conflict; user approved; committed.
 
 ## Rules about the user
 

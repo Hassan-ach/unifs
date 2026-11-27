@@ -1,8 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §4.2, §5.2, §6.1: the fixed RNG is support's `test-util` type and its known
-//! answers are support's `fixed_seed.txt` lines; this crate adds no second vector file.
-
 use unifs_support::Rng;
 use unifs_testkit::build_fixed_rng;
 
@@ -13,7 +10,6 @@ struct FixedSeed {
     u64_2: u64,
 }
 
-/// Parses support's fixture: `seed n`, `bytes16 hex`, `u64_1 n`, `u64_2 n`.
 fn fixture() -> FixedSeed {
     let text = std::include_str!("../../unifs-support/tests/fixtures/fixed_seed.txt");
     let mut seed = None;
@@ -48,8 +44,7 @@ fn hex_decode(text: &str) -> Vec<u8> {
 #[test]
 fn bytes_and_words_match_supports_fixture() {
     let known = fixture();
-    // One stream, seen three ways: a sixteen-byte fill, word reads, and the
-    // partial-word split (spec §5.2).
+
     let mut rng = build_fixed_rng(known.seed);
     let mut bytes = vec![0u8; 16];
     rng.fill_bytes(&mut bytes).expect("fixed fill succeeds");

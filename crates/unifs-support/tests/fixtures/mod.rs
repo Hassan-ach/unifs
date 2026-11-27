@@ -1,5 +1,3 @@
-//! Text fixtures (specs/unifs-support.md §12).
-
 use std::fs;
 use std::path::PathBuf;
 
@@ -36,7 +34,6 @@ pub fn fixed_seed_u64_2() -> u64 {
     parse_fixed_seed().3
 }
 
-/// Expected jittered delays for attempts 0..=4 with the default policy (spec §11 MF14).
 pub fn expected_jitters() -> Vec<u64> {
     let text = fs::read_to_string(fixture_dir().join("fixed_seed.txt")).unwrap();
     let mut values: Vec<(u32, u64)> = text

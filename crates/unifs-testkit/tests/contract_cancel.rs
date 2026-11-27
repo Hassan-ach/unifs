@@ -1,8 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §6.2.5, cases 23–25: a flag set before the call cancels send, read, and
-//! list; the cancelled send stores nothing, and a later read and list still work.
-
 mod common;
 
 use unifs_testkit::{Outcome, Token};
@@ -20,9 +17,6 @@ fn a_presend_flag_cancels_the_send_and_stores_nothing() {
     assert_eq!(row.actual, Token::Ok);
 }
 
-/// A provider that reports a non-zero confirmed offset after a cancelled send
-/// fails case 23 as a value comparison (user decision: detail `code` with
-/// expected `equal` and actual `differ`; recorded in the spec §14 decision log).
 #[test]
 fn a_non_zero_confirmed_offset_after_a_cancelled_send_compares_equal_and_differ() {
     let (factory, _host, account) = common::connect(common::standard_quota());

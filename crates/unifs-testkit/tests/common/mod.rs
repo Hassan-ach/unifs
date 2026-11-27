@@ -6,11 +6,6 @@
     clippy::panic
 )]
 
-//! Deterministic CI harness for the contract suite (specs/unifs-testkit.md §11).
-//! The mock factory's clock and the auth host's clock are one manual clock, the
-//! host records `open_url` and fails the test if it is called, and the suite
-//! input uses prefix `t` and page cap 1000.
-
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -30,13 +25,11 @@ pub const DEFAULT_TOTAL: u64 = 16_106_127_360;
 pub const PREFIX: &[u8] = b"t";
 pub const PAGE_CAP: u64 = 1_000;
 
-/// One manual clock shared by the factory and the host (spec §11).
 pub fn manual_clock() -> Arc<dyn Clock> {
     let clock = build_manual_clock(0).expect("zero is an accepted instant");
     Arc::new(clock)
 }
 
-/// The CI auth host: it records `open_url` and never expects the call (spec §11).
 pub struct TestHost {
     clock: Arc<dyn Clock>,
     cancel: CancelFlag,
@@ -68,7 +61,6 @@ impl AuthHost for TestHost {
     }
 }
 
-/// Drives an immediately ready provider future (spec §4.3: the mock's are).
 pub fn block_on<F: Future>(future: F) -> F::Output {
     let waker = Waker::noop();
     let mut context = Context::from_waker(waker);
@@ -79,7 +71,6 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
-/// The standard CI factory: alignment 262144, range reads on (spec §11, §8).
 pub fn factory(quota: QuotaState) -> Arc<MockFactory> {
     Arc::new(
         build_factory(manual_clock(), DEFAULT_ALIGNMENT, true, quota)
@@ -87,23 +78,18 @@ pub fn factory(quota: QuotaState) -> Arc<MockFactory> {
     )
 }
 
-/// The standard finite quota the mock tests use.
 pub fn standard_quota() -> QuotaState {
     QuotaState::Finite { total_bytes: DEFAULT_TOTAL, used_bytes: 0 }
 }
 
-/// Builds a factory, authorizes one account through the shared clock, and
-/// returns all three so a test can assert on host calls and build inputs.
 pub fn connect(quota: QuotaState) -> (Arc<MockFactory>, TestHost, ConnectedAccount) {
     connect_config(DEFAULT_ALIGNMENT, true, quota)
 }
 
-/// The range-disabled connection of section 6.2.3's second branch.
 pub fn connect_off(quota: QuotaState) -> (Arc<MockFactory>, TestHost, ConnectedAccount) {
     connect_config(DEFAULT_ALIGNMENT, false, quota)
 }
 
-/// Builds a factory at an explicit alignment and range-read flag (spec §8, §11).
 pub fn connect_config(
     alignment: u64,
     range_reads: bool,
@@ -119,13 +105,10 @@ pub fn connect_config(
     (factory, host, account)
 }
 
-/// The standard suite input: prefix `t`, page cap 1000, the account's own
-/// credentials (spec §5.3, §11).
 pub fn contract_input(factory: &Arc<MockFactory>, account: ConnectedAccount) -> ContractInput {
     contract_input_dyn(factory.clone(), account)
 }
 
-/// Runs the suite to its report; a mock future is never pending.
 pub fn run_contract(input: ContractInput) -> ContractReport {
     match try_run_contract(input) {
         Ok(report) => report,
@@ -133,40 +116,25 @@ pub fn run_contract(input: ContractInput) -> ContractReport {
     }
 }
 
-/// Runs the suite keeping the input error for validation tests (spec §6.2).
 pub fn try_run_contract(input: ContractInput) -> Result<ContractReport, Error> {
     poll_once(Box::pin(unifs_testkit::run_provider_contract(input)))
         .expect("mock futures are immediately ready")
 }
 
-/// How a hostile double deviates from the mock it forwards to.
 #[derive(Clone)]
 pub enum FauxMode {
-    /// `account_info` reports this display identifier instead of the mock's
-    /// (spec §6.2 case 4's display failure double).
     Display(&'static str),
-    /// Every full download returns endless chunks of `x` (the download plan is
-    /// specs/unifs-provider-api.md §4.8; the suite's bounded read is the
-    /// defense under test).
+
     EndlessRead,
-    /// After a send whose flag was already set is observed, every session the
-    /// suite resumes reports one confirmed byte instead of the provider's
-    /// offset (specs/unifs-provider-api.md §4.7; spec §6.2.5 case 23's hostile
-    /// double). The chain: `begin_upload` wraps the session in
-    /// `ObservingSession`, which marks `cancelled_send` when a preset flag is
-    /// seen; `resume_upload` then wraps the resumed session in
-    /// `BadOffsetSession`, whose `confirmed_offset` always reports 1.
+
     BadResumeOffset,
 }
 
-/// A factory that forwards to the mock and restores hostile providers of one
-/// mode. The suite's case 4 restore returns a provider through this factory.
 pub struct FauxRestoreFactory {
     inner: Arc<MockFactory>,
     restored_mode: FauxMode,
 }
 
-/// Builds the restore-only hostile factory over the mock (spec §6.2 case 4).
 pub fn faux_restore_factory(
     inner: Arc<MockFactory>,
     restored_mode: FauxMode,
@@ -192,12 +160,10 @@ impl ProviderFactory for FauxRestoreFactory {
     }
 }
 
-/// A provider that forwards every operation to the mock except the one its mode
-/// replaces. Tests use it as the suite input's provider or as a restored one.
 pub struct FauxProvider {
     inner: Box<dyn StorageProvider>,
     mode: FauxMode,
-    /// Set when a session observed a send whose flag was already set (spec §6.2.5).
+
     cancelled_send: Arc<AtomicBool>,
 }
 
@@ -207,7 +173,6 @@ impl FauxProvider {
     }
 }
 
-/// A provider error that is already resolved (the mock's futures are).
 fn ready<T: Send + 'static>(
     result: Result<T, unifs_provider_api::Error>,
 ) -> ProviderFuture<'static, T> {
@@ -316,8 +281,6 @@ impl StorageProvider for FauxProvider {
     }
 }
 
-/// A session that records whether any of its sends carried a preset flag
-/// (spec §6.2.5). Everything else forwards to the mock.
 struct ObservingSession {
     inner: Box<dyn UploadSession>,
     cancelled_send: Arc<AtomicBool>,
@@ -349,8 +312,6 @@ impl UploadSession for ObservingSession {
     }
 }
 
-/// A resumed session that reports one confirmed byte regardless of the
-/// provider's state (spec §6.2.5's hostile double for case 23).
 struct BadOffsetSession {
     inner: Box<dyn UploadSession>,
 }
@@ -378,9 +339,6 @@ impl UploadSession for BadOffsetSession {
     }
 }
 
-/// A download body whose reads never end (the hostile double for the suite's
-/// bounded read of specs/unifs-provider-api.md §4.8 bodies). It holds no inner
-/// body: its reads ignore the planned window entirely.
 struct EndlessBody;
 
 impl DownloadBody for EndlessBody {
@@ -393,7 +351,6 @@ impl DownloadBody for EndlessBody {
     }
 }
 
-/// The standard suite input over any factory (spec §5.3, §11).
 pub fn contract_input_dyn(
     factory: Arc<dyn ProviderFactory>,
     account: ConnectedAccount,
@@ -407,7 +364,6 @@ pub fn contract_input_dyn(
     }
 }
 
-/// The standard suite input whose provider is a hostile double of one mode.
 pub fn with_faux_provider(input: ContractInput, mode: FauxMode) -> ContractInput {
     let inner = input.provider;
     ContractInput { provider: Box::new(FauxProvider::new(inner, mode)), ..input }

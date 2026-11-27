@@ -1,5 +1,3 @@
-//! Shared build and read helpers of the contract cases (spec §5.3, §6.2).
-
 use md5::{Digest, Md5};
 
 use unifs_provider_api::{
@@ -10,7 +8,6 @@ use unifs_provider_api::{
 use super::Ctx;
 use crate::report::{CaseRow, Token};
 
-/// Builds `{prefix}-{suffix}` for a suite object name (spec §5.3).
 pub(super) fn suite_name(prefix: &[u8], suffix: &'static str) -> Option<ObjectName> {
     let mut bytes = prefix.to_vec();
     bytes.push(b'-');
@@ -18,19 +15,14 @@ pub(super) fn suite_name(prefix: &[u8], suffix: &'static str) -> Option<ObjectNa
     ObjectName::from_bytes(&bytes).ok()
 }
 
-/// The MIME type of every upload (spec §5.3).
 pub(super) fn octet_stream() -> Option<MimeType> {
     MimeType::from_bytes(b"application/octet-stream").ok()
 }
 
-/// The row of a name or MIME build that section 5.3's rules make impossible.
 pub(super) fn build_row(case: &'static str, code: &'static str) -> CaseRow {
     CaseRow::failed(case, "code", Token::Ok, Token::Code(code))
 }
 
-/// Stats the finished object immediately and reports the creation-time and
-/// modification-time strings, the name, and the size against the finish result
-/// (spec §6.2). Returns the finished object's id.
 pub(super) async fn stat_after_finish(
     provider: &dyn StorageProvider,
     finish_info: &ObjectInfo,
@@ -38,12 +30,10 @@ pub(super) async fn stat_after_finish(
     payload_len: u64,
     case: &'static str,
 ) -> Result<ProviderObjectId, CaseRow> {
-    // Object information is accepted only when validate_object_info accepts it.
     if let Err(error) = validate_object_info(finish_info) {
         return Err(CaseRow::failed(case, "code", Token::Ok, Token::Code(error.code())));
     }
-    // validate_object_info has already parsed this id text, so the parse here
-    // cannot fail; the row names the catalog code if it ever did.
+
     let id = match ProviderObjectId::parse_bytes(&finish_info.provider_object_id) {
         Ok(id) => id,
         Err(_) => {
@@ -78,7 +68,6 @@ pub(super) async fn stat_after_finish(
     Ok(id)
 }
 
-/// The provider digest equals MD5 of the bytes the suite sent (spec §6.2, §10).
 pub(super) fn checksum_row(
     case: &'static str,
     checksum: Option<&ProviderHash>,
@@ -95,12 +84,6 @@ pub(super) fn checksum_row(
     }
 }
 
-/// Reads a planned object whole until a read is empty, bounded by `max_bytes`
-/// (the plan is specs/unifs-provider-api.md §4.8). Every caller passes the
-/// payload length the suite sent, so a provider that keeps returning bytes
-/// cannot grow the buffer without bound: the read stops after one chunk past
-/// the bound and the overlong bytes fail the case's comparison. The stop rule
-/// is a suite decision; the spec fixes only the planned window.
 pub(super) async fn read_full(
     provider: &dyn StorageProvider,
     id: &ProviderObjectId,
@@ -120,18 +103,14 @@ pub(super) async fn read_full(
     }
 }
 
-/// The resume payload of section 5.3: byte at index i is the remainder of i
-/// divided by 251.
 pub(super) fn resume_piece(from: u64, len: u64) -> Vec<u8> {
     (from..from + len).map(|index| (index % 251) as u8).collect()
 }
 
-/// The id of an object this run finished by suite name (spec §6.2.4).
 pub(super) fn finished_id(ctx: &Ctx, name: &str) -> Option<ProviderObjectId> {
     ctx.finished.iter().find(|(finished, _)| *finished == name).map(|(_, id)| id.clone())
 }
 
-/// Parses one of section 5.3's fixed missing-id texts.
 pub(super) fn missing_id(text: &'static str) -> Option<ProviderObjectId> {
     ProviderObjectId::parse_bytes(text.as_bytes()).ok()
 }

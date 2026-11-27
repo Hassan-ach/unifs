@@ -1,4 +1,3 @@
-//! Minimal snapshot fixture C and CBOR round-trip (specs/unifs-types.md §11 item 17).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::HashMap;

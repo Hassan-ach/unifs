@@ -1,5 +1,3 @@
-//! Closed provider error catalog (specs/unifs-provider-api.md §7).
-
 use std::fmt;
 
 use unifs_support::ErrorKindOf;
@@ -10,7 +8,7 @@ macro_rules! error_catalog {
         $constructor:ident ( $($arg:ident : $arg_ty:ty),* ) => $variant:ident,
             $code:literal, $detail:expr, $kind:ident, $context:ident ( $($context_arg:expr),* );
     )+) => {
-        /// Private catalog. Callers build [`Error`] only through its constructors.
+
         #[derive(Clone, PartialEq, Eq, thiserror::Error)]
         enum Catalog {
             $(
@@ -19,8 +17,6 @@ macro_rules! error_catalog {
             )+
         }
 
-        /// One error value per provider failure. Context holds numbers and static
-        /// tokens only; it never holds bytes, URLs, identifiers, or provider text.
         #[derive(Clone, PartialEq, Eq)]
         pub struct Error {
             inner: Catalog,
@@ -42,7 +38,7 @@ macro_rules! error_catalog {
         }
 
         impl Error {
-            /// Stable bus code (specs/unifs-provider-api.md §7.2).
+
             #[must_use]
             pub fn code(&self) -> &'static str {
                 match &self.inner {
@@ -50,13 +46,11 @@ macro_rules! error_catalog {
                 }
             }
 
-            /// Static detail token (specs/unifs-provider-api.md §7.1).
             #[must_use]
             pub fn detail(&self) -> &'static str {
                 self.context().detail
             }
 
-            /// Numeric and static-token context, safe for the bus.
             #[must_use]
             pub fn context(&self) -> &ErrorContext {
                 match &self.inner {
@@ -65,7 +59,6 @@ macro_rules! error_catalog {
             }
         }
 
-        /// Cross-crate kind, derived only from the closed catalog.
         #[must_use]
         pub fn error_kind_of(error: &Error) -> ErrorKind {
             match &error.inner {
@@ -79,7 +72,6 @@ macro_rules! error_catalog {
             }
         }
 
-        /// Optional retry-after, transported from a rate or quota response.
         #[must_use]
         pub fn retry_after_ms(error: &Error) -> Option<u64> {
             error.context().retry_after_ms
@@ -184,7 +176,6 @@ error_catalog! {
         "provider.internal", "internal", Bug, identity();
 }
 
-/// Safe context for one provider error (specs/unifs-provider-api.md §7.1).
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub struct ErrorContext {
     code: &'static str,

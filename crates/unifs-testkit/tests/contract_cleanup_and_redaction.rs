@@ -1,8 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-//! spec §6.2.6, §7.1, §9: cleanup deletes every finished file id this run still
-//! owns and nothing else; no credential string reaches a rendered Debug.
-
 mod common;
 
 use unifs_provider_api::{LocationKind, ProviderFactory};
@@ -21,11 +18,6 @@ fn cleanup_removes_the_finished_names_and_keeps_the_locations() {
     assert_eq!(row.actual, Token::Ok);
 }
 
-/// After a passing cleanup the vault and recovery folders still resolve to
-/// their pre-run ids (spec §6.2.6: cleanup deletes finished file ids and not
-/// location folders). The mock's ids are counter-based, so a folder that
-/// cleanup had deleted and a new ensure recreated would come back under a new
-/// id, which is what this double proves cleanup does not do.
 #[test]
 fn after_a_passing_cleanup_the_locations_still_resolve_to_the_same_ids() {
     let (factory, _host, account) = common::connect(common::standard_quota());
@@ -58,14 +50,10 @@ fn no_credential_string_reaches_the_rendered_input_or_error() {
     let mut input = common::contract_input(&factory, account);
     input.credentials = marker.as_bytes().to_vec();
 
-    // The input's Debug shows the prefix and the page cap, with credentials
-    // redacted (spec §9).
     let rendered = format!("{input:?}");
     assert!(!rendered.contains(marker), "credentials leak in the input debug: {rendered}");
     assert!(rendered.contains("[redacted]"), "credentials are redacted: {rendered}");
 
-    // The rejected-input error carries the detail token and the number only
-    // (spec §7.1); the marker bytes are never rendered.
     input.prefix = b"not valid".to_vec();
     let error = common::try_run_contract(input).expect_err("the prefix is rejected");
     let rendered = format!("{error:?}");

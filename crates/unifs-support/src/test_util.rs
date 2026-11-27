@@ -1,12 +1,9 @@
-//! Deterministic test doubles (`test-util` feature only; specs/unifs-support.md §9).
-
 use unifs_types::Timestamp;
 
 use crate::clock::{validate_timestamp, Clock};
 use crate::error::Error;
 use crate::rng::Rng;
 
-/// SplitMix64 step used by the fixed-seed RNG (deterministic, non-cryptographic).
 #[must_use]
 fn splitmix64_step(state: &mut u64) -> u64 {
     *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -16,7 +13,6 @@ fn splitmix64_step(state: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Stepped fake clock: each `now` advances one millisecond.
 pub struct SteppedClock {
     unix_ms: i64,
 }
@@ -27,7 +23,6 @@ impl SteppedClock {
         Self { unix_ms }
     }
 
-    /// Returns the current instant and advances the fake by one millisecond.
     pub fn step_now(&mut self) -> Result<Timestamp, Error> {
         let ts = validate_timestamp(self.unix_ms)?;
         self.unix_ms += 1;
@@ -41,7 +36,6 @@ impl Clock for SteppedClock {
     }
 }
 
-/// Fixed-seed byte source for reproducible tests (never enabled in release builds by policy).
 pub struct FixedSeedRng {
     state: u64,
 }
@@ -71,7 +65,6 @@ impl Rng for FixedSeedRng {
     }
 }
 
-/// Always reports entropy failure.
 pub struct FailingRng;
 
 impl Rng for FailingRng {

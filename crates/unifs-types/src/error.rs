@@ -1,8 +1,5 @@
-//! Stable error kinds and crate-local errors (specs/unifs-types.md §7).
-
 use std::borrow::Cow;
 
-/// Cross-cutting error kinds (technical-spec.md §4.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub enum ErrorKind {
@@ -17,7 +14,6 @@ pub enum ErrorKind {
     Bug,
 }
 
-/// Which validator or parser failed (no free-form user text).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorDetail {
     ParseUuidInvalidFormat,
@@ -34,7 +30,6 @@ pub enum ErrorDetail {
     InternalEncoder,
 }
 
-/// Crate error with stable bus code (specs/unifs-types.md §7.3).
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{code}")]
 pub struct Error {
@@ -45,13 +40,11 @@ pub struct Error {
 }
 
 impl Error {
-    /// Stable bus code. Validate failures use `types.validate.<record>.<field>`.
     #[must_use]
     pub fn error_kind(&self) -> ErrorKind {
         self.kind
     }
 
-    /// Stable code string for the bus envelope.
     #[must_use]
     pub fn error_code(&self) -> &str {
         &self.code
@@ -70,7 +63,6 @@ impl Error {
         Self::borrowed(code, ErrorKind::Integrity, detail, Some(field))
     }
 
-    /// Shape failure. `code` is `types.validate.<record>.<field>` (spec §7.3).
     pub(crate) fn validate(record: &'static str, field: &'static str) -> Self {
         Self {
             code: Cow::Owned(format!("types.validate.{record}.{field}")),
@@ -80,7 +72,6 @@ impl Error {
         }
     }
 
-    /// Unknown enum wire value (spec §7.3 `types.internal.invalid_enum`).
     pub(crate) fn internal_invalid_enum() -> Self {
         Self::borrowed(
             "types.internal.invalid_enum",

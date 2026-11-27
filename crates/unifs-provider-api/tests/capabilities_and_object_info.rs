@@ -1,5 +1,3 @@
-//! specs/unifs-provider-api.md §11 micro-feature 3: capabilities and object info.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use unifs_provider_api::{
