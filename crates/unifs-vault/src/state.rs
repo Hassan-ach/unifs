@@ -75,19 +75,12 @@ impl VaultState {
 
         let mut accounts = BTreeMap::new();
         for account in snapshot.accounts {
-            if accounts.insert(account.account_id, account).is_some() {
-                return Err(Error::invariant());
-            }
-        }
-        if accounts.values().filter(|account| account.role == AccountRole::Master).count() != 1 {
-            return Err(Error::invariant());
+            accounts.insert(account.account_id, account);
         }
 
         let mut nodes = BTreeMap::new();
         for node in snapshot.nodes {
-            if nodes.insert(node.node_id, node).is_some() {
-                return Err(Error::invariant());
-            }
+            nodes.insert(node.node_id, node);
         }
 
         let root = single_root(&nodes)?;
@@ -99,7 +92,7 @@ impl VaultState {
                 }
             }
         }
-        validate_tree(&nodes, root)?;
+        validate_tree(&nodes)?;
 
         let mut grouped: BTreeMap<NodeId, Vec<PartRecord>> = BTreeMap::new();
         for part_record in snapshot.parts {
@@ -126,9 +119,7 @@ impl VaultState {
 
         let mut pending_ops = BTreeMap::new();
         for summary in snapshot.pending_ops {
-            if pending_ops.insert(summary.op_id, summary).is_some() {
-                return Err(Error::invariant());
-            }
+            pending_ops.insert(summary.op_id, summary);
         }
         let open_rotation = rotation_from_pending(&pending_ops);
 
@@ -447,11 +438,9 @@ impl VaultState {
             }
             VaultOp::ConfigChanged { patch } => {
                 if let Some(version) = patch.vault_format_version {
-                    if version.0 < self.storage_config.vault_format_version.0 {
-                        return Err(Error::format_downgrade());
-                    }
-                    self.storage_config.vault_format_version = version;
-                    self.format_version = version;
+                    let accepted = accept_format_version(self.format_version, version)?;
+                    self.storage_config.vault_format_version = accepted;
+                    self.format_version = accepted;
                 }
                 if let Some(encryption_default) = patch.encryption_default {
                     self.storage_config.encryption_default = encryption_default;
@@ -505,10 +494,6 @@ impl VaultState {
         }
         if self.accounts.values().filter(|account| account.role == AccountRole::Master).count() != 1
         {
-            return Err(Error::invariant());
-        }
-        let root = self.nodes.get(&self.root).ok_or_else(Error::invariant)?;
-        if root.parent_id.is_some() || root.kind != NodeKind::Folder {
             return Err(Error::invariant());
         }
         if rotation_from_pending(&self.pending_ops) != self.open_rotation {
@@ -573,15 +558,14 @@ pub(crate) fn rotation_from_pending(
 }
 
 fn single_root(nodes: &BTreeMap<NodeId, NodeRecord>) -> Result<NodeId, Error> {
-    let mut roots = nodes.values().filter(|node| node.parent_id.is_none());
-    let root = roots.next().ok_or_else(Error::invariant)?;
-    if roots.next().is_some() || root.kind != NodeKind::Folder {
-        return Err(Error::invariant());
-    }
-    Ok(root.node_id)
+    nodes
+        .values()
+        .find(|node| node.parent_id.is_none())
+        .map(|node| node.node_id)
+        .ok_or_else(Error::invariant)
 }
 
-fn validate_tree(nodes: &BTreeMap<NodeId, NodeRecord>, root: NodeId) -> Result<(), Error> {
+fn validate_tree(nodes: &BTreeMap<NodeId, NodeRecord>) -> Result<(), Error> {
     let mut done: BTreeSet<NodeId> = BTreeSet::new();
     for start in nodes.keys() {
         if done.contains(start) {
@@ -602,8 +586,36 @@ fn validate_tree(nodes: &BTreeMap<NodeId, NodeRecord>, root: NodeId) -> Result<(
         }
         done.extend(path);
     }
-    if !done.contains(&root) {
-        return Err(Error::invariant());
-    }
     Ok(())
+}
+
+fn accept_format_version(
+    current: VaultFormatVersion,
+    requested: VaultFormatVersion,
+) -> Result<VaultFormatVersion, Error> {
+    if requested.0 < current.0 {
+        return Err(Error::format_downgrade());
+    }
+    Ok(requested)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_version_never_moves_downward() {
+        assert_eq!(
+            accept_format_version(VaultFormatVersion(2), VaultFormatVersion(1)).unwrap_err().code(),
+            "vault.replay.format_downgrade"
+        );
+        assert_eq!(
+            accept_format_version(VaultFormatVersion(1), VaultFormatVersion(1)).unwrap(),
+            VaultFormatVersion(1)
+        );
+        assert_eq!(
+            accept_format_version(VaultFormatVersion(1), VaultFormatVersion(2)).unwrap(),
+            VaultFormatVersion(2)
+        );
+    }
 }

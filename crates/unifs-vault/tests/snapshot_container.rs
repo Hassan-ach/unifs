@@ -68,6 +68,13 @@ fn seal_payload(
 }
 
 #[test]
+fn encode_and_decode_options_expose_their_values() {
+    assert_eq!(options().segment_size(), 64);
+    assert_eq!(options().zstd_level(), 3);
+    assert_eq!(limits().max_plaintext_bytes(), 1_000_000);
+}
+
+#[test]
 fn snapshot_round_trips_through_the_container() {
     let snapshot = base_snapshot();
     let bytes = encode_snapshot(

@@ -288,3 +288,20 @@ fn thumbnail_on_a_missing_node_is_rejected() {
     .unwrap_err();
     assert_eq!(error.code(), "vault.replay.node_missing");
 }
+
+#[test]
+fn a_touched_node_deleted_later_in_the_record_is_skipped_at_validation() {
+    let state = apply(
+        base_state(),
+        vec![
+            VaultOp::NodeUpdated {
+                node_id: file_id(),
+                patch: NodeRecordPatch { name: Some("transient.bin".into()), ..Default::default() },
+            },
+            VaultOp::NodeDeleted { node_id: file_id() },
+        ],
+    )
+    .unwrap();
+    assert!(!state.nodes().contains_key(&file_id()));
+    assert!(state.parts_for(file_id()).is_empty());
+}

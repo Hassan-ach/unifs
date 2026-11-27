@@ -29,6 +29,16 @@ fn reserved_additional_information_is_rejected() {
 }
 
 #[test]
+fn an_indefinite_map_break_where_a_value_belongs_is_structural() {
+    assert_integrity_error(&[0xbf, 0x00, 0xff], "vault.integrity.cbor_structure");
+}
+
+#[test]
+fn nested_indefinite_strings_are_structural() {
+    assert_integrity_error(&[0x7f, 0x7f, 0xff, 0xff], "vault.integrity.cbor_structure");
+}
+
+#[test]
 fn indefinite_maps_and_arrays_are_accepted_then_rejected_by_schema() {
     let map_error = decode_snapshot_payload(&[0xbf, 0xff]).unwrap_err();
     assert_eq!(map_error.code(), "vault.integrity.cbor");

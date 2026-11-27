@@ -323,3 +323,14 @@ proptest! {
         prop_assert_eq!(first.change_records_to_delete(), sorted.as_slice());
     }
 }
+
+#[test]
+fn policy_and_snapshot_refs_expose_their_values() {
+    let value = policy(4, 5_000, 2);
+    assert_eq!(value.max_records(), 4);
+    assert_eq!(value.max_age_ms(), 5_000);
+    assert_eq!(value.keep_snapshots(), 2);
+    let reference = snapshot_ref(7, NOW_MS);
+    assert_eq!(reference.name(), snapshot_name(7));
+    assert_eq!(reference.created_at(), timestamp(NOW_MS));
+}

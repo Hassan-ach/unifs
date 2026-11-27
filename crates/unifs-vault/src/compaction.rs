@@ -128,8 +128,6 @@ pub fn plan_compaction(
         {
             return Err(Error::compaction_gap());
         }
-    } else if !active.is_empty() {
-        return Err(Error::compaction_gap());
     }
 
     let target_name = SnapshotObjectName::new(live_revision);

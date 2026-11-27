@@ -4,7 +4,7 @@ mod fixtures;
 
 use proptest::prelude::*;
 
-use unifs_support::test_util::FixedSeedRng;
+use unifs_support::test_util::{FailingRng, FixedSeedRng};
 use unifs_support::Rng;
 use unifs_types::{EnvelopeRevision, LookupId, VaultRevision};
 
@@ -79,6 +79,13 @@ fn generated_change_suffix_comes_from_the_injected_rng() {
     assert_eq!(name.suffix_bytes(), expected);
     assert_eq!(name.suffix_hex(), expected_hex);
     assert_eq!(name.to_string(), format!("change-00000000000000000009-{expected_hex}"));
+}
+
+#[test]
+fn change_name_generation_reports_rng_failure() {
+    let error = ChangeRecordName::new(VaultRevision(1), &mut FailingRng).unwrap_err();
+    assert_eq!(error.code(), "vault.rng.entropy_unavailable");
+    assert_eq!(error.stable_kind(), unifs_types::ErrorKind::Bug);
 }
 
 #[test]

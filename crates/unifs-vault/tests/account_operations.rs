@@ -263,3 +263,22 @@ fn revision_overflow_is_reported() {
         .unwrap_err();
     assert_eq!(error.code(), "vault.revision.overflow");
 }
+
+#[test]
+fn a_touched_account_removed_later_in_the_record_is_skipped_at_validation() {
+    let state = apply(
+        base_state(),
+        vec![
+            VaultOp::AccountUpdated {
+                account_id: backup_account_id(),
+                patch: AccountRecordPatch {
+                    status: Some(AccountStatus::Active),
+                    ..Default::default()
+                },
+            },
+            VaultOp::AccountRemoved { account_id: backup_account_id() },
+        ],
+    )
+    .unwrap();
+    assert!(!state.accounts().contains_key(&backup_account_id()));
+}

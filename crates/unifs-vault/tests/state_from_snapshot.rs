@@ -23,6 +23,8 @@ fn snapshot_maps_are_built() {
     assert_eq!(state.root_id(), root_id());
     assert_eq!(state.accounts().len(), 3);
     assert_eq!(state.nodes().len(), 4);
+    assert_eq!(state.vault_key_version(), unifs_types::KeyVersion(1));
+    assert_eq!(state.parts().len(), 1);
     assert_eq!(state.parts_for(file_id()).len(), 1);
     assert!(state.parts_for(folder_id()).is_empty());
     assert_eq!(state.pending_ops().len(), 1);
@@ -184,4 +186,14 @@ fn open_rotation_is_derived_from_pending_operations() {
 fn state_is_send_and_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<VaultState>();
+}
+
+#[test]
+fn debug_output_shows_counts_and_redacts_display_identifiers() {
+    let state = state_from(base_snapshot()).unwrap();
+    let debug = format!("{state:?}");
+    assert!(debug.contains("VaultState"));
+    assert!(debug.contains("accounts: 3"));
+    assert!(!debug.contains("master@example.test"));
+    assert!(!debug.contains("flagged.bin"));
 }

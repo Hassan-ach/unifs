@@ -14,7 +14,6 @@ const CATALOG: &[(&str, ErrorKind)] = &[
     ("vault.name.unknown", ErrorKind::Integrity),
     ("vault.name.revision", ErrorKind::Integrity),
     ("vault.name.suffix", ErrorKind::Integrity),
-    ("vault.name.recovery_copy", ErrorKind::Integrity),
     ("vault.rng.entropy_unavailable", ErrorKind::Bug),
     ("vault.integrity.content_type", ErrorKind::Integrity),
     ("vault.integrity.key_version", ErrorKind::Integrity),
@@ -81,10 +80,6 @@ impl Error {
 
     pub(crate) fn name_suffix() -> Self {
         Self::integrity("vault.name.suffix")
-    }
-
-    pub(crate) fn name_recovery_copy() -> Self {
-        Self::integrity("vault.name.recovery_copy")
     }
 
     pub(crate) fn rng_entropy() -> Self {

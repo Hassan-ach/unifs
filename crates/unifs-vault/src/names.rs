@@ -126,7 +126,7 @@ impl VaultObjectName {
             return ChangeRecordName::parse(text).map(Self::ChangeRecord);
         }
         if text.len() == RECOVERY_DIGITS && text.as_bytes().iter().all(|byte| is_lower_hex(*byte)) {
-            let lookup = LookupId::parse_hex(text).map_err(|_| Error::name_recovery_copy())?;
+            let lookup = LookupId::parse_hex(text).map_err(|_| Error::name_unknown())?;
             return Ok(Self::RecoveryCopy(lookup));
         }
         Err(Error::name_unknown())

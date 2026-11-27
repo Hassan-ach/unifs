@@ -1,7 +1,6 @@
 vault.name.unknown	Integrity
 vault.name.revision	Integrity
 vault.name.suffix	Integrity
-vault.name.recovery_copy	Integrity
 vault.rng.entropy_unavailable	Bug
 vault.integrity.content_type	Integrity
 vault.integrity.key_version	Integrity

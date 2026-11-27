@@ -104,7 +104,7 @@ All operations are pure except where an injected `Rng` is advanced. Errors are `
 | Change name from revision and RNG | `VaultRevision`, `Rng` | Change object name | — | Draws 4 random bytes, renders 8 lowercase hexadecimal digits, text is exactly 38 characters | vault.rng.entropy_unavailable |
 | Change name from parts | `VaultRevision`, 4 suffix bytes | Change object name | — | Same rendering without randomness | — |
 | Change name parse | Text | Change object name | — | Prefix, 20 digits and exactly 8 lowercase hexadecimal suffix digits verified | vault.name.unknown, vault.name.revision, vault.name.suffix |
-| Vault object name parse | Text | Tagged envelope, snapshot, change or recovery-copy name | — | Dispatches on prefix; a bare 32-hex string is a recovery-copy name | vault.name.unknown, vault.name.revision, vault.name.suffix, vault.name.recovery_copy |
+| Vault object name parse | Text | Tagged envelope, snapshot, change or recovery-copy name | — | Dispatches on prefix; a bare 32-hex string is a recovery-copy name | vault.name.unknown, vault.name.revision, vault.name.suffix |
 | Revision accessor | Any object name | The revision it carries | — | Pure | — |
 | Suffix accessor | Change object name | 8 lowercase hexadecimal digits | — | Pure; ordering uses the 4 raw bytes | — |
 | Display | Any object name | Exact cloud name | — | Round-trips through parse | — |
@@ -396,7 +396,6 @@ Errors originating in `unifs-crypto` pass through with their original code and k
 | vault.name.unknown | Integrity | Text matches no vault object form |
 | vault.name.revision | Integrity | Revision is not exactly 20 decimal digits or overflows u64 |
 | vault.name.suffix | Integrity | Change suffix is not exactly 8 lowercase hexadecimal digits |
-| vault.name.recovery_copy | Integrity | Bare object name is not a valid 32-hex lookup ID |
 | vault.rng.entropy_unavailable | Bug | Injected RNG failed while generating a name or container nonce prefix |
 | vault.integrity.content_type | Integrity | Container content type is not the expected snapshot or change record |
 | vault.integrity.key_version | Integrity | Container key version differs from the expected version |
