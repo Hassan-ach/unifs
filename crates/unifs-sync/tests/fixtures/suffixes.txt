@@ -1,0 +1,5 @@
+notes	2	notes (2)
+report.txt	2	report (2).txt
+archive.tar.gz	3	archive.tar (3).gz
+.bashrc	2	.bashrc (2)
+name.	2	name. (2)
