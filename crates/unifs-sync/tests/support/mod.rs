@@ -126,10 +126,17 @@ fn node(
 }
 
 pub fn state(nodes: Vec<unifs_types::NodeRecord>) -> unifs_vault::VaultState {
+    state_at(5, nodes)
+}
+
+pub fn state_at(
+    revision_value: u64,
+    nodes: Vec<unifs_types::NodeRecord>,
+) -> unifs_vault::VaultState {
     let payload = unifs_types::SnapshotPayload {
         vault_id: vault_id(),
         format_version: unifs_types::VaultFormatVersion(1),
-        revision: revision(5),
+        revision: revision(revision_value),
         vault_key_version: unifs_types::KeyVersion(1),
         created_at: timestamp(1_700_000_000_000),
         accounts: vec![master_account()],

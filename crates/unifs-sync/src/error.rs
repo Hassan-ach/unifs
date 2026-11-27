@@ -60,6 +60,10 @@ impl Error {
         Self::integrity("sync.revision.overflow")
     }
 
+    pub(crate) fn commit_empty() -> Self {
+        Self::bug("sync.commit.empty")
+    }
+
     pub(crate) fn envelope_missing() -> Self {
         Self::integrity("sync.envelope.missing")
     }

@@ -1,5 +1,6 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
+mod commit;
 mod envelope;
 mod error;
 mod name;
@@ -9,6 +10,7 @@ mod rebase;
 mod revision;
 mod rotation;
 
+pub use commit::{prepare_change_record, CommitIntent};
 pub use envelope::{
     envelope_candidate, resolve_envelope_race, select_envelope, verify_commit, CommitVerification,
     EnvelopeCandidate, EnvelopeHead, EnvelopeLost, EnvelopeResolution,
