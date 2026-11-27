@@ -10,7 +10,58 @@ pub struct Error {
     kind: ErrorKind,
 }
 
+const CATALOG: &[(&str, ErrorKind)] = &[
+    ("vault.name.unknown", ErrorKind::Integrity),
+    ("vault.name.revision", ErrorKind::Integrity),
+    ("vault.name.suffix", ErrorKind::Integrity),
+    ("vault.name.recovery_copy", ErrorKind::Integrity),
+    ("vault.rng.entropy_unavailable", ErrorKind::Bug),
+    ("vault.integrity.content_type", ErrorKind::Integrity),
+    ("vault.integrity.key_version", ErrorKind::Integrity),
+    ("vault.integrity.vault_id", ErrorKind::Integrity),
+    ("vault.integrity.revision", ErrorKind::Integrity),
+    ("vault.integrity.cbor", ErrorKind::Integrity),
+    ("vault.integrity.cbor_structure", ErrorKind::Integrity),
+    ("vault.integrity.cbor_depth", ErrorKind::Integrity),
+    ("vault.integrity.cbor_limit", ErrorKind::Integrity),
+    ("vault.integrity.trailing", ErrorKind::Integrity),
+    ("vault.integrity.shape", ErrorKind::Integrity),
+    ("vault.encode.revision", ErrorKind::Bug),
+    ("vault.decode.limit", ErrorKind::Bug),
+    ("vault.revision.base_mismatch", ErrorKind::Conflict),
+    ("vault.revision.out_of_order", ErrorKind::Conflict),
+    ("vault.revision.overflow", ErrorKind::Integrity),
+    ("vault.replay.account_exists", ErrorKind::Integrity),
+    ("vault.replay.account_missing", ErrorKind::Integrity),
+    ("vault.replay.account_in_use", ErrorKind::Integrity),
+    ("vault.replay.node_exists", ErrorKind::Integrity),
+    ("vault.replay.node_missing", ErrorKind::Integrity),
+    ("vault.replay.parent_missing", ErrorKind::Integrity),
+    ("vault.replay.parent_not_folder", ErrorKind::Integrity),
+    ("vault.replay.root", ErrorKind::Integrity),
+    ("vault.replay.cycle", ErrorKind::Integrity),
+    ("vault.replay.folder_not_empty", ErrorKind::Integrity),
+    ("vault.replay.not_a_file", ErrorKind::Integrity),
+    ("vault.replay.part_file", ErrorKind::Integrity),
+    ("vault.replay.part_index", ErrorKind::Integrity),
+    ("vault.replay.format_downgrade", ErrorKind::Integrity),
+    ("vault.replay.pending_missing", ErrorKind::Integrity),
+    ("vault.replay.rotation_open", ErrorKind::Integrity),
+    ("vault.replay.rotation_not_open", ErrorKind::Integrity),
+    ("vault.replay.rotation_pending", ErrorKind::Integrity),
+    ("vault.replay.invariant", ErrorKind::Integrity),
+    ("vault.compaction.policy", ErrorKind::Bug),
+    ("vault.compaction.stale", ErrorKind::Integrity),
+    ("vault.compaction.gap", ErrorKind::Conflict),
+    ("vault.pending.rotation_blocked", ErrorKind::Conflict),
+];
+
 impl Error {
+    #[must_use]
+    pub fn catalog() -> &'static [(&'static str, ErrorKind)] {
+        CATALOG
+    }
+
     #[must_use]
     pub fn code(&self) -> &str {
         &self.code
@@ -53,5 +104,17 @@ impl Error {
 impl ErrorKindOf for Error {
     fn error_kind_of(&self) -> ErrorKind {
         self.kind
+    }
+}
+
+impl From<unifs_crypto::Error> for Error {
+    fn from(error: unifs_crypto::Error) -> Self {
+        Self { code: Cow::Borrowed(error.code()), kind: error.stable_kind() }
+    }
+}
+
+impl From<unifs_types::Error> for Error {
+    fn from(error: unifs_types::Error) -> Self {
+        Self { code: Cow::Owned(error.error_code().to_owned()), kind: error.error_kind() }
     }
 }
