@@ -14,9 +14,12 @@ pub struct Tree {
 impl Tree {
     #[must_use = "a tree build error must be handled"]
     pub fn build(records: Vec<NodeRecord>) -> Result<Self, Error> {
+        for record in &records {
+            record.validate_shape().map_err(|_| Error::InvalidRecord)?;
+        }
+
         let mut nodes = BTreeMap::new();
         for record in records {
-            record.validate_shape().map_err(|_| Error::InvalidRecord)?;
             if nodes.insert(record.node_id, record).is_some() {
                 return Err(Error::DuplicateNodeId);
             }
@@ -28,10 +31,11 @@ impl Tree {
             return Err(Error::RootNotFolder);
         }
 
-        let child_names = build_child_names(&nodes)?;
-        if !all_nodes_reachable(root, &nodes, &child_names) {
+        let adjacency = build_adjacency(&nodes)?;
+        if !all_nodes_reachable(root, &nodes, &adjacency) {
             return Err(Error::Cycle);
         }
+        let child_names = build_child_names(&nodes)?;
 
         Ok(Self { root, nodes, child_names })
     }
@@ -108,6 +112,22 @@ fn single_root(nodes: &BTreeMap<NodeId, NodeRecord>) -> Result<NodeId, Error> {
     Ok(root.node_id)
 }
 
+fn build_adjacency(
+    nodes: &BTreeMap<NodeId, NodeRecord>,
+) -> Result<BTreeMap<NodeId, Vec<NodeId>>, Error> {
+    let mut adjacency: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
+    for record in nodes.values() {
+        let Some(parent_id) = record.parent_id else {
+            continue;
+        };
+        if !nodes.contains_key(&parent_id) {
+            return Err(Error::MissingParent);
+        }
+        adjacency.entry(parent_id).or_default().push(record.node_id);
+    }
+    Ok(adjacency)
+}
+
 fn build_child_names(
     nodes: &BTreeMap<NodeId, NodeRecord>,
 ) -> Result<BTreeMap<NodeId, BTreeMap<String, NodeId>>, Error> {
@@ -116,9 +136,6 @@ fn build_child_names(
         let Some(parent_id) = record.parent_id else {
             continue;
         };
-        if !nodes.contains_key(&parent_id) {
-            return Err(Error::MissingParent);
-        }
         let siblings = child_names.entry(parent_id).or_default();
         if siblings.insert(record.name.clone(), record.node_id).is_some() {
             return Err(Error::DuplicateSiblingName);
@@ -130,14 +147,14 @@ fn build_child_names(
 fn all_nodes_reachable(
     root: NodeId,
     nodes: &BTreeMap<NodeId, NodeRecord>,
-    child_names: &BTreeMap<NodeId, BTreeMap<String, NodeId>>,
+    adjacency: &BTreeMap<NodeId, Vec<NodeId>>,
 ) -> bool {
     let mut stack = vec![root];
     let mut visited = 0usize;
     while let Some(id) = stack.pop() {
         visited += 1;
-        if let Some(children) = child_names.get(&id) {
-            stack.extend(children.values().copied());
+        if let Some(children) = adjacency.get(&id) {
+            stack.extend(children.iter().copied());
         }
     }
     visited == nodes.len()

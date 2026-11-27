@@ -127,6 +127,35 @@ fn path_to_missing_node_is_rejected() {
 }
 
 #[test]
+fn invalid_shape_precedes_duplicate_identifier() {
+    let records = vec![root(), folder(id(1), None, "")];
+    assert_eq!(Tree::build(records).unwrap_err(), Error::InvalidRecord);
+}
+
+#[test]
+fn missing_parent_precedes_duplicate_sibling_name() {
+    let records = vec![
+        root(),
+        folder(id(2), Some(id(99)), "orphan"),
+        folder(id(3), Some(id(1)), "same"),
+        folder(id(4), Some(id(1)), "same"),
+    ];
+    assert_eq!(Tree::build(records).unwrap_err(), Error::MissingParent);
+}
+
+#[test]
+fn cycle_precedes_duplicate_sibling_name() {
+    let records = vec![
+        root(),
+        folder(id(2), Some(id(3)), "a"),
+        folder(id(3), Some(id(2)), "b"),
+        folder(id(4), Some(id(1)), "same"),
+        folder(id(5), Some(id(1)), "same"),
+    ];
+    assert_eq!(Tree::build(records).unwrap_err(), Error::Cycle);
+}
+
+#[test]
 fn child_kind_is_preserved() {
     let records = vec![root(), file(id(2), Some(id(1)), "c.txt")];
     let tree = Tree::build(records).unwrap();
