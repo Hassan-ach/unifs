@@ -1,9 +1,11 @@
-use unifs_types::{NodeId, NodeKind, NodeRecord, NodeStatus, ValidateShape, VaultOp};
+use unifs_types::{
+    NodeId, NodeKind, NodeRecord, NodeRecordPatch, NodeStatus, ValidateShape, VaultOp,
+};
 
 use crate::error::Error;
 use crate::name::{validate_created_at, validate_modified_at, validate_node_name};
-use crate::request::{NewFile, NewFolder};
-use crate::result::CreatedNode;
+use crate::request::{NewFile, NewFolder, RenameRequest};
+use crate::result::{CreatedNode, RenamedNode};
 use crate::tree::Tree;
 
 impl Tree {
@@ -66,6 +68,44 @@ impl Tree {
         record.validate_shape().map_err(|_| Error::InvalidNode)?;
 
         Ok(CreatedNode { node_id: record.node_id, ops: vec![VaultOp::NodeCreated { record }] })
+    }
+
+    #[must_use = "a rename error must be handled"]
+    pub fn rename(&self, request: RenameRequest) -> Result<RenamedNode, Error> {
+        let node = self.nodes.get(&request.node_id).ok_or(Error::NodeNotFound)?;
+        if request.node_id == self.root {
+            return Err(Error::RootProtected);
+        }
+        validate_node_name(&request.new_name)?;
+
+        let old_name = node.name.clone();
+        if request.new_name == old_name {
+            return Ok(RenamedNode {
+                node_id: request.node_id,
+                old_name,
+                new_name: request.new_name,
+                ops: Vec::new(),
+            });
+        }
+
+        let parent_id = node.parent_id.ok_or(Error::MissingParent)?;
+        if self.sibling_holds_name(parent_id, &request.new_name) {
+            return Err(Error::DuplicateName);
+        }
+        validate_modified_at(request.modified_at, node.created_at)?;
+
+        let patch = NodeRecordPatch {
+            name: Some(request.new_name.clone()),
+            modified_at: Some(request.modified_at),
+            ..NodeRecordPatch::default()
+        };
+
+        Ok(RenamedNode {
+            node_id: request.node_id,
+            old_name,
+            new_name: request.new_name,
+            ops: vec![VaultOp::NodeUpdated { node_id: request.node_id, patch }],
+        })
     }
 
     fn check_create_target(

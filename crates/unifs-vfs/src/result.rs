@@ -5,3 +5,11 @@ pub struct CreatedNode {
     pub node_id: NodeId,
     pub ops: Vec<VaultOp>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenamedNode {
+    pub node_id: NodeId,
+    pub old_name: String,
+    pub new_name: String,
+    pub ops: Vec<VaultOp>,
+}

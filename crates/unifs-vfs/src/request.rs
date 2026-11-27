@@ -14,6 +14,13 @@ pub struct NewFolder {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenameRequest {
+    pub node_id: NodeId,
+    pub new_name: String,
+    pub modified_at: Timestamp,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewFile {
     pub node_id: NodeId,
     pub parent_id: NodeId,

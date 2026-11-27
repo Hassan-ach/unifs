@@ -9,6 +9,6 @@ mod tree;
 
 pub use error::Error;
 pub use name::validate_node_name;
-pub use request::{NewFile, NewFolder};
-pub use result::CreatedNode;
+pub use request::{NewFile, NewFolder, RenameRequest};
+pub use result::{CreatedNode, RenamedNode};
 pub use tree::Tree;

@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code)]
 
 use unifs_types::{
     EncryptionMode, KeyVersion, NodeId, NodeKind, NodeRecord, NodeStatus, Timestamp,
