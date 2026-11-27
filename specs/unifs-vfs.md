@@ -99,6 +99,7 @@ All operations are pure. Inputs are borrowed or owned values; no operation mutat
 | node | Identifier | Optional node record | — | None when absent | — |
 | nodes | — | Iterator of node records | — | Ascending node identifier order | — |
 | node count | — | Count | — | Number of nodes including the root | — |
+| is empty | — | Boolean | Tree is built | Always false, because a built tree has a root | — |
 | path ids | Identifier | Identifier list | — | Root first, requested node last. Root path is one identifier | node.not_found |
 | path names | Identifier | Name list | — | Ancestor names below the root, requested node last. Root path is empty | node.not_found |
 | validate name | Text | Success | — | The shared node-name rule holds | name.invalid |
