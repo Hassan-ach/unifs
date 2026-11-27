@@ -6,8 +6,9 @@ use crate::error::Error;
 
 #[derive(Clone, Debug)]
 pub struct Tree {
-    root: NodeId,
-    nodes: BTreeMap<NodeId, NodeRecord>,
+    pub(crate) root: NodeId,
+    pub(crate) nodes: BTreeMap<NodeId, NodeRecord>,
+    pub(crate) child_names: BTreeMap<NodeId, BTreeMap<String, NodeId>>,
 }
 
 impl Tree {
@@ -32,7 +33,7 @@ impl Tree {
             return Err(Error::Cycle);
         }
 
-        Ok(Self { root, nodes })
+        Ok(Self { root, nodes, child_names })
     }
 
     #[must_use]
@@ -80,6 +81,10 @@ impl Tree {
             names.push(node.name.clone());
         }
         Ok(names)
+    }
+
+    pub(crate) fn sibling_holds_name(&self, parent_id: NodeId, name: &str) -> bool {
+        self.child_names.get(&parent_id).is_some_and(|children| children.contains_key(name))
     }
 }
 
