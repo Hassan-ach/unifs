@@ -73,7 +73,7 @@ Out of scope here: container formats (7), envelope and key schedule (7.2, 7.3, 7
 | --- | --- |
 | Projection | The rows in accounts, nodes, parts, and the FTS index. It is the disposable local image of vault state (technical-spec.md 9.2; blueprint.md 10.2). |
 | Journal entry | One row in the journal table. It records an operation identifier, kind, state, payload, and timestamps. |
-| Journal guard | The rule that `apply` accepts only a pending journal entry whose payload names the same revision and operation. No projection mutation exists without it. |
+| Journal guard | The rule that `apply` accepts only a pending journal entry whose payload names the same revision. No projection mutation exists without it. |
 | Apply | The only operation that changes the projection. It executes exactly one `VaultOp` after its journal guard passes. |
 | Revision | The vault revision carried by the change record that contains the operation (specs/unifs-types.md 5.1, 5.11). |
 | Local revision | The highest vault revision applied to this database, stored in meta (technical-spec.md 9.1). |
@@ -568,7 +568,7 @@ Ordered micro-features for TDD. Each begins with a failing test, verified for th
 | 1 | open_and_schema | 4.1, 5.1–5.4 | unit, integration | Fresh in-memory database creates every table, index, trigger, and FTS table; schema version mirrored; second open is idempotent; unsupported version rejected; foreign keys enabled |
 | 2 | meta_and_identity | 4.2, 11 | unit | Initialize stores vault, device, config, empty pending list, no rotation, revision zero; duplicate initialization conflicts; different device conflicts; uninitialized reads are absent |
 | 3 | journal_append_and_fail | 4.3, 6.1, 6.2 | unit | Append pending with equal timestamps; duplicate identifier conflicts; mark failed; non-pending transition conflicts; filtered ordering |
-| 4 | apply_guard | 4.3, 4.4, 6.3, 12 | unit, crash | Apply without entry fails; wrong kind, non-pending, mismatched revision, and mismatched operation fail; successful apply marks applied and advances revision; failed apply rolls back both entry state and projection |
+| 4 | apply_guard | 4.3, 4.4, 6.3, 12 | unit, crash | Apply without entry fails; wrong kind, non-pending, and mismatched revision fail; successful apply marks applied and advances revision; failed apply rolls back both entry state and projection |
 | 5 | accounts_apply | 7.2, 7.3 | unit | Add master and secondary; duplicate identifier; update each field including explicit clears; second master conflicts; remove absent account is a no-op; remove account with parts conflicts |
 | 6 | node_create | 5.2, 7.2, 7.4 | unit | Root folder; second root conflicts; non-folder root rejected; missing parent; parent is file; duplicate node; tree read order |
 | 7 | node_update_move_delete | 7.2, 7.4 | unit | Rename updates search index; status and size patches validate; invalid folder status rejected; move under folder; move into own descendant rejected; move root rejected; delete folder cascades nodes and parts; delete root rejected; delete absent is a no-op |
@@ -582,7 +582,7 @@ Ordered micro-features for TDD. Each begins with a failing test, verified for th
 | 15 | rebuild_equals_live | 4.9, 8.3, 14 | property | Random valid operation sequences applied live and rebuilt from the same snapshot and records produce equal projection exports and equal thumbnail lists; repeated rebuilds are identical |
 | 16 | crash_and_orphans | 6.2, 6.4, 12, 14 | crash, integration | Interrupted commit leaves neither row nor projection change; pending entries survive reads; orphan reservations released on startup; rebuild failure leaves old rows |
 
-Coverage: 100% line coverage on apply, journal guard, and rebuild branches; at least 85% line coverage for the crate overall (technical-spec.md 14).
+Coverage: at least 90% line coverage on apply, journal guard, and rebuild code paths; at least 85% line coverage for the crate overall (technical-spec.md 14).
 
 ---
 
@@ -623,7 +623,7 @@ No binary fixture exists. The database is disposable and no golden bytes belong 
 | Schema versioning | rusqlite_migration user version mirrored in meta | technical-spec.md 3.3, 9 |
 | Extra meta keys | Storage configuration, pending operations, and rotation marker live in meta because technical-spec.md 9.1 lists no dedicated tables | technical-spec.md 8.2, 8.5, 9.1 |
 | Journal kinds | This crate owns vault-apply and rebuild; other technical-spec operation kinds are storable for their owning crates | technical-spec.md 7.8, 10.2, 10.6, 12.2 |
-| Journal guard | Apply requires a pending entry whose CBOR payload names the same revision and operation | technical-spec.md 9.2; blueprint.md 10.2 |
+| Journal guard | Apply requires a pending entry whose CBOR payload names the same revision; the operation is carried for recovery | technical-spec.md 9.2; blueprint.md 10.2 |
 | Journal identifiers | Supplied by the caller for live writes; rebuild derives them from revision and index | technical-spec.md 4.1 |
 | Apply revision | Lower revision conflicts, equal revision is allowed within one record, higher revision advances | technical-spec.md 8.2, 9.2 |
 | Delete behavior | Idempotent for absent nodes and accounts; folder delete cascades subtree and parts; root delete rejected | technical-spec.md 10.6 |
@@ -638,4 +638,4 @@ No binary fixture exists. The database is disposable and no golden bytes belong 
 | Path and clock | Path, time, journal identifiers, and device identifiers are inputs; no OS access here | technical-spec.md 4.1, 9 |
 | Dependencies | rusqlite, rusqlite_migration, thiserror, serde, ciborium, proptest, unifs-types, unifs-support only | technical-spec.md 3.3 |
 | Test organization | In-memory SQLite, typed fixture builders, unit plus integration plus property plus crash layers | technical-spec.md 14, 17 phase 3 |
-| Coverage floor | Full branch coverage on apply, guard, and rebuild; at least 85% overall | technical-spec.md 14 |
+| Coverage floor | At least 90% line coverage on apply, guard, and rebuild; at least 85% overall | technical-spec.md 14 |

@@ -133,3 +133,41 @@ pub fn part_record(
         status: unifs_types::PartStatus::Complete,
     }
 }
+
+pub fn snapshot_payload(
+    vault: VaultId,
+    revision: u64,
+    accounts: Vec<unifs_types::AccountRecord>,
+    nodes: Vec<unifs_types::NodeRecord>,
+    parts: Vec<unifs_types::PartRecord>,
+) -> unifs_types::SnapshotPayload {
+    unifs_types::SnapshotPayload {
+        vault_id: vault,
+        format_version: unifs_types::VaultFormatVersion(1),
+        revision: unifs_types::VaultRevision(revision),
+        vault_key_version: unifs_types::KeyVersion(1),
+        created_at: T0,
+        accounts,
+        nodes,
+        parts,
+        storage_config: plain_storage_config(),
+        pending_ops: Vec::new(),
+    }
+}
+
+pub fn change_record(
+    vault: VaultId,
+    revision: u64,
+    base_revision: u64,
+    device: DeviceId,
+    operations: Vec<unifs_types::VaultOp>,
+) -> unifs_types::ChangeRecordHeader {
+    unifs_types::ChangeRecordHeader {
+        vault_id: vault,
+        revision: unifs_types::VaultRevision(revision),
+        base_revision: unifs_types::VaultRevision(base_revision),
+        device_id: device,
+        created_at: T1,
+        operations,
+    }
+}

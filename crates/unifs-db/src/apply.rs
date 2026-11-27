@@ -217,7 +217,7 @@ pub(crate) fn apply_projection(
     Ok(outcome)
 }
 
-fn thumb_ref_for(node_id: unifs_types::NodeId) -> String {
+pub(crate) fn thumb_ref_for(node_id: unifs_types::NodeId) -> String {
     format!("thumbs/{node_id}.thumb")
 }
 
@@ -358,11 +358,11 @@ fn apply_node_deleted(
     Ok(ApplyOutcome { thumbnail: None })
 }
 
-fn apply_parts_set(
+pub(crate) fn validate_parts(
     conn: &Connection,
     file_id: unifs_types::NodeId,
     parts: &[unifs_types::PartRecord],
-) -> Result<ApplyOutcome, Error> {
+) -> Result<(), Error> {
     let file = load_node(conn, file_id)?.ok_or_else(Error::node_missing)?;
     if file.record.kind != NodeKind::File {
         return Err(Error::not_a_file());
@@ -387,6 +387,15 @@ fn apply_parts_set(
             return Err(Error::parts_shape());
         }
     }
+    Ok(())
+}
+
+fn apply_parts_set(
+    conn: &Connection,
+    file_id: unifs_types::NodeId,
+    parts: &[unifs_types::PartRecord],
+) -> Result<ApplyOutcome, Error> {
+    validate_parts(conn, file_id, parts)?;
     delete_parts(conn, file_id)?;
     for part in parts {
         insert_part(conn, part)?;

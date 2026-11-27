@@ -12,7 +12,8 @@ use unifs_types::{
 use crate::codec;
 use crate::error::Error;
 use crate::model::{
-    ApplyOutcome, JournalEntry, JournalKind, JournalState, NodeRow, Projection, RotationMarker,
+    ApplyOutcome, JournalEntry, JournalKind, JournalState, NodeRow, Projection, Reservation,
+    RotationMarker, SearchHit, SyncState,
 };
 use crate::schema::{SCHEMA_V1, SCHEMA_VERSION};
 
@@ -106,17 +107,11 @@ impl Database {
     }
 
     pub fn vault_id(&self) -> Result<Option<VaultId>, Error> {
-        let Some(value) = meta_text(&self.conn, META_VAULT_ID)? else {
-            return Ok(None);
-        };
-        VaultId::parse_str(&value).map(Some).map_err(|_| Error::meta_invalid())
+        read_vault_id(&self.conn)
     }
 
     pub fn device_id(&self) -> Result<Option<DeviceId>, Error> {
-        let Some(value) = meta_text(&self.conn, META_DEVICE_ID)? else {
-            return Ok(None);
-        };
-        DeviceId::parse_str(&value).map(Some).map_err(|_| Error::meta_invalid())
+        read_device_id(&self.conn)
     }
 
     pub fn local_revision(&self) -> Result<VaultRevision, Error> {
@@ -301,6 +296,67 @@ impl Database {
         })
     }
 
+    pub fn rebuild(
+        &mut self,
+        snapshot: &unifs_types::SnapshotPayload,
+        records: &[ChangeRecordHeader],
+        device_id: DeviceId,
+        at: Timestamp,
+    ) -> Result<crate::model::RebuildOutcome, Error> {
+        let tx = self.conn.transaction()?;
+        let outcome = crate::rebuild::rebuild_in(&tx, snapshot, records, device_id, at)?;
+        tx.commit()?;
+        Ok(outcome)
+    }
+
+    pub fn search(&self, query: &str, limit: u32) -> Result<Vec<SearchHit>, Error> {
+        crate::search::search(&self.conn, query, limit)
+    }
+
+    pub fn reserve(
+        &mut self,
+        transaction_id: RequestId,
+        account_id: AccountId,
+        bytes: u64,
+    ) -> Result<(), Error> {
+        crate::control::reserve(&self.conn, transaction_id, account_id, bytes)
+    }
+
+    pub fn release_reservation(
+        &mut self,
+        transaction_id: RequestId,
+        account_id: AccountId,
+    ) -> Result<bool, Error> {
+        crate::control::release_reservation(&self.conn, transaction_id, account_id)
+    }
+
+    pub fn release_transaction(&mut self, transaction_id: RequestId) -> Result<u64, Error> {
+        crate::control::release_transaction(&self.conn, transaction_id)
+    }
+
+    pub fn reserved_bytes(&self, account_id: AccountId) -> Result<u64, Error> {
+        crate::control::reserved_bytes(&self.conn, account_id)
+    }
+
+    pub fn reservations(&self) -> Result<Vec<Reservation>, Error> {
+        crate::control::reservations(&self.conn)
+    }
+
+    pub fn release_orphaned_reservations(&mut self) -> Result<u64, Error> {
+        crate::control::release_orphaned_reservations(&self.conn)
+    }
+
+    pub fn sync_state(&self) -> Result<SyncState, Error> {
+        crate::control::read_sync_state(&self.conn)
+    }
+
+    pub fn set_sync_state(&mut self, state: &SyncState) -> Result<(), Error> {
+        let tx = self.conn.transaction()?;
+        crate::control::write_sync_state(&tx, state)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(crate) fn connection(&self) -> &Connection {
         &self.conn
@@ -341,6 +397,37 @@ pub(crate) fn uuid_text(bytes: &[u8]) -> Result<String, Error> {
         write!(out, "{byte:02x}").map_err(|_| Error::decode())?;
     }
     Ok(out)
+}
+
+pub(crate) fn read_vault_id(conn: &Connection) -> Result<Option<VaultId>, Error> {
+    let Some(value) = meta_text(conn, META_VAULT_ID)? else {
+        return Ok(None);
+    };
+    VaultId::parse_str(&value).map(Some).map_err(|_| Error::meta_invalid())
+}
+
+pub(crate) fn read_device_id(conn: &Connection) -> Result<Option<DeviceId>, Error> {
+    let Some(value) = meta_text(conn, META_DEVICE_ID)? else {
+        return Ok(None);
+    };
+    DeviceId::parse_str(&value).map(Some).map_err(|_| Error::meta_invalid())
+}
+
+pub(crate) fn write_vault_id(conn: &Connection, value: VaultId) -> Result<(), Error> {
+    put_text(conn, META_VAULT_ID, &value.to_string())
+}
+
+pub(crate) fn write_device_id(conn: &Connection, value: DeviceId) -> Result<(), Error> {
+    put_text(conn, META_DEVICE_ID, &value.to_string())
+}
+
+pub(crate) fn clear_projection_meta(conn: &Connection) -> Result<(), Error> {
+    for key in
+        [META_VAULT_ID, META_LOCAL_REVISION, META_STORAGE_CONFIG, META_PENDING_OPS, META_ROTATION]
+    {
+        delete_meta(conn, key)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn read_local_revision(conn: &Connection) -> Result<VaultRevision, Error> {

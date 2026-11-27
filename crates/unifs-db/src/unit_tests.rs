@@ -102,6 +102,18 @@ fn future_meta_version_is_rejected() {
 }
 
 #[test]
+fn invalid_sync_state_value_is_rejected() {
+    let database = Database::open_in_memory().unwrap();
+    database
+        .connection()
+        .execute("INSERT INTO sync_state (key, value) VALUES ('remote_revision', 'nope')", [])
+        .unwrap();
+    let error = database.sync_state().unwrap_err();
+    assert_eq!(error.code(), "db.meta.invalid_value");
+    assert_eq!(error.kind(), ErrorKind::Integrity);
+}
+
+#[test]
 fn error_catalog_is_stable() {
     let catalog = [
         (Error::open_failed(), "db.open.failed", ErrorKind::Transient),

@@ -14,8 +14,8 @@ name = "unifs_db"
 
 [dependencies]
 ciborium = "0.2.2"
-rusqlite = { version = "0.35.0", features = ["bundled"] }
-rusqlite_migration = "2.1.0"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+rusqlite_migration = "2.9.0"
 serde = { version = "1.0.228", features = ["derive"] }
 thiserror = "2.0.17"
 unifs-types = { path = "../unifs-types" }

@@ -2,11 +2,14 @@
 
 mod apply;
 mod codec;
+mod control;
 mod database;
 mod error;
 mod model;
+mod rebuild;
 mod records;
 mod schema;
+mod search;
 
 pub use database::Database;
 pub use error::{Error, ErrorDetail};
