@@ -31,4 +31,5 @@ tokio = { version = "1.49.0", features = ["macros", "rt-multi-thread", "time"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", features = ["fmt", "registry"] }
 unifs-support = { path = "../unifs-support", features = ["test-util"] }
+unifs-types = { path = "../unifs-types" }
 wiremock = "0.6.5"
