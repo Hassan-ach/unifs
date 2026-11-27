@@ -1,15 +1,18 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 mod aead;
+mod compress;
 mod container;
 mod envelope;
 mod error;
+mod hash;
 mod key_schedule;
 mod keys;
 mod recovery;
 mod recovery_copy;
 mod secret;
 
+pub use compress::{compress_vault_object, decompress_vault_object};
 pub use container::{
     container_stored_size, decrypt_container, decrypt_segment, encrypt_container,
     read_plaintext_range, segment_count, segment_plaintext_len, segments_covering,
@@ -22,6 +25,7 @@ pub use envelope::{
     MAX_ENVELOPE_BODY_BYTES,
 };
 pub use error::Error;
+pub use hash::{hash_stored_bytes, StoredBytesHasher};
 pub use key_schedule::{
     derive_envelope_key, derive_file_key, derive_recovery_copy_key, derive_recovery_lookup,
     validate_argon2_policy, Argon2Limits, Argon2Policy,
