@@ -346,7 +346,7 @@ Queries never perform network access. A query on a locked vault still answers fr
 7. Upload a single-key envelope at revision plus two.
 8. Remove the old recovery set, emit the recovery status, clear the pending rotation and finish the journal.
 9. The new recovery keys cannot travel on `VaultKeyRotated`, because the protocol result has no secret field. The core therefore leaves the recovery set absent and requires `RegenerateRecoveryKeys` immediately after rotation. This is the same recorded protocol-composition choice as recovery unlock.
-10. A crash resumes from the journal's last completed step. The new Vault Key is read from the dual-key envelope, never from the journal.
+10. The rotation is driven through the engine rotation-journal states in order. The journal instance is held in memory in this headless release, so a process crash leaves the envelope in a safe dual-key or single-key state but automatic resume requires the desktop layer to persist the journal. The new Vault Key is read from the dual-key envelope, never from the journal. Password change and recovery-set replacement use their engine journals in the same way.
 
 ### 10.7 Compaction and backup
 
@@ -585,13 +585,13 @@ Coverage: at least 85% line coverage for the crate, with full line coverage on t
 | Password change | Requires the current password even when unlocked; keys unchanged | blueprint.md 4.4 |
 | Recovery unlock set | Consumed set is removed; new keys require `RegenerateRecoveryKeys` because the protocol result has no secret field | protocol 5.4; refined here |
 | Rotation set | Old recovery set is removed; new keys require `RegenerateRecoveryKeys` for the same reason | protocol 5.4; refined here |
-| Rotation crash recovery | Journal states drive forward; new key read from the dual-key envelope | technical-spec.md 7.8 |
+| Rotation crash recovery | Journal states drive forward in process; persistence across a process restart is a desktop-layer responsibility in this release | technical-spec.md 7.8; scope decision |
 | Backup location | Not wired in this run; the master is the only source of truth | technical-spec.md 8.6; scope decision |
 | Compaction | Planner available, no scheduled task in this run | technical-spec.md 8.4; scope decision |
 | Account removal | Reject master removal and any account with parts; no migration in this run | technical-spec.md 12.2; scope decision |
 | Upload buffering | Whole-file read because the storage engine receives a complete buffer | storage public API |
 | Media thumbnails | Image thumbnails rendered; video metadata probed without frame extraction | media public API; no external encoder dependency |
-| Storage journal and reservations | In-memory adapters for the storage engine's local journal and reservations; vault revisions are durable | storage public API and database schema |
+| Storage and key-operation journals | In-memory adapters for the storage engine's local journal, its reservations and the crypto key-operation journals; vault revisions are durable | storage and crypto public APIs; database schema |
 | Migrations | No migration in this run | scope decision |
 | Sync loop | One polling task; commit and poll share the core mutex | technical-spec.md 11.4 |
 | Late winner | Rebuild the projection from the last snapshot and log | technical-spec.md 11.4 |
