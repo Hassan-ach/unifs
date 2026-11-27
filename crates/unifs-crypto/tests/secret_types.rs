@@ -35,6 +35,8 @@ fn secret_bytes_debug_redacts_content_and_reports_only_length() {
 fn secret_bytes_can_be_released_once() {
     let secret = SecretBytes::from_vec(vec![1, 2, 3]);
     assert_eq!(secret.len(), 3);
+    assert!(!secret.is_empty());
+    assert!(SecretBytes::from_vec(Vec::new()).is_empty());
     assert_eq!(secret.expose(), &[1, 2, 3]);
     assert_eq!(secret.into_vec(), vec![1, 2, 3]);
 }

@@ -22,6 +22,14 @@ fn blake3_matches_the_published_known_answer_vectors() {
 }
 
 #[test]
+fn the_default_hasher_matches_the_empty_hash() {
+    assert_eq!(
+        unifs_crypto::StoredBytesHasher::default().finalize().digest,
+        hash_stored_bytes(b"").digest
+    );
+}
+
+#[test]
 fn the_incremental_hasher_equals_the_one_shot_hash() {
     let data = b"stored bytes hashed while streaming in the storage engine";
     let expected = hash_stored_bytes(data);

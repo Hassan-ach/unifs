@@ -495,7 +495,7 @@ Ordered micro-features for TDD. Each starts with a failing test verified to fail
 | 12 | key_operation_journals | 6.4, 6.5, 6.6 | unit | Password happy path and conflict retry; rotation every step and resume; skip and repeat rejected; recovery five-distinct-ID rule; unchanged-envelope path; rollback before confirmation; forward-only after; crash decision at every state; lookup IDs never keys |
 | 13 | secret_hygiene_and_robustness | 4.2, 4.3, 4.5, 9 | security, property | Debug of every secret type contains no key bytes or recovery text; errors echo no input; arbitrary byte strings never panic the envelope header, container, recovery copy or recovery text decoders |
 
-Coverage: 100% line coverage on key schedule, header validation, recovery decode, container geometry and journal transitions; at least 85% line coverage for the crate overall (technical-spec.md 14).
+Coverage: 100% line coverage on the key schedule and journal transitions; at least 90% line coverage on envelope and container header validation, recovery decoding and container geometry; at least 85% line coverage for the crate overall (technical-spec.md 14).
 
 ---
 

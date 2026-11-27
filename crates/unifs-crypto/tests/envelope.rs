@@ -185,3 +185,13 @@ fn sealing_refuses_an_out_of_range_policy() {
     .unwrap_err();
     assert_eq!(error, Error::KdfBounds);
 }
+
+#[test]
+fn an_opened_envelope_can_release_its_keys_and_redacts_its_debug() {
+    let opened = open_envelope(PASSWORD, &seal(&keys(), 11), &limits()).unwrap();
+    let rendered = format!("{opened:?}");
+    assert!(rendered.contains("OpenedEnvelope"));
+    assert!(!rendered.contains("111111"));
+    let keys = opened.into_keys();
+    assert_eq!(keys.vault_keys().len(), 1);
+}
