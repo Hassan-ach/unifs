@@ -10,5 +10,5 @@ mod tree;
 pub use error::Error;
 pub use name::validate_node_name;
 pub use request::{MoveRequest, NewFile, NewFolder, RenameRequest};
-pub use result::{CreatedNode, MovedNode, RenamedNode};
+pub use result::{CreatedNode, DeletedSubtree, MovedNode, RenamedNode};
 pub use tree::Tree;

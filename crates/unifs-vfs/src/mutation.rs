@@ -5,7 +5,7 @@ use unifs_types::{
 use crate::error::Error;
 use crate::name::{validate_created_at, validate_modified_at, validate_node_name};
 use crate::request::{MoveRequest, NewFile, NewFolder, RenameRequest};
-use crate::result::{CreatedNode, MovedNode, RenamedNode};
+use crate::result::{CreatedNode, DeletedSubtree, MovedNode, RenamedNode};
 use crate::tree::Tree;
 
 impl Tree {
@@ -156,6 +156,35 @@ impl Tree {
                 VaultOp::NodeUpdated { node_id: request.node_id, patch },
             ],
         })
+    }
+
+    #[must_use = "a delete error must be handled"]
+    pub fn delete_subtree(&self, node_id: NodeId) -> Result<DeletedSubtree, Error> {
+        if !self.nodes.contains_key(&node_id) {
+            return Err(Error::NodeNotFound);
+        }
+        if node_id == self.root {
+            return Err(Error::RootProtected);
+        }
+
+        let mut deleted = Vec::new();
+        let mut stack = vec![(node_id, false)];
+        while let Some((id, expanded)) = stack.pop() {
+            if expanded {
+                deleted.push(id);
+                continue;
+            }
+            stack.push((id, true));
+            if let Some(children) = self.child_names.get(&id) {
+                for child in children.values().rev() {
+                    stack.push((*child, false));
+                }
+            }
+        }
+
+        let ops = deleted.iter().map(|id| VaultOp::NodeDeleted { node_id: *id }).collect();
+
+        Ok(DeletedSubtree { root_id: node_id, deleted, ops })
     }
 
     fn check_create_target(

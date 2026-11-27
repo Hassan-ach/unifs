@@ -21,3 +21,10 @@ pub struct MovedNode {
     pub new_parent_id: NodeId,
     pub ops: Vec<VaultOp>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeletedSubtree {
+    pub root_id: NodeId,
+    pub deleted: Vec<NodeId>,
+    pub ops: Vec<VaultOp>,
+}
