@@ -21,6 +21,13 @@ pub struct RenameRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MoveRequest {
+    pub node_id: NodeId,
+    pub new_parent_id: NodeId,
+    pub modified_at: Timestamp,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewFile {
     pub node_id: NodeId,
     pub parent_id: NodeId,

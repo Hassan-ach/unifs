@@ -13,3 +13,11 @@ pub struct RenamedNode {
     pub new_name: String,
     pub ops: Vec<VaultOp>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MovedNode {
+    pub node_id: NodeId,
+    pub old_parent_id: NodeId,
+    pub new_parent_id: NodeId,
+    pub ops: Vec<VaultOp>,
+}

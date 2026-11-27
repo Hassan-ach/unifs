@@ -86,6 +86,17 @@ impl Tree {
     pub(crate) fn sibling_holds_name(&self, parent_id: NodeId, name: &str) -> bool {
         self.child_names.get(&parent_id).is_some_and(|children| children.contains_key(name))
     }
+
+    pub(crate) fn is_in_subtree(&self, ancestor: NodeId, candidate: NodeId) -> bool {
+        let mut current = Some(candidate);
+        while let Some(id) = current {
+            if id == ancestor {
+                return true;
+            }
+            current = self.nodes.get(&id).and_then(|node| node.parent_id);
+        }
+        false
+    }
 }
 
 fn single_root(nodes: &BTreeMap<NodeId, NodeRecord>) -> Result<NodeId, Error> {

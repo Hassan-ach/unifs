@@ -4,8 +4,8 @@ use unifs_types::{
 
 use crate::error::Error;
 use crate::name::{validate_created_at, validate_modified_at, validate_node_name};
-use crate::request::{NewFile, NewFolder, RenameRequest};
-use crate::result::{CreatedNode, RenamedNode};
+use crate::request::{MoveRequest, NewFile, NewFolder, RenameRequest};
+use crate::result::{CreatedNode, MovedNode, RenamedNode};
 use crate::tree::Tree;
 
 impl Tree {
@@ -105,6 +105,56 @@ impl Tree {
             old_name,
             new_name: request.new_name,
             ops: vec![VaultOp::NodeUpdated { node_id: request.node_id, patch }],
+        })
+    }
+
+    #[must_use = "a move error must be handled"]
+    pub fn move_node(&self, request: MoveRequest) -> Result<MovedNode, Error> {
+        let node = self.nodes.get(&request.node_id).ok_or(Error::NodeNotFound)?;
+        if request.node_id == self.root {
+            return Err(Error::RootProtected);
+        }
+        let new_parent = self.nodes.get(&request.new_parent_id).ok_or(Error::NodeNotFound)?;
+        if new_parent.kind != NodeKind::Folder {
+            return Err(Error::ParentNotFolder);
+        }
+        if request.new_parent_id == request.node_id {
+            return Err(Error::MoveIntoSelf);
+        }
+        if self.is_in_subtree(request.node_id, request.new_parent_id) {
+            return Err(Error::MoveIntoDescendant);
+        }
+
+        let old_parent_id = node.parent_id.ok_or(Error::MissingParent)?;
+        if old_parent_id == request.new_parent_id {
+            return Ok(MovedNode {
+                node_id: request.node_id,
+                old_parent_id,
+                new_parent_id: request.new_parent_id,
+                ops: Vec::new(),
+            });
+        }
+        if self.sibling_holds_name(request.new_parent_id, &node.name) {
+            return Err(Error::DuplicateName);
+        }
+        validate_modified_at(request.modified_at, node.created_at)?;
+
+        let patch = NodeRecordPatch {
+            modified_at: Some(request.modified_at),
+            ..NodeRecordPatch::default()
+        };
+
+        Ok(MovedNode {
+            node_id: request.node_id,
+            old_parent_id,
+            new_parent_id: request.new_parent_id,
+            ops: vec![
+                VaultOp::NodeMoved {
+                    node_id: request.node_id,
+                    new_parent_id: request.new_parent_id,
+                },
+                VaultOp::NodeUpdated { node_id: request.node_id, patch },
+            ],
         })
     }
 
