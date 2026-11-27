@@ -14,3 +14,4 @@ name = "unifs_credstore"
 
 [dependencies]
 unifs-support = { path = "../unifs-support" }
+unifs-types = { path = "../unifs-types" }

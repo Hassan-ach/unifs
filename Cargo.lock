@@ -1671,6 +1671,7 @@ name = "unifs-credstore"
 version = "0.1.0"
 dependencies = [
  "unifs-support",
+ "unifs-types",
 ]
 
 [[package]]
