@@ -5,5 +5,5 @@ mod secret;
 mod version;
 
 pub use catalog::MESSAGE_CATALOG;
-pub use secret::SecretString;
+pub use secret::{RecoveryKeySet, SecretString};
 pub use version::{ProtocolVersion, PROTOCOL_VERSION};

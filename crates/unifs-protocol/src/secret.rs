@@ -61,3 +61,36 @@ impl<'de> Deserialize<'de> for SecretString {
         String::deserialize(deserializer).map(Self::new)
     }
 }
+
+#[derive(Clone, Serialize)]
+#[serde(transparent)]
+pub struct RecoveryKeySet([SecretString; 5]);
+
+impl RecoveryKeySet {
+    pub fn new(keys: [SecretString; 5]) -> Self {
+        Self(keys)
+    }
+
+    pub fn keys(&self) -> &[SecretString; 5] {
+        &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for RecoveryKeySet {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let values = Vec::<SecretString>::deserialize(deserializer)?;
+        let keys: [SecretString; 5] = values.try_into().map_err(|values: Vec<SecretString>| {
+            serde::de::Error::invalid_length(values.len(), &"exactly five recovery keys")
+        })?;
+        Ok(Self(keys))
+    }
+}
+
+impl fmt::Debug for RecoveryKeySet {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("RecoveryKeySet(5 keys, [redacted])")
+    }
+}
