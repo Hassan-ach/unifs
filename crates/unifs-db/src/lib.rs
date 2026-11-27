@@ -1,9 +1,11 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+mod apply;
 mod codec;
 mod database;
 mod error;
 mod model;
+mod records;
 mod schema;
 
 pub use database::Database;

@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use unifs_support::ErrorKindOf;
 use unifs_types::ErrorKind;
 
@@ -260,6 +258,7 @@ impl Error {
         Self::new("db.rebuild.record_sequence", ErrorKind::Integrity, ErrorDetail::RecordSequence)
     }
 
+    #[allow(dead_code)]
     pub(crate) const fn snapshot_invalid() -> Self {
         Self::new("db.rebuild.snapshot_invalid", ErrorKind::Integrity, ErrorDetail::SnapshotInvalid)
     }

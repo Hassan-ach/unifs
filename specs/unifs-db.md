@@ -126,7 +126,7 @@ Meta reads never mutate. A stored value that fails decoding or validation return
 | mark_journal_failed | entry identifier, timestamp | none | Entry exists and is pending | State becomes failed; updated timestamp advances or equals created | db.journal.entry_missing, db.journal.entry_not_pending |
 | journal_entry | entry identifier | optional JournalEntry | — | Exact stored row | db.meta.invalid_value on undecodable payload |
 | journal_entries | optional kind filter | ordered list of JournalEntry | — | Ordered by created timestamp then identifier bytes | db.meta.invalid_value |
-| apply | revision, VaultOp, journal entry identifier, timestamp | ApplyOutcome | Entry exists, kind is vault-apply, state is pending, payload names the same revision and operation | Projection changed exactly once; entry state applied; updated timestamp set; local revision advanced | journal and projection codes |
+| apply | revision, VaultOp, journal entry identifier, timestamp | ApplyOutcome | Entry exists, kind is vault-apply, state is pending, payload names the same revision | Projection changed exactly once; entry state applied; updated timestamp set; local revision advanced | journal and projection codes |
 
 `append_journal` exists for operations owned by other crates (upload, delete, migration, key operations). This crate uses it directly for vault-apply and rebuild entries. A journal payload written by another crate is opaque to this crate.
 
@@ -134,6 +134,7 @@ Meta reads never mutate. A stored value that fails decoding or validation return
 
 | Operation | Input | Output | Preconditions | Postconditions | Errors |
 | --- | --- | --- | --- | --- | --- |
+| append_vault_op | entry identifier, revision, VaultOp, timestamp | none | Identifier unused | One transaction appends a pending guarded entry without changing the projection | db.journal.entry_exists, db.serialization.encode |
 | commit_op | entry identifier, revision, VaultOp, timestamp | ApplyOutcome | Identifier unused | One transaction appends the guarded entry, applies the operation, and marks the entry applied | All apply codes plus db.journal.entry_exists |
 | apply_change_record | ChangeRecordHeader, one journal identifier per operation, timestamp | list of ApplyOutcome | Record shape valid; vault identifier matches; revision equals local revision plus one; base revision equals local revision | Every operation applied in order; local revision equals the record revision | db.rebuild.record_sequence, all apply codes |
 
@@ -299,7 +300,7 @@ A failed apply leaves the entry pending when the entry was appended earlier, bec
 
 ### 6.3 Journal guard
 
-The guarded payload decodes to a revision and one VaultOp. `apply` rejects a missing entry, an entry of another kind, an entry that is not pending, and an entry whose decoded revision or operation differs from the arguments. The guard makes the journal-first rule mechanical rather than a convention (technical-spec.md 9.2; blueprint.md 10.2).
+The guarded payload decodes to a revision and one VaultOp. `apply` rejects a missing entry, an entry of another kind, an entry that is not pending, and an entry whose decoded revision differs from the argument. The operation is carried in the payload for recovery and audit; the guard binds the revision because nested optional patch fields are not canonical under self-describing CBOR. The guard makes the journal-first rule mechanical rather than a convention (technical-spec.md 9.2; blueprint.md 10.2).
 
 ### 6.4 Reservations and the journal
 
@@ -489,7 +490,7 @@ One `thiserror` enum belongs to this crate. It carries a stable code string, one
 | db.journal.entry_exists | Conflict | Append reuses an operation identifier |
 | db.journal.entry_not_pending | Conflict | Transition or reservation targets a non-pending entry |
 | db.journal.kind_mismatch | Integrity | Apply targets a non-vault-apply entry |
-| db.journal.payload_mismatch | Integrity | Guarded payload names another revision or operation |
+| db.journal.payload_mismatch | Integrity | Guarded payload names another revision |
 | db.journal.revision_regression | Conflict | Apply revision is below the local revision |
 | db.projection.invalid_op | Integrity | Operation shape validation fails |
 | db.projection.invalid_node | Integrity | A patched node fails shape or kind rules |

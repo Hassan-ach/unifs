@@ -4,12 +4,16 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension};
 use rusqlite_migration::{Migrations, M};
 use unifs_types::{
-    DeviceId, PendingVaultOpSummary, RequestId, StorageConfig, Timestamp, ValidateShape, VaultId,
+    AccountId, AccountRecord, ChangeRecordHeader, DeviceId, NodeId, PartRecord,
+    PendingVaultOpSummary, RequestId, StorageConfig, Timestamp, ValidateShape, VaultId, VaultOp,
+    VaultRevision,
 };
 
 use crate::codec;
 use crate::error::Error;
-use crate::model::{JournalEntry, JournalKind, JournalState, RotationMarker};
+use crate::model::{
+    ApplyOutcome, JournalEntry, JournalKind, JournalState, NodeRow, Projection, RotationMarker,
+};
 use crate::schema::{SCHEMA_V1, SCHEMA_VERSION};
 
 const META_SCHEMA_VERSION: &str = "schema_version";
@@ -115,40 +119,20 @@ impl Database {
         DeviceId::parse_str(&value).map(Some).map_err(|_| Error::meta_invalid())
     }
 
-    pub fn local_revision(&self) -> Result<unifs_types::VaultRevision, Error> {
-        let Some(value) = meta_text(&self.conn, META_LOCAL_REVISION)? else {
-            return Ok(unifs_types::VaultRevision(0));
-        };
-        let parsed = value.parse::<u64>().map_err(|_| Error::meta_invalid())?;
-        Ok(unifs_types::VaultRevision(parsed))
+    pub fn local_revision(&self) -> Result<VaultRevision, Error> {
+        read_local_revision(&self.conn)
     }
 
     pub fn storage_config(&self) -> Result<Option<StorageConfig>, Error> {
-        let Some(bytes) = meta_blob(&self.conn, META_STORAGE_CONFIG)? else {
-            return Ok(None);
-        };
-        let config: StorageConfig = codec::decode(&bytes)?;
-        config.validate_shape().map_err(|_| Error::meta_invalid())?;
-        Ok(Some(config))
+        read_storage_config(&self.conn)
     }
 
     pub fn pending_ops(&self) -> Result<Vec<PendingVaultOpSummary>, Error> {
-        let Some(bytes) = meta_blob(&self.conn, META_PENDING_OPS)? else {
-            return Ok(Vec::new());
-        };
-        let mut pending: Vec<PendingVaultOpSummary> = codec::decode(&bytes)?;
-        for summary in &pending {
-            summary.validate_shape().map_err(|_| Error::meta_invalid())?;
-        }
-        pending.sort_by(|left, right| left.op_id.as_bytes().cmp(right.op_id.as_bytes()));
-        Ok(pending)
+        read_pending_ops(&self.conn)
     }
 
     pub fn rotation_marker(&self) -> Result<Option<RotationMarker>, Error> {
-        let Some(bytes) = meta_blob(&self.conn, META_ROTATION)? else {
-            return Ok(None);
-        };
-        codec::decode(&bytes).map(Some)
+        read_rotation_marker(&self.conn)
     }
 
     pub fn append_journal(
@@ -158,20 +142,19 @@ impl Database {
         payload: &[u8],
         at: Timestamp,
     ) -> Result<(), Error> {
-        if self.journal_entry(operation_id)?.is_some() {
-            return Err(Error::journal_exists());
-        }
-        self.conn.execute(
-            "INSERT INTO journal (operation_id, kind, state, payload, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-            rusqlite::params![
-                operation_id.wire_bytes().to_vec(),
-                kind.as_str(),
-                JournalState::Pending.as_str(),
-                payload,
-                at.unix_ms,
-            ],
-        )?;
+        insert_journal(&self.conn, operation_id, kind, JournalState::Pending, payload, at)
+    }
+
+    pub fn append_vault_op(
+        &mut self,
+        operation_id: RequestId,
+        revision: VaultRevision,
+        op: &VaultOp,
+        at: Timestamp,
+    ) -> Result<(), Error> {
+        let tx = self.conn.transaction()?;
+        crate::apply::insert_guarded_entry(&tx, operation_id, revision, op, at)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -180,32 +163,76 @@ impl Database {
         operation_id: RequestId,
         at: Timestamp,
     ) -> Result<(), Error> {
-        let entry = self.journal_entry(operation_id)?.ok_or_else(Error::journal_missing)?;
+        let entry =
+            read_journal_entry(&self.conn, operation_id)?.ok_or_else(Error::journal_missing)?;
         if entry.state != JournalState::Pending {
             return Err(Error::journal_not_pending());
         }
-        self.conn.execute(
-            "UPDATE journal SET state = ?1, updated_at = ?2 WHERE operation_id = ?3",
-            rusqlite::params![
-                JournalState::Failed.as_str(),
-                at.unix_ms,
-                operation_id.wire_bytes().to_vec(),
-            ],
-        )?;
-        Ok(())
+        set_journal_state(&self.conn, operation_id, JournalState::Failed, at)
     }
 
     pub fn journal_entry(&self, operation_id: RequestId) -> Result<Option<JournalEntry>, Error> {
-        let raw = self
-            .conn
-            .query_row(
-                "SELECT operation_id, kind, state, payload, created_at, updated_at
-                 FROM journal WHERE operation_id = ?1",
-                [operation_id.wire_bytes().to_vec()],
-                journal_raw,
-            )
-            .optional()?;
-        raw.map(journal_from_raw).transpose()
+        read_journal_entry(&self.conn, operation_id)
+    }
+
+    pub fn apply(
+        &mut self,
+        revision: VaultRevision,
+        op: &VaultOp,
+        operation_id: RequestId,
+        at: Timestamp,
+    ) -> Result<ApplyOutcome, Error> {
+        let tx = self.conn.transaction()?;
+        let outcome = crate::apply::apply_guarded(&tx, revision, op, operation_id, at)?;
+        tx.commit()?;
+        Ok(outcome)
+    }
+
+    pub fn commit_op(
+        &mut self,
+        operation_id: RequestId,
+        revision: VaultRevision,
+        op: &VaultOp,
+        at: Timestamp,
+    ) -> Result<ApplyOutcome, Error> {
+        let tx = self.conn.transaction()?;
+        crate::apply::insert_guarded_entry(&tx, operation_id, revision, op, at)?;
+        let outcome = crate::apply::apply_guarded(&tx, revision, op, operation_id, at)?;
+        tx.commit()?;
+        Ok(outcome)
+    }
+
+    pub fn apply_change_record(
+        &mut self,
+        record: &ChangeRecordHeader,
+        operation_ids: &[RequestId],
+        at: Timestamp,
+    ) -> Result<Vec<ApplyOutcome>, Error> {
+        record.validate_shape().map_err(|_| Error::record_sequence())?;
+        if self.vault_id()? != Some(record.vault_id) {
+            return Err(Error::record_sequence());
+        }
+        let current = self.local_revision()?;
+        if record.revision.0 != current.0 + 1 || record.base_revision != current {
+            return Err(Error::record_sequence());
+        }
+        if operation_ids.len() != record.operations.len() {
+            return Err(Error::record_sequence());
+        }
+        let tx = self.conn.transaction()?;
+        let mut outcomes = Vec::with_capacity(record.operations.len());
+        for (op, operation_id) in record.operations.iter().zip(operation_ids) {
+            crate::apply::insert_guarded_entry(&tx, *operation_id, record.revision, op, at)?;
+            outcomes.push(crate::apply::apply_guarded(
+                &tx,
+                record.revision,
+                op,
+                *operation_id,
+                at,
+            )?);
+        }
+        tx.commit()?;
+        Ok(outcomes)
     }
 
     pub fn journal_entries(&self, kind: Option<JournalKind>) -> Result<Vec<JournalEntry>, Error> {
@@ -228,6 +255,50 @@ impl Database {
             }
         };
         raw.into_iter().map(journal_from_raw).collect()
+    }
+
+    pub fn accounts(&self) -> Result<Vec<AccountRecord>, Error> {
+        crate::records::load_accounts(&self.conn)
+    }
+
+    pub fn account(&self, account_id: AccountId) -> Result<Option<AccountRecord>, Error> {
+        crate::records::load_account(&self.conn, account_id)
+    }
+
+    pub fn nodes(&self) -> Result<Vec<NodeRow>, Error> {
+        crate::records::load_nodes(&self.conn)
+    }
+
+    pub fn node(&self, node_id: NodeId) -> Result<Option<NodeRow>, Error> {
+        crate::records::load_node(&self.conn, node_id)
+    }
+
+    pub fn root_node(&self) -> Result<Option<NodeRow>, Error> {
+        crate::records::root_node(&self.conn)
+    }
+
+    pub fn children_of(&self, folder_id: NodeId) -> Result<Vec<NodeRow>, Error> {
+        crate::records::children_of(&self.conn, folder_id)
+    }
+
+    pub fn parts(&self, file_id: NodeId) -> Result<Vec<PartRecord>, Error> {
+        crate::records::load_parts(&self.conn, file_id)
+    }
+
+    pub fn thumbnail_ref(&self, node_id: NodeId) -> Result<Option<String>, Error> {
+        Ok(crate::records::load_node(&self.conn, node_id)?.and_then(|row| row.thumb_ref))
+    }
+
+    pub fn projection(&self) -> Result<Projection, Error> {
+        Ok(Projection {
+            vault_id: self.vault_id()?,
+            local_revision: self.local_revision()?,
+            storage_config: self.storage_config()?,
+            pending_ops: self.pending_ops()?,
+            accounts: self.accounts()?,
+            nodes: self.nodes()?,
+            parts: crate::records::load_all_parts(&self.conn)?,
+        })
     }
 
     #[cfg(test)]
@@ -270,6 +341,125 @@ pub(crate) fn uuid_text(bytes: &[u8]) -> Result<String, Error> {
         write!(out, "{byte:02x}").map_err(|_| Error::decode())?;
     }
     Ok(out)
+}
+
+pub(crate) fn read_local_revision(conn: &Connection) -> Result<VaultRevision, Error> {
+    let Some(value) = meta_text(conn, META_LOCAL_REVISION)? else {
+        return Ok(VaultRevision(0));
+    };
+    let parsed = value.parse::<u64>().map_err(|_| Error::meta_invalid())?;
+    Ok(VaultRevision(parsed))
+}
+
+pub(crate) fn read_storage_config(conn: &Connection) -> Result<Option<StorageConfig>, Error> {
+    let Some(bytes) = meta_blob(conn, META_STORAGE_CONFIG)? else {
+        return Ok(None);
+    };
+    let config: StorageConfig = codec::decode(&bytes)?;
+    config.validate_shape().map_err(|_| Error::meta_invalid())?;
+    Ok(Some(config))
+}
+
+pub(crate) fn read_pending_ops(conn: &Connection) -> Result<Vec<PendingVaultOpSummary>, Error> {
+    let Some(bytes) = meta_blob(conn, META_PENDING_OPS)? else {
+        return Ok(Vec::new());
+    };
+    let mut pending: Vec<PendingVaultOpSummary> = codec::decode(&bytes)?;
+    for summary in &pending {
+        summary.validate_shape().map_err(|_| Error::meta_invalid())?;
+    }
+    pending.sort_by(|left, right| left.op_id.as_bytes().cmp(right.op_id.as_bytes()));
+    Ok(pending)
+}
+
+pub(crate) fn read_rotation_marker(conn: &Connection) -> Result<Option<RotationMarker>, Error> {
+    let Some(bytes) = meta_blob(conn, META_ROTATION)? else {
+        return Ok(None);
+    };
+    codec::decode(&bytes).map(Some)
+}
+
+pub(crate) fn write_local_revision(conn: &Connection, value: VaultRevision) -> Result<(), Error> {
+    put_text(conn, META_LOCAL_REVISION, &value.0.to_string())
+}
+
+pub(crate) fn write_storage_config(conn: &Connection, value: &StorageConfig) -> Result<(), Error> {
+    let encoded = codec::encode(value)?;
+    put_blob(conn, META_STORAGE_CONFIG, &encoded)
+}
+
+pub(crate) fn write_pending_ops(
+    conn: &Connection,
+    value: &[PendingVaultOpSummary],
+) -> Result<(), Error> {
+    let encoded = codec::encode(&value)?;
+    put_blob(conn, META_PENDING_OPS, &encoded)
+}
+
+pub(crate) fn write_rotation_marker(
+    conn: &Connection,
+    value: Option<&RotationMarker>,
+) -> Result<(), Error> {
+    match value {
+        Some(marker) => {
+            let encoded = codec::encode(marker)?;
+            put_blob(conn, META_ROTATION, &encoded)
+        }
+        None => delete_meta(conn, META_ROTATION),
+    }
+}
+
+pub(crate) fn read_journal_entry(
+    conn: &Connection,
+    operation_id: RequestId,
+) -> Result<Option<JournalEntry>, Error> {
+    let raw = conn
+        .query_row(
+            "SELECT operation_id, kind, state, payload, created_at, updated_at
+             FROM journal WHERE operation_id = ?1",
+            [operation_id.wire_bytes().to_vec()],
+            journal_raw,
+        )
+        .optional()?;
+    raw.map(journal_from_raw).transpose()
+}
+
+pub(crate) fn insert_journal(
+    conn: &Connection,
+    operation_id: RequestId,
+    kind: JournalKind,
+    state: JournalState,
+    payload: &[u8],
+    at: Timestamp,
+) -> Result<(), Error> {
+    if read_journal_entry(conn, operation_id)?.is_some() {
+        return Err(Error::journal_exists());
+    }
+    conn.execute(
+        "INSERT INTO journal (operation_id, kind, state, payload, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        rusqlite::params![
+            operation_id.wire_bytes().to_vec(),
+            kind.as_str(),
+            state.as_str(),
+            payload,
+            at.unix_ms,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn set_journal_state(
+    conn: &Connection,
+    operation_id: RequestId,
+    state: JournalState,
+    at: Timestamp,
+) -> Result<(), Error> {
+    conn.execute(
+        "UPDATE journal SET state = ?1, updated_at = ?2 WHERE operation_id = ?3",
+        rusqlite::params![state.as_str(), at.unix_ms, operation_id.wire_bytes().to_vec(),],
+    )?;
+    Ok(())
 }
 
 fn meta_text(conn: &Connection, key: &str) -> Result<Option<String>, Error> {
