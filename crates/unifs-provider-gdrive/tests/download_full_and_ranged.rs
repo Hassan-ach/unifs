@@ -134,6 +134,28 @@ async fn ranged_download_returns_only_the_window() {
 }
 
 #[tokio::test]
+async fn a_range_longer_than_the_object_stops_at_the_last_byte() {
+    let server = MockServer::start().await;
+    mount_token(&server).await;
+    mount_metadata(&server, 10).await;
+    Mock::given(method("GET"))
+        .and(path("/drive/v3/files/object-id"))
+        .and(query_param("alt", "media"))
+        .and(header("range", "bytes=2-9"))
+        .respond_with(ResponseTemplate::new(206).set_body_bytes(b"cdefghij".to_vec()))
+        .mount(&server)
+        .await;
+
+    let provider = restored(&server);
+    let mut body = provider
+        .open_download(&object_id(), Some(ByteRange { start: 2, max_len: u64::MAX }))
+        .await
+        .expect("open succeeds");
+    let chunk = body.read_chunk(16, &CancelFlag::new()).await.expect("read succeeds");
+    assert_eq!(chunk, b"cdefghij");
+}
+
+#[tokio::test]
 async fn a_start_past_the_end_is_an_empty_body_without_a_media_call() {
     let server = MockServer::start().await;
     mount_token(&server).await;

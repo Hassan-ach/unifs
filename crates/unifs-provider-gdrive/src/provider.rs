@@ -319,11 +319,8 @@ impl StorageProvider for GDriveProvider {
                 }
                 DownloadPlan::Window { start, max_len } => (start, max_len),
             };
-            let last = start
-                .checked_add(max_len)
-                .map(|end| end.min(info.size))
-                .and_then(|end| end.checked_sub(1))
-                .ok_or_else(Error::internal)?;
+            let window_len = max_len.min(info.size - start);
+            let last = start + window_len - 1;
             let encoded: String = url::form_urlencoded::byte_serialize(object.as_bytes()).collect();
             let url = self.config.api_url(&format!("/drive/v3/files/{encoded}?alt=media"));
             let response = self
@@ -342,7 +339,7 @@ impl StorageProvider for GDriveProvider {
                 return Err(map_drive_error(status, &body, DriveOperation::Download));
             }
             let skip = if status == 200 { start } else { 0 };
-            let remaining = info.size.saturating_sub(start).min(max_len);
+            let remaining = window_len;
             Ok(Box::new(GDriveDownloadBody::new(response, skip, remaining))
                 as Box<dyn DownloadBody>)
         })
