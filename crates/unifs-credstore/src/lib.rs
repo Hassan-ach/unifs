@@ -8,7 +8,7 @@ mod slot;
 mod store;
 
 pub use error::{Error, ErrorDetail};
-pub use memory::MemoryCredStore;
+pub use memory::{CredStoreOperation, MemoryCredStore};
 pub use secret::{SecretBytes, MAX_SECRET_BYTES};
 pub use slot::{CredentialSlot, SERVICE_NAME};
 pub use store::CredStore;

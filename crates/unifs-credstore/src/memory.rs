@@ -1,13 +1,22 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard};
 
 use zeroize::Zeroize;
 
 use crate::{CredStore, CredentialSlot, Error, SecretBytes, MAX_SECRET_BYTES};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CredStoreOperation {
+    Probe,
+    Store,
+    Load,
+    Delete,
+}
+
 #[derive(Debug)]
 pub struct MemoryCredStore {
     available: bool,
+    faults: BTreeSet<CredStoreOperation>,
     entries: Mutex<BTreeMap<String, Vec<u8>>>,
 }
 
@@ -20,36 +29,44 @@ impl Default for MemoryCredStore {
 impl MemoryCredStore {
     #[must_use]
     pub fn new() -> Self {
-        Self { available: true, entries: Mutex::new(BTreeMap::new()) }
+        Self { available: true, faults: BTreeSet::new(), entries: Mutex::new(BTreeMap::new()) }
     }
 
     #[must_use]
     pub fn unavailable() -> Self {
-        Self { available: false, entries: Mutex::new(BTreeMap::new()) }
+        Self { available: false, faults: BTreeSet::new(), entries: Mutex::new(BTreeMap::new()) }
+    }
+
+    #[must_use]
+    pub fn with_fault(mut self, operation: CredStoreOperation) -> Self {
+        self.faults.insert(operation);
+        self
     }
 
     fn entries(&self) -> Result<MutexGuard<'_, BTreeMap<String, Vec<u8>>>, Error> {
         self.entries.lock().map_err(|_| Error::internal_lock())
     }
 
-    fn ensure_available(&self) -> Result<(), Error> {
-        if self.available {
-            Ok(())
-        } else {
-            Err(Error::unavailable())
+    fn ensure_ready(&self, operation: CredStoreOperation) -> Result<(), Error> {
+        if !self.available {
+            return Err(Error::unavailable());
         }
+        if self.faults.contains(&operation) {
+            return Err(Error::operation_failed());
+        }
+        Ok(())
     }
 }
 
 impl CredStore for MemoryCredStore {
     fn probe(&self) -> Result<(), Error> {
-        self.ensure_available()?;
+        self.ensure_ready(CredStoreOperation::Probe)?;
         drop(self.entries()?);
         Ok(())
     }
 
     fn store(&self, slot: &CredentialSlot, secret: &SecretBytes) -> Result<(), Error> {
-        self.ensure_available()?;
+        self.ensure_ready(CredStoreOperation::Store)?;
         if secret.len() > MAX_SECRET_BYTES {
             return Err(Error::payload_too_large(secret.len() as u64, MAX_SECRET_BYTES as u64));
         }
@@ -61,13 +78,13 @@ impl CredStore for MemoryCredStore {
     }
 
     fn load(&self, slot: &CredentialSlot) -> Result<Option<SecretBytes>, Error> {
-        self.ensure_available()?;
+        self.ensure_ready(CredStoreOperation::Load)?;
         let entries = self.entries()?;
         Ok(entries.get(&slot.logical_key()).map(|bytes| SecretBytes::new(bytes.clone())))
     }
 
     fn delete(&self, slot: &CredentialSlot) -> Result<(), Error> {
-        self.ensure_available()?;
+        self.ensure_ready(CredStoreOperation::Delete)?;
         let mut entries = self.entries()?;
         if let Some(mut previous) = entries.remove(&slot.logical_key()) {
             previous.zeroize();
