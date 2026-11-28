@@ -12,6 +12,7 @@ Informational only — findings were not acted on and no source files were modif
 | Item | Status | Evidence |
 | --- | --- | --- |
 | High 1 — recovery confirmation deletes the only set | fixed | `confirm_recovery_keys` accepts only `new_copies_uploaded` and verifies every new lookup exists; `core_bus::a_failed_recovery_upload_keeps_the_old_set_usable` |
+| High 2 — mutation idempotency not durable | fixed | completion reads and writes are checked; lock or store failures surface as `app.database.unavailable`; `ops::tests::a_completion_read_error_fails_instead_of_replaying`, `ops::tests::a_completion_write_error_replaces_the_terminal_event` |
 
 ## Checks run (all green)
 

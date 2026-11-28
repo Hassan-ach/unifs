@@ -459,6 +459,7 @@ One `thiserror` enum. Each variant owns a stable code and maps to one of the nin
 | Invalid bus capacity | app.config.bus | UserActionRequired |
 | Tokio runtime cannot start | app.runtime.start | Bug |
 | Database open or initialization | app.database.open / app.database.* | passes through the database kind |
+| Database lock or command-completion persistence unavailable | app.database.unavailable | Bug |
 | Vault already exists | app.vault.exists | Conflict |
 | Vault not found at the master | app.vault.not_found | NotFound |
 | Vault locked | app.vault.locked | UserActionRequired |

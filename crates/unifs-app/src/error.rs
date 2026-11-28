@@ -35,6 +35,8 @@ pub enum AppError {
     InvalidGDrive,
     #[error("app.config.gdrive_missing")]
     GdriveNotConfigured,
+    #[error("app.database.unavailable")]
+    PersistenceUnavailable,
     #[error("app.config.bus")]
     InvalidBus,
     #[error("app.runtime.start")]
@@ -127,6 +129,7 @@ impl AppError {
             Self::MissingProvider => "app.config.provider",
             Self::InvalidGDrive => "app.config.gdrive",
             Self::GdriveNotConfigured => "app.config.gdrive_missing",
+            Self::PersistenceUnavailable => "app.database.unavailable",
             Self::InvalidBus => "app.config.bus",
             Self::RuntimeStart => "app.runtime.start",
             Self::VaultExists => "app.vault.exists",
@@ -197,7 +200,10 @@ impl AppError {
             | Self::QueryLimit
             | Self::BrowserOpen
             | Self::SyncStaleKey => ErrorKind::UserActionRequired,
-            Self::RuntimeStart | Self::VaultCreateFailed | Self::InvalidErrorCode => ErrorKind::Bug,
+            Self::RuntimeStart
+            | Self::VaultCreateFailed
+            | Self::InvalidErrorCode
+            | Self::PersistenceUnavailable => ErrorKind::Bug,
             Self::VaultExists
             | Self::EnvelopeConflict
             | Self::AccountExists
@@ -278,6 +284,7 @@ mod tests {
         check(AppError::InvalidGDrive, "app.config.gdrive", UserActionRequired);
         check(AppError::GdriveNotConfigured, "app.config.gdrive_missing", UserActionRequired);
         check(AppError::InvalidBus, "app.config.bus", UserActionRequired);
+        check(AppError::PersistenceUnavailable, "app.database.unavailable", Bug);
         check(AppError::RuntimeStart, "app.runtime.start", Bug);
         check(AppError::VaultExists, "app.vault.exists", Conflict);
         check(AppError::VaultNotFound, "app.vault.not_found", NotFound);

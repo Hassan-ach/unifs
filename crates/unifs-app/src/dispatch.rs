@@ -25,8 +25,12 @@ fn prepare(request: &CommandRequest, operations: &OperationRegistry) -> Prepared
     let (request_id, kind) =
         { (request.envelope().request_id(), request.envelope().command().kind()) };
     match operations.register(request_id, kind) {
-        Registration::New(operation) => Prepared::New(operation),
-        Registration::Replay { terminal, receiver } => Prepared::Replay { terminal, receiver },
+        Ok(Registration::New(operation)) => Prepared::New(operation),
+        Ok(Registration::Replay { terminal, receiver }) => Prepared::Replay { terminal, receiver },
+        Err(error) => Prepared::Replay {
+            terminal: Some(RequestEvent::Failed(error.to_dto(Some(request_id), None))),
+            receiver: watch::channel(None).1,
+        },
     }
 }
 
