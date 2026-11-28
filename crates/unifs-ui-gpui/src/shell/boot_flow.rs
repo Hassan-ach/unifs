@@ -172,6 +172,59 @@ impl Workspace {
         cx.notify();
     }
 
+    pub(crate) fn begin_recovery_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let recovery_key = cx.new(|cx| InputState::new(window, cx).placeholder("Recovery key"));
+        let new_password = cx.new(|cx| InputState::new(window, cx).placeholder("New password"));
+        let confirm = cx.new(|cx| InputState::new(window, cx).placeholder("Confirm new password"));
+        self.recovery_unlock = Some(RecoveryUnlock::new(recovery_key, new_password, confirm));
+        self.unlock.empty = false;
+        self.unlock.field_error = None;
+        self.unlock.failure = None;
+        cx.notify();
+    }
+
+    pub(crate) fn close_recovery_unlock(&mut self, cx: &mut Context<Self>) {
+        self.recovery_unlock = None;
+        cx.notify();
+    }
+
+    pub(crate) fn submit_recovery_unlock(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.recovery_unlock.as_ref() else {
+            return;
+        };
+        if form.submitting {
+            return;
+        }
+        let key = form.recovery_key.read(cx).value().trim().to_owned();
+        let password = form.new_password.read(cx).value().to_string();
+        let confirm = form.confirm.read(cx).value().to_string();
+        let empty_key = key.is_empty();
+        let empty_password = password.is_empty() || confirm.is_empty();
+        let mismatch = !empty_password && password != confirm;
+        if let Some(form) = self.recovery_unlock.as_mut() {
+            form.reset_feedback();
+            form.empty_key = empty_key;
+            form.empty_password = empty_password;
+            form.mismatch = mismatch;
+        }
+        if empty_key || empty_password || mismatch {
+            cx.notify();
+            return;
+        }
+        if let Some(form) = self.recovery_unlock.as_mut() {
+            form.submitting = true;
+        }
+        self.submit(
+            Command::UnlockWithRecoveryKey {
+                recovery_key: SecretString::new(key),
+                new_password: SecretString::new(password),
+            },
+            Intent::UnlockWithRecoveryKey,
+            cx,
+        );
+        cx.notify();
+    }
+
     pub(crate) fn confirm_recovery_keys(&mut self, cx: &mut Context<Self>) {
         let Some(recovery) = self.recovery.as_mut() else {
             return;
@@ -348,7 +401,10 @@ impl Workspace {
         view
     }
 
-    pub(crate) fn render_unlock(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_unlock(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        if let Some(form) = self.recovery_unlock.as_ref() {
+            return self.render_recovery_unlock(form, cx).into_any_element();
+        }
         let submitting = self.unlock.submitting;
         let mut view = centered()
             .child(Label::new("Unlock your vault").id("boot-unlock"))
@@ -367,7 +423,11 @@ impl Workspace {
                     .disabled(submitting)
                     .on_click(cx.listener(|this, _, _, cx| this.submit_unlock(cx))),
             )
-            .child(Button::new("unlock-recovery").ghost().label("Use a recovery key"));
+            .child(Button::new("unlock-recovery").ghost().label("Use a recovery key").on_click(
+                cx.listener(|this, _, window, cx| {
+                    this.begin_recovery_unlock(window, cx);
+                }),
+            ));
         if self.unlock.empty {
             view = view.child(Label::new("Enter your password.").id("unlock-empty"));
         }
@@ -376,6 +436,72 @@ impl Workspace {
         }
         if let Some(failure) = self.unlock.failure.as_ref() {
             view = view.child(Alert::error("unlock-error", SharedString::from(failure.message())));
+        }
+        view.into_any_element()
+    }
+
+    pub(crate) fn render_recovery_unlock(
+        &self,
+        form: &RecoveryUnlock,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut view = centered()
+            .child(Label::new("Unlock with a recovery key").id("boot-unlock-recovery"))
+            .child(
+                Label::new("Enter one recovery key and choose a new password.")
+                    .id("boot-unlock-recovery-detail"),
+            )
+            .child(
+                Input::new(&form.recovery_key)
+                    .id("unlock-recovery-key")
+                    .content_type(InputContentType::Password)
+                    .mask_toggle(),
+            )
+            .child(
+                Input::new(&form.new_password)
+                    .id("unlock-recovery-password")
+                    .content_type(InputContentType::Password),
+            )
+            .child(
+                Input::new(&form.confirm)
+                    .id("unlock-recovery-confirm")
+                    .content_type(InputContentType::Password),
+            )
+            .child(
+                Button::new("unlock-recovery-submit")
+                    .primary()
+                    .label("Unlock")
+                    .loading(form.submitting)
+                    .disabled(form.submitting)
+                    .on_click(cx.listener(|this, _, _, cx| this.submit_recovery_unlock(cx))),
+            )
+            .child(
+                Button::new("unlock-recovery-back")
+                    .ghost()
+                    .label("Back")
+                    .on_click(cx.listener(|this, _, _, cx| this.close_recovery_unlock(cx))),
+            );
+        if form.empty_key {
+            view = view.child(Label::new("Enter a recovery key.").id("unlock-recovery-empty-key"));
+        }
+        if form.empty_password {
+            view = view.child(
+                Label::new("Enter the new password twice.").id("unlock-recovery-empty-password"),
+            );
+        }
+        if form.mismatch {
+            view = view.child(
+                Label::new("The new passwords do not match.").id("unlock-recovery-mismatch"),
+            );
+        }
+        if let Some(message) = form.key_error {
+            view = view.child(Label::new(message).id("unlock-recovery-key-error"));
+        }
+        if let Some(failure) = form.failure.as_ref() {
+            view = view.child(Alert::error(
+                "unlock-recovery-error",
+                SharedString::from(failure.message()),
+            ));
         }
         view
     }

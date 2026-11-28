@@ -29,6 +29,7 @@ impl Workspace {
         match event {
             GlobalEvent::VaultUnlocked(payload) => {
                 self.session_vault = Some(payload.vault_id);
+                self.recovery_unlock = None;
                 self.boot.set_session(unifs_protocol::SessionState::Unlocked);
                 self.load_dashboard(cx);
             }
@@ -40,6 +41,7 @@ impl Workspace {
                 self.unlock.failure = None;
                 self.recovery = None;
                 self.create = None;
+                self.recovery_unlock = None;
                 self.recovery_dialog_open = false;
                 self.destination = Destination::Dashboard;
             }

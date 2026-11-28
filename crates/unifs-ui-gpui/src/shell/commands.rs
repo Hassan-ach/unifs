@@ -38,6 +38,12 @@ impl Workspace {
                     self.unlock.submitting = false;
                     self.unlock.failure = Some(failure);
                 }
+                Intent::UnlockWithRecoveryKey => {
+                    if let Some(form) = self.recovery_unlock.as_mut() {
+                        form.submitting = false;
+                        form.failure = Some(failure);
+                    }
+                }
                 Intent::ConnectMoreAccount
                 | Intent::DisconnectAccount(_)
                 | Intent::RemoveAccount(_) => {
@@ -124,6 +130,33 @@ impl Workspace {
                         self.unlock.failure =
                             Some(Failure::protocol(ProtocolError::RequestStreamClosed));
                     }
+                    (
+                        Some(Intent::UnlockWithRecoveryKey),
+                        CommandResult::VaultUnlocked {
+                            vault_id,
+                            envelope_revision,
+                            method,
+                            recovery_keys,
+                        },
+                    ) => {
+                        self.session_vault = Some(vault_id);
+                        self.envelope_revision = Some(envelope_revision);
+                        self.session_method = Some(method);
+                        self.recovery_unlock = None;
+                        self.recovery = recovery_keys.map(RecoveryKeys::new);
+                        self.recovery_close_requested = false;
+                        if self.recovery.is_none() {
+                            self.recovery_dialog_open = false;
+                        }
+                        self.boot.set_session(unifs_protocol::SessionState::Unlocked);
+                    }
+                    (Some(Intent::UnlockWithRecoveryKey), _) => {
+                        if let Some(form) = self.recovery_unlock.as_mut() {
+                            form.submitting = false;
+                            form.failure =
+                                Some(Failure::protocol(ProtocolError::RequestStreamClosed));
+                        }
+                    }
                     (Some(Intent::ConnectMoreAccount), CommandResult::AccountConnected { .. })
                     | (
                         Some(Intent::DisconnectAccount(_)),
@@ -180,6 +213,16 @@ impl Workspace {
                             self.unlock.field_error = Some(catalog::message_for(&error));
                         } else {
                             self.unlock.failure = Some(Failure::Bus(Box::new(error)));
+                        }
+                    }
+                    Some(Intent::UnlockWithRecoveryKey) => {
+                        if let Some(form) = self.recovery_unlock.as_mut() {
+                            form.submitting = false;
+                            if error.code.as_str().starts_with("app.recovery.") {
+                                form.key_error = Some(catalog::message_for(&error));
+                            } else {
+                                form.failure = Some(Failure::Bus(Box::new(error)));
+                            }
                         }
                     }
                     Some(

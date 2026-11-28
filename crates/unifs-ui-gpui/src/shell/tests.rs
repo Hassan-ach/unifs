@@ -318,6 +318,151 @@ fn a_wrong_password_stays_beside_the_field(cx: &mut TestAppContext) {
     .expect("window");
 }
 
+fn invalid_recovery_key() -> ErrorDto {
+    ErrorDto::new(
+        ErrorCode::new("app.recovery.invalid_key").expect("code"),
+        ErrorKind::UserActionRequired,
+        ErrorContext::new(),
+    )
+}
+
+#[gpui_kit::test]
+fn a_recovery_key_unlock_requires_a_matching_new_password(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Locked, vec![account()]);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-unlock");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("unlock-recovery", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("unlock-recovery-key", cx);
+        window.input("key-one", cx);
+        window.click("unlock-recovery-password", cx);
+        window.input("new horse", cx);
+        window.click("unlock-recovery-confirm", cx);
+        window.input("different horse", cx);
+        window.click("unlock-recovery-submit", cx);
+    })
+    .expect("window");
+    core.pump();
+    assert!(core.commands().is_empty());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("unlock-recovery-mismatch").value(),
+            Some("The new passwords do not match.")
+        );
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn an_invalid_recovery_key_stays_beside_the_field(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Locked, vec![account()]);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-unlock");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("unlock-recovery", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.script_command(vec![RequestEvent::Accepted, RequestEvent::Failed(invalid_recovery_key())]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("unlock-recovery-key", cx);
+        window.input("not-a-key", cx);
+        window.click("unlock-recovery-password", cx);
+        window.input("new horse", cx);
+        window.click("unlock-recovery-confirm", cx);
+        window.input("new horse", cx);
+        window.click("unlock-recovery-submit", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    assert_eq!(
+        core.commands().first().map(|entry| entry.1.kind()),
+        Some(unifs_protocol::CommandKind::UnlockWithRecoveryKey)
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("unlock-recovery-key-error").value(),
+            Some("That recovery key is not valid. Check it and try again.")
+        );
+        assert!(window.try_find("boot-unlock-recovery").is_some());
+        assert_ne!(window.find("unlock-recovery-submit").disabled(), Some(true));
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn unlocking_with_a_recovery_key_opens_the_replacement_keys(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Locked, vec![account()]);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-unlock");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("unlock-recovery", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::VaultUnlocked {
+            vault_id: VaultId::parse_str("33333333-3333-4333-8333-333333333333").expect("vault"),
+            envelope_revision: EnvelopeRevision(2),
+            method: UnlockMethod::RecoveryKey,
+            recovery_keys: Some(recovery_keys()),
+        }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("unlock-recovery-key", cx);
+        window.input("key-one", cx);
+        window.click("unlock-recovery-password", cx);
+        window.input("new horse", cx);
+        window.click("unlock-recovery-confirm", cx);
+        window.input("new horse", cx);
+        window.click("unlock-recovery-submit", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    assert_eq!(
+        core.commands().first().map(|entry| entry.1.kind()),
+        Some(unifs_protocol::CommandKind::UnlockWithRecoveryKey)
+    );
+    wait_for_surface(cx, &core, handle, "recovery-confirm");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("destination-title").is_some());
+    })
+    .expect("window");
+
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::RecoveryKeysConfirmed),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("recovery-confirm", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("recovery-confirm").is_none());
+        assert!(window.try_find("destination-title").is_some());
+    })
+    .expect("window");
+}
+
 #[gpui_kit::test]
 fn entering_the_password_commits_the_unlock_and_reaches_the_workspace(cx: &mut TestAppContext) {
     let core = FakeCore::new();

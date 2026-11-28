@@ -49,7 +49,7 @@ mod prelude {
     pub(crate) use crate::ports::UiPorts;
     pub(crate) use crate::recovery_keys::RecoveryKeys;
     pub(crate) use crate::state::{Bus, Failure, SyncModel};
-    pub(crate) use crate::unlock::Unlock;
+    pub(crate) use crate::unlock::{RecoveryUnlock, Unlock};
 
     pub(crate) use super::actions::*;
 }
@@ -68,6 +68,7 @@ pub struct Workspace {
     recovery_dialog_open: bool,
     recovery_close_requested: bool,
     unlock: Unlock,
+    recovery_unlock: Option<RecoveryUnlock>,
     unlock_focus_pending: bool,
     unlock_clear_pending: bool,
     destination: Destination,
@@ -134,6 +135,7 @@ impl Workspace {
             recovery_dialog_open: false,
             recovery_close_requested: false,
             unlock,
+            recovery_unlock: None,
             unlock_focus_pending: false,
             unlock_clear_pending: false,
             destination: Destination::Dashboard,
