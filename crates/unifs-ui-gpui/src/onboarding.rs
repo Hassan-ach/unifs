@@ -1,3 +1,8 @@
+use unifs_types::EncryptionMode;
+
+use gpui_kit::component::input::InputState;
+use gpui_kit::Entity;
+
 use crate::state::Failure;
 
 #[derive(Default)]
@@ -31,5 +36,31 @@ impl Onboarding {
 
     pub fn clear_failure(&mut self) {
         self.failure = None;
+    }
+}
+
+pub struct CreateVault {
+    pub password: Entity<InputState>,
+    pub confirm: Entity<InputState>,
+    pub encryption_default: EncryptionMode,
+    pub submitting: bool,
+    pub mismatch: bool,
+    pub failure: Option<Failure>,
+}
+
+impl CreateVault {
+    pub fn new(
+        password: Entity<InputState>,
+        confirm: Entity<InputState>,
+        encryption_default: EncryptionMode,
+    ) -> Self {
+        Self {
+            password,
+            confirm,
+            encryption_default,
+            submitting: false,
+            mismatch: false,
+            failure: None,
+        }
     }
 }

@@ -4,24 +4,33 @@ use std::sync::Arc;
 use gpui_kit::component::{
     alert::Alert,
     button::{Button, ButtonVariants as _},
+    clipboard::Clipboard,
+    input::{Input, InputContentType, InputState},
     label::Label,
     spinner::Spinner,
-    v_flex, ActiveTheme as _, Disableable as _,
+    switch::Switch,
+    v_flex, ActiveTheme as _, Disableable as _, WindowExt as _,
 };
 use gpui_kit::{
-    div, Context, IntoElement, ParentElement, Render, SharedString, Styled, Task, Window,
+    div, AppContext as _, Context, IntoElement, ParentElement, Render, SharedString, Styled, Task,
+    Window,
 };
-use unifs_protocol::{Command, CommandResult, CoreHandle, ProtocolError, RequestEvent};
-use unifs_types::{ProviderId, RequestId};
+use unifs_protocol::{
+    Command, CommandResult, CoreHandle, ProtocolError, RequestEvent, SecretString,
+};
+use unifs_types::{EncryptionMode, ProviderId, RequestId};
 
 use crate::boot::{self, BootModel, BootSurface};
-use crate::onboarding::Onboarding;
+use crate::onboarding::{CreateVault, Onboarding};
 use crate::ports::UiPorts;
+use crate::recovery_keys::RecoveryKeys;
 use crate::state::{Bus, Failure};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Intent {
     ConnectAccount,
+    CreateVault,
+    ConfirmRecoveryKeys,
 }
 
 pub struct Workspace {
@@ -29,6 +38,10 @@ pub struct Workspace {
     ports: UiPorts,
     boot: BootModel,
     onboarding: Onboarding,
+    create: Option<CreateVault>,
+    recovery: Option<RecoveryKeys>,
+    recovery_dialog_open: bool,
+    recovery_close_requested: bool,
     intents: HashMap<RequestId, Intent>,
     tasks: Vec<Task<()>>,
 }
@@ -45,6 +58,10 @@ impl Workspace {
             ports,
             boot: BootModel::default(),
             onboarding: Onboarding::default(),
+            create: None,
+            recovery: None,
+            recovery_dialog_open: false,
+            recovery_close_requested: false,
             intents: HashMap::new(),
             tasks: Vec::new(),
         };
@@ -104,6 +121,121 @@ impl Workspace {
         cx.notify();
     }
 
+    fn begin_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let password = cx.new(|cx| InputState::new(window, cx).placeholder("Password"));
+        let confirm = cx.new(|cx| InputState::new(window, cx).placeholder("Confirm password"));
+        self.create = Some(CreateVault::new(password, confirm, EncryptionMode::Plain));
+        let bus = self.bus.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let settings = boot::query(&bus, unifs_protocol::Query::GetSettings).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(unifs_protocol::QueryResult::Settings(snapshot)) = settings {
+                    if let Some(form) = this.create.as_mut() {
+                        form.encryption_default = snapshot.encryption_default;
+                    }
+                    cx.notify();
+                }
+            });
+        });
+        self.tasks.push(task);
+        cx.notify();
+    }
+
+    fn submit_create(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.create.as_ref() else {
+            return;
+        };
+        if form.submitting {
+            return;
+        }
+        let password = form.password.read(cx).value().to_string();
+        let confirm = form.confirm.read(cx).value().to_string();
+        if password.is_empty() || password != confirm {
+            if let Some(form) = self.create.as_mut() {
+                form.mismatch = true;
+                form.failure = None;
+            }
+            cx.notify();
+            return;
+        }
+        let mode = form.encryption_default;
+        if let Some(form) = self.create.as_mut() {
+            form.mismatch = false;
+            form.submitting = true;
+            form.failure = None;
+        }
+        self.submit(
+            Command::CreateVault {
+                password: SecretString::new(password),
+                encryption_default: mode,
+            },
+            Intent::CreateVault,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn confirm_recovery_keys(&mut self, cx: &mut Context<Self>) {
+        let Some(recovery) = self.recovery.as_mut() else {
+            return;
+        };
+        if recovery.is_confirming() {
+            return;
+        }
+        recovery.begin_confirm();
+        self.submit(Command::ConfirmRecoveryKeysSaved, Intent::ConfirmRecoveryKeys, cx);
+        cx.notify();
+    }
+
+    fn open_recovery_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(recovery) = self.recovery.as_ref() else {
+            return;
+        };
+        let keys = recovery.keys().clone();
+        let confirming = recovery.is_confirming();
+        let failure = recovery.failure().map(|failure| failure.message());
+        let this = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, _window, _cx| {
+            let mut content = v_flex().gap_3().child(Alert::warning(
+                "recovery-warning",
+                "Save these five keys now. They will not be shown again.",
+            ));
+            for (index, key) in keys.keys().iter().enumerate() {
+                content = content.child(
+                    gpui_kit::component::h_flex()
+                        .gap_2()
+                        .child(Label::new(format!("Key {}", index + 1)))
+                        .child(
+                            Clipboard::new(("recovery-copy", index))
+                                .value(key.expose_secret().to_owned()),
+                        ),
+                );
+            }
+            if let Some(message) = failure {
+                content =
+                    content.child(Alert::error("recovery-error", SharedString::from(message)));
+            }
+            let confirm = Button::new("recovery-confirm")
+                .primary()
+                .label("I saved the keys")
+                .loading(confirming)
+                .disabled(confirming)
+                .on_click({
+                    let this = this.clone();
+                    move |_, _, cx| {
+                        let _ = this.update(cx, |this, cx| this.confirm_recovery_keys(cx));
+                    }
+                });
+            dialog
+                .title("Save your recovery keys")
+                .overlay_closable(false)
+                .keyboard(false)
+                .close_button(false)
+                .child(content)
+                .footer(gpui_kit::component::dialog::DialogFooter::new().gap_2().child(confirm))
+        });
+    }
+
     fn submit(&mut self, command: Command, intent: Intent, cx: &mut Context<Self>) {
         match self.bus.submit(command) {
             Ok(submission) => {
@@ -125,6 +257,17 @@ impl Workspace {
             }
             Err(failure) => match intent {
                 Intent::ConnectAccount => self.onboarding.fail(failure),
+                Intent::CreateVault => {
+                    if let Some(form) = self.create.as_mut() {
+                        form.submitting = false;
+                        form.failure = Some(failure);
+                    }
+                }
+                Intent::ConfirmRecoveryKeys => {
+                    if let Some(recovery) = self.recovery.as_mut() {
+                        recovery.fail(failure);
+                    }
+                }
             },
         }
     }
@@ -149,13 +292,58 @@ impl Workspace {
                         self.onboarding.finish();
                         self.onboarding.fail(Failure::protocol(ProtocolError::RequestStreamClosed));
                     }
+                    (
+                        Some(Intent::CreateVault),
+                        CommandResult::VaultCreated { recovery_keys, .. },
+                    ) => {
+                        self.create = None;
+                        self.boot.set_session(unifs_protocol::SessionState::Unlocked);
+                        self.recovery = recovery_keys.map(RecoveryKeys::new);
+                        self.recovery_close_requested = false;
+                        if self.recovery.is_none() {
+                            self.recovery_dialog_open = false;
+                        }
+                    }
+                    (Some(Intent::CreateVault), _) => {
+                        if let Some(form) = self.create.as_mut() {
+                            form.submitting = false;
+                            form.failure =
+                                Some(Failure::protocol(ProtocolError::RequestStreamClosed));
+                        }
+                    }
+                    (Some(Intent::ConfirmRecoveryKeys), CommandResult::RecoveryKeysConfirmed) => {
+                        if let Some(recovery) = self.recovery.as_mut() {
+                            recovery.finish();
+                        }
+                        self.recovery = None;
+                        self.recovery_close_requested = true;
+                        self.boot.set_session(unifs_protocol::SessionState::Unlocked);
+                    }
+                    (Some(Intent::ConfirmRecoveryKeys), _) => {
+                        if let Some(recovery) = self.recovery.as_mut() {
+                            recovery.fail(Failure::protocol(ProtocolError::RequestStreamClosed));
+                        }
+                    }
                     _ => {}
                 }
             }
             RequestEvent::Failed(error) => {
                 self.intents.remove(&request_id);
-                if let Some(Intent::ConnectAccount) = intent {
-                    self.onboarding.fail(Failure::Bus(Box::new(error)));
+                let failure = Failure::Bus(Box::new(error));
+                match intent {
+                    Some(Intent::ConnectAccount) => self.onboarding.fail(failure),
+                    Some(Intent::CreateVault) => {
+                        if let Some(form) = self.create.as_mut() {
+                            form.submitting = false;
+                            form.failure = Some(failure);
+                        }
+                    }
+                    Some(Intent::ConfirmRecoveryKeys) => {
+                        if let Some(recovery) = self.recovery.as_mut() {
+                            recovery.fail(failure);
+                        }
+                    }
+                    None => {}
                 }
             }
         }
@@ -189,8 +377,8 @@ impl Workspace {
         view
     }
 
-    fn render_interrupted(&self) -> impl IntoElement {
-        centered()
+    fn render_interrupted(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut view = centered()
             .child(Label::new("Finish setting up your vault").id("boot-interrupted"))
             .child(
                 Label::new("A storage account is connected, but no vault is ready yet.")
@@ -200,9 +388,77 @@ impl Workspace {
                 div()
                     .flex()
                     .gap_2()
-                    .child(Button::new("boot-create").primary().label("Create a new vault"))
+                    .child(
+                        Button::new("boot-create").primary().label("Create a new vault").on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.begin_create(window, cx);
+                            }),
+                        ),
+                    )
                     .child(Button::new("boot-restore").outline().label("Restore existing data")),
+            );
+        if let Some(failure) = self.onboarding.failure() {
+            view =
+                view.child(Alert::error("onboarding-error", SharedString::from(failure.message())));
+        }
+        view
+    }
+
+    fn render_create(&self, form: &CreateVault, cx: &mut Context<Self>) -> impl IntoElement {
+        let encrypted = form.encryption_default == EncryptionMode::Encrypted;
+        let mut view = centered()
+            .child(Label::new("Create your vault").id("setup-title"))
+            .child(
+                Label::new("Choose a password and how files are stored by default.")
+                    .id("setup-detail"),
             )
+            .child(
+                Input::new(&form.password)
+                    .id("setup-password")
+                    .content_type(InputContentType::Password)
+                    .mask_toggle(),
+            )
+            .child(
+                Input::new(&form.confirm)
+                    .id("setup-confirm")
+                    .content_type(InputContentType::Password),
+            )
+            .child(
+                Switch::new("setup-encrypt")
+                    .checked(encrypted)
+                    .label("Encrypt files by default")
+                    .on_change(cx.listener(|this, checked, _, cx| {
+                        if let Some(form) = this.create.as_mut() {
+                            form.encryption_default = if *checked {
+                                EncryptionMode::Encrypted
+                            } else {
+                                EncryptionMode::Plain
+                            };
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("setup-submit")
+                    .primary()
+                    .label("Create vault")
+                    .loading(form.submitting)
+                    .disabled(form.submitting)
+                    .on_click(cx.listener(|this, _, _, cx| this.submit_create(cx))),
+            )
+            .child(Button::new("setup-back").ghost().label("Back").on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.create = None;
+                    cx.notify();
+                },
+            )));
+        if form.mismatch {
+            view = view.child(Label::new("The passwords do not match.").id("setup-mismatch"));
+        }
+        if let Some(failure) = form.failure.as_ref() {
+            view = view.child(Alert::error("setup-error", SharedString::from(failure.message())));
+        }
+        view
     }
 
     fn render_unlock(&self) -> impl IntoElement {
@@ -230,12 +486,26 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.recovery_close_requested {
+            self.recovery_close_requested = false;
+            if self.recovery_dialog_open {
+                self.recovery_dialog_open = false;
+                window.close_dialog(cx);
+            }
+        }
+        if self.recovery.is_some() && !self.recovery_dialog_open {
+            self.recovery_dialog_open = true;
+            self.open_recovery_dialog(window, cx);
+        }
         let surface = self.boot.surface();
         let body: gpui_kit::AnyElement = match surface {
             BootSurface::Loading => self.render_loading().into_any_element(),
             BootSurface::FirstUse => self.render_first_use(cx).into_any_element(),
-            BootSurface::InterruptedOnboarding => self.render_interrupted().into_any_element(),
+            BootSurface::InterruptedOnboarding => match self.create.as_ref() {
+                Some(form) => self.render_create(form, cx).into_any_element(),
+                None => self.render_interrupted(cx).into_any_element(),
+            },
             BootSurface::Unlock => self.render_unlock().into_any_element(),
             BootSurface::Workspace => self.render_workspace().into_any_element(),
             BootSurface::Failed(failure) => self.render_failure(failure, cx).into_any_element(),

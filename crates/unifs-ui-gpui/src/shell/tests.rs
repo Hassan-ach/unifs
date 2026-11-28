@@ -6,9 +6,9 @@ use gpui_kit::{
 };
 use unifs_protocol::{
     AccountList, AccountSummary, CommandResult, ErrorDto, ProtocolError, QueryReply, QueryResult,
-    RequestEvent, SessionState, SessionStateReport,
+    RecoveryKeySet, RequestEvent, SecretString, SessionState, SessionStateReport,
 };
-use unifs_types::{AccountId, AccountRole, AccountStatus, ProviderId};
+use unifs_types::{AccountId, AccountRole, AccountStatus, EncryptionMode, ProviderId, VaultId};
 
 use crate::ports::UiPorts;
 use crate::shell::Workspace;
@@ -39,6 +39,23 @@ fn script_boot(core: &FakeCore, session: SessionState, accounts: Vec<AccountSumm
         state: session,
     })));
     core.script_query(QueryReply::Ok(QueryResult::Accounts(AccountList { accounts })));
+}
+
+fn recovery_keys() -> RecoveryKeySet {
+    RecoveryKeySet::new([
+        SecretString::new("key-one"),
+        SecretString::new("key-two"),
+        SecretString::new("key-three"),
+        SecretString::new("key-four"),
+        SecretString::new("key-five"),
+    ])
+}
+
+fn script_settings(core: &FakeCore) {
+    core.script_query(QueryReply::Ok(QueryResult::Settings(unifs_protocol::SettingsSnapshot {
+        encryption_default: EncryptionMode::Plain,
+        password_at_launch: false,
+    })));
 }
 
 fn open(
@@ -238,4 +255,102 @@ fn a_failed_connect_shows_the_catalog_message_and_re_enables_the_action(cx: &mut
     .expect("window");
     core.pump();
     assert_eq!(core.commands().len(), 2, "the action is available again");
+}
+
+#[gpui_kit::test]
+fn a_password_mismatch_keeps_the_create_form_without_submitting(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::NoVault, vec![account()]);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-interrupted");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("boot-create", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    script_settings(&core);
+    core.pump();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("setup-password", cx);
+        window.input("correct horse", cx);
+        window.click("setup-confirm", cx);
+        window.input("different horse", cx);
+        window.click("setup-submit", cx);
+    })
+    .expect("window");
+    core.pump();
+    assert!(core.commands().is_empty());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("setup-mismatch").value(), Some("The passwords do not match."));
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn creating_a_vault_shows_the_keys_and_requires_confirmation(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::NoVault, vec![account()]);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-interrupted");
+
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::VaultCreated {
+            vault_id: VaultId::parse_str("33333333-3333-4333-8333-333333333333").expect("vault"),
+            encryption_default: EncryptionMode::Plain,
+            recovery_keys: Some(recovery_keys()),
+        }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("boot-create", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    script_settings(&core);
+    core.pump();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("setup-password", cx);
+        window.input("correct horse", cx);
+        window.click("setup-confirm", cx);
+        window.input("correct horse", cx);
+        window.click("setup-submit", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    assert_eq!(core.commands().len(), 1);
+    assert_eq!(
+        core.commands().first().map(|entry| entry.1.kind()),
+        Some(unifs_protocol::CommandKind::CreateVault)
+    );
+
+    wait_for_surface(cx, &core, handle, "recovery-confirm");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("boot-workspace").is_some());
+    })
+    .expect("window");
+
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::RecoveryKeysConfirmed),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("recovery-confirm", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("recovery-confirm").is_none());
+        assert!(window.try_find("boot-workspace").is_some());
+    })
+    .expect("window");
 }

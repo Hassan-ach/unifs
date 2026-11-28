@@ -5,6 +5,7 @@ pub mod catalog;
 pub mod error;
 pub mod onboarding;
 pub mod ports;
+pub mod recovery_keys;
 pub mod shell;
 pub mod state;
 
