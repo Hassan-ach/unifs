@@ -508,6 +508,35 @@ async fn search_stats_and_operations_reflect_committed_work() {
 }
 
 #[tokio::test]
+async fn sync_state_events_report_pending_local_work() {
+    let harness = ready_harness().await;
+    harness.files.put("/in/pending.txt", b"data");
+    let mut events = harness.app.handle();
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/pending.txt")],
+            encryption: None,
+        })
+        .await;
+    assert!(matches!(common::completed(&upload), CommandResult::UploadCompleted { .. }));
+    let mut saw_running = false;
+    let mut saw_drained = false;
+    while let Ok(Some(event)) = events.try_next_event() {
+        if let GlobalEvent::SyncStateChanged(change) = event {
+            if change.pending_local_changes == 1 {
+                saw_running = true;
+            }
+            if saw_running && change.pending_local_changes == 0 {
+                saw_drained = true;
+            }
+        }
+    }
+    assert!(saw_running, "an upload in flight should report one pending local change");
+    assert!(saw_drained, "the finished upload should report no pending local changes");
+}
+
+#[tokio::test]
 async fn polling_applies_a_remote_change_record_and_broadcasts_sync_state() {
     let harness = common::build_harness();
     harness.submit_and_wait(connect_command()).await;

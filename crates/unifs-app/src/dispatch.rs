@@ -5,8 +5,8 @@ use tokio::runtime::Handle;
 use tokio::sync::watch;
 use tokio::sync::Mutex;
 use unifs_protocol::{
-    Command, CommandRequest, CommandResult, QueryEnvelope, QueryReply, RequestEvent,
-    RequestEventSender,
+    Command, CommandRequest, CommandResult, GlobalEvent, OperationKind, QueryEnvelope, QueryReply,
+    RequestEvent, RequestEventSender, SyncState, SyncStateChanged,
 };
 use unifs_types::RequestId;
 
@@ -74,14 +74,21 @@ async fn handle_command(
     match operations.register(request_id, kind) {
         Registration::New(new_operation) => {
             let _ = events.send(RequestEvent::Accepted);
+            let mutates = ops::is_mutation(OperationKind::from(kind));
             if new_operation.cancel.is_cancelled() {
                 let terminal = RequestEvent::Failed(
                     AppError::OperationCancelled.to_dto(Some(request_id), None),
                 );
                 let _ = events.send(operations.finish(request_id, terminal));
+                if mutates {
+                    emit_sync_change(&state, &operations).await;
+                }
                 return;
             }
             operations.mark_running(request_id);
+            if mutates {
+                emit_sync_change(&state, &operations).await;
+            }
             let terminal = if let Command::CancelOperation { target_request_id } = &command {
                 match operations.cancel(*target_request_id) {
                     Ok(()) => RequestEvent::Completed(CommandResult::OperationCancelled {
@@ -93,6 +100,9 @@ async fn handle_command(
                 execute(&state, request_id, &command, &events, &new_operation.cancel).await
             };
             let terminal = operations.finish(request_id, terminal);
+            if mutates {
+                emit_sync_change(&state, &operations).await;
+            }
             let _ = events.send(terminal);
             tracing::info!(command = ?kind, "command.finished");
         }
@@ -111,6 +121,17 @@ async fn handle_command(
             let _ = events.send(event);
         }
     }
+}
+
+async fn emit_sync_change(state: &Arc<Mutex<CoreState>>, operations: &OperationRegistry) {
+    let guard = state.lock().await;
+    let sync = if guard.sync_paused { SyncState::PausedForRotation } else { SyncState::Idle };
+    let revision = guard.applied.applied_through();
+    let _ = guard.global.try_broadcast(GlobalEvent::SyncStateChanged(SyncStateChanged {
+        state: sync,
+        last_synced_revision: Some(revision),
+        pending_local_changes: operations.running_mutations(),
+    }));
 }
 
 async fn execute(

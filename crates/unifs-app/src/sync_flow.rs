@@ -13,7 +13,7 @@ fn emit(state: &CoreState, sync: unifs_protocol::SyncState, revision: Option<Vau
     let _ = state.global.try_broadcast(GlobalEvent::SyncStateChanged(SyncStateChanged {
         state: sync,
         last_synced_revision: revision,
-        pending_local_changes: 0,
+        pending_local_changes: state.operations.running_mutations(),
     }));
 }
 

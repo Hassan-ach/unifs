@@ -178,6 +178,31 @@ impl OperationRegistry {
             })
             .collect()
     }
+
+    pub(crate) fn running_mutations(&self) -> u32 {
+        let Ok(inner) = self.inner.lock() else {
+            return 0;
+        };
+        let count = inner
+            .entries
+            .values()
+            .filter(|entry| {
+                matches!(entry.state, OperationState::Pending | OperationState::Running)
+                    && is_mutation(entry.kind)
+            })
+            .count();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+}
+
+pub(crate) fn is_mutation(kind: OperationKind) -> bool {
+    !matches!(
+        kind,
+        OperationKind::UnlockVault
+            | OperationKind::UnlockWithRecoveryKey
+            | OperationKind::DownloadFile
+            | OperationKind::CancelOperation
+    )
 }
 
 pub(crate) async fn wait_terminal(
@@ -286,6 +311,37 @@ mod tests {
             }
             other => panic!("expected the cancelled terminal, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn running_mutations_counts_only_live_mutating_operations() {
+        let registry = OperationRegistry::new();
+        let upload = id(8);
+        let _ = registry.register(upload, CommandKind::UploadFiles);
+        assert_eq!(registry.running_mutations(), 1);
+        registry.mark_running(upload);
+        assert_eq!(registry.running_mutations(), 1);
+        let download = id(9);
+        let _ = registry.register(download, CommandKind::DownloadFile);
+        registry.mark_running(download);
+        assert_eq!(registry.running_mutations(), 1);
+        let rename = id(10);
+        let _ = registry.register(rename, CommandKind::Rename);
+        assert_eq!(registry.running_mutations(), 2);
+        registry.finish(
+            upload,
+            RequestEvent::Completed(CommandResult::VaultKeyRotated {
+                key_version: unifs_types::KeyVersion(2),
+                envelope_revision: unifs_types::EnvelopeRevision(3),
+                recovery_keys: None,
+            }),
+        );
+        assert_eq!(registry.running_mutations(), 1);
+        registry.finish(
+            rename,
+            RequestEvent::Failed(AppError::InvalidErrorCode.to_dto(Some(rename), None)),
+        );
+        assert_eq!(registry.running_mutations(), 0);
     }
 
     #[test]

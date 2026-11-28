@@ -75,7 +75,7 @@ fn emit_sync(state: &CoreState, revision: Option<VaultRevision>) {
     let _ = state.global.try_broadcast(GlobalEvent::SyncStateChanged(SyncStateChanged {
         state: unifs_protocol::SyncState::Idle,
         last_synced_revision: revision,
-        pending_local_changes: 0,
+        pending_local_changes: state.operations.running_mutations(),
     }));
 }
 
@@ -529,7 +529,7 @@ pub(crate) async fn rebuild_from_cloud(
         let _ = state.global.try_broadcast(GlobalEvent::SyncStateChanged(SyncStateChanged {
             state: unifs_protocol::SyncState::Conflict,
             last_synced_revision: Some(last_revision),
-            pending_local_changes: 0,
+            pending_local_changes: state.operations.running_mutations(),
         }));
     }
     Ok(CommandResult::VaultUnlocked { vault_id, envelope_revision, method, recovery_keys })
