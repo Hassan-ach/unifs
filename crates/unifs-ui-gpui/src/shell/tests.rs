@@ -647,6 +647,46 @@ fn searching_from_the_files_screen_shows_the_result_set(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn the_settings_screen_shows_session_info_and_sets_encryption(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(&core);
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-4", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "settings-title");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("settings-session").value(), Some("State: Unlocked"));
+        assert_eq!(window.find("settings-method").value(), Some("Unlock method: -"));
+        assert!(window.try_find("settings-launch-note").is_some());
+    })
+    .expect("window");
+
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::EncryptionDefaultSet {
+            mode: EncryptionMode::Encrypted,
+        }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("settings-encryption", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    assert_eq!(
+        core.commands().last().map(|entry| entry.1.kind()),
+        Some(unifs_protocol::CommandKind::SetEncryptionDefault)
+    );
+    let encryption = cx.update(|cx| view.read(cx).dashboard.encryption);
+    assert_eq!(encryption, Some(EncryptionMode::Encrypted));
+}
+
+#[gpui_kit::test]
 fn the_accounts_screen_lists_connects_and_disconnects(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::Unlocked, vec![account()]);

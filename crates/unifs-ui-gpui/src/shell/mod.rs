@@ -104,6 +104,7 @@ enum Intent {
     ConnectMoreAccount,
     DisconnectAccount(unifs_types::AccountId),
     RemoveAccount(unifs_types::AccountId),
+    SetEncryption(EncryptionMode),
 }
 
 pub struct Workspace {
@@ -123,6 +124,10 @@ pub struct Workspace {
     recovery_present: Option<(u8, u8)>,
     dashboard: Dashboard,
     accounts_failure: Option<Failure>,
+    settings_failure: Option<Failure>,
+    session_vault: Option<unifs_types::VaultId>,
+    session_method: Option<unifs_protocol::UnlockMethod>,
+    envelope_revision: Option<unifs_types::EnvelopeRevision>,
     files: Files,
     files_table: gpui_kit::Entity<TableState<FilesDelegate>>,
     files_loaded: bool,
@@ -191,6 +196,10 @@ impl Workspace {
             recovery_present: None,
             dashboard: Dashboard::default(),
             accounts_failure: None,
+            settings_failure: None,
+            session_vault: None,
+            session_method: None,
+            envelope_revision: None,
             files: Files::default(),
             files_table,
             files_loaded: false,
@@ -420,6 +429,11 @@ impl Workspace {
         self.load_folder(entry.node_id, path, cx);
     }
 
+    fn set_encryption_default(&mut self, mode: EncryptionMode, cx: &mut Context<Self>) {
+        self.settings_failure = None;
+        self.submit(Command::SetEncryptionDefault { mode }, Intent::SetEncryption(mode), cx);
+    }
+
     fn connect_more(&mut self, cx: &mut Context<Self>) {
         self.accounts_failure = None;
         self.submit(
@@ -545,7 +559,8 @@ impl Workspace {
 
     fn apply_global_event(&mut self, event: GlobalEvent, cx: &mut Context<Self>) {
         match event {
-            GlobalEvent::VaultUnlocked(_) => {
+            GlobalEvent::VaultUnlocked(payload) => {
+                self.session_vault = Some(payload.vault_id);
                 self.boot.set_session(unifs_protocol::SessionState::Unlocked);
                 self.load_dashboard(cx);
             }
@@ -777,6 +792,9 @@ impl Workspace {
                 | Intent::RemoveAccount(_) => {
                     self.accounts_failure = Some(failure);
                 }
+                Intent::SetEncryption(_) => {
+                    self.settings_failure = Some(failure);
+                }
             },
         }
     }
@@ -803,8 +821,9 @@ impl Workspace {
                     }
                     (
                         Some(Intent::CreateVault),
-                        CommandResult::VaultCreated { recovery_keys, .. },
+                        CommandResult::VaultCreated { vault_id, recovery_keys, .. },
                     ) => {
+                        self.session_vault = Some(vault_id);
                         self.create = None;
                         self.boot.set_session(unifs_protocol::SessionState::Unlocked);
                         self.recovery = recovery_keys.map(RecoveryKeys::new);
@@ -833,7 +852,15 @@ impl Workspace {
                             recovery.fail(Failure::protocol(ProtocolError::RequestStreamClosed));
                         }
                     }
-                    (Some(Intent::Unlock), CommandResult::VaultUnlocked { .. }) => {
+                    (
+                        Some(Intent::Unlock),
+                        CommandResult::VaultUnlocked {
+                            vault_id, envelope_revision, method, ..
+                        },
+                    ) => {
+                        self.session_vault = Some(vault_id);
+                        self.envelope_revision = Some(envelope_revision);
+                        self.session_method = Some(method);
                         self.unlock.submitting = false;
                         self.unlock.empty = false;
                         self.unlock.field_error = None;
@@ -863,6 +890,17 @@ impl Workspace {
                         _,
                     ) => {
                         self.accounts_failure =
+                            Some(Failure::protocol(ProtocolError::RequestStreamClosed));
+                    }
+                    (
+                        Some(Intent::SetEncryption(_)),
+                        CommandResult::EncryptionDefaultSet { mode },
+                    ) => {
+                        self.dashboard.encryption = Some(mode);
+                        self.settings_failure = None;
+                    }
+                    (Some(Intent::SetEncryption(_)), _) => {
+                        self.settings_failure =
                             Some(Failure::protocol(ProtocolError::RequestStreamClosed));
                     }
                     _ => {}
@@ -899,6 +937,9 @@ impl Workspace {
                         | Intent::RemoveAccount(_),
                     ) => {
                         self.accounts_failure = Some(Failure::Bus(Box::new(error)));
+                    }
+                    Some(Intent::SetEncryption(_)) => {
+                        self.settings_failure = Some(Failure::Bus(Box::new(error)));
                     }
                     None => {}
                 }
@@ -1105,10 +1146,67 @@ impl Workspace {
             Destination::Dashboard => self.render_dashboard(cx).into_any_element(),
             Destination::Files => self.render_files(cx),
             Destination::Accounts => self.render_accounts(cx),
+            Destination::Settings => self.render_settings(cx),
             other => centered()
                 .child(Label::new(other.title()).id(other.element_id()))
                 .into_any_element(),
         }
+    }
+
+    fn render_settings(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let encryption = self.dashboard.encryption.unwrap_or(EncryptionMode::Plain);
+        let encrypted = encryption == EncryptionMode::Encrypted;
+        let session = match self.boot.session() {
+            Some(unifs_protocol::SessionState::NoVault) => "No vault",
+            Some(unifs_protocol::SessionState::Locked) => "Locked",
+            Some(unifs_protocol::SessionState::Unlocked) => "Unlocked",
+            None => "Unknown",
+        };
+        let vault =
+            self.session_vault.map_or_else(|| "-".to_owned(), |vault_id| vault_id.to_string());
+        let method =
+            self.session_method.map_or_else(|| "-".to_owned(), |method| format!("{method:?}"));
+        let revision = self
+            .sync
+            .last_revision()
+            .map_or_else(|| "-".to_owned(), |revision| revision.0.to_string());
+        let envelope = self
+            .envelope_revision
+            .map_or_else(|| "-".to_owned(), |revision| revision.0.to_string());
+        let mut view = v_flex()
+            .gap_3()
+            .p_4()
+            .size_full()
+            .child(Label::new("Settings").id("settings-title"))
+            .child(Label::new("Encryption default").id("settings-encryption-title"))
+            .child(
+                Switch::new("settings-encryption")
+                    .checked(encrypted)
+                    .label("Encrypt new files by default")
+                    .on_change(cx.listener(|this, checked, _, cx| {
+                        let mode = if *checked {
+                            EncryptionMode::Encrypted
+                        } else {
+                            EncryptionMode::Plain
+                        };
+                        this.set_encryption_default(mode, cx);
+                    })),
+            )
+            .child(Label::new("Session").id("settings-session-title"))
+            .child(Label::new(format!("State: {session}")).id("settings-session"))
+            .child(Label::new(format!("Vault: {vault}")).id("settings-vault"))
+            .child(Label::new(format!("Unlock method: {method}")).id("settings-method"))
+            .child(Label::new(format!("Vault revision: {revision}")).id("settings-revision"))
+            .child(Label::new(format!("Envelope revision: {envelope}")).id("settings-envelope"))
+            .child(
+                Label::new("Password at launch is not configurable in this release.")
+                    .id("settings-launch-note"),
+            );
+        if let Some(failure) = self.settings_failure.as_ref() {
+            view =
+                view.child(Alert::error("settings-error", SharedString::from(failure.message())));
+        }
+        view.into_any_element()
     }
 
     fn render_accounts(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
