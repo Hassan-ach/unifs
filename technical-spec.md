@@ -169,7 +169,7 @@ All values below are defaults loaded from a `config.toml` with in-code fallbacks
 | UI to core | Query | Returns exactly one reply; read-only, served from SQLite |
 | Core to UI | Event | Global broadcast of non-sensitive state changes |
 
-- **Commands** change state: `ConnectAccount`, `DisconnectAccount`, `RemoveAccount`, `CreateVault`, `UnlockVault`, `UnlockWithRecoveryKey`, `ChangePassword`, `RegenerateRecoveryKeys`, `RotateVaultKey`, `UploadFiles`, `DownloadFile`, `CreateFolder`, `Rename`, `Move`, `Delete`, `SetEncryptionDefault`, `CancelOperation`.
+- **Commands** change state: `ConnectAccount`, `DisconnectAccount`, `RemoveAccount`, `CreateVault`, `UnlockVault`, `UnlockWithRecoveryKey`, `ChangePassword`, `RegenerateRecoveryKeys`, `ConfirmRecoveryKeysSaved`, `RotateVaultKey`, `UploadFiles`, `DownloadFile`, `CreateFolder`, `Rename`, `Move`, `Delete`, `SetEncryptionDefault`, `CancelOperation`.
 - **Queries** read: `ListFolder`, `GetFile`, `Search`, `ListAccounts`, `GetStorageStats`, `GetRecoveryStatus`, `GetSettings`, `GetOperations`.
 - **Per-request events** (only for the caller): `Accepted`, `Progress`, `Completed(result)`, `Failed(error)`. Results that carry secrets, such as the new recovery keys, travel **only** on this stream.
 - **Global events** (broadcast to every subscriber, never sensitive): `SyncStateChanged`, `AccountStatusChanged`, `FileFlagged`, `RecoveryStatusChanged`, `VaultLocked`, `VaultUnlocked`, `OperationProgress`.
@@ -379,7 +379,7 @@ After a crash, the journal resumes from the last completed state. The new Vault 
 
 **Recovery-set replacement** (blueprint 4.7):
 `Generated → NewCopiesUploaded → EnvelopeUploaded (if the operation changes it) → UserConfirmed → OldCopiesDeleted → Done`.
-The journal stores the new lookup IDs, **never the recovery keys.** A crash before `UserConfirmed` cannot resume (the new keys were never confirmed saved), so it rolls back: the new copies are deleted and the old set still works.
+The journal stores the new and previous lookup IDs, **never the recovery keys.** `RegenerateRecoveryKeys` and `UnlockWithRecoveryKey` upload the new copies, stop at `NewCopiesUploaded`, and return the new keys. `ConfirmRecoveryKeysSaved` moves the journal to `UserConfirmed`, deletes the previous set by its stored lookup IDs, and finishes. A crash before confirmation rolls back: the new copies are deleted and the old set still works.
 
 ---
 

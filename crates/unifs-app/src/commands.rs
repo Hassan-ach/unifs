@@ -55,6 +55,9 @@ pub(crate) async fn execute(
             vault_flow::regenerate_recovery(state, request_id, password.expose_secret().as_bytes())
                 .await
         }
+        Command::ConfirmRecoveryKeysSaved => {
+            vault_flow::confirm_recovery_keys(state, request_id).await
+        }
         Command::RotateVaultKey { password } => {
             vault_flow::rotate(state, request_id, password.expose_secret().as_bytes()).await
         }

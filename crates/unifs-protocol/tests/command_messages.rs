@@ -57,6 +57,7 @@ fn command_samples() -> Vec<(Command, CommandKind)> {
             Command::RegenerateRecoveryKeys { password: password() },
             CommandKind::RegenerateRecoveryKeys,
         ),
+        (Command::ConfirmRecoveryKeysSaved, CommandKind::ConfirmRecoveryKeysSaved),
         (Command::RotateVaultKey { password: password() }, CommandKind::RotateVaultKey),
         (
             Command::UploadFiles {

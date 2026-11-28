@@ -217,6 +217,7 @@ fn operation_kind_mirrors_every_command_kind() {
         (CommandKind::UnlockWithRecoveryKey, OperationKind::UnlockWithRecoveryKey),
         (CommandKind::ChangePassword, OperationKind::ChangePassword),
         (CommandKind::RegenerateRecoveryKeys, OperationKind::RegenerateRecoveryKeys),
+        (CommandKind::ConfirmRecoveryKeysSaved, OperationKind::ConfirmRecoveryKeysSaved),
         (CommandKind::RotateVaultKey, OperationKind::RotateVaultKey),
         (CommandKind::UploadFiles, OperationKind::UploadFiles),
         (CommandKind::DownloadFile, OperationKind::DownloadFile),

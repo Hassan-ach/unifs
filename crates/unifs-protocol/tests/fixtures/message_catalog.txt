@@ -7,6 +7,7 @@ command.UnlockVault
 command.UnlockWithRecoveryKey
 command.ChangePassword
 command.RegenerateRecoveryKeys
+command.ConfirmRecoveryKeysSaved
 command.RotateVaultKey
 command.UploadFiles
 command.DownloadFile
@@ -23,6 +24,7 @@ command_result.VaultCreated
 command_result.VaultUnlocked
 command_result.PasswordChanged
 command_result.RecoveryKeysRegenerated
+command_result.RecoveryKeysConfirmed
 command_result.VaultKeyRotated
 command_result.UploadCompleted
 command_result.DownloadCompleted

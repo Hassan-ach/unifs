@@ -169,6 +169,8 @@ async fn a_used_recovery_key_cannot_open_the_vault_again() {
         })
         .await;
     assert!(matches!(common::completed(&first), CommandResult::VaultUnlocked { .. }));
+    let confirmed = harness.submit_and_wait(Command::ConfirmRecoveryKeysSaved).await;
+    assert!(matches!(common::completed(&confirmed), CommandResult::RecoveryKeysConfirmed));
     let second = harness
         .submit_and_wait(Command::UnlockWithRecoveryKey {
             recovery_key: SecretString::new(key),
@@ -200,6 +202,8 @@ async fn a_regenerated_set_invalidates_the_previous_recovery_keys() {
         common::completed(&regenerated),
         CommandResult::RecoveryKeysRegenerated { .. }
     ));
+    let confirmed = harness.submit_and_wait(Command::ConfirmRecoveryKeysSaved).await;
+    assert!(matches!(common::completed(&confirmed), CommandResult::RecoveryKeysConfirmed));
     let attempt = harness
         .submit_and_wait(Command::UnlockWithRecoveryKey {
             recovery_key: SecretString::new(old_key),
@@ -207,6 +211,15 @@ async fn a_regenerated_set_invalidates_the_previous_recovery_keys() {
         })
         .await;
     assert_eq!(common::failed(&attempt).code.as_str(), "app.recovery.copy_missing");
+}
+
+#[tokio::test]
+async fn confirming_recovery_keys_without_a_pending_set_fails() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let events = harness.submit_and_wait(Command::ConfirmRecoveryKeysSaved).await;
+    assert_eq!(common::failed(&events).code.as_str(), "app.operation.not_found");
 }
 
 #[tokio::test]
@@ -246,6 +259,8 @@ async fn recovery_keys_are_returned_once_and_open_the_vault() {
     };
     assert!(!keys.keys()[0].expose_secret().is_empty());
     assert!(!format!("{keys:?}").contains(keys.keys()[0].expose_secret()));
+    let confirmed = harness.submit_and_wait(Command::ConfirmRecoveryKeysSaved).await;
+    assert!(matches!(common::completed(&confirmed), CommandResult::RecoveryKeysConfirmed));
     let recovery = keys.keys()[0].expose_secret().to_owned();
     let events = harness
         .submit_and_wait(Command::UnlockWithRecoveryKey {

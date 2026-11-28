@@ -125,14 +125,14 @@ All operations are pure, infallible or return `protocol::Error`; no operation pe
 | command_envelope_into_parts | `CommandEnvelope` | Pair of `RequestId` and `Command` | — | — | — |
 | command_envelope_idempotency_key | `CommandEnvelope` reference | `IdempotencyKey` | — | Key wraps exactly the request identifier | — |
 | classify_submission | Two `CommandEnvelope` references | `ReplayState` | — | Equal identifiers produce `Replay`; different identifiers produce `FirstSubmission`; payload and command kind are not part of identity | — |
-| command_kind | `Command` reference | `CommandKind` | — | One-to-one with the seventeen command variants | — |
+| command_kind | `Command` reference | `CommandKind` | — | One-to-one with the eighteen command variants | — |
 | command_contains_secret | `Command` reference | Boolean | — | True exactly for the six password- or recovery-key-bearing variants | — |
 
 The command identifier is private and has no default. A command cannot be submitted through `CoreHandle` except as an envelope, so every submission has an identifier and the identifier alone decides replay. Queries have no identifier because they are read-only.
 
 ### 4.4 Commands
 
-The seventeen commands are exactly those in technical-spec.md 5.1. `ConnectAccount` also covers reconnection of a disconnected account. `UnlockWithRecoveryKey` carries the mandatory new password from blueprint.md 4.6 and 13.2, so the recovery flow is one request. `CancelOperation` targets the request identifier of the long-running operation to cancel.
+The eighteen commands are exactly those in technical-spec.md 5.1. `ConnectAccount` also covers reconnection of a disconnected account. `UnlockWithRecoveryKey` carries the mandatory new password from blueprint.md 4.6 and 13.2, so the recovery flow is one request. `ConfirmRecoveryKeysSaved` confirms that the new recovery keys were saved and allows the previous set to be deleted. `CancelOperation` targets the request identifier of the long-running operation to cancel.
 
 ### 4.5 Command results
 
@@ -246,6 +246,7 @@ Coalescing never sleeps and never reads a clock; the caller supplies the current
 | `UnlockWithRecoveryKey` | recovery key secret, new password secret | yes |
 | `ChangePassword` | current password secret, new password secret | yes |
 | `RegenerateRecoveryKeys` | password secret | yes |
+| `ConfirmRecoveryKeysSaved` | none | no |
 | `RotateVaultKey` | password secret | yes |
 | `UploadFiles` | parent node identifier, list of local paths, optional encryption override | no |
 | `DownloadFile` | file node identifier, local destination path | no |
@@ -269,6 +270,7 @@ Virtual names follow the `unifs-types` name rules; the protocol does not re-vali
 | `VaultUnlocked` | vault identifier, envelope revision, unlock method, optional set of five recovery keys |
 | `PasswordChanged` | envelope revision |
 | `RecoveryKeysRegenerated` | set of five secret recovery keys |
+| `RecoveryKeysConfirmed` | none |
 | `VaultKeyRotated` | new key version, envelope revision, optional set of five recovery keys |
 | `UploadCompleted` | list of uploaded node summaries |
 | `DownloadCompleted` | file node identifier, bytes written |
@@ -326,7 +328,7 @@ Virtual names follow the `unifs-types` name rules; the protocol does not re-vali
 
 Node part count greater than one expresses the split state; encryption mode expresses the protection state; node status and flag reason express the integrity state required by blueprint.md 17.3. `AccountSummary` redacts its display identifier in `Debug`, following specs/unifs-types.md 9.
 
-`OperationKind` mirrors the seventeen command kinds exactly. `OperationState` is pending, running, completed, failed or cancelled. `ProgressUnit` is bytes, items or steps. `FlagReason` is provider-checksum mismatch, provider-size mismatch, provider-modified, provider-object-missing or authentication-failed.
+`OperationKind` mirrors the eighteen command kinds exactly. `OperationState` is pending, running, completed, failed or cancelled. `ProgressUnit` is bytes, items or steps. `FlagReason` is provider-checksum mismatch, provider-size mismatch, provider-modified, provider-object-missing or authentication-failed.
 
 ### 5.8 Per-request event catalog
 
@@ -536,9 +538,9 @@ Ordered micro-features for TDD. Each starts with a failing test, is made green m
 | 2 | secret_string_redaction | 4.2, 6.5, 9 | unit, property, security | Arbitrary text round-trips; `Debug` and `Display` equal the fixed marker and never contain the fixture value; empty secret; drop path does not panic |
 | 3 | recovery_key_set | 4.2, 5.4, 6.5, 9 | unit, security | Five placeholder entries survive a round trip and no key value appears in the encoded form; debug of the set contains no key; deserialization rejects arrays of other lengths |
 | 4 | error_dto_values | 4.11, 5.10, 7 | unit, property, known-answer | Valid and invalid codes and tokens; decode rejects invalid free text; every protocol error maps to the fixed code and kind; context round-trips with each optional field |
-| 5 | command_catalog_and_envelope | 4.3, 4.4, 5.3, 5.1 | unit, known-answer | All seventeen commands round-trip; envelope stores and returns the request identifier; command kind one-to-one; secret-bearing classification exactly six |
+| 5 | command_catalog_and_envelope | 4.3, 4.4, 5.3, 5.1 | unit, known-answer | All eighteen commands round-trip; envelope stores and returns the request identifier; command kind one-to-one; secret-bearing classification exactly six |
 | 6 | command_idempotency | 4.3, 6.1 | unit, property | Equal identifiers replay regardless of command kind; different identifiers are first submissions; key wraps the identifier; property over arbitrary identifier pairs |
-| 7 | command_results | 4.5, 5.4, 5.7, 6.5 | unit, security | All sixteen results round-trip; recovery key result debug is redacted; unlock method distinction; node and account summaries round-trip |
+| 7 | command_results | 4.5, 5.4, 5.7, 6.5 | unit, security | All seventeen results round-trip; recovery key result debug is redacted; unlock method distinction; node and account summaries round-trip |
 | 8 | query_catalog_and_results | 4.6, 5.5, 5.6, 5.7 | unit, known-answer | All eight queries and all eight results round-trip; account display identifier is redacted in debug; node split, encryption and integrity indicators survive |
 | 9 | request_events | 4.7, 5.8, 6.2 | unit | Four events round-trip; only completed and failed are terminal; progress payload survives |
 | 10 | global_events | 4.8, 5.9, 6.4, 9 | unit, security | Seven events round-trip; no debug output contains the secret fixture; sync states cover rotation pause, offline and conflict; vault lock and unlock |

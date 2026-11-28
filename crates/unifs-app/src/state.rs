@@ -98,6 +98,8 @@ pub(crate) struct CoreState {
     pub flag_reasons: BTreeMap<NodeId, FlagReason>,
 }
 
+pub(crate) type PendingKeyJournal = (unifs_types::RequestId, String, Vec<String>, Vec<String>);
+
 impl CoreState {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
@@ -277,7 +279,22 @@ impl CoreState {
         state: &str,
         lookup_ids: &[String],
     ) -> Result<(), AppError> {
-        let payload = crate::journal_codec::encode_key_journal(state, lookup_ids)?;
+        self.persist_key_journal_with_previous(operation_id, kind, state, lookup_ids, &[])
+    }
+
+    pub(crate) fn persist_key_journal_with_previous(
+        &mut self,
+        operation_id: unifs_types::RequestId,
+        kind: unifs_db::JournalKind,
+        state: &str,
+        lookup_ids: &[String],
+        previous_lookup_ids: &[String],
+    ) -> Result<(), AppError> {
+        let payload = crate::journal_codec::encode_key_journal_with_previous(
+            state,
+            lookup_ids,
+            previous_lookup_ids,
+        )?;
         let now = self.clock.now()?;
         match self.db.journal_entry(operation_id)? {
             Some(entry) => {
@@ -319,10 +336,20 @@ impl CoreState {
         &self,
         kind: unifs_db::JournalKind,
     ) -> Result<Option<(unifs_types::RequestId, String, Vec<String>)>, AppError> {
+        Ok(self
+            .pending_key_journal_full(kind)?
+            .map(|(request, state, lookups, _)| (request, state, lookups)))
+    }
+
+    pub(crate) fn pending_key_journal_full(
+        &self,
+        kind: unifs_db::JournalKind,
+    ) -> Result<Option<PendingKeyJournal>, AppError> {
         for entry in self.db.journal_entries(Some(kind))? {
             if entry.state == unifs_db::JournalState::Pending {
-                let (state, lookups) = crate::journal_codec::decode_key_journal(&entry.payload)?;
-                return Ok(Some((entry.operation_id, state, lookups)));
+                let (state, lookups, previous) =
+                    crate::journal_codec::decode_key_journal_full(&entry.payload)?;
+                return Ok(Some((entry.operation_id, state, lookups, previous)));
             }
         }
         Ok(None)

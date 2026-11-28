@@ -82,6 +82,7 @@ fn result_samples() -> Vec<CommandResult> {
         },
         CommandResult::PasswordChanged { envelope_revision: EnvelopeRevision(5) },
         CommandResult::RecoveryKeysRegenerated { keys: keys() },
+        CommandResult::RecoveryKeysConfirmed,
         CommandResult::VaultKeyRotated {
             key_version: KeyVersion(2),
             envelope_revision: EnvelopeRevision(6),

@@ -444,26 +444,42 @@ pub(crate) fn journal_is_terminal(record: &JournalRecord) -> bool {
 struct WireKeyJournal {
     state: String,
     lookup_ids: Vec<String>,
+    #[serde(default)]
+    previous_lookup_ids: Vec<String>,
 }
 
 pub(crate) fn encode_key_journal(state: &str, lookup_ids: &[String]) -> Result<Vec<u8>, AppError> {
+    encode_key_journal_with_previous(state, lookup_ids, &[])
+}
+
+pub(crate) fn encode_key_journal_with_previous(
+    state: &str,
+    lookup_ids: &[String],
+    previous_lookup_ids: &[String],
+) -> Result<Vec<u8>, AppError> {
     let mut bytes = Vec::new();
     ciborium::ser::into_writer(
-        &WireKeyJournal { state: state.to_owned(), lookup_ids: lookup_ids.to_vec() },
+        &WireKeyJournal {
+            state: state.to_owned(),
+            lookup_ids: lookup_ids.to_vec(),
+            previous_lookup_ids: previous_lookup_ids.to_vec(),
+        },
         &mut bytes,
     )
     .map_err(|_| AppError::Storage(unifs_storage::Error::JournalStore))?;
     Ok(bytes)
 }
 
-pub(crate) fn decode_key_journal(bytes: &[u8]) -> Result<(String, Vec<String>), AppError> {
+pub(crate) fn decode_key_journal_full(
+    bytes: &[u8],
+) -> Result<(String, Vec<String>, Vec<String>), AppError> {
     let mut cursor = bytes;
     let wire: WireKeyJournal = ciborium::de::from_reader(&mut cursor)
         .map_err(|_| AppError::Storage(unifs_storage::Error::JournalStore))?;
     if !cursor.is_empty() {
         return Err(AppError::Storage(unifs_storage::Error::JournalStore));
     }
-    Ok((wire.state, wire.lookup_ids))
+    Ok((wire.state, wire.lookup_ids, wire.previous_lookup_ids))
 }
 
 #[cfg(test)]
@@ -514,10 +530,16 @@ mod tests {
 
     #[test]
     fn key_journal_payloads_round_trip_and_terminal_states_are_known() {
-        let payload = encode_key_journal("started", &["aa".to_owned()]).unwrap();
-        let (state, lookups) = decode_key_journal(&payload).unwrap();
-        assert_eq!(state, "started");
+        let payload = encode_key_journal_with_previous(
+            "new_copies_uploaded",
+            &["aa".to_owned()],
+            &["bb".to_owned()],
+        )
+        .unwrap();
+        let (state, lookups, previous) = decode_key_journal_full(&payload).unwrap();
+        assert_eq!(state, "new_copies_uploaded");
         assert_eq!(lookups, vec!["aa".to_owned()]);
+        assert_eq!(previous, vec!["bb".to_owned()]);
         let download =
             JournalRecord::Download(DownloadJournal::start(operation(), file(), 0, now()));
         assert!(!journal_is_terminal(&download));

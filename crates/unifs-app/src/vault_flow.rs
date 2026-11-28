@@ -127,19 +127,6 @@ async fn prune_stale_recovery(state: &CoreState, store: &VaultStore) -> Result<(
     Ok(())
 }
 
-async fn delete_recovery_except(store: &VaultStore, keep: &[String]) -> Result<(), AppError> {
-    for object in store.list_recovery().await? {
-        if let Ok(text) = std::str::from_utf8(&object.name) {
-            if let Some(lookup) = recovery_name(text) {
-                if !keep.iter().any(|entry| entry == &lookup.to_lower_hex()) {
-                    store.delete(&object).await?;
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 async fn ensure_empty_vault_location(store: &VaultStore) -> Result<(), AppError> {
     if !store.list_vault().await?.is_empty() || !store.list_recovery().await?.is_empty() {
         return Err(AppError::VaultExists);
@@ -643,6 +630,7 @@ pub(crate) async fn unlock_with_recovery(
         }
     }
     let store = store.ok_or(AppError::RecoveryCopyMissing)?;
+    let previous_lookups = state.db.recovery_lookups()?;
     let mut keys = None;
     for object in &objects {
         let bytes = store.download(object).await?;
@@ -678,23 +666,23 @@ pub(crate) async fn unlock_with_recovery(
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
     let lookup_texts: Vec<String> = lookups.iter().map(|lookup| lookup.to_lower_hex()).collect();
-    state.persist_key_journal(
+    state.persist_key_journal_with_previous(
         request_id,
         unifs_db::JournalKind::RecoverySetReplacement,
         "generated",
         &lookup_texts,
+        &previous_lookups,
     )?;
     for (recovery_key, lookup) in recovery_keys.iter().zip(&lookups) {
         let copy = seal_recovery_copy(&keys, recovery_key, &mut state.rng)?;
         store.upload_recovery_object(&lookup.to_lower_hex(), &copy).await?;
     }
-    state.db.set_recovery_lookups(&lookup_texts)?;
-    delete_recovery_except(&store, &lookup_texts).await?;
-    state.persist_key_journal(
+    state.persist_key_journal_with_previous(
         request_id,
         unifs_db::JournalKind::RecoverySetReplacement,
         "new_copies_uploaded",
         &lookup_texts,
+        &previous_lookups,
     )?;
     let secrets = recovery_keys.each_ref().map(|key| SecretString::new(key.encode()));
     let set = RecoveryKeySet::new(secrets);
@@ -702,18 +690,6 @@ pub(crate) async fn unlock_with_recovery(
         rebuild_from_cloud(state, &store, keys, revision, UnlockMethod::RecoveryKey, Some(set))
             .await?;
     store.delete_envelopes_except(revision).await?;
-    state.persist_key_journal(
-        request_id,
-        unifs_db::JournalKind::RecoverySetReplacement,
-        "old_copies_deleted",
-        &lookup_texts,
-    )?;
-    state.finish_key_journal(
-        request_id,
-        unifs_db::JournalKind::RecoverySetReplacement,
-        "done",
-        &lookup_texts,
-    )?;
     state.recovery_present = 5;
     emit_recovery(state, 5);
     Ok(result)
@@ -806,7 +782,11 @@ pub(crate) async fn regenerate_recovery(
     password: &[u8],
 ) -> Result<CommandResult, AppError> {
     state.session_state()?;
+    if state.pending_key_journal(unifs_db::JournalKind::RecoverySetReplacement)?.is_some() {
+        return Err(AppError::OperationInProgress);
+    }
     let store = load_store(state).await?;
+    let previous_lookups = state.db.recovery_lookups()?;
     let envelopes = store.envelopes().await?;
     let selected = unifs_sync::select_envelope(&envelopes).ok_or(AppError::VaultNotFound)?;
     let bytes = store.download(&selected.object).await?;
@@ -829,11 +809,12 @@ pub(crate) async fn regenerate_recovery(
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
     let lookup_texts: Vec<String> = lookups.iter().map(|lookup| lookup.to_lower_hex()).collect();
-    state.persist_key_journal(
+    state.persist_key_journal_with_previous(
         request_id,
         unifs_db::JournalKind::RecoverySetReplacement,
         "generated",
         &lookup_texts,
+        &previous_lookups,
     )?;
     let (mut journal, _effect) = RecoveryReplacementJournal::start(lookups.clone())?;
     for (recovery, lookup) in recovery_keys.iter().zip(&lookups) {
@@ -841,42 +822,60 @@ pub(crate) async fn regenerate_recovery(
         store.upload_recovery_object(&lookup.to_lower_hex(), &copy).await?;
     }
     journal.apply(RecoveryReplacementEvent::NewCopiesUploaded)?;
-    state.persist_key_journal(
+    state.persist_key_journal_with_previous(
         request_id,
         unifs_db::JournalKind::RecoverySetReplacement,
         "new_copies_uploaded",
         &lookup_texts,
+        &previous_lookups,
     )?;
-    journal.apply(RecoveryReplacementEvent::EnvelopeUnchanged)?;
-    journal.apply(RecoveryReplacementEvent::UserConfirmed)?;
-    state.persist_key_journal(
-        request_id,
-        unifs_db::JournalKind::RecoverySetReplacement,
-        "user_confirmed",
-        &lookup_texts,
-    )?;
-    state.db.set_recovery_lookups(&lookup_texts)?;
-    delete_recovery_except(&store, &lookup_texts).await?;
-    journal.apply(RecoveryReplacementEvent::OldCopiesDeleted)?;
-    state.persist_key_journal(
-        request_id,
-        unifs_db::JournalKind::RecoverySetReplacement,
-        "old_copies_deleted",
-        &lookup_texts,
-    )?;
-    journal.apply(RecoveryReplacementEvent::Finish)?;
-    state.finish_key_journal(
-        request_id,
-        unifs_db::JournalKind::RecoverySetReplacement,
-        "done",
-        &lookup_texts,
-    )?;
-    state.recovery_present = 5;
     state.save_keys(&keys)?;
     let _ = crate::backup::mirror(state).await;
-    emit_recovery(state, 5);
     let secrets = recovery_keys.each_ref().map(|key| SecretString::new(key.encode()));
     Ok(CommandResult::RecoveryKeysRegenerated { keys: RecoveryKeySet::new(secrets) })
+}
+
+pub(crate) async fn confirm_recovery_keys(
+    state: &mut CoreState,
+    _request_id: unifs_types::RequestId,
+) -> Result<CommandResult, AppError> {
+    state.session_state()?;
+    let Some((journal_request, journal_state, new_lookups, previous_lookups)) =
+        state.pending_key_journal_full(unifs_db::JournalKind::RecoverySetReplacement)?
+    else {
+        return Err(AppError::OperationNotFound);
+    };
+    if journal_state != "new_copies_uploaded" && journal_state != "generated" {
+        return Err(AppError::OperationNotFound);
+    }
+    let store = load_store(state).await?;
+    for lookup in &previous_lookups {
+        if let Some(object) = store.find_recovery(lookup).await? {
+            store.delete(&object).await?;
+        }
+    }
+    state.db.set_recovery_lookups(&new_lookups)?;
+    state.persist_key_journal(
+        journal_request,
+        unifs_db::JournalKind::RecoverySetReplacement,
+        "user_confirmed",
+        &new_lookups,
+    )?;
+    state.persist_key_journal(
+        journal_request,
+        unifs_db::JournalKind::RecoverySetReplacement,
+        "old_copies_deleted",
+        &new_lookups,
+    )?;
+    state.finish_key_journal(
+        journal_request,
+        unifs_db::JournalKind::RecoverySetReplacement,
+        "done",
+        &new_lookups,
+    )?;
+    let count = count_recovery(state, &store).await?;
+    emit_recovery(state, count);
+    Ok(CommandResult::RecoveryKeysConfirmed)
 }
 
 async fn write_rotation_snapshot(
