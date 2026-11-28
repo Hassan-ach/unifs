@@ -36,6 +36,15 @@ jobs:
       - name: cargo fmt
         run: cargo fmt --all -- --check
 
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: cargo llvm-cov
+        run: cargo llvm-cov --workspace --all-targets --features unifs-testkit/test-util --lcov --output-path lcov.info
+
+      - name: cargo clean coverage artifacts
+        run: cargo clean --target-dir target/llvm-cov-target
+
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
@@ -59,12 +68,6 @@ jobs:
 
       - name: Dependency rules
         run: bash scripts/check-dependency-rules.sh
-
-      - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cargo-llvm-cov
-
-      - name: cargo llvm-cov
-        run: cargo llvm-cov --workspace --all-targets --features unifs-testkit/test-util --lcov --output-path lcov.info
 
       - name: Upload coverage artifact
         if: matrix.os == 'ubuntu-latest'
