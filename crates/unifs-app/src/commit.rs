@@ -11,7 +11,6 @@ use crate::objects::VaultStore;
 use crate::state::CoreState;
 
 const DECODE_LIMIT_BYTES: usize = 128 * 1024 * 1024;
-const MAX_RACE_ATTEMPTS: u32 = 3;
 
 pub(crate) async fn load_store(state: &mut CoreState) -> Result<VaultStore, AppError> {
     let master = state.master_account_id()?;
@@ -81,6 +80,46 @@ pub(crate) fn apply_record(
     Ok(())
 }
 
+async fn apply_contiguous_winners(
+    state: &mut CoreState,
+    store: &VaultStore,
+    keys: &unifs_crypto::EnvelopeKeys,
+    pending_ops: &mut Vec<VaultOp>,
+) -> Result<(), AppError> {
+    loop {
+        let base = state.session_state()?.revision();
+        let target = VaultRevision(base.0.saturating_add(1));
+        let candidates = store.change_records().await?;
+        let Some(winner) = unifs_sync::select_revision_winner(&candidates, target) else {
+            return Ok(());
+        };
+        let bytes = store.download(&winner.object).await?;
+        let header = ContainerHeader::decode(&bytes)?;
+        let key_version = header.key_version();
+        let key = keys
+            .key_for_version(KeyPurpose::Vault, key_version)
+            .map_err(|_| AppError::SyncStaleKey)?;
+        let vault_id = state.session_state()?.vault_id();
+        let record = decode_change_record(
+            &winner.name,
+            key,
+            key_version,
+            vault_id,
+            &bytes,
+            &decode_limits(),
+        )?;
+        apply_record(state, &record)?;
+        state.applied.record(record.revision, winner.name)?;
+        update_sync_state(state, record.revision, record.created_at)?;
+        let after = state.session_state()?.clone();
+        let plan = rebase(pending_ops, &record, &after)?;
+        if !plan.is_mergeable() {
+            return Err(AppError::RebaseConflict);
+        }
+        *pending_ops = plan.operations;
+    }
+}
+
 pub(crate) async fn commit_ops(
     state: &mut CoreState,
     operations: Vec<VaultOp>,
@@ -94,11 +133,13 @@ pub(crate) async fn commit_ops(
     let keys = state.load_keys()?;
     let store = load_store(state).await?;
     let mut pending_ops = operations;
-    for _ in 0..MAX_RACE_ATTEMPTS {
+    loop {
+        apply_contiguous_winners(state, &store, &keys, &mut pending_ops).await?;
         let (base_state, key_version) = {
             let session = state.session.as_ref().ok_or(AppError::VaultLocked)?;
             (session.state.clone(), session.state.vault_key_version())
         };
+        let base_revision = base_state.revision();
         let intent = prepare_change_record(
             &base_state,
             state.device_id,
@@ -217,10 +258,12 @@ pub(crate) async fn commit_ops(
                 if pending_ops.is_empty() {
                     return Ok(record.revision);
                 }
+                if state.session_state()?.revision() <= base_revision {
+                    return Err(AppError::RebaseConflict);
+                }
             }
         }
     }
-    Err(AppError::RebaseConflict)
 }
 
 pub(crate) fn update_sync_state(

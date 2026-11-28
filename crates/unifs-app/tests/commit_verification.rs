@@ -558,6 +558,97 @@ async fn rotation_keeps_a_foreign_commit_that_lands_after_the_rotation_started()
     }
 }
 
+async fn publish_foreign_folder_commits(
+    harness: &common::Harness,
+    vault_id: VaultId,
+    count: usize,
+) -> VaultRevision {
+    let keys = load_vault_keys(harness, vault_id);
+    let config = common::test_config();
+    let handle = cloud_handle(harness, vault_id).await;
+    let mut state = replay_cloud_state(&handle, vault_id, &keys).await;
+    let mut rng = unifs_testkit::build_fixed_rng(83);
+    let mut last = state.revision();
+    for index in 0..count {
+        let at = harness.clock.now().expect("clock");
+        let record = NodeRecord {
+            node_id: NodeId::from_uuid(Uuid::new_v4()),
+            parent_id: Some(root_id()),
+            kind: NodeKind::Folder,
+            name: format!("Foreign {index}"),
+            created_at: at,
+            modified_at: at,
+            mime_type: None,
+            size_bytes: None,
+            stored_size_bytes: None,
+            encryption_mode: EncryptionMode::Plain,
+            key_version: KeyVersion(1),
+            provider_hash: None,
+            app_hash: None,
+            status: NodeStatus::Complete,
+            media_metadata: None,
+            inline_thumbnail: None,
+        };
+        let intent = unifs_sync::prepare_change_record(
+            &state,
+            DeviceId::from_uuid(Uuid::new_v4()),
+            vec![VaultOp::NodeCreated { record }],
+            &*harness.clock,
+            &mut rng,
+        )
+        .expect("foreign commit intent");
+        let newest =
+            keys.vault_keys().iter().map(|entry| entry.version().0).max().expect("vault key list");
+        let key = keys.key_for_version(KeyPurpose::Vault, KeyVersion(newest)).expect("vault key");
+        let bytes = unifs_vault::encode_change_record(
+            &intent.name,
+            &intent.record,
+            key,
+            KeyVersion(newest),
+            &encode_options_of(&config),
+            &mut rng,
+        )
+        .expect("foreign record encode");
+        upload_named(&*handle.provider, &handle.vault, &intent.name.to_string(), &bytes).await;
+        last = intent.record.revision;
+        state = state.apply_change_record(&intent.record).expect("foreign replay");
+    }
+    last
+}
+
+#[tokio::test]
+async fn a_commit_catches_up_with_more_than_three_foreign_revisions() {
+    let harness = common::build_harness_quiet();
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.submit_and_wait(unlock_command(common::PASSWORD)).await;
+
+    let last = publish_foreign_folder_commits(&harness, vault_id, 4).await;
+    assert_eq!(last, VaultRevision(4));
+
+    let events = harness.submit_and_wait(create_folder_command("Local")).await;
+    match common::terminal(&events) {
+        RequestEvent::Completed(CommandResult::FolderCreated { .. }) => {}
+        other => panic!("the commit must catch up with the log, got {other:?}"),
+    }
+    match harness.query(Query::ListFolder { parent_id: root_id() }).await {
+        QueryReply::Ok(QueryResult::FolderListing(listing)) => {
+            let names: Vec<&str> =
+                listing.entries.iter().map(|entry| entry.name.as_str()).collect();
+            assert!(names.contains(&"Local"), "{names:?}");
+            for index in 0..4 {
+                let name = format!("Foreign {index}");
+                assert!(names.contains(&name.as_str()), "missing {name}: {names:?}");
+            }
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn a_reencrypted_commit_replaces_the_stale_key_record() {
     let (harness, vault_id) = ready_harness().await;
