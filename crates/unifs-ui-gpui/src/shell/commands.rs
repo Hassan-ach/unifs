@@ -8,6 +8,7 @@ impl Workspace {
         intent: Intent,
         cx: &mut Context<Self>,
     ) -> Option<RequestId> {
+        let recorded = command.clone();
         match self.bus.submit(command) {
             Ok(submission) => {
                 let request_id = submission.request_id;
@@ -25,6 +26,7 @@ impl Workspace {
                     }
                 });
                 self.tasks.push(task);
+                self.record_operation(request_id, &recorded);
                 Some(request_id)
             }
             Err(failure) => {
@@ -95,10 +97,16 @@ impl Workspace {
     ) {
         let intent = self.intents.get(&request_id).copied();
         match event {
-            RequestEvent::Accepted => {}
+            RequestEvent::Accepted => {
+                self.set_operation_state(request_id, OperationState::Running, None);
+            }
             RequestEvent::Progress(progress) => self.observe_progress(request_id, progress),
             RequestEvent::Completed(result) => {
                 self.intents.remove(&request_id);
+                if let CommandResult::OperationCancelled { target_request_id } = &result {
+                    self.set_operation_state(*target_request_id, OperationState::Cancelled, None);
+                }
+                self.set_operation_state(request_id, OperationState::Completed, None);
                 match (intent, result) {
                     (Some(Intent::ConnectAccount), CommandResult::AccountConnected { .. }) => {
                         self.onboarding.finish();
@@ -248,34 +256,32 @@ impl Workspace {
                             Some(Failure::protocol(ProtocolError::RequestStreamClosed));
                     }
                     (Some(Intent::Upload), CommandResult::UploadCompleted { .. }) => {
-                        self.remove_operation(request_id);
                         self.refresh_listing(cx);
                         self.show_notice(false, "Upload complete.", cx);
                     }
                     (
                         Some(Intent::Upload | Intent::Download(_)),
                         CommandResult::OperationCancelled { .. },
-                    ) => {
-                        self.remove_operation(request_id);
-                    }
+                    ) => {}
                     (
                         Some(Intent::Download(_)),
                         CommandResult::DownloadCompleted { bytes_written, .. },
                     ) => {
-                        self.remove_operation(request_id);
                         let message =
                             format!("Downloaded {}.", dashboard::format_bytes(bytes_written));
                         self.show_notice(false, &message, cx);
                     }
                     (
-                        Some(Intent::CancelOperation(target)),
+                        Some(Intent::CancelOperation(_)),
                         CommandResult::OperationCancelled { .. },
-                    ) => {
-                        self.remove_operation(target);
-                    }
+                    ) => {}
                     (Some(Intent::Upload | Intent::Download(_)), _) => {
-                        self.remove_operation(request_id);
                         let failure = Failure::protocol(ProtocolError::RequestStreamClosed);
+                        self.set_operation_state(
+                            request_id,
+                            OperationState::Failed,
+                            Some(failure.message()),
+                        );
                         self.show_notice(true, failure.message(), cx);
                     }
                     (
@@ -323,6 +329,12 @@ impl Workspace {
             }
             RequestEvent::Failed(error) => {
                 self.intents.remove(&request_id);
+                let cancelled = error.code.as_str() == "app.operation.cancelled";
+                self.set_operation_state(
+                    request_id,
+                    if cancelled { OperationState::Cancelled } else { OperationState::Failed },
+                    Some(catalog::message_for(&error)),
+                );
                 match intent {
                     Some(Intent::ConnectAccount) => {
                         self.onboarding.fail(Failure::Bus(Box::new(error)))
@@ -381,11 +393,9 @@ impl Workspace {
                         self.files.failure = Some(Failure::Bus(Box::new(error)));
                     }
                     Some(Intent::Upload) => {
-                        self.remove_operation(request_id);
                         self.show_notice(true, catalog::message_for(&error), cx);
                     }
                     Some(Intent::Download(file_id)) => {
-                        self.remove_operation(request_id);
                         if error.code.as_str() == "app.operation.cancelled" {
                             self.show_notice(false, "Download cancelled.", cx);
                         } else {

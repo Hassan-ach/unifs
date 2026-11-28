@@ -1,10 +1,74 @@
 use super::prelude::*;
 use super::{Intent, Workspace};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OperationState {
+    Pending,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+impl OperationState {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Pending => "Pending",
+            Self::Running => "Running",
+            Self::Completed => "Completed",
+            Self::Failed => "Failed",
+            Self::Cancelled => "Cancelled",
+        }
+    }
+}
+
 pub(crate) struct UiOperation {
     pub request_id: RequestId,
+    pub kind: CommandKind,
     pub label: String,
+    pub state: OperationState,
     pub progress: Option<Progress>,
+    pub started: Timestamp,
+    pub failure: Option<&'static str>,
+}
+
+impl UiOperation {
+    pub(crate) fn is_active(&self) -> bool {
+        matches!(self.state, OperationState::Pending | OperationState::Running)
+    }
+
+    pub(crate) fn is_transfer(&self) -> bool {
+        matches!(self.kind, CommandKind::UploadFiles | CommandKind::DownloadFile)
+    }
+}
+
+pub(crate) fn label_for(command: &Command) -> String {
+    match command {
+        Command::ConnectAccount { reconnect_account_id: Some(_), .. } => {
+            "Reconnect account".to_owned()
+        }
+        Command::ConnectAccount { .. } => "Connect account".to_owned(),
+        Command::DisconnectAccount { .. } => "Disconnect account".to_owned(),
+        Command::RemoveAccount { .. } => "Remove account".to_owned(),
+        Command::CreateVault { .. } => "Create vault".to_owned(),
+        Command::UnlockVault { .. } => "Unlock vault".to_owned(),
+        Command::UnlockWithRecoveryKey { .. } => "Unlock with recovery key".to_owned(),
+        Command::ChangePassword { .. } => "Change password".to_owned(),
+        Command::RegenerateRecoveryKeys { .. } => "Regenerate recovery keys".to_owned(),
+        Command::ConfirmRecoveryKeysSaved => "Confirm recovery keys".to_owned(),
+        Command::RotateVaultKey { .. } => "Rotate vault key".to_owned(),
+        Command::UploadFiles { paths, .. } => match paths.len() {
+            1 => "Upload 1 file".to_owned(),
+            count => format!("Upload {count} files"),
+        },
+        Command::DownloadFile { .. } => "Download file".to_owned(),
+        Command::CreateFolder { .. } => "Create folder".to_owned(),
+        Command::Rename { .. } => "Rename".to_owned(),
+        Command::Move { .. } => "Move".to_owned(),
+        Command::Delete { .. } => "Delete".to_owned(),
+        Command::SetEncryptionDefault { .. } => "Set encryption default".to_owned(),
+        Command::CancelOperation { .. } => "Cancel operation".to_owned(),
+    }
 }
 
 pub(crate) fn progress_text(progress: Option<&Progress>) -> String {
@@ -37,14 +101,9 @@ impl Workspace {
             Ok(None) => {}
             Ok(Some(paths)) if paths.is_empty() => {}
             Ok(Some(paths)) => {
-                let label = match paths.len() {
-                    1 => "Uploading 1 file".to_owned(),
-                    count => format!("Uploading {count} files"),
-                };
-                self.start_operation(
+                self.submit(
                     Command::UploadFiles { parent_id, paths, encryption: None },
                     Intent::Upload,
-                    label,
                     cx,
                 );
             }
@@ -63,11 +122,9 @@ impl Workspace {
         match self.ports.dialogs().pick_save_path(&entry.name) {
             Ok(None) => {}
             Ok(Some(destination)) => {
-                let label = format!("Downloading {}", entry.name);
-                self.start_operation(
+                self.submit(
                     Command::DownloadFile { file_id: entry.node_id, destination },
                     Intent::Download(entry.node_id),
-                    label,
                     cx,
                 );
             }
@@ -75,38 +132,76 @@ impl Workspace {
         }
     }
 
-    fn start_operation(
-        &mut self,
-        command: Command,
-        intent: Intent,
-        label: String,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(request_id) = self.submit(command, intent, cx) {
-            self.operations.push(UiOperation { request_id, label, progress: None });
-            cx.notify();
-        }
-    }
-
     pub(crate) fn cancel_operation(&mut self, request_id: RequestId, cx: &mut Context<Self>) {
+        let active = self
+            .operations
+            .iter()
+            .any(|operation| operation.request_id == request_id && operation.is_active());
+        if !active {
+            return;
+        }
         self.submit(
             Command::CancelOperation { target_request_id: request_id },
             Intent::CancelOperation(request_id),
             cx,
         );
-        cx.notify();
     }
 
-    pub(crate) fn remove_operation(&mut self, request_id: RequestId) {
-        self.operations.retain(|operation| operation.request_id != request_id);
+    pub(crate) fn record_operation(&mut self, request_id: RequestId, command: &Command) {
+        let started = self.ports.clock().now().unwrap_or(Timestamp { unix_ms: 0 });
+        self.operations.push(UiOperation {
+            request_id,
+            kind: command.kind(),
+            label: label_for(command),
+            state: OperationState::Pending,
+            progress: None,
+            started,
+            failure: None,
+        });
+        let excess = self.operations.len().saturating_sub(100);
+        if excess > 0 {
+            self.operations.drain(0..excess);
+        }
+    }
+
+    pub(crate) fn set_operation_state(
+        &mut self,
+        request_id: RequestId,
+        state: OperationState,
+        failure: Option<&'static str>,
+    ) {
+        if let Some(operation) =
+            self.operations.iter_mut().find(|operation| operation.request_id == request_id)
+        {
+            operation.state = state;
+            operation.failure = failure;
+        }
     }
 
     pub(crate) fn observe_progress(&mut self, request_id: RequestId, progress: Progress) {
         if let Some(operation) =
             self.operations.iter_mut().find(|operation| operation.request_id == request_id)
         {
+            operation.state = OperationState::Running;
             operation.progress = Some(progress);
         }
+    }
+
+    pub(crate) fn active_operations(&self) -> impl Iterator<Item = &UiOperation> {
+        self.operations.iter().filter(|operation| operation.is_active())
+    }
+
+    pub(crate) fn active_transfers(&self) -> impl Iterator<Item = &UiOperation> {
+        self.active_operations().filter(|operation| operation.is_transfer())
+    }
+
+    pub(crate) fn active_operation_count(&self) -> usize {
+        self.active_operations().count()
+    }
+
+    pub(crate) fn latest_progress_line(&self) -> Option<String> {
+        let operation = self.operations.iter().rev().find(|operation| operation.is_active())?;
+        Some(format!("{} {}", operation.label, progress_text(operation.progress.as_ref())))
     }
 
     pub(crate) fn show_notice(&mut self, error: bool, message: &str, cx: &mut Context<Self>) {
@@ -131,5 +226,20 @@ impl Workspace {
             });
         });
         self.tasks.push(task);
+    }
+
+    pub(crate) fn recover_from_overflow(&mut self, cx: &mut Context<Self>) {
+        self.files_loaded = false;
+        self.start_boot(cx);
+    }
+
+    pub(crate) fn mark_events_closed(&mut self, cx: &mut Context<Self>) {
+        self.events_closed = true;
+        cx.notify();
+    }
+
+    pub(crate) fn retry_after_event_close(&mut self, cx: &mut Context<Self>) {
+        self.events_closed = false;
+        self.start_boot(cx);
     }
 }

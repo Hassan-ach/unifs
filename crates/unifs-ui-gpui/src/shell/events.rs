@@ -13,14 +13,60 @@ impl Workspace {
                     });
                 }
                 Err(_) => {
-                    if events.is_closed() {
+                    let closed = events.is_closed();
+                    let _ = this.update(cx, |this, cx| {
+                        if closed {
+                            this.mark_events_closed(cx);
+                        } else {
+                            this.recover_from_overflow(cx);
+                        }
+                    });
+                    if closed {
                         break;
                     }
-                    let _ = this.update(cx, |this, cx| {
-                        this.start_boot(cx);
-                    });
                 }
             }
+        });
+        self.tasks.push(task);
+    }
+
+    fn apply_account_status(
+        &mut self,
+        payload: unifs_protocol::AccountStatusChanged,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(accounts) = self.boot.accounts() {
+            let mut found = false;
+            let updated: Vec<_> = accounts
+                .iter()
+                .cloned()
+                .map(|mut account| {
+                    if account.account_id == payload.account_id {
+                        found = true;
+                        account.status = payload.status;
+                        account.role = payload.role;
+                    }
+                    account
+                })
+                .collect();
+            if found {
+                self.boot.set_accounts(updated);
+                return;
+            }
+        }
+        self.list_accounts(cx);
+    }
+
+    fn list_accounts(&mut self, cx: &mut Context<Self>) {
+        let bus = self.bus.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let reply = boot::query(&bus, Query::ListAccounts).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(QueryResult::Accounts(list)) = reply {
+                    this.boot.set_accounts(list.accounts);
+                }
+                cx.notify();
+            });
         });
         self.tasks.push(task);
     }
@@ -58,14 +104,16 @@ impl Workspace {
             GlobalEvent::RecoveryStatusChanged(payload) => {
                 self.recovery_present = Some((payload.copies_present, payload.copies_total));
             }
-            GlobalEvent::AccountStatusChanged(_) => {
-                self.start_boot(cx);
+            GlobalEvent::AccountStatusChanged(payload) => {
+                self.apply_account_status(payload, cx);
                 return;
             }
             GlobalEvent::FileFlagged(payload) => {
                 self.dashboard.flag(payload.file_id, payload.reason);
             }
-            GlobalEvent::OperationProgress(_) => {}
+            GlobalEvent::OperationProgress(payload) => {
+                self.observe_progress(payload.request_id, payload.progress);
+            }
         }
         cx.notify();
     }

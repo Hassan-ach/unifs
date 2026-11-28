@@ -1,5 +1,5 @@
 use super::prelude::*;
-use super::{centered, Intent, Workspace};
+use super::{centered, Destination, Intent, Workspace};
 
 impl Workspace {
     pub(crate) fn start_boot(&mut self, cx: &mut Context<Self>) {
@@ -28,6 +28,9 @@ impl Workspace {
                 }
                 if data.session == unifs_protocol::SessionState::Unlocked {
                     self.load_dashboard(cx);
+                    if self.destination == Destination::Files {
+                        self.ensure_files(cx);
+                    }
                 }
             }
             Err(failure) => self.boot.fail(failure),

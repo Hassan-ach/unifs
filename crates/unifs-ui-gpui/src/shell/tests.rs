@@ -1146,7 +1146,7 @@ fn uploading_reports_progress_and_refreshes_the_listing(cx: &mut TestAppContext)
     cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
-    assert!(cx.update(|cx| view.read(cx).operations.is_empty()));
+    assert_eq!(cx.update(|cx| view.read(cx).active_operation_count()), 0);
     assert_eq!(cx.update(|cx| view.read(cx).files.entries.len()), 0);
 }
 
@@ -1189,7 +1189,15 @@ fn cancelling_an_upload_sends_the_cancel_command_for_its_request(cx: &mut TestAp
         }
         other => panic!("unexpected command {other:?}"),
     }
-    assert!(cx.update(|cx| _view.read(cx).operations.is_empty()));
+    assert_eq!(
+        cx.update(|cx| _view
+            .read(cx)
+            .operations
+            .iter()
+            .find(|operation| operation.request_id == upload_id)
+            .map(|operation| operation.state)),
+        Some(crate::shell::transfers::OperationState::Cancelled)
+    );
 }
 
 #[gpui_kit::test]
@@ -1539,6 +1547,210 @@ fn rotating_the_vault_key_warns_then_opens_the_new_keys(cx: &mut TestAppContext)
         other => panic!("unexpected command {other:?}"),
     }
     wait_for_surface(cx, &core, handle, "recovery-confirm");
+}
+
+#[gpui_kit::test]
+fn the_dashboard_lists_operations_with_a_cancel_action(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let dialogs = Arc::new(FakeDialogs::new());
+    let root = crate::files::root_id().expect("root");
+    let (handle, view) = open_files_view(
+        cx,
+        &core,
+        dialogs.clone(),
+        QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+            parent_id: root,
+            entries: Vec::new(),
+        })),
+    );
+    wait_for_files(cx, &core, handle, &view, 0);
+    dialogs.set_pick_files(Some(vec![PathBuf::from("/tmp/one.pdf")]));
+    core.script_command_partial(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Progress(Progress {
+            completed: 1,
+            total: Some(2),
+            unit: ProgressUnit::Items,
+        }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-upload", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    let upload_id = core.commands().first().expect("command").0;
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-0", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(format!("activity-{upload_id}")).is_some());
+        assert_eq!(window.find(format!("activity-state-{upload_id}")).value(), Some("Running"));
+        assert_eq!(window.find(format!("activity-progress-{upload_id}")).value(), Some("1 of 2"));
+        assert!(window.try_find(format!("activity-cancel-{upload_id}")).is_some());
+    })
+    .expect("window");
+
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::OperationCancelled { target_request_id: upload_id }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click(format!("activity-cancel-{upload_id}"), cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    match &core.commands().last().expect("cancel command").1 {
+        unifs_protocol::Command::CancelOperation { target_request_id } => {
+            assert_eq!(*target_request_id, upload_id);
+        }
+        other => panic!("unexpected command {other:?}"),
+    }
+    assert_eq!(
+        cx.update(|cx| view
+            .read(cx)
+            .operations
+            .iter()
+            .find(|operation| operation.request_id == upload_id)
+            .map(|operation| operation.state)),
+        Some(crate::shell::transfers::OperationState::Cancelled)
+    );
+}
+
+#[gpui_kit::test]
+fn an_account_status_event_updates_the_matching_row(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let (handle, view) = open_security(cx, &core);
+    let account_id = account().account_id;
+    core.send_event(GlobalEvent::AccountStatusChanged(unifs_protocol::AccountStatusChanged {
+        account_id,
+        status: AccountStatus::Disconnected,
+        role: AccountRole::Master,
+    }));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| view
+            .read(cx)
+            .boot
+            .accounts()
+            .and_then(|accounts| accounts.first().map(|account| account.status))),
+        Some(AccountStatus::Disconnected)
+    );
+    let _ = handle;
+}
+
+#[gpui_kit::test]
+fn an_unknown_account_status_event_refreshes_the_account_list(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let (_handle, view) = open_security(cx, &core);
+    let unknown = AccountId::parse_str("99999999-9999-4999-8999-999999999999").expect("account");
+    core.script_query(QueryReply::Ok(QueryResult::Accounts(AccountList { accounts: Vec::new() })));
+    core.send_event(GlobalEvent::AccountStatusChanged(unifs_protocol::AccountStatusChanged {
+        account_id: unknown,
+        status: AccountStatus::Active,
+        role: AccountRole::Master,
+    }));
+    for _ in 0..50 {
+        cx.run_until_parked();
+        core.pump();
+        cx.run_until_parked();
+        if cx.update(|cx| view.read(cx).boot.accounts().is_some_and(<[_]>::is_empty)) {
+            break;
+        }
+    }
+    assert_eq!(cx.update(|cx| view.read(cx).boot.accounts().map(<[_]>::len)), Some(0));
+}
+
+#[gpui_kit::test]
+fn an_event_overflow_reissues_the_launch_and_destination_queries(cx: &mut TestAppContext) {
+    let mut core = FakeCore::new();
+    let root = crate::files::root_id().expect("root");
+    let (handle, view) = open_files_view(
+        cx,
+        &core,
+        Arc::new(FakeDialogs::new()),
+        QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+            parent_id: root,
+            entries: vec![node(
+                NodeId::parse_str("22222222-2222-4222-8222-222222222222").expect("file"),
+                "Report.txt",
+                NodeKind::File,
+            )],
+        })),
+    );
+    wait_for_files(cx, &core, handle, &view, 1);
+    let before = core.queries().len();
+
+    core.overflow_events(80);
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(&core);
+    core.script_query(QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+        parent_id: root,
+        entries: vec![node(
+            NodeId::parse_str("22222222-2222-4222-8222-222222222222").expect("file"),
+            "Report.txt",
+            NodeKind::File,
+        )],
+    })));
+    for _ in 0..50 {
+        cx.run_until_parked();
+        core.pump();
+        cx.run_until_parked();
+        if cx.update(|cx| view.read(cx).files.entries.len()) == 1
+            && core.queries().len() > before + 5
+        {
+            break;
+        }
+    }
+    assert!(core.queries().len() > before);
+    assert_eq!(cx.update(|cx| view.read(cx).boot.session()), Some(SessionState::Unlocked));
+    assert_eq!(cx.update(|cx| view.read(cx).files.entries.len()), 1);
+}
+
+#[gpui_kit::test]
+fn a_closed_event_endpoint_shows_a_retry_banner(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let (handle, view) = open_security(cx, &core);
+    core.close_events();
+    for _ in 0..50 {
+        cx.run_until_parked();
+        if cx.update(|cx| view.read(cx).events_closed) {
+            break;
+        }
+    }
+    assert!(cx.update(|cx| view.read(cx).events_closed));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("events-closed").is_some());
+    })
+    .expect("window");
+
+    let before = core.queries().len();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(&core);
+    core.script_query(QueryReply::Ok(QueryResult::Accounts(AccountList {
+        accounts: vec![account()],
+    })));
+    cx.update_window(handle, |_, window, cx| {
+        window.click("events-retry", cx);
+    })
+    .expect("window");
+    for _ in 0..50 {
+        cx.run_until_parked();
+        core.pump();
+        cx.run_until_parked();
+        if core.queries().len() > before + 1 {
+            break;
+        }
+    }
+    assert!(core.queries().len() > before);
+    assert!(!cx.update(|cx| view.read(cx).events_closed));
 }
 
 #[gpui_kit::test]

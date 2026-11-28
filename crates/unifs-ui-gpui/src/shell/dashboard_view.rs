@@ -105,8 +105,53 @@ impl Workspace {
                 .id("dashboard-flagged-empty"),
             );
         }
+        let now = self.ports.clock().now().unwrap_or(Timestamp { unix_ms: 0 });
+        let mut activity = v_flex().gap_2();
+        for operation in self.operations.iter().rev() {
+            let request_id = operation.request_id;
+            let mut row = h_flex()
+                .id(format!("activity-{request_id}"))
+                .test_support()
+                .gap_3()
+                .items_center()
+                .child(Label::new(operation.label.clone()))
+                .child(
+                    Label::new(operation.state.label()).id(format!("activity-state-{request_id}")),
+                )
+                .child(
+                    Label::new(super::transfers::progress_text(operation.progress.as_ref()))
+                        .id(format!("activity-progress-{request_id}")),
+                )
+                .child(
+                    Label::new(format!(
+                        "Started {} ago",
+                        crate::state::sync::duration_label(now.unix_ms - operation.started.unix_ms)
+                    ))
+                    .id(format!("activity-started-{request_id}")),
+                );
+            if let Some(failure) = operation.failure {
+                row = row.child(Label::new(failure).id(format!("activity-error-{request_id}")));
+            }
+            if operation.is_active() {
+                row = row.child(
+                    Button::new(format!("activity-cancel-{request_id}"))
+                        .outline()
+                        .label("Cancel")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.cancel_operation(request_id, cx);
+                        })),
+                );
+            }
+            activity = activity.child(row);
+        }
+        if self.operations.is_empty() {
+            activity = activity
+                .child(Label::new("No operations in this session.").id("dashboard-activity-empty"));
+        }
         view.child(Label::new("Flagged files").id("dashboard-flagged-title"))
             .child(flagged)
+            .child(Label::new("Activity").id("dashboard-activity-title"))
+            .child(activity)
             .into_any_element()
     }
 

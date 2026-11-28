@@ -218,7 +218,7 @@ impl Workspace {
         view = view
             .child(v_flex().gap_2().child(search_bar).child(actions_bar))
             .child(Label::new(breadcrumb_text).id("files-breadcrumb"));
-        for operation in &self.operations {
+        for operation in self.active_transfers() {
             let request_id = operation.request_id;
             view = view.child(
                 h_flex()

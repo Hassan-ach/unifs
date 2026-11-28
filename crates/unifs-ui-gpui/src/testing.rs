@@ -148,6 +148,19 @@ impl FakeCore {
     pub fn send_event(&self, event: GlobalEvent) {
         let _ = self.events.try_broadcast(event);
     }
+
+    pub fn overflow_events(&mut self, count: usize) {
+        self.events.set_overflow(true);
+        for _ in 0..count {
+            let _ = self.events.try_broadcast(GlobalEvent::RecoveryStatusChanged(
+                unifs_protocol::RecoveryStatusChanged { copies_present: 1, copies_total: 5 },
+            ));
+        }
+    }
+
+    pub fn close_events(&self) {
+        self.events.close();
+    }
 }
 
 impl Default for FakeCore {

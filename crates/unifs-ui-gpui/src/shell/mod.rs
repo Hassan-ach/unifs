@@ -39,8 +39,8 @@ mod prelude {
         Window,
     };
     pub(crate) use unifs_protocol::{
-        Command, CommandResult, CoreHandle, FlagReason, GlobalEvent, Progress, ProtocolError,
-        Query, QueryResult, RequestEvent, SecretString,
+        Command, CommandKind, CommandResult, CoreHandle, FlagReason, GlobalEvent, Progress,
+        ProtocolError, Query, QueryResult, RequestEvent, SecretString,
     };
     pub(crate) use unifs_types::{EncryptionMode, ProviderId, RequestId, Timestamp};
 
@@ -57,7 +57,7 @@ mod prelude {
     pub(crate) use super::actions::*;
     pub(crate) use super::mutations::{MovePicker, Mutation};
     pub(crate) use super::security_view::Security;
-    pub(crate) use super::transfers::UiOperation;
+    pub(crate) use super::transfers::{OperationState, UiOperation};
 }
 
 use actions::{bindings, menus};
@@ -92,6 +92,7 @@ pub struct Workspace {
     move_picker: Option<MovePicker>,
     operations: Vec<UiOperation>,
     security: Security,
+    events_closed: bool,
     files_loaded: bool,
     search: gpui_kit::Entity<InputState>,
     focus_handle: gpui_kit::FocusHandle,
@@ -162,6 +163,7 @@ impl Workspace {
             move_picker: None,
             operations: Vec::new(),
             security: Security::default(),
+            events_closed: false,
             files_table,
             files_loaded: false,
             search,
@@ -224,9 +226,13 @@ impl Workspace {
 
     pub(crate) fn render_status_bar(&self) -> impl IntoElement {
         let now = self.ports.clock().now().unwrap_or(Timestamp { unix_ms: 0 });
-        StatusBar::new()
-            .left(Label::new(self.sync.line(now)).id("status-sync"))
-            .right(Label::new(format!("{} running", self.sync.pending())).id("status-pending"))
+        StatusBar::new().left(Label::new(self.sync.line(now)).id("status-sync")).right(
+            Label::new(match self.latest_progress_line() {
+                Some(line) => format!("{} running · {line}", self.active_operation_count()),
+                None => format!("{} running", self.active_operation_count()),
+            })
+            .id("status-pending"),
+        )
     }
 
     pub(crate) fn render_workspace(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -289,7 +295,7 @@ impl Render for Workspace {
             self.focus_pending = false;
             window.focus(&self.focus_handle, cx);
         }
-        let body: gpui_kit::AnyElement = match surface {
+        let content: gpui_kit::AnyElement = match surface {
             BootSurface::Loading => self.render_loading().into_any_element(),
             BootSurface::FirstUse => self.render_first_use(cx).into_any_element(),
             BootSurface::InterruptedOnboarding => match self.create.as_ref() {
@@ -299,6 +305,31 @@ impl Render for Workspace {
             BootSurface::Unlock => self.render_unlock(cx).into_any_element(),
             BootSurface::Workspace => self.render_workspace(cx).into_any_element(),
             BootSurface::Failed(failure) => self.render_failure(failure, cx).into_any_element(),
+        };
+        let content = if self.events_closed {
+            v_flex()
+                .size_full()
+                .child(
+                    h_flex()
+                        .id("events-closed")
+                        .test_support()
+                        .p_2()
+                        .gap_2()
+                        .items_center()
+                        .child(Alert::error(
+                            "events-closed-alert",
+                            "The app's event stream closed. Some updates may be missing.",
+                        ))
+                        .child(Button::new("events-retry").label("Retry").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.retry_after_event_close(cx);
+                            },
+                        ))),
+                )
+                .child(content)
+                .into_any_element()
+        } else {
+            content
         };
         div()
             .size_full()
@@ -337,7 +368,7 @@ impl Render for Workspace {
             }))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(body)
+            .child(content)
     }
 }
 
