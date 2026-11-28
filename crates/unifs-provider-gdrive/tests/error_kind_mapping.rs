@@ -6,6 +6,7 @@ use unifs_oauth_kit::{Error as OauthError, ErrorDetail};
 use unifs_provider_api::{error_kind_of, ErrorKind};
 use unifs_provider_gdrive::{
     map_drive_error, map_network_error, map_oauth_error, map_token_exchange_error, DriveOperation,
+    ESCALATED_RETRY_AFTER_MS,
 };
 
 fn operation_of(text: &str) -> DriveOperation {
@@ -73,7 +74,7 @@ fn every_error_row_maps_to_its_catalog_code_and_kind() {
         assert_eq!(error_kind_of(&error), kind_of(expected_kind), "row: {line}");
         rows += 1;
     }
-    assert_eq!(rows, 29);
+    assert_eq!(rows, 32);
 }
 
 #[test]
@@ -85,6 +86,19 @@ fn quota_and_rate_limit_mapping_carries_no_retry_after() {
     let quota = map_drive_error(403, &drive_body("storageQuotaExceeded"), DriveOperation::Upload);
     assert_eq!(quota.code(), "provider.quota_exceeded");
     assert_eq!(unifs_provider_api::retry_after_ms(&quota), None);
+}
+
+#[test]
+fn drive_daily_cap_maps_to_quota_exceeded_with_a_long_retry_after() {
+    for reason in ["dailyLimitExceeded", "teamDriveFileLimitExceeded"] {
+        let error = map_drive_error(403, &drive_body(reason), DriveOperation::Upload);
+        assert_eq!(error.code(), "provider.quota_exceeded", "reason {reason}");
+        assert_eq!(
+            unifs_provider_api::retry_after_ms(&error),
+            Some(ESCALATED_RETRY_AFTER_MS),
+            "reason {reason}"
+        );
+    }
 }
 
 #[test]

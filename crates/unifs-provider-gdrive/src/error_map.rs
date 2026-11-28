@@ -62,6 +62,9 @@ fn map_forbidden(body: &str, operation: DriveOperation) -> Error {
     match drive_reason(body).as_deref() {
         Some("userRateLimitExceeded" | "rateLimitExceeded") => Error::rate_limited(None),
         Some("storageQuotaExceeded") => Error::quota_exceeded(None),
+        Some("dailyLimitExceeded" | "teamDriveFileLimitExceeded") => {
+            Error::quota_exceeded(Some(crate::rate_limit::ESCALATED_RETRY_AFTER_MS))
+        }
         _ => Error::internal(),
     }
 }
