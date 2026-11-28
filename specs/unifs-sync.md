@@ -299,8 +299,9 @@ The free-name search stops at the first ordinal the taken predicate accepts as f
 5. Group listed candidates by revision and select the winner for each group.
 6. For every already applied revision that appears in the listing, compare the listed winner with the applied winner. The first difference in ascending revision order produces only a rebuild action with a late-winner reason naming the applied and arriving names.
 7. Otherwise, collect the contiguous winners from the applied-through revision plus one. Stop at the first revision with no candidate.
-8. Return one apply action per collected winner, in ascending revision order, followed by the next poll instant.
-9. A late losing duplicate for an applied revision is harmless and produces no action.
+8. When no winner was collected and the supplied newest snapshot revision is greater than the applied-through revision, return only a rebuild action with a snapshot-ahead reason naming both revisions.
+9. Return one apply action per collected winner, in ascending revision order, followed by the next poll instant.
+10. A late losing duplicate for an applied revision is harmless and produces no action.
 
 The projection is disposable (technical-spec.md 9). Rebuilding is therefore always safe and is preferred over attempting to patch an applied revision.
 
