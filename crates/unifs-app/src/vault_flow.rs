@@ -855,10 +855,15 @@ pub(crate) async fn confirm_recovery_keys(
     else {
         return Err(AppError::OperationNotFound);
     };
-    if journal_state != "new_copies_uploaded" && journal_state != "generated" {
+    if journal_state != "new_copies_uploaded" {
         return Err(AppError::OperationNotFound);
     }
     let store = load_store(state).await?;
+    for lookup in &new_lookups {
+        if store.find_recovery(lookup).await?.is_none() {
+            return Err(AppError::RecoveryCopyMissing);
+        }
+    }
     for lookup in &previous_lookups {
         if let Some(object) = store.find_recovery(lookup).await? {
             store.delete(&object).await?;

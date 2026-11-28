@@ -268,6 +268,48 @@ async fn a_regenerated_set_invalidates_the_previous_recovery_keys() {
 }
 
 #[tokio::test]
+async fn a_failed_recovery_upload_keeps_the_old_set_usable() {
+    use unifs_credstore::CredentialSlot;
+    let harness = common::build_harness();
+    let connected = harness.submit_and_wait(connect_command()).await;
+    let account_id = match common::completed(&connected) {
+        CommandResult::AccountConnected { account } => account.account_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let created = harness.submit_and_wait(create_command()).await;
+    let (vault_id, old_key) = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, recovery_keys, .. } => (
+            *vault_id,
+            recovery_keys.as_ref().expect("the initial set").keys()[0].expose_secret().to_owned(),
+        ),
+        other => panic!("unexpected result {other:?}"),
+    };
+    let slot = CredentialSlot::oauth_account(vault_id, account_id);
+    let credentials = harness.credstore.load(&slot).unwrap().unwrap();
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "begin_upload", "provider.object_name.invalid", None)
+        .unwrap();
+    let regenerated = harness
+        .submit_and_wait(Command::RegenerateRecoveryKeys {
+            password: SecretString::new(common::PASSWORD),
+        })
+        .await;
+    assert_eq!(common::failed(&regenerated).code.as_str(), "provider.object_name.invalid");
+
+    let confirmed = harness.submit_and_wait(Command::ConfirmRecoveryKeysSaved).await;
+    assert_eq!(common::failed(&confirmed).code.as_str(), "app.operation.not_found");
+
+    let unlocked = harness
+        .submit_and_wait(Command::UnlockWithRecoveryKey {
+            recovery_key: SecretString::new(old_key),
+            new_password: SecretString::new(common::NEW_PASSWORD),
+        })
+        .await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+}
+
+#[tokio::test]
 async fn confirming_recovery_keys_without_a_pending_set_fails() {
     let harness = common::build_harness();
     harness.submit_and_wait(connect_command()).await;
