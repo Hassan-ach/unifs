@@ -557,7 +557,7 @@ and secret-privacy paths.
 
 | Asset | Location | Purpose |
 | --- | --- | --- |
-| `FakeCore` | crate test support | Scripted bus over real protocol endpoints, with injectable query, command and global-event replies |
+| `FakeCore` | crate test support | Scripted bus over real protocol endpoints, with injectable query, command and global-event replies; pumped from the test thread so GPUI's deterministic scheduler never sees a cross-thread wake |
 | Fake ports | crate test support | Deterministic request identifiers, dialog selections and cancellations, clock values |
 | Canary secrets | crate test support | Values that must never appear outside the allowed surfaces |
 | Node and account rows | crate test support | Typed fixture builders for listings, details, accounts and operations |

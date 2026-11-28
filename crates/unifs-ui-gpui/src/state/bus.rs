@@ -36,6 +36,7 @@ pub struct Submission {
     pub handle: CommandHandle,
 }
 
+#[derive(Clone)]
 pub struct Bus {
     core: CoreHandle,
     identifiers: Arc<dyn IdentifierSource>,
@@ -152,14 +153,8 @@ mod tests {
             .submit(Command::CreateFolder { parent_id: root_id(), name: "Docs".to_owned() })
             .expect("submit");
         assert_eq!(submission.request_id, request_id(1));
-        let mut queued = core.commands();
-        for _ in 0..1000 {
-            if !queued.is_empty() {
-                break;
-            }
-            std::thread::yield_now();
-            queued = core.commands();
-        }
+        core.pump();
+        let queued = core.commands();
         assert_eq!(queued.len(), 1);
         assert_eq!(queued.first().map(|entry| entry.0), Some(request_id(1)));
         assert_eq!(
@@ -177,6 +172,7 @@ mod tests {
         let identifiers = Arc::new(FakeIdentifiers::with(vec![]));
         let bus = Bus::new(core.handle(), identifiers as Arc<dyn IdentifierSource>);
         let handle = bus.query(Query::GetSessionState).expect("query");
+        core.pump();
         let reply = handle.reply_receiver().recv_blocking().expect("reply");
         match reply {
             QueryReply::Ok(QueryResult::SessionState(report)) => {

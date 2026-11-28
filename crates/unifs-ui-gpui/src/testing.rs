@@ -4,12 +4,12 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 
 use async_broadcast::{broadcast, Sender as EventSender};
-use async_channel::bounded;
+use async_channel::{bounded, Receiver};
 use unifs_protocol::{
-    Command, CoreHandle, ErrorDto, GlobalEvent, ProtocolError, Query, QueryReply, RequestEvent,
+    Command, CommandRequest, CoreHandle, ErrorDto, GlobalEvent, ProtocolError, Query,
+    QueryEnvelope, QueryReply, RequestEvent,
 };
 use unifs_types::{RequestId, Timestamp};
 
@@ -19,12 +19,12 @@ use crate::ports::{Clock, FileDialogs, IdentifierSource};
 pub struct FakeCore {
     handle: Option<CoreHandle>,
     events: EventSender<GlobalEvent>,
+    command_receiver: Receiver<CommandRequest>,
+    query_receiver: Receiver<QueryEnvelope>,
     commands: Arc<Mutex<Vec<(RequestId, Command)>>>,
     queries: Arc<Mutex<Vec<Query>>>,
     command_scripts: Arc<Mutex<VecDeque<Vec<RequestEvent>>>>,
     query_scripts: Arc<Mutex<VecDeque<QueryReply>>>,
-    command_thread: Option<JoinHandle<()>>,
-    query_thread: Option<JoinHandle<()>>,
 }
 
 impl FakeCore {
@@ -33,69 +33,15 @@ impl FakeCore {
         let (query_sender, query_receiver) = bounded(64);
         let (events, event_receiver) = broadcast(64);
         let handle = CoreHandle::new(command_sender, query_sender, event_receiver);
-        let commands = Arc::new(Mutex::new(Vec::new()));
-        let queries = Arc::new(Mutex::new(Vec::new()));
-        let command_scripts = Arc::new(Mutex::new(VecDeque::new()));
-        let query_scripts = Arc::new(Mutex::new(VecDeque::new()));
-
-        let command_thread = {
-            let commands = Arc::clone(&commands);
-            let scripts = Arc::clone(&command_scripts);
-            std::thread::spawn(move || {
-                while let Ok(request) = command_receiver.recv_blocking() {
-                    let (envelope, events) = request.into_parts();
-                    let (request_id, command) = envelope.into_parts();
-                    commands.lock().expect("commands").push((request_id, command));
-                    let script = scripts.lock().expect("scripts").pop_front();
-                    match script {
-                        Some(script) => {
-                            for event in script {
-                                let _ = events.send(event);
-                            }
-                        }
-                        None => {
-                            let error =
-                                ErrorDto::from_protocol_error(ProtocolError::CommandBusClosed);
-                            let _ = events.send(RequestEvent::Failed(error));
-                        }
-                    }
-                }
-            })
-        };
-        let query_thread = {
-            let queries = Arc::clone(&queries);
-            let scripts = Arc::clone(&query_scripts);
-            std::thread::spawn(move || {
-                while let Ok(envelope) = query_receiver.recv_blocking() {
-                    let (query, reply) = envelope.into_parts();
-                    queries.lock().expect("queries").push(query);
-                    let script = scripts.lock().expect("scripts").pop_front();
-                    match script {
-                        Some(QueryReply::Ok(result)) => {
-                            let _ = reply.reply(result);
-                        }
-                        Some(QueryReply::Failed(error)) => {
-                            let _ = reply.fail(error);
-                        }
-                        None => {
-                            let error =
-                                ErrorDto::from_protocol_error(ProtocolError::QueryBusClosed);
-                            let _ = reply.fail(error);
-                        }
-                    }
-                }
-            })
-        };
-
         Self {
             handle: Some(handle),
             events,
-            commands,
-            queries,
-            command_scripts,
-            query_scripts,
-            command_thread: Some(command_thread),
-            query_thread: Some(query_thread),
+            command_receiver,
+            query_receiver,
+            commands: Arc::new(Mutex::new(Vec::new())),
+            queries: Arc::new(Mutex::new(Vec::new())),
+            command_scripts: Arc::new(Mutex::new(VecDeque::new())),
+            query_scripts: Arc::new(Mutex::new(VecDeque::new())),
         }
     }
 
@@ -109,6 +55,43 @@ impl FakeCore {
 
     pub fn script_query(&self, reply: QueryReply) {
         self.query_scripts.lock().expect("scripts").push_back(reply);
+    }
+
+    pub fn pump(&self) {
+        while let Ok(request) = self.command_receiver.try_recv() {
+            let (envelope, events) = request.into_parts();
+            let (request_id, command) = envelope.into_parts();
+            self.commands.lock().expect("commands").push((request_id, command));
+            let script = self.command_scripts.lock().expect("scripts").pop_front();
+            match script {
+                Some(script) => {
+                    for event in script {
+                        let _ = events.send(event);
+                    }
+                }
+                None => {
+                    let error = ErrorDto::from_protocol_error(ProtocolError::CommandBusClosed);
+                    let _ = events.send(RequestEvent::Failed(error));
+                }
+            }
+        }
+        while let Ok(envelope) = self.query_receiver.try_recv() {
+            let (query, reply) = envelope.into_parts();
+            self.queries.lock().expect("queries").push(query);
+            let script = self.query_scripts.lock().expect("scripts").pop_front();
+            match script {
+                Some(QueryReply::Ok(result)) => {
+                    let _ = reply.reply(result);
+                }
+                Some(QueryReply::Failed(error)) => {
+                    let _ = reply.fail(error);
+                }
+                None => {
+                    let error = ErrorDto::from_protocol_error(ProtocolError::QueryBusClosed);
+                    let _ = reply.fail(error);
+                }
+            }
+        }
     }
 
     pub fn commands(&self) -> Vec<(RequestId, Command)> {
@@ -133,12 +116,6 @@ impl Default for FakeCore {
 impl Drop for FakeCore {
     fn drop(&mut self) {
         drop(self.handle.take());
-        if let Some(thread) = self.command_thread.take() {
-            let _ = thread.join();
-        }
-        if let Some(thread) = self.query_thread.take() {
-            let _ = thread.join();
-        }
     }
 }
 
