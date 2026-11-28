@@ -55,6 +55,8 @@ pub enum AppError {
     RecoveryInvalidKey,
     #[error("app.recovery.copy_missing")]
     RecoveryCopyMissing,
+    #[error("app.recovery.copy_stale")]
+    RecoveryCopyStale,
     #[error("app.recovery.set_incomplete")]
     RecoverySetIncomplete,
     #[error("app.account.none_connected")]
@@ -93,6 +95,8 @@ pub enum AppError {
     OperationCancelled,
     #[error("app.sync.rebase_conflict")]
     RebaseConflict,
+    #[error("app.sync.paused")]
+    SyncPaused,
     #[error("app.query.limit")]
     QueryLimit,
     #[error("app.browser.open")]
@@ -129,6 +133,7 @@ impl AppError {
             Self::EnvelopeConflict => "app.envelope.conflict",
             Self::RecoveryInvalidKey => "app.recovery.invalid_key",
             Self::RecoveryCopyMissing => "app.recovery.copy_missing",
+            Self::RecoveryCopyStale => "app.recovery.copy_stale",
             Self::RecoverySetIncomplete => "app.recovery.set_incomplete",
             Self::NoAccount => "app.account.none_connected",
             Self::MasterMissing => "app.account.master_missing",
@@ -148,6 +153,7 @@ impl AppError {
             Self::OperationFinished => "app.operation.finished",
             Self::OperationCancelled => "app.operation.cancelled",
             Self::RebaseConflict => "app.sync.rebase_conflict",
+            Self::SyncPaused => "app.sync.paused",
             Self::QueryLimit => "app.query.limit",
             Self::BrowserOpen => "app.browser.open",
             Self::InvalidErrorCode => "app.error.code_invalid",
@@ -174,6 +180,7 @@ impl AppError {
             | Self::VaultLocked
             | Self::InvalidPassword
             | Self::RecoveryInvalidKey
+            | Self::RecoveryCopyStale
             | Self::RecoverySetIncomplete
             | Self::NoAccount
             | Self::MasterMissing
@@ -189,7 +196,8 @@ impl AppError {
             | Self::AccountNotDisconnected
             | Self::OperationFinished
             | Self::OperationInProgress
-            | Self::RebaseConflict => ErrorKind::Conflict,
+            | Self::RebaseConflict
+            | Self::SyncPaused => ErrorKind::Conflict,
             Self::VaultNotFound
             | Self::RecoveryCopyMissing
             | Self::AccountNotFound
@@ -271,6 +279,7 @@ mod tests {
         check(AppError::EnvelopeConflict, "app.envelope.conflict", Conflict);
         check(AppError::RecoveryInvalidKey, "app.recovery.invalid_key", UserActionRequired);
         check(AppError::RecoveryCopyMissing, "app.recovery.copy_missing", NotFound);
+        check(AppError::RecoveryCopyStale, "app.recovery.copy_stale", UserActionRequired);
         check(AppError::RecoverySetIncomplete, "app.recovery.set_incomplete", UserActionRequired);
         check(AppError::NoAccount, "app.account.none_connected", UserActionRequired);
         check(AppError::MasterMissing, "app.account.master_missing", UserActionRequired);
@@ -294,6 +303,7 @@ mod tests {
         check(AppError::OperationFinished, "app.operation.finished", Conflict);
         check(AppError::OperationCancelled, "app.operation.cancelled", UserActionRequired);
         check(AppError::RebaseConflict, "app.sync.rebase_conflict", Conflict);
+        check(AppError::SyncPaused, "app.sync.paused", Conflict);
         check(AppError::QueryLimit, "app.query.limit", UserActionRequired);
         check(AppError::BrowserOpen, "app.browser.open", UserActionRequired);
         check(AppError::InvalidErrorCode, "app.error.code_invalid", Bug);

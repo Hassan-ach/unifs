@@ -3,9 +3,12 @@
 mod fixtures;
 
 use unifs_db::{Database, JournalKind, JournalState};
-use unifs_types::ErrorKind;
+use unifs_types::{AccountRole, AccountStatus, ErrorKind, VaultOp, VaultRevision};
 
-use fixtures::{account_id, device_id, plain_storage_config, request, vault_id, T0, T1, T2};
+use fixtures::{
+    account_id, account_record, device_id, folder_node, plain_storage_config, request,
+    snapshot_payload, vault_id, T0, T1, T2,
+};
 
 #[test]
 fn uninitialized_database_reports_absent_meta() {
@@ -122,4 +125,32 @@ fn journal_identifiers_do_not_collide_with_account_identifiers() {
         .unwrap();
     assert!(database.journal_entry(request(7)).unwrap().is_some());
     assert!(database.journal_entry(request(8)).unwrap().is_none());
+}
+
+#[test]
+fn two_master_accounts_are_rejected_by_apply_and_rebuild() {
+    let mut database = Database::open_in_memory().unwrap();
+    let first = account_record(1, AccountRole::Master, AccountStatus::Active, "m1");
+    database
+        .commit_op(
+            request(1),
+            VaultRevision(1),
+            &VaultOp::AccountAdded { record: first.clone() },
+            T0,
+        )
+        .unwrap();
+    let second = account_record(2, AccountRole::Master, AccountStatus::Active, "m2");
+    assert!(database
+        .commit_op(request(2), VaultRevision(2), &VaultOp::AccountAdded { record: second }, T0,)
+        .is_err());
+    let mut second_snapshot = snapshot_payload(
+        vault_id(1),
+        0,
+        vec![first, account_record(2, AccountRole::Master, AccountStatus::Active, "m2")],
+        vec![folder_node(1, None, "root")],
+        Vec::new(),
+    );
+    assert!(database.rebuild(&second_snapshot, &[], device_id(1), T0).is_err());
+    second_snapshot.accounts[1].role = AccountRole::Secondary;
+    database.rebuild(&second_snapshot, &[], device_id(1), T0).unwrap();
 }

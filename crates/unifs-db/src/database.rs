@@ -24,6 +24,7 @@ const META_LOCAL_REVISION: &str = "local_revision";
 const META_STORAGE_CONFIG: &str = "storage_config";
 const META_PENDING_OPS: &str = "pending_ops";
 const META_ROTATION: &str = "rotation";
+const META_RECOVERY_LOOKUPS: &str = "recovery_lookups";
 
 #[derive(Debug)]
 pub struct Database {
@@ -128,6 +129,19 @@ impl Database {
 
     pub fn rotation_marker(&self) -> Result<Option<RotationMarker>, Error> {
         read_rotation_marker(&self.conn)
+    }
+
+    pub fn recovery_lookups(&self) -> Result<Vec<String>, Error> {
+        match meta_text(&self.conn, META_RECOVERY_LOOKUPS)? {
+            Some(value) if !value.is_empty() => {
+                Ok(value.split(',').map(ToOwned::to_owned).collect())
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    pub fn set_recovery_lookups(&mut self, values: &[String]) -> Result<(), Error> {
+        put_text(&self.conn, META_RECOVERY_LOOKUPS, &values.join(","))
     }
 
     pub fn append_journal(

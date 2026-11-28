@@ -1,6 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use unifs_crypto::KeyPurpose;
+use unifs_types::VaultRevision;
 use unifs_vault::{plan_compaction, ChangeRecordName, CompactionPolicy, SnapshotRef};
 
 use crate::commit::{encode_options, load_store, now};
@@ -28,19 +29,15 @@ pub(crate) async fn maybe_compact(state: &mut CoreState) -> Result<(), AppError>
         })
         .collect::<Vec<_>>();
     let candidates = store.change_records().await?;
-    let mut winners: BTreeMap<u64, ChangeRecordName> = BTreeMap::new();
-    for candidate in &candidates {
-        let revision = candidate.name.revision().0;
-        winners
-            .entry(revision)
-            .and_modify(|current| {
-                if candidate.object.created_at < store_change_time(current, &candidates) {
-                    *current = candidate.name;
-                }
-            })
-            .or_insert(candidate.name);
-    }
-    let records: Vec<ChangeRecordName> = winners.into_values().collect();
+    let revisions: BTreeSet<u64> =
+        candidates.iter().map(|candidate| candidate.name.revision().0).collect();
+    let records: Vec<ChangeRecordName> = revisions
+        .into_iter()
+        .filter_map(|revision| {
+            unifs_sync::select_revision_winner(&candidates, VaultRevision(revision))
+                .map(|winner| winner.name)
+        })
+        .collect();
     let policy = CompactionPolicy::new(
         state.config.compaction_max_records(),
         state.config.compaction_max_age(),
@@ -77,15 +74,4 @@ pub(crate) async fn maybe_compact(state: &mut CoreState) -> Result<(), AppError>
         }
     }
     Ok(())
-}
-
-fn store_change_time(
-    name: &ChangeRecordName,
-    candidates: &[unifs_sync::RevisionCandidate],
-) -> unifs_types::ProviderTimestamp {
-    candidates
-        .iter()
-        .find(|candidate| candidate.name == *name)
-        .map(|candidate| candidate.object.created_at.clone())
-        .unwrap_or_else(|| unifs_types::ProviderTimestamp::from_provider_string(String::new()))
 }

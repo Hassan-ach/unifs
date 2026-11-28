@@ -181,6 +181,13 @@ impl JournalStore for DbStoragePorts<'_, '_> {
                     if terminal {
                         db.mark_journal_applied(operation, at)
                             .map_err(|_| unifs_storage::Error::JournalStore)?;
+                        if matches!(
+                            record,
+                            JournalRecord::Upload(journal)
+                                if journal.state == unifs_storage::UploadState::Complete
+                        ) {
+                            let _ = db.remove_journal_entry(operation);
+                        }
                     }
                 }
             }
@@ -190,6 +197,13 @@ impl JournalStore for DbStoragePorts<'_, '_> {
                 if terminal {
                     db.mark_journal_applied(operation, now)
                         .map_err(|_| unifs_storage::Error::JournalStore)?;
+                    if matches!(
+                        record,
+                        JournalRecord::Upload(journal)
+                            if journal.state == unifs_storage::UploadState::Complete
+                    ) {
+                        let _ = db.remove_journal_entry(operation);
+                    }
                 }
             }
             Err(_) => return Err(unifs_storage::Error::JournalStore),

@@ -30,7 +30,10 @@ mod vault_flow;
 
 pub use builder::{UnifsApp, UnifsAppBuilder};
 pub use error::AppError;
-pub use ports::{AppRng, Browser, LocalFiles, SystemBrowser, SystemClock, SystemFiles, SystemRng};
+pub use ports::{
+    AppRng, Browser, DecodedVideoFrame, LocalFiles, SystemBrowser, SystemClock, SystemFiles,
+    SystemRng, VideoFrameDecoder,
+};
 pub use recovery::RecoveryReport;
 
 pub fn encode_storage_journal(record: &unifs_storage::JournalRecord) -> Result<Vec<u8>, AppError> {

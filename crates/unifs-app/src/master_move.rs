@@ -42,6 +42,12 @@ async fn copy_object(
     if uploaded.size != object.size {
         return Err(AppError::VaultCorrupt);
     }
+    let expected = unifs_storage::md5_hash(&bytes);
+    if let Some(checksum) = &uploaded.checksum {
+        if checksum != &expected {
+            return Err(AppError::VaultCorrupt);
+        }
+    }
     Ok(())
 }
 

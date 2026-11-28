@@ -72,7 +72,23 @@ fn list_folder(state: &CoreState, parent_id: NodeId) -> Result<QueryResult, AppE
     if parent.record.kind != NodeKind::Folder {
         return Err(AppError::Vfs(unifs_vfs::Error::ParentNotFolder));
     }
-    let rows = state.db.children_of(parent_id)?;
+    if matches!(
+        parent.record.status,
+        unifs_types::NodeStatus::Deleting | unifs_types::NodeStatus::Pending
+    ) {
+        return Err(AppError::NodeNotFound);
+    }
+    let rows = state
+        .db
+        .children_of(parent_id)?
+        .into_iter()
+        .filter(|row| {
+            !matches!(
+                row.record.status,
+                unifs_types::NodeStatus::Deleting | unifs_types::NodeStatus::Pending
+            )
+        })
+        .collect::<Vec<_>>();
     let entries = rows.iter().map(|row| summary(state, row)).collect::<Result<Vec<_>, _>>()?;
     Ok(QueryResult::FolderListing(FolderListing { parent_id, entries }))
 }
@@ -81,6 +97,12 @@ fn get_file(state: &CoreState, file_id: NodeId) -> Result<QueryResult, AppError>
     let row = state.db.node(file_id)?.ok_or(AppError::FileNotFound)?;
     if row.record.kind != NodeKind::File {
         return Err(AppError::NodeNotFile);
+    }
+    if matches!(
+        row.record.status,
+        unifs_types::NodeStatus::Deleting | unifs_types::NodeStatus::Pending
+    ) {
+        return Err(AppError::FileNotFound);
     }
     let count = part_count(state, &row.record)?;
     let node = node_summary(&row, count);
@@ -109,7 +131,12 @@ fn search(state: &CoreState, text: &str, limit: Option<u32>) -> Result<QueryResu
     let mut matches = Vec::with_capacity(hits.len());
     for hit in hits {
         if let Some(row) = state.db.node(hit.node_id)? {
-            matches.push(summary(state, &row)?);
+            if !matches!(
+                row.record.status,
+                unifs_types::NodeStatus::Deleting | unifs_types::NodeStatus::Pending
+            ) {
+                matches.push(summary(state, &row)?);
+            }
         }
     }
     Ok(QueryResult::SearchResults(SearchResults { text: text.to_owned(), matches }))

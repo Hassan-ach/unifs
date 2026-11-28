@@ -12,6 +12,7 @@ use crate::error::AppError;
 
 const PAGE_SIZE: u64 = 1000;
 const READ_CHUNK: u64 = 8 * 1024 * 1024;
+const MAX_VAULT_OBJECT_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Clone)]
 pub(crate) struct VaultStore {
@@ -52,9 +53,15 @@ impl VaultStore {
     }
 
     pub(crate) async fn find_recovery(&self, lookup: &str) -> Result<Option<ObjectInfo>, AppError> {
+        Ok(self.find_recovery_all(lookup).await?.into_iter().next())
+    }
+
+    pub(crate) async fn find_recovery_all(
+        &self,
+        lookup: &str,
+    ) -> Result<Vec<ObjectInfo>, AppError> {
         let name = ObjectName::from_bytes(lookup.as_bytes()).map_err(AppError::Provider)?;
-        let matches = self.provider.find_by_name(&self.recovery_location, &name).await?;
-        Ok(matches.into_iter().next())
+        Ok(self.provider.find_by_name(&self.recovery_location, &name).await?)
     }
 
     pub(crate) async fn delete(&self, object: &ObjectInfo) -> Result<(), AppError> {
@@ -161,6 +168,9 @@ pub(crate) async fn download_object(
             return Ok(bytes);
         }
         bytes.extend_from_slice(&chunk);
+        if bytes.len() > MAX_VAULT_OBJECT_BYTES {
+            return Err(AppError::VaultCorrupt);
+        }
     }
 }
 

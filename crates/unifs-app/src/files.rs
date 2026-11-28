@@ -166,6 +166,7 @@ pub(crate) async fn delete(
     let provider_refs: Vec<(AccountId, &dyn StorageProvider)> =
         provider_list.iter().map(|(id, provider)| (*id, provider.as_ref())).collect();
     let provider_port = Providers::new(provider_refs);
+    let mut finished_journals = Vec::new();
     for id in &subtree.deleted {
         let Some(row) = state.db.node(*id)? else {
             continue;
@@ -210,11 +211,18 @@ pub(crate) async fn delete(
             };
             delete_objects(request, ports, &provider_port).await
         };
-        delete_result?;
+        let outcome = delete_result?;
+        finished_journals.push(outcome.journal);
     }
     let remove: Vec<VaultOp> =
         subtree.deleted.iter().map(|id| VaultOp::NodeDeleted { node_id: *id }).collect();
     commit_ops(state, remove).await?;
+    for mut journal in finished_journals {
+        let db_holder = Mutex::new(&mut state.db);
+        let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+        let at = state.clock.now()?;
+        unifs_storage::finish_delete(&mut journal, &storage, at)?;
+    }
     Ok(CommandResult::Deleted { node_id })
 }
 
@@ -356,7 +364,7 @@ pub(crate) async fn upload_files(
             };
             upload(request, ports, &provider_port).await
         };
-        let outcome = match upload_result {
+        let mut outcome = match upload_result {
             Ok(outcome) => outcome,
             Err(error) => {
                 let _ = commit_ops(state, vec![VaultOp::NodeDeleted { node_id }]).await;
@@ -386,7 +394,24 @@ pub(crate) async fn upload_files(
         if let Some(thumbnail) = thumbnail {
             ops.push(VaultOp::ThumbnailSet { node_id, inline_thumbnail: Some(thumbnail) });
         }
-        commit_ops(state, ops).await?;
+        if let Err(error) = commit_ops(state, ops).await {
+            for part in &outcome.parts {
+                if let Ok(provider) = state.provider(part.account_id) {
+                    let _ = provider.delete_object(&part.provider_object_id).await;
+                }
+            }
+            let db_holder = Mutex::new(&mut state.db);
+            let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+            let at = state.clock.now()?;
+            let _ = unifs_storage::abort_upload(&mut outcome.journal, &storage, &storage, at);
+            return Err(error);
+        }
+        {
+            let db_holder = Mutex::new(&mut state.db);
+            let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+            let at = state.clock.now()?;
+            unifs_storage::finish_upload(&mut outcome.journal, &storage, &storage, at)?;
+        }
         let row = state.db.node(node_id)?.ok_or(AppError::NodeNotFound)?;
         uploaded.push(queries::summary(state, &row)?);
     }
