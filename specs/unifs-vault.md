@@ -562,6 +562,7 @@ Goldens are regenerated only by an explicit format change accepted in this spec.
 | Canonicalization method | Serialize to a CBOR value tree, sort recursively, then write | refined here to remove HashMap order |
 | Encode path | Canonical CBOR, then zstd, then the crypto container | technical-spec.md 8.2, 7.5 |
 | Decode strictness | Unknown fields accepted for forward compatibility; trailing bytes and excessive depth or item count rejected | technical-spec.md 8.2; refined here |
+| Fuzz targets | Snapshot and change-record container decoding fuzzing live in the repo `fuzz` crate through `cargo-fuzz`; the `libfuzzer-sys` runtime is the tool dependency approved under the testing row | technical-spec.md 3.3, 14 |
 | CBOR safety caps | Depth 64 and 1,000,000 items | refined here for untrusted input |
 | Container binding | Vault ID plus revision, content type and key version all checked | technical-spec.md 7.5 |
 | Decode limit | Caller-supplied maximum plaintext; no crate default | specs/unifs-crypto.md 8 |

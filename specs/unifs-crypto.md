@@ -561,4 +561,5 @@ Goldens are regenerated only by an explicit format change accepted in the spec; 
 | Crockford implementation | In-crate encoder and decoder; no new dependency | AGENTS.md dependency rule |
 | Body limits and unknown fields | Reject oversize, trailing bytes and unknown fields at format version 1 | refined here for deterministic untrusted parsing |
 | Test RNG | Injected deterministic RNG in test code only; crate has no test-util feature | technical-spec.md 4.1 |
+| Fuzz targets | Envelope-header, container-header and recovery-key-text fuzzing live in the repo `fuzz` crate through `cargo-fuzz`; the `libfuzzer-sys` runtime is the tool dependency approved under the testing row | technical-spec.md 3.3, 14 |
 | Micro-feature count | 13 ordered steps from error catalog through secret hygiene | section 11 |
