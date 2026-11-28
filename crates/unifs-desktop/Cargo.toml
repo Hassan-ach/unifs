@@ -14,5 +14,8 @@ name = "unifs-desktop"
 path = "src/main.rs"
 
 [dependencies]
+gpui-kit = "=0.11.0"
+uuid = { version = "1.29.3", features = ["v4"] }
 unifs-app = { path = "../unifs-app" }
+unifs-types = { path = "../unifs-types" }
 unifs-ui-gpui = { path = "../unifs-ui-gpui" }
