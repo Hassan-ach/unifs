@@ -24,6 +24,16 @@ use crate::ids::new_uuid;
 use crate::ops::OperationRegistry;
 use crate::ports::{AppRng, Browser, LocalFiles};
 
+pub(crate) fn credential_update_sink(
+    credstore: Arc<dyn CredStore>,
+    slot: CredentialSlot,
+) -> Arc<dyn unifs_provider_api::CredentialUpdate> {
+    Arc::new(move |credentials: &[u8]| {
+        let secret = StoreSecret::new(credentials.to_vec());
+        credstore.store(&slot, &secret).map_err(|_| unifs_provider_api::Error::transient())
+    })
+}
+
 pub(crate) struct CoreSettings {
     pub config: AppConfig,
     pub cache_dir: PathBuf,
@@ -134,17 +144,7 @@ impl CoreState {
                 let slot = CredentialSlot::oauth_account(vault_id, record.account_id);
                 let provider = match credstore.load(&slot) {
                     Ok(Some(bytes)) => {
-                        let update_store = Arc::clone(&credstore);
-                        let update_slot = slot;
-                        let update: Arc<dyn unifs_provider_api::CredentialUpdate> =
-                            Arc::new(move |credentials: &[u8]| {
-                                let secret = StoreSecret::new(credentials.to_vec());
-                                if update_store.store(&update_slot, &secret).is_err() {
-                                    tracing::warn!(
-                                        "rotated provider credentials could not be stored"
-                                    );
-                                }
-                            });
+                        let update = credential_update_sink(Arc::clone(&credstore), slot);
                         factory
                             .as_ref()
                             .and_then(|factory| {
@@ -272,13 +272,7 @@ impl CoreState {
         &self,
         slot: CredentialSlot,
     ) -> Arc<dyn unifs_provider_api::CredentialUpdate> {
-        let credstore = Arc::clone(&self.credstore);
-        Arc::new(move |credentials: &[u8]| {
-            let secret = StoreSecret::new(credentials.to_vec());
-            if credstore.store(&slot, &secret).is_err() {
-                tracing::warn!("rotated provider credentials could not be stored");
-            }
-        })
+        credential_update_sink(Arc::clone(&self.credstore), slot)
     }
 
     pub(crate) fn context_vault_id(&self) -> Option<VaultId> {
@@ -468,5 +462,34 @@ impl CoreState {
         }
         let blob = self.key_blob.as_ref().ok_or(AppError::VaultLocked)?;
         decode_keys_blob(blob.expose()).map_err(AppError::Crypto)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use unifs_credstore::{CredStoreOperation, MemoryCredStore};
+
+    fn slot() -> CredentialSlot {
+        CredentialSlot::vault_keys(
+            VaultId::parse_str("33333333-3333-4333-8333-333333333333").expect("vault"),
+        )
+    }
+
+    #[test]
+    fn the_update_sink_persists_rotated_credentials() {
+        let store = Arc::new(MemoryCredStore::new());
+        let sink = credential_update_sink(Arc::clone(&store) as Arc<dyn CredStore>, slot());
+        sink.update(b"rotated credentials").expect("persist");
+        let loaded = store.load(&slot()).expect("load").expect("stored");
+        assert_eq!(loaded.as_bytes(), b"rotated credentials");
+    }
+
+    #[test]
+    fn a_store_failure_is_surfaced() {
+        let store = Arc::new(MemoryCredStore::new().with_fault(CredStoreOperation::Store));
+        let sink = credential_update_sink(store as Arc<dyn CredStore>, slot());
+        let error = sink.update(b"rotated credentials").expect_err("store failure");
+        assert_eq!(error.code(), "provider.transient");
     }
 }

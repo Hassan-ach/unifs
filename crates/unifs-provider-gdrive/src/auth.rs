@@ -194,10 +194,10 @@ impl Auth {
             let blob =
                 crate::credential_blob::CredentialBlob::encode_refresh_token(rotated.as_str())
                     .map_err(|_| Error::internal())?;
-            state.refresh_token = rotated;
             if let Some(update) = &self.credential_update {
-                update.update(blob.bytes());
+                update.update(blob.bytes()).map_err(|_| Error::transient())?;
             }
+            state.refresh_token = rotated;
         }
         let expires_at_ms = expiry_instant(now_ms, expires_in_seconds)?;
         let access = AccessToken::new(access, expires_at_ms);

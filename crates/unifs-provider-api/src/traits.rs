@@ -74,15 +74,15 @@ pub enum LocationKind {
 }
 
 pub trait CredentialUpdate: Send + Sync {
-    fn update(&self, credentials: &[u8]);
+    fn update(&self, credentials: &[u8]) -> Result<(), Error>;
 }
 
 impl<F> CredentialUpdate for F
 where
-    F: Fn(&[u8]) + Send + Sync,
+    F: Fn(&[u8]) -> Result<(), Error> + Send + Sync,
 {
-    fn update(&self, credentials: &[u8]) {
-        self(credentials);
+    fn update(&self, credentials: &[u8]) -> Result<(), Error> {
+        self(credentials)
     }
 }
 

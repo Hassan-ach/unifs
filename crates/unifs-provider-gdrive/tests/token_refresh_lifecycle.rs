@@ -91,6 +91,7 @@ async fn a_rotated_refresh_token_is_reported_to_the_updater() {
             if let Ok(mut captured) = captured.lock() {
                 captured.push(credentials.to_vec());
             }
+            Ok(())
         })
     };
     let blob = CredentialBlob::encode_refresh_token("refresh-token-1").expect("the blob encodes");
@@ -103,6 +104,36 @@ async fn a_rotated_refresh_token_is_reported_to_the_updater() {
     assert_eq!(updates.len(), 1);
     let rotated = CredentialBlob::decode(&updates[0]).expect("the updated blob decodes");
     assert_eq!(rotated.refresh_token(), "rotated-refresh-token-2");
+}
+
+#[tokio::test]
+async fn a_failed_credential_persist_fails_the_refresh() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "access-token-1",
+            "refresh_token": "rotated-refresh-token-2",
+            "expires_in": 3600,
+            "token_type": "Bearer"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/drive/v3/about"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(about_body()))
+        .mount(&server)
+        .await;
+
+    let update: Arc<dyn unifs_provider_api::CredentialUpdate> =
+        Arc::new(|_: &[u8]| Err(unifs_provider_api::Error::transient()));
+    let blob = CredentialBlob::encode_refresh_token("refresh-token-1").expect("the blob encodes");
+    let provider =
+        factory(common::config(&server.uri()), Arc::new(common::TestClock::new(START_MS)))
+            .restore_with_credential_update(blob.bytes(), Some(update))
+            .expect("the provider restores");
+    let error = provider.account_info().await.expect_err("the refresh must fail");
+    assert_eq!(error.code(), "provider.transient");
 }
 
 #[tokio::test]

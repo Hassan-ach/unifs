@@ -342,7 +342,7 @@ The call returns the kind folder's provider object id. A later call, with the sa
 7. Abandoning a session without finish does not produce a listed object. Cleanup of a finished object is `delete_object` on the returned id. Session expiry is reported as provider.upload.session_missing so the caller starts a new begin (technical-spec.md 6.3). This crate does not define the expiry duration.
 8. Overlapping send or finish on one session cannot be expressed through the typed surface: send takes exclusive mutable access and finish consumes the session. The catalog has no code for that overlap.
 
-When a refresh response carries a rotated refresh token, the provider reports the newly encoded credential blob through the optional `CredentialUpdate` sink supplied to `restore_with_credential_update`; the core re-saves it in the credential store. Access material is otherwise refreshed in memory. When the stored blob can no longer authorize the account, the operation returns provider.auth.expired and the user authorizes again (technical-spec.md 6.1, 10.4).
+When a refresh response carries a rotated refresh token, the provider reports the newly encoded credential blob through the optional `CredentialUpdate` sink supplied to `restore_with_credential_update`; the sink returns a result and the core re-saves the blob in the credential store. A failed re-save fails the refresh with `provider.transient` and the previous refresh token stays in memory, so the account is not used with an unpersisted rotation. Access material is otherwise refreshed in memory. When the stored blob can no longer authorize the account, the operation returns provider.auth.expired and the user authorizes again (technical-spec.md 6.1, 10.4).
 
 ### 6.7 Cancellation
 

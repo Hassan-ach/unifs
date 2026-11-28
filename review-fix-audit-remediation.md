@@ -56,6 +56,7 @@ Informational only — findings were not acted on and no source files were modif
 | --- | --- | --- |
 | Poisoned query locks read as empty state | fixed | `QuerySource` returns `Result`; poisoned locks fail with `app.database.unavailable`; `queries::tests::a_poisoned_query_lock_is_an_error_not_empty_state` |
 | Applied upload journal decode errors ignored | fixed | recovery decodes an applied upload journal with `?` and fails as `storage.journal.store`, leaving the entry applied; `core_bus::an_undecodable_applied_journal_fails_recovery` |
+| Credential rotation fire-and-forget | fixed | `CredentialUpdate::update` returns a result; a failed store fails the refresh as `provider.transient` before the rotated token is adopted; `state::tests::the_update_sink_persists_rotated_credentials`, `state::tests::a_store_failure_is_surfaced`, `token_refresh_lifecycle::a_failed_credential_persist_fails_the_refresh` |
 
 ## Medium
 
