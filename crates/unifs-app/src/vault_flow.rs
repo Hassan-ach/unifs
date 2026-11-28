@@ -4,7 +4,7 @@ use unifs_crypto::{
     derive_recovery_lookup, open_envelope, open_recovery_copy, seal_envelope, seal_recovery_copy,
     Argon2Limits, Argon2Policy, ContainerHeader, EnvelopeKeys, KeyPurpose, PasswordChangeEvent,
     PasswordChangeJournal, RecoveryKey, RecoveryReplacementEvent, RecoveryReplacementJournal,
-    RotationEvent, RotationJournal, SecretKey, VersionedKey,
+    SecretKey, VersionedKey,
 };
 use unifs_protocol::{
     CommandResult, GlobalEvent, RecoveryKeySet, RecoveryStatusChanged, SecretString,
@@ -886,11 +886,11 @@ async fn apply_newer_rotation_records(
 async fn converge_rotation_snapshot(
     state: &mut CoreState,
     store: &VaultStore,
-    keys: &EnvelopeKeys,
     new_version: KeyVersion,
     new_key: &SecretKey,
     envelope_revision: EnvelopeRevision,
 ) -> Result<(VaultRevision, unifs_provider_api::ObjectInfo), AppError> {
+    let keys = state.load_keys()?;
     let mut uploaded =
         write_rotation_snapshot(state, store, new_version, new_key, envelope_revision).await?;
     for _ in 0..MAX_ROTATION_CONVERGENCE {
@@ -899,7 +899,7 @@ async fn converge_rotation_snapshot(
         if !candidates.iter().any(|candidate| candidate.name.revision().0 > revision.0) {
             return Ok((revision, uploaded));
         }
-        apply_newer_rotation_records(state, store, keys, &candidates, revision).await?;
+        apply_newer_rotation_records(state, store, &keys, &candidates, revision).await?;
         uploaded =
             write_rotation_snapshot(state, store, new_version, new_key, envelope_revision).await?;
     }
@@ -911,19 +911,31 @@ async fn converge_rotation_snapshot(
     Ok((revision, uploaded))
 }
 
+fn rotation_step(state: Option<&str>) -> u8 {
+    match state {
+        Some("started") => 1,
+        Some("dual_key_envelope_uploaded") => 2,
+        Some("new_snapshot_written") => 3,
+        Some("old_key_objects_removed") => 4,
+        Some("single_key_envelope_uploaded") => 5,
+        Some("rotation_finished") => 6,
+        Some("recovery_set_replaced") => 7,
+        _ => 0,
+    }
+}
+
 async fn rotate_inner(
     state: &mut CoreState,
     request_id: unifs_types::RequestId,
     password: &[u8],
-    resume: bool,
+    resume_state: Option<&str>,
+    resume_lookups: &[String],
 ) -> Result<CommandResult, AppError> {
-    if resume && state.session.is_none() {
+    if resume_state.is_some() && state.session.is_none() {
         unlock(state, password).await?;
     }
     state.session_state()?;
-    if resume && state.pending_key_journal(unifs_db::JournalKind::VaultKeyRotation)?.is_none() {
-        return Err(AppError::OperationNotFound);
-    }
+    let step = rotation_step(resume_state);
     let store = load_store(state).await?;
     let envelopes = store.envelopes().await?;
     let selected = unifs_sync::select_envelope(&envelopes).ok_or(AppError::VaultNotFound)?;
@@ -936,43 +948,23 @@ async fn rotate_inner(
     let current_revision = opened.revision();
     let keys = opened.into_keys();
     let device_id = state.device_id;
-    let needs_start = !resume || state.session_state()?.open_rotation().is_none();
-    if needs_start {
-        unifs_sync::rotation_guard(state.session_state()?, device_id, false)?;
-    }
     let current_version = keys
         .vault_keys()
         .iter()
         .max_by_key(|entry| entry.version().0)
         .map(|entry| entry.version())
         .unwrap_or(KeyVersion(1));
-    let new_version =
-        KeyVersion(current_version.0.checked_add(1).ok_or(AppError::InvalidErrorCode)?);
-    let new_key = SecretKey::generate(&mut state.rng)?;
-    let (mut journal, _effect) = RotationJournal::start();
-    let summary = PendingVaultOpSummary {
-        op_id: new_uuid(&mut state.rng)?,
-        kind: PendingVaultOpKind::VaultKeyRotation,
-        started_by_device: device_id,
-        started_at: now(state)?,
-        subject_account_id: None,
-        note: None,
-    };
-    let rotation_op_id = if needs_start {
-        summary.op_id
-    } else {
-        state
-            .session_state()?
-            .pending_ops()
-            .values()
-            .find(|pending| {
-                pending.kind == PendingVaultOpKind::VaultKeyRotation
-                    && pending.started_by_device == device_id
-            })
-            .map(|pending| pending.op_id)
-            .ok_or(AppError::SyncPaused)?
-    };
-    if needs_start {
+
+    let rotation_op_id = if step == 0 {
+        unifs_sync::rotation_guard(state.session_state()?, device_id, false)?;
+        let summary = PendingVaultOpSummary {
+            op_id: new_uuid(&mut state.rng)?,
+            kind: PendingVaultOpKind::VaultKeyRotation,
+            started_by_device: device_id,
+            started_at: now(state)?,
+            subject_account_id: None,
+            note: None,
+        };
         crate::commit::commit_ops(
             state,
             vec![
@@ -987,67 +979,125 @@ async fn rotate_inner(
             "started",
             &[],
         )?;
-    }
-    let current_key = keys.key_for_version(KeyPurpose::Vault, current_version)?.duplicate();
-    let dual = vec![
-        VersionedKey::new(current_version, current_key),
-        VersionedKey::new(new_version, new_key.duplicate()),
-    ];
-    let dual_keys = EnvelopeKeys::new(
-        dual,
-        keys.file_keys()
-            .iter()
-            .map(|entry| VersionedKey::new(entry.version(), entry.key().duplicate()))
-            .collect(),
-    )?;
-    let dual_revision = EnvelopeRevision(current_revision.0.saturating_add(1));
-    let dual_envelope = seal_envelope(
-        password,
-        dual_revision,
-        &dual_keys,
-        &argon2_policy(state),
-        &argon2_limits(state),
-        &mut state.rng,
-    )?;
-    store
-        .publish_envelope(&EnvelopeObjectName::new(dual_revision).to_string(), &dual_envelope)
-        .await?;
-    state.save_keys(&dual_keys)?;
-    journal.apply(RotationEvent::DualKeyUploaded)?;
-    state.persist_key_journal(
-        request_id,
-        unifs_db::JournalKind::VaultKeyRotation,
-        "dual_key_envelope_uploaded",
-        &[],
-    )?;
+        Some(summary.op_id)
+    } else if step <= 5 {
+        let existing = state
+            .session_state()?
+            .pending_ops()
+            .values()
+            .find(|pending| {
+                pending.kind == PendingVaultOpKind::VaultKeyRotation
+                    && pending.started_by_device == device_id
+            })
+            .map(|pending| pending.op_id);
+        match existing {
+            Some(op_id) => Some(op_id),
+            None if step == 1 => {
+                let summary = PendingVaultOpSummary {
+                    op_id: new_uuid(&mut state.rng)?,
+                    kind: PendingVaultOpKind::VaultKeyRotation,
+                    started_by_device: device_id,
+                    started_at: now(state)?,
+                    subject_account_id: None,
+                    note: None,
+                };
+                crate::commit::commit_ops(
+                    state,
+                    vec![
+                        VaultOp::PendingOpSet { summary: summary.clone() },
+                        VaultOp::RotationStarted { scope: RotationScope::VaultKey, device_id },
+                    ],
+                )
+                .await?;
+                state.persist_key_journal(
+                    request_id,
+                    unifs_db::JournalKind::VaultKeyRotation,
+                    "started",
+                    &[],
+                )?;
+                Some(summary.op_id)
+            }
+            None => return Err(AppError::SyncPaused),
+        }
+    } else {
+        None
+    };
 
-    let (revision, uploaded_snapshot) =
-        converge_rotation_snapshot(state, &store, &dual_keys, new_version, &new_key, dual_revision)
+    let (new_version, new_key) = if step <= 1 {
+        let version =
+            KeyVersion(current_version.0.checked_add(1).ok_or(AppError::InvalidErrorCode)?);
+        (version, SecretKey::generate(&mut state.rng)?)
+    } else {
+        (current_version, keys.key_for_version(KeyPurpose::Vault, current_version)?.duplicate())
+    };
+
+    let mut envelope_revision = current_revision;
+    if step <= 1 {
+        let current_key = keys.key_for_version(KeyPurpose::Vault, current_version)?.duplicate();
+        let dual = EnvelopeKeys::new(
+            vec![
+                VersionedKey::new(current_version, current_key),
+                VersionedKey::new(new_version, new_key.duplicate()),
+            ],
+            keys.file_keys()
+                .iter()
+                .map(|entry| VersionedKey::new(entry.version(), entry.key().duplicate()))
+                .collect(),
+        )?;
+        envelope_revision = EnvelopeRevision(current_revision.0.saturating_add(1));
+        let dual_envelope = seal_envelope(
+            password,
+            envelope_revision,
+            &dual,
+            &argon2_policy(state),
+            &argon2_limits(state),
+            &mut state.rng,
+        )?;
+        store
+            .publish_envelope(
+                &EnvelopeObjectName::new(envelope_revision).to_string(),
+                &dual_envelope,
+            )
             .await?;
-    journal.apply(RotationEvent::SnapshotWritten)?;
-    state.persist_key_journal(
-        request_id,
-        unifs_db::JournalKind::VaultKeyRotation,
-        "new_snapshot_written",
-        &[],
-    )?;
-    for (_, object) in store.snapshots().await? {
-        if object.provider_object_id != uploaded_snapshot.provider_object_id {
-            store.delete(&object).await?;
-        }
+        state.save_keys(&dual)?;
+        state.persist_key_journal(
+            request_id,
+            unifs_db::JournalKind::VaultKeyRotation,
+            "dual_key_envelope_uploaded",
+            &[],
+        )?;
+    } else {
+        state.save_keys(&keys)?;
     }
-    for candidate in store.change_records().await? {
-        if candidate.name.revision() <= revision {
-            store.delete(&candidate.object).await?;
+
+    if step <= 3 {
+        let (revision, uploaded_snapshot) =
+            converge_rotation_snapshot(state, &store, new_version, &new_key, envelope_revision)
+                .await?;
+        state.persist_key_journal(
+            request_id,
+            unifs_db::JournalKind::VaultKeyRotation,
+            "new_snapshot_written",
+            &[],
+        )?;
+        for (_, object) in store.snapshots().await? {
+            if object.provider_object_id != uploaded_snapshot.provider_object_id {
+                store.delete(&object).await?;
+            }
         }
+        for candidate in store.change_records().await? {
+            if candidate.name.revision() <= revision {
+                store.delete(&candidate.object).await?;
+            }
+        }
+        state.persist_key_journal(
+            request_id,
+            unifs_db::JournalKind::VaultKeyRotation,
+            "old_key_objects_removed",
+            &[],
+        )?;
     }
-    journal.apply(RotationEvent::OldKeyObjectsRemoved)?;
-    state.persist_key_journal(
-        request_id,
-        unifs_db::JournalKind::VaultKeyRotation,
-        "old_key_objects_removed",
-        &[],
-    )?;
+
     let single = EnvelopeKeys::new(
         vec![VersionedKey::new(new_version, new_key.duplicate())],
         keys.file_keys()
@@ -1055,45 +1105,66 @@ async fn rotate_inner(
             .map(|entry| VersionedKey::new(entry.version(), entry.key().duplicate()))
             .collect(),
     )?;
-    let single_revision = EnvelopeRevision(dual_revision.0.saturating_add(1));
-    let single_envelope = seal_envelope(
-        password,
-        single_revision,
-        &single,
-        &argon2_policy(state),
-        &argon2_limits(state),
-        &mut state.rng,
-    )?;
-    store
-        .publish_envelope(&EnvelopeObjectName::new(single_revision).to_string(), &single_envelope)
+    let single_revision = if step <= 4 {
+        EnvelopeRevision(envelope_revision.0.saturating_add(1))
+    } else {
+        current_revision
+    };
+    if step <= 4 {
+        let single_envelope = seal_envelope(
+            password,
+            single_revision,
+            &single,
+            &argon2_policy(state),
+            &argon2_limits(state),
+            &mut state.rng,
+        )?;
+        store
+            .publish_envelope(
+                &EnvelopeObjectName::new(single_revision).to_string(),
+                &single_envelope,
+            )
+            .await?;
+        state.persist_key_journal(
+            request_id,
+            unifs_db::JournalKind::VaultKeyRotation,
+            "single_key_envelope_uploaded",
+            &[],
+        )?;
+    }
+
+    if step <= 5 {
+        crate::commit::commit_ops(
+            state,
+            vec![
+                VaultOp::PendingOpCleared { op_id: rotation_op_id.ok_or(AppError::SyncPaused)? },
+                VaultOp::RotationFinished { scope: RotationScope::VaultKey },
+            ],
+        )
         .await?;
-    journal.apply(RotationEvent::SingleKeyUploaded)?;
-    state.persist_key_journal(
-        request_id,
-        unifs_db::JournalKind::VaultKeyRotation,
-        "single_key_envelope_uploaded",
-        &[],
-    )?;
-    crate::commit::commit_ops(
-        state,
-        vec![
-            VaultOp::PendingOpCleared { op_id: rotation_op_id },
-            VaultOp::RotationFinished { scope: RotationScope::VaultKey },
-        ],
-    )
-    .await?;
-    state.persist_key_journal(
-        request_id,
-        unifs_db::JournalKind::VaultKeyRotation,
-        "rotation_finished",
-        &[],
-    )?;
+        state.persist_key_journal(
+            request_id,
+            unifs_db::JournalKind::VaultKeyRotation,
+            "rotation_finished",
+            &[],
+        )?;
+    }
+
     for candidate in store.envelopes().await? {
         if candidate.name.revision() != single_revision {
             store.delete(&candidate.object).await?;
         }
     }
-    prune_stale_recovery(state, &store).await?;
+
+    if step <= 6 {
+        prune_stale_recovery(state, &store).await?;
+    } else {
+        for lookup in resume_lookups {
+            if let Some(object) = store.find_recovery(lookup).await? {
+                store.delete(&object).await?;
+            }
+        }
+    }
     let recovery_keys = [
         RecoveryKey::generate(&mut state.rng)?,
         RecoveryKey::generate(&mut state.rng)?,
@@ -1112,14 +1183,12 @@ async fn rotate_inner(
     }
     let lookup_texts: Vec<String> = lookups.iter().map(|lookup| lookup.to_lower_hex()).collect();
     state.db.set_recovery_lookups(&lookup_texts)?;
-    journal.apply(RotationEvent::RecoverySetReplaced)?;
     state.persist_key_journal(
         request_id,
         unifs_db::JournalKind::VaultKeyRotation,
         "recovery_set_replaced",
         &lookup_texts,
     )?;
-    journal.apply(RotationEvent::Finish)?;
     state.finish_key_journal(
         request_id,
         unifs_db::JournalKind::VaultKeyRotation,
@@ -1131,8 +1200,10 @@ async fn rotate_inner(
         session.envelope_revision = single_revision;
     }
     state.save_keys(&single)?;
+    let _ = crate::backup::mirror(state).await;
     state.recovery_present = 5;
     emit_recovery(state, 5);
+    let revision = state.session_state()?.revision();
     emit_sync(state, Some(revision));
     Ok(CommandResult::VaultKeyRotated {
         key_version: new_version,
@@ -1146,7 +1217,7 @@ pub(crate) async fn rotate(
     request_id: unifs_types::RequestId,
     password: &[u8],
 ) -> Result<CommandResult, AppError> {
-    rotate_inner(state, request_id, password, false).await
+    rotate_inner(state, request_id, password, None, &[]).await
 }
 
 pub(crate) async fn rotate_resume(
@@ -1154,5 +1225,8 @@ pub(crate) async fn rotate_resume(
     request_id: unifs_types::RequestId,
     password: &[u8],
 ) -> Result<CommandResult, AppError> {
-    rotate_inner(state, request_id, password, true).await
+    let (_, persisted, lookups) = state
+        .pending_key_journal(unifs_db::JournalKind::VaultKeyRotation)?
+        .ok_or(AppError::OperationNotFound)?;
+    rotate_inner(state, request_id, password, Some(persisted.as_str()), &lookups).await
 }

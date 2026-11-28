@@ -410,7 +410,7 @@ use unifs_credstore::CredentialSlot;
 use unifs_crypto::{decode_keys_blob, KeyPurpose};
 use unifs_protocol::{GlobalEvent, SyncState};
 use unifs_provider_api::{
-    CancelFlag, LocationKind, MimeType, ObjectName, ProviderFactory, QuotaState,
+    CancelFlag, LocationKind, MimeType, ObjectName, PageRequest, ProviderFactory, QuotaState,
 };
 use unifs_types::{
     ChangeRecordHeader, DeviceId, KeyVersion, NodeKind, NodeRecord, NodeStatus, RequestId,
@@ -913,6 +913,158 @@ async fn interrupted_upload_journal_rolls_back_after_database_restart() {
     assert!(database.reservations().unwrap().is_empty());
     let entry = database.journal_entry(request_id).unwrap().unwrap();
     assert_eq!(entry.state, unifs_db::JournalState::Applied);
+}
+
+#[tokio::test]
+async fn rotation_resume_keeps_the_dual_envelope_key() {
+    let harness = common::build_harness_quiet();
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    let credentials = master_credentials(&harness, vault_id).await;
+    harness
+        .factory
+        .arm_failure_after(credentials.as_bytes(), "begin_upload", "provider.transient", None, 2)
+        .expect("arm the snapshot upload");
+    let failed = harness
+        .submit_and_wait(Command::RotateVaultKey { password: SecretString::new(common::PASSWORD) })
+        .await;
+    assert!(matches!(common::terminal(&failed), unifs_protocol::RequestEvent::Failed(_)));
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "revoke", "provider.transient", None)
+        .expect("disarm the staged failure");
+
+    let resumed = harness
+        .app
+        .resume_rotation(&SecretString::new(common::PASSWORD))
+        .await
+        .expect("rotation resume");
+    match resumed {
+        CommandResult::VaultKeyRotated { key_version, .. } => assert_eq!(key_version.0, 2),
+        other => panic!("unexpected result {other:?}"),
+    }
+    assert_eq!(newest_envelope_versions(&harness, vault_id).await, vec![2]);
+}
+
+#[tokio::test]
+async fn rotation_resume_after_the_finished_marker_does_not_start_a_new_rotation() {
+    let harness = common::build_harness_quiet();
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    let credentials = master_credentials(&harness, vault_id).await;
+    harness
+        .factory
+        .arm_failure_after(credentials.as_bytes(), "begin_upload", "provider.transient", None, 5)
+        .expect("arm the first recovery copy upload");
+    let failed = harness
+        .submit_and_wait(Command::RotateVaultKey { password: SecretString::new(common::PASSWORD) })
+        .await;
+    assert!(matches!(common::terminal(&failed), unifs_protocol::RequestEvent::Failed(_)));
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "revoke", "provider.transient", None)
+        .expect("disarm the staged failure");
+
+    let resumed = harness
+        .app
+        .resume_rotation(&SecretString::new(common::PASSWORD))
+        .await
+        .expect("rotation resume");
+    match resumed {
+        CommandResult::VaultKeyRotated { key_version, .. } => assert_eq!(key_version.0, 2),
+        other => panic!("unexpected result {other:?}"),
+    }
+    assert_eq!(newest_envelope_versions(&harness, vault_id).await, vec![2]);
+}
+
+async fn master_credentials(
+    harness: &common::Harness,
+    vault_id: unifs_types::VaultId,
+) -> unifs_credstore::SecretBytes {
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    harness
+        .credstore
+        .load(&CredentialSlot::oauth_account(vault_id, accounts[0].account_id))
+        .expect("credential store load")
+        .expect("oauth credentials present")
+}
+
+async fn newest_envelope_versions(
+    harness: &common::Harness,
+    vault_id: unifs_types::VaultId,
+) -> Vec<u32> {
+    let credentials = master_credentials(harness, vault_id).await;
+    let provider = harness.factory.restore(credentials.as_bytes()).expect("provider restore");
+    let vault = provider.ensure_location(LocationKind::Vault).await.expect("vault location");
+    let mut objects = Vec::new();
+    let mut token = None;
+    loop {
+        let page = provider
+            .list_page(
+                &vault,
+                &PageRequest { page_size: 1000, page_token: token.clone() },
+                &CancelFlag::new(),
+            )
+            .await
+            .expect("vault listing");
+        objects.extend(page.items);
+        token = page.next_token;
+        if token.is_none() {
+            break;
+        }
+    }
+    let mut newest: Option<(u64, Vec<u8>)> = None;
+    for object in objects {
+        let Ok(text) = std::str::from_utf8(&object.name) else {
+            continue;
+        };
+        let Ok(name) = unifs_vault::EnvelopeObjectName::parse(text) else {
+            continue;
+        };
+        let revision = name.revision().0;
+        if newest.as_ref().is_none_or(|(best, _)| revision > *best) {
+            let id = unifs_types::ProviderObjectId::parse_bytes(&object.provider_object_id)
+                .expect("envelope identifier");
+            let mut body = provider.open_download(&id, None).await.expect("envelope download");
+            let mut bytes = Vec::new();
+            loop {
+                let chunk = body
+                    .read_chunk(8 * 1024 * 1024, &CancelFlag::new())
+                    .await
+                    .expect("envelope chunk");
+                if chunk.is_empty() {
+                    break;
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            newest = Some((revision, bytes));
+        }
+    }
+    let (_, bytes) = newest.expect("envelope present");
+    let config = common::test_config();
+    let opened = unifs_crypto::open_envelope(
+        common::PASSWORD.as_bytes(),
+        &bytes,
+        &unifs_crypto::Argon2Limits::from_config(&config),
+    )
+    .expect("envelope open");
+    let mut versions: Vec<u32> =
+        opened.into_keys().vault_keys().iter().map(|entry| entry.version().0).collect();
+    versions.sort_unstable();
+    versions
 }
 
 #[tokio::test]
