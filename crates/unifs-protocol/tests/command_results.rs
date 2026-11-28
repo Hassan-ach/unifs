@@ -72,17 +72,20 @@ fn result_samples() -> Vec<CommandResult> {
         CommandResult::VaultCreated {
             vault_id: vault_id(),
             encryption_default: EncryptionMode::Plain,
+            recovery_keys: None,
         },
         CommandResult::VaultUnlocked {
             vault_id: vault_id(),
             envelope_revision: EnvelopeRevision(4),
             method: UnlockMethod::Password,
+            recovery_keys: None,
         },
         CommandResult::PasswordChanged { envelope_revision: EnvelopeRevision(5) },
         CommandResult::RecoveryKeysRegenerated { keys: keys() },
         CommandResult::VaultKeyRotated {
             key_version: KeyVersion(2),
             envelope_revision: EnvelopeRevision(6),
+            recovery_keys: None,
         },
         CommandResult::UploadCompleted { files: vec![node()] },
         CommandResult::DownloadCompleted { file_id: node_id(), bytes_written: 4096 },
@@ -126,6 +129,7 @@ fn vault_unlocked_distinguishes_password_and_recovery_key() {
             vault_id: vault_id(),
             envelope_revision: EnvelopeRevision(7),
             method,
+            recovery_keys: None,
         };
         let restored: CommandResult = decoded(&result);
         match restored {
@@ -168,4 +172,30 @@ fn upload_result_carries_every_uploaded_node() {
         CommandResult::UploadCompleted { files } => assert_eq!(files.len(), 2),
         other => panic!("unexpected result {other:?}"),
     }
+}
+
+#[test]
+fn recovery_key_results_travel_without_leaking_into_debug() {
+    let result = CommandResult::VaultCreated {
+        vault_id: vault_id(),
+        encryption_default: EncryptionMode::Plain,
+        recovery_keys: Some(keys()),
+    };
+    let restored: CommandResult = decoded(&result);
+    match restored {
+        CommandResult::VaultCreated { recovery_keys: Some(set), .. } => {
+            assert_eq!(set.keys().len(), 5);
+            for key in set.keys() {
+                assert!(!format!("{set:?}").contains(key.expose_secret()));
+            }
+        }
+        other => panic!("unexpected result {other:?}"),
+    }
+    let rotated = CommandResult::VaultKeyRotated {
+        key_version: KeyVersion(2),
+        envelope_revision: EnvelopeRevision(6),
+        recovery_keys: Some(keys()),
+    };
+    let restored: CommandResult = decoded(&rotated);
+    assert!(matches!(restored, CommandResult::VaultKeyRotated { recovery_keys: Some(_), .. }));
 }
