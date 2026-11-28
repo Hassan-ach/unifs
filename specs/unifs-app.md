@@ -356,8 +356,8 @@ Queries never perform network access. A query on a locked vault still answers fr
 
 ### 10.7 Compaction and backup
 
-- Backup: the second connected account receives the `Backup` role. After every master commit, compaction and recovery/rotation step, the latest envelope, snapshots, change records and recovery copies are mirrored with the vault mirror plan. A mirror failure never fails the master commit; it sets the local `backup_behind` status for the desktop.
-- Compaction runs after every master commit (except while a rotation is open). It selects each revision's winner with the sync rule, uses the configured record and age triggers, writes the target snapshot when needed, deletes folded change records and excess snapshots, and is safe when two devices compact the same revision.
+- Backup: the second connected account receives the `Backup` role. After every master commit, compaction and recovery/rotation step, the latest envelope, snapshots, change records and recovery copies are mirrored with the vault mirror plan. A mirror failure never fails the master commit; it sets the local `backup_behind` status for the desktop. An upload is mirrored only after its journal reaches `VaultCommitted`.
+- Compaction runs after every master commit (except while a rotation is open). It selects each revision's winner with the sync rule, uses the configured record and age triggers, writes the target snapshot when needed, deletes folded change records and excess snapshots, and is safe when two devices compact the same revision. An upload compaction runs only after its journal reaches `VaultCommitted`.
 
 ---
 
@@ -373,9 +373,9 @@ Queries never perform network access. A query on a locked vault still answers fr
 6. Create a pending file node and commit `NodeCreated`.
 7. Refresh each account's quota, build account spaces with reservations and headroom, plan placement and run the journaled upload with the real storage engine. The commit sink captures the storage change; the vault commit follows immediately.
 8. Derive the per-file key for encrypted files.
-9. Commit `PartsSet`, a completed `NodeUpdated` and `ThumbnailSet` in one change record.
-10. Release reservations through the storage engine and emit progress.
-11. On failure before the vault commit, delete uploaded parts and commit `NodeDeleted` for the pending node.
+9. Persist `VaultCommitInFlight` with the change-record name before uploading `PartsSet`, a completed `NodeUpdated` and `ThumbnailSet` in one change record.
+10. A winning record reaches `VaultCommitted`; release reservations through the storage engine, mark the journal complete, then mirror and compact, and emit progress.
+11. On failure before the vault commit, delete uploaded parts and commit `NodeDeleted` for the pending node. On an error or crash after the record upload, resolve the outcome by listing the log for the stored record name: a winning record is applied and the upload rolls forward, an absent or losing record deletes the parts and rolls back.
 12. Multiple paths run in order. The first failure fails the command; earlier complete files stay committed.
 
 ### 11.2 Download

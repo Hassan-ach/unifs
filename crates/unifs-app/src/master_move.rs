@@ -145,6 +145,7 @@ pub(crate) async fn remove_master(
         ],
     )
     .await?;
+    crate::commit::after_commit(state).await;
     if let Some(runtime) = state.accounts.get_mut(&account_id) {
         runtime.record.role = AccountRole::Secondary;
     }

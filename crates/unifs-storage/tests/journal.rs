@@ -130,6 +130,14 @@ fn upload_walks_every_state_in_order() {
         UploadEffect::CommitVault
     );
     assert_eq!(journal.state, UploadState::PartsVerified);
+    journal
+        .apply(
+            UploadEvent::VaultCommitStarted {
+                record: "change-00000000000000000001-00000000".to_owned(),
+            },
+            now(9),
+        )
+        .expect("started");
     assert_eq!(
         journal.apply(UploadEvent::VaultCommitted, now(9)).expect("committed"),
         UploadEffect::ReleaseReservations
@@ -146,6 +154,30 @@ fn upload_rejects_skipped_and_repeated_events() {
     journal.apply(UploadEvent::Reserve, now(2)).expect("reserve");
     assert!(journal.apply(UploadEvent::Reserve, now(3)).is_err());
     assert!(journal.apply(UploadEvent::Finish, now(4)).is_err());
+}
+
+#[test]
+fn a_vault_commit_in_flight_records_the_record_and_resumes() {
+    let mut journal = UploadJournal::start(operation_id(), file_id(), &plan(), now(0));
+    journal.apply(UploadEvent::Reserve, now(1)).expect("reserve");
+    journal.state = UploadState::PartsVerified;
+    let record = "change-00000000000000000001-00000000".to_owned();
+    assert_eq!(
+        journal
+            .apply(UploadEvent::VaultCommitStarted { record: record.clone() }, now(3))
+            .expect("started"),
+        UploadEffect::CommitVault
+    );
+    assert_eq!(journal.state, UploadState::VaultCommitInFlight);
+    assert_eq!(journal.vault_commit_record.as_deref(), Some(record.as_str()));
+    assert_eq!(journal.resume(), UploadEffect::ResolveVaultCommit);
+    assert_eq!(journal.after_crash(), CrashDecision::Resume);
+    assert!(journal
+        .apply(UploadEvent::VaultCommitStarted { record: "again".to_owned() }, now(4))
+        .is_err());
+    journal.apply(UploadEvent::VaultCommitted, now(5)).expect("committed");
+    assert_eq!(journal.state, UploadState::VaultCommitted);
+    assert_eq!(journal.after_crash(), CrashDecision::RollForward);
 }
 
 #[test]
@@ -186,6 +218,14 @@ fn upload_crash_decision_rolls_back_before_commit_and_forward_after() {
     assert_eq!(journal.after_crash(), CrashDecision::RollBack);
     journal.apply(UploadEvent::PartsVerified, now(8)).expect("verified");
     assert_eq!(journal.after_crash(), CrashDecision::RollBack);
+    journal
+        .apply(
+            UploadEvent::VaultCommitStarted {
+                record: "change-00000000000000000001-00000000".to_owned(),
+            },
+            now(9),
+        )
+        .expect("started");
     journal.apply(UploadEvent::VaultCommitted, now(9)).expect("committed");
     assert_eq!(journal.after_crash(), CrashDecision::RollForward);
     journal.apply(UploadEvent::Finish, now(10)).expect("finish");
@@ -231,6 +271,14 @@ fn upload_resume_effect_matches_each_persisted_state() {
     assert_eq!(journal.resume(), UploadEffect::VerifyParts);
     journal.apply(UploadEvent::PartsVerified, now(8)).expect("verified");
     assert_eq!(journal.resume(), UploadEffect::CommitVault);
+    journal
+        .apply(
+            UploadEvent::VaultCommitStarted {
+                record: "change-00000000000000000001-00000000".to_owned(),
+            },
+            now(9),
+        )
+        .expect("started");
     journal.apply(UploadEvent::VaultCommitted, now(9)).expect("committed");
     assert_eq!(journal.resume(), UploadEffect::ReleaseReservations);
     journal.apply(UploadEvent::Finish, now(10)).expect("finish");
@@ -251,6 +299,14 @@ fn upload_rollback_is_reachable_only_before_commit() {
     let mut advanced = UploadJournal::start(operation_id(), file_id(), &empty, now(0));
     advanced.apply(UploadEvent::Reserve, now(1)).expect("reserve");
     advanced.apply(UploadEvent::PartsVerified, now(2)).expect("verified");
+    advanced
+        .apply(
+            UploadEvent::VaultCommitStarted {
+                record: "change-00000000000000000001-00000000".to_owned(),
+            },
+            now(3),
+        )
+        .expect("started");
     advanced.apply(UploadEvent::VaultCommitted, now(3)).expect("committed");
     assert!(advanced.apply(UploadEvent::Rollback, now(4)).is_err());
 }

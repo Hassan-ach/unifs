@@ -1,14 +1,80 @@
 use std::sync::Arc;
 
+use unifs_crypto::{ContainerHeader, KeyPurpose};
 use unifs_provider_api::CancelFlag;
 use unifs_storage::{NoProgress, OperationId, Providers};
 use unifs_types::{NodeStatus, VaultOp};
 
-use crate::commit::commit_ops;
+use crate::commit::{apply_record, commit_ops, decode_limits, load_store, update_sync_state};
 use crate::error::AppError;
 use crate::journal_codec;
 use crate::state::CoreState;
 use crate::storage_adapters::{CancelRetry, CapturedCommit, DbStoragePorts};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UploadCommitOutcome {
+    Committed,
+    Absent,
+}
+
+pub(crate) fn load_upload_journal(
+    state: &CoreState,
+    operation: OperationId,
+) -> Result<Option<unifs_storage::UploadJournal>, AppError> {
+    let request = unifs_types::RequestId::from_uuid(uuid::Uuid::from_bytes(*operation.as_bytes()));
+    let Some(entry) = state.db.journal_entry(request)? else {
+        return Ok(None);
+    };
+    match journal_codec::decode(&entry.payload)? {
+        unifs_storage::JournalRecord::Upload(journal) => Ok(Some(journal)),
+        _ => Ok(None),
+    }
+}
+
+pub(crate) async fn resolve_upload_commit(
+    state: &mut CoreState,
+    operation: OperationId,
+) -> Result<UploadCommitOutcome, AppError> {
+    let Some(journal) = load_upload_journal(state, operation)? else {
+        return Ok(UploadCommitOutcome::Absent);
+    };
+    let Some(record_name) = journal.vault_commit_record.as_deref() else {
+        return Ok(UploadCommitOutcome::Absent);
+    };
+    let store = load_store(state).await?;
+    let candidates = store.change_records().await?;
+    let Some(candidate) =
+        candidates.iter().find(|candidate| candidate.name.to_string() == record_name)
+    else {
+        return Ok(UploadCommitOutcome::Absent);
+    };
+    let winner = unifs_sync::select_revision_winner(&candidates, candidate.name.revision());
+    let is_winner = winner.as_ref().is_some_and(|winner| {
+        winner.object.provider_object_id == candidate.object.provider_object_id
+    });
+    if !is_winner {
+        store.delete(&candidate.object).await?;
+        return Ok(UploadCommitOutcome::Absent);
+    }
+    let bytes = store.download(&candidate.object).await?;
+    let header = ContainerHeader::decode(&bytes)?;
+    let key_version = header.key_version();
+    let keys = state.load_keys()?;
+    let key = keys.key_for_version(KeyPurpose::Vault, key_version)?;
+    let vault_id = state.session_state()?.vault_id();
+    let record = unifs_vault::decode_change_record(
+        &candidate.name,
+        key,
+        key_version,
+        vault_id,
+        &bytes,
+        &decode_limits(),
+    )?;
+    apply_record(state, &record)?;
+    state.applied.record(record.revision, candidate.name)?;
+    update_sync_state(state, record.revision, record.created_at)?;
+    Ok(UploadCommitOutcome::Committed)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RecoveryReport {
@@ -169,6 +235,7 @@ async fn resume_delete(state: &mut CoreState, operation_id: OperationId) -> Resu
     let mut outcome = outcome?;
     if state.db.node(outcome.file_id)?.is_some() {
         commit_ops(state, vec![VaultOp::NodeDeleted { node_id: outcome.file_id }]).await?;
+        crate::commit::after_commit(state).await;
     }
     let at = state.clock.now()?;
     {
@@ -226,6 +293,7 @@ async fn roll_forward_upload(
         },
     });
     commit_ops(state, operations).await?;
+    crate::commit::after_commit(state).await;
     Ok(())
 }
 
@@ -274,6 +342,28 @@ pub(crate) async fn recover_interrupted(state: &mut CoreState) -> Result<Recover
             }
         };
         match &record {
+            unifs_storage::JournalRecord::Upload(journal)
+                if journal.state == unifs_storage::UploadState::VaultCommitInFlight =>
+            {
+                match resolve_upload_commit(state, operation_from_request(entry.operation_id))
+                    .await?
+                {
+                    UploadCommitOutcome::Committed => {
+                        let mut finished = journal.clone();
+                        let at = state.clock.now()?;
+                        {
+                            let db_holder = std::sync::Mutex::new(&mut state.db);
+                            let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+                            unifs_storage::finish_upload(&mut finished, &storage, &storage, at)?;
+                        }
+                    }
+                    UploadCommitOutcome::Absent => {
+                        rollback_upload(state, operation_from_request(entry.operation_id), &record)
+                            .await?;
+                        report.uploads_rolled_back = report.uploads_rolled_back.saturating_add(1);
+                    }
+                }
+            }
             unifs_storage::JournalRecord::Upload(journal)
                 if !matches!(
                     journal.state,

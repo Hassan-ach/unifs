@@ -100,6 +100,7 @@ pub(crate) async fn create_folder(
     })?;
     if !created.ops.is_empty() {
         commit_ops(state, created.ops).await?;
+        crate::commit::after_commit(state).await;
     }
     let row = state.db.node(created.node_id)?.ok_or(AppError::NodeNotFound)?;
     Ok(CommandResult::FolderCreated { folder: queries::summary(state, &row)? })
@@ -119,6 +120,7 @@ pub(crate) async fn rename(
     })?;
     if !renamed.ops.is_empty() {
         commit_ops(state, renamed.ops).await?;
+        crate::commit::after_commit(state).await;
     }
     Ok(CommandResult::Renamed { node_id, name: renamed.new_name })
 }
@@ -134,6 +136,7 @@ pub(crate) async fn move_node(
         current.move_node(MoveRequest { node_id, new_parent_id, modified_at: now(state)? })?;
     if !moved.ops.is_empty() {
         commit_ops(state, moved.ops).await?;
+        crate::commit::after_commit(state).await;
     }
     Ok(CommandResult::Moved { node_id, parent_id: new_parent_id })
 }
@@ -161,6 +164,7 @@ pub(crate) async fn delete(
     }
     if !mark.is_empty() {
         commit_ops(state, mark).await?;
+        crate::commit::after_commit(state).await;
     }
     let provider_list = providers(state)?;
     let provider_refs: Vec<(AccountId, &dyn StorageProvider)> =
@@ -217,6 +221,7 @@ pub(crate) async fn delete(
     let remove: Vec<VaultOp> =
         subtree.deleted.iter().map(|id| VaultOp::NodeDeleted { node_id: *id }).collect();
     commit_ops(state, remove).await?;
+    crate::commit::after_commit(state).await;
     for mut journal in finished_journals {
         let db_holder = Mutex::new(&mut state.db);
         let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
@@ -313,6 +318,7 @@ pub(crate) async fn upload_files(
             media_metadata: media.clone(),
         })?;
         commit_ops(state, created.ops).await?;
+        crate::commit::after_commit(state).await;
         let derived = if mode == EncryptionMode::Encrypted {
             Some(unifs_crypto::derive_file_key(file_root.key(), &node_id, file_key_version)?)
         } else {
@@ -337,8 +343,9 @@ pub(crate) async fn upload_files(
         )?;
         let retry = CancelRetry { cancel: cancel.clone() };
         let spaces = account_spaces(state, &provider_list).await?;
+        let operation = crate::ids::operation_id(request_id, node_id, 1);
         let request = UploadRequest {
-            operation_id: crate::ids::operation_id(request_id, node_id, 1),
+            operation_id: operation,
             file_id: node_id,
             profile,
             key: derived.as_ref(),
@@ -364,7 +371,7 @@ pub(crate) async fn upload_files(
             };
             upload(request, ports, &provider_port).await
         };
-        let mut outcome = match upload_result {
+        let outcome = match upload_result {
             Ok(outcome) => outcome,
             Err(error) => {
                 if let Err(cleanup) =
@@ -398,34 +405,47 @@ pub(crate) async fn upload_files(
         if let Some(thumbnail) = thumbnail {
             ops.push(VaultOp::ThumbnailSet { node_id, inline_thumbnail: Some(thumbnail) });
         }
-        if let Err(error) = commit_ops(state, ops).await {
-            let referenced: Vec<_> = state
-                .db
-                .projection()?
-                .parts
-                .into_iter()
-                .map(|part| part.provider_object_id)
-                .collect();
-            for part in &outcome.parts {
-                if referenced.contains(&part.provider_object_id) {
-                    continue;
-                }
-                if let Ok(provider) = state.provider(part.account_id) {
-                    let _ = provider.delete_object(&part.provider_object_id).await;
+        let commit = crate::commit::commit_ops_for_upload(state, ops, operation).await;
+        if let Err(error) = commit {
+            match crate::recovery::resolve_upload_commit(state, operation).await? {
+                crate::recovery::UploadCommitOutcome::Committed => {}
+                crate::recovery::UploadCommitOutcome::Absent => {
+                    let referenced: Vec<_> = state
+                        .db
+                        .projection()?
+                        .parts
+                        .into_iter()
+                        .map(|part| part.provider_object_id)
+                        .collect();
+                    for part in &outcome.parts {
+                        if referenced.contains(&part.provider_object_id) {
+                            continue;
+                        }
+                        if let Ok(provider) = state.provider(part.account_id) {
+                            let _ = provider.delete_object(&part.provider_object_id).await;
+                        }
+                    }
+                    let mut journal = crate::recovery::load_upload_journal(state, operation)?
+                        .unwrap_or_else(|| outcome.journal.clone());
+                    {
+                        let db_holder = Mutex::new(&mut state.db);
+                        let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+                        let at = state.clock.now()?;
+                        let _ = unifs_storage::abort_upload(&mut journal, &storage, &storage, at);
+                    }
+                    return Err(error);
                 }
             }
-            let db_holder = Mutex::new(&mut state.db);
-            let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
-            let at = state.clock.now()?;
-            let _ = unifs_storage::abort_upload(&mut outcome.journal, &storage, &storage, at);
-            return Err(error);
         }
         {
+            let mut journal = crate::recovery::load_upload_journal(state, operation)?
+                .unwrap_or_else(|| outcome.journal.clone());
             let db_holder = Mutex::new(&mut state.db);
             let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
             let at = state.clock.now()?;
-            unifs_storage::finish_upload(&mut outcome.journal, &storage, &storage, at)?;
+            unifs_storage::finish_upload(&mut journal, &storage, &storage, at)?;
         }
+        crate::commit::after_commit(state).await;
         let row = state.db.node(node_id)?.ok_or(AppError::NodeNotFound)?;
         uploaded.push(queries::summary(state, &row)?);
     }
@@ -524,6 +544,7 @@ pub(crate) async fn download_file(
         let patch =
             NodeRecordPatch { status: Some(NodeStatus::Flagged), ..NodeRecordPatch::default() };
         commit_ops(state, vec![VaultOp::NodeUpdated { node_id: file_id, patch }]).await?;
+        crate::commit::after_commit(state).await;
         return Err(AppError::FileFlagged);
     }
     state.files.write(&destination, &outcome.plaintext)?;
@@ -541,6 +562,7 @@ pub(crate) async fn set_encryption_default(
         ..unifs_types::StorageConfigPatch::default()
     };
     commit_ops(state, vec![VaultOp::ConfigChanged { patch }]).await?;
+    crate::commit::after_commit(state).await;
     Ok(CommandResult::EncryptionDefaultSet { mode })
 }
 

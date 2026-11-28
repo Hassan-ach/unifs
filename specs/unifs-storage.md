@@ -119,7 +119,7 @@ Every journal exposes start, apply, resume and crash decision. Apply returns an 
 
 | Journal | States | Effects | Section |
 | --- | --- | --- | --- |
-| Upload | Planned, Reserved, Uploading, PartsVerified, VaultCommitted, Complete, RolledBack | Reserve, UploadPart, VerifyParts, CommitVault, DeleteParts, ReleaseReservations, Finish, None | 6.9 |
+| Upload | Planned, Reserved, Uploading, PartsVerified, VaultCommitInFlight, VaultCommitted, Complete, RolledBack | Reserve, UploadPart, VerifyParts, CommitVault, ResolveVaultCommit, DeleteParts, ReleaseReservations, Finish, None | 6.9 |
 | Download | Planned, PartsChecked, Streaming, Verified, Done, Flagged | CheckMetadata, Stream, Verify, Flag, Finish, None | 6.11 |
 | Delete | Planned, MarkedDeleting, PartsDeleted, NodeRemoved, Done | CommitDeleting, DeleteParts, CommitRemoval, Finish, None | 6.12 |
 | Relocation | Planned, Reserved, Copied, Verified, Committed, OldDeleted, Done, RolledBack | Reserve, CopyParts, VerifyCopies, CommitVault, DeleteOldParts, ReleaseReservations, Finish, None | 6.13 |
@@ -128,8 +128,9 @@ Every journal exposes start, apply, resume and crash decision. Apply returns an 
 
 | Operation | Input | Output | Preconditions | Postconditions | Errors |
 | --- | --- | --- | --- | --- | --- |
-| save | Journal record | Success | Record belongs to this crate | The record is durable when the call returns; a later load returns an equal value. Upload remains at `PartsVerified` and delete at `NodeRemoved` until the caller finishes the vault commit | storage.journal.store |
-| finish_upload | upload journal, journal store, reservation store, timestamp | success | Journal at `PartsVerified` | VaultCommitted then Complete; reservations released | storage.journal.* |
+| save | Journal record | Success | Record belongs to this crate | The record is durable when the call returns; a later load returns an equal value. The caller persists `VaultCommitInFlight` with the change-record name before uploading the vault commit and reaches `Complete` only after the commit wins | storage.journal.store |
+| begin_vault_commit | upload journal, change-record name, journal store, timestamp | success | Journal at `PartsVerified` or `VaultCommitInFlight` | `VaultCommitInFlight` with the record name stored; a repeated call replaces the name before a retried upload | storage.journal.* |
+| finish_upload | upload journal, journal store, reservation store, timestamp | success | Journal at `VaultCommitInFlight` | VaultCommitted then Complete; reservations released | storage.journal.* |
 | finish_delete | delete journal, journal store, timestamp | success | Journal at `NodeRemoved` | Done | storage.journal.* |
 | load | Operation id | Optional record | — | Absent means no record | storage.journal.store |
 | remove | Operation id | Success | — | Absent is success | storage.journal.store |
@@ -169,7 +170,7 @@ Ports are injected per pipeline call. This crate stores no port implementation a
 | upload | Request, ports | Upload outcome: file id, ordered committed parts, whole stored size, whole application hash | Profile and plaintext consistent; accounts carry fresh free space | Section 6.5. Reservations exist from before the first provider call and are released only after commit or rollback | any pipeline error from section 7 |
 | resume_part | Provider, upload token, persisted confirmed offset, part plan, stored bytes, ports | Finished part information | Token still valid; persisted offset accepted for the part | Section 6.6. Sends only from the provider's confirmed offset and never rewinds | any pipeline error from section 7 |
 
-The upload pipeline begins a new operation. A caller that finds an existing record on startup uses the journalled crash decision before starting again: rollback deletes the recorded objects and releases reservations; a committed record is rolled forward by releasing reservations.
+The upload pipeline begins a new operation. A caller that finds an existing record on startup uses the journalled crash decision before starting again: rollback deletes the recorded objects and releases reservations; a committed record is rolled forward by releasing reservations; a record at `VaultCommitInFlight` is resolved by listing the log for its stored record name, rolling forward when that object is the revision winner and rolling back when it is absent or lost.
 
 ### 4.8 Download pipeline
 
@@ -313,9 +314,9 @@ No progress event carries file bytes, object names or tokens. Byte counts and ph
 6. Piece length is the configured transport piece size rounded down to the provider alignment; the final piece may be shorter and ends at the part end. Zero length parts do not exist.
 7. Before each send, send at the confirmed offset. On a transient or rate-limited failure, ask the retry policy. A retry asks the retry control to wait, then reads the provider's confirmed offset and resumes from it, never rewinding. The confirmed offset is persisted after each success.
 8. Finish the part, then verify size and provider checksum with section 6.9 and compute the part application hash. Persist provider object id, provider hash, modification time and application hash.
-9. When every part is verified, persist PartsVerified and commit one upload change through the commit sink. Only after the commit returns success persist VaultCommitted.
+9. When every part is verified, persist PartsVerified. Persist VaultCommitInFlight with the structural change-record name before uploading that record, then commit one upload change through the commit sink. Only after the record is known to be the revision winner persist VaultCommitted.
 10. Release every reservation, persist Complete, and emit a final progress event.
-11. Any failure before the commit is rolled back: delete every object recorded for the operation, ignoring delete-not-found, release reservations, persist RolledBack. Any failure after the commit is rolled forward: release reservations, persist as far as possible, and return the error. No state after commit deletes a committed part.
+11. Any failure before the commit is rolled back: delete every object recorded for the operation, ignoring delete-not-found, release reservations, persist RolledBack. A failure or crash at VaultCommitInFlight is resolved by listing the log for the stored record name: when that object is the revision winner, apply it when needed, release reservations, and persist VaultCommitted then Complete; when it is absent or lost, delete the recorded objects, release reservations, and persist RolledBack. Any failure after a winning commit is rolled forward: release reservations, persist as far as possible, and return the error. No state after a winning commit deletes a committed part.
 
 ### 6.6 Resume from confirmed offset
 
@@ -346,7 +347,7 @@ No progress event carries file bytes, object names or tokens. Byte counts and ph
 
 ### 6.9 Journal transitions
 
-Upload states in order: Planned, Reserved, Uploading, PartsVerified, VaultCommitted, Complete. RolledBack is terminal and reachable before VaultCommitted. Every transition is exactly one step; repeated and skipped events are rejected.
+Upload states in order: Planned, Reserved, Uploading, PartsVerified, VaultCommitInFlight, VaultCommitted, Complete. RolledBack is terminal and reachable before a winning VaultCommitted. Every transition is exactly one step; repeated and skipped events are rejected.
 
 | Current | Event | Next | Effect |
 | --- | --- | --- | --- |
@@ -355,9 +356,10 @@ Upload states in order: Planned, Reserved, Uploading, PartsVerified, VaultCommit
 | Uploading | PieceSent | Uploading | UploadPart |
 | Uploading | PartFinished | Uploading | UploadPart or VerifyParts when it was the last part |
 | Uploading | PartsVerified | PartsVerified | CommitVault |
-| PartsVerified | VaultCommitted | VaultCommitted | ReleaseReservations |
+| PartsVerified | VaultCommitStarted | VaultCommitInFlight | CommitVault |
+| VaultCommitInFlight | VaultCommitted | VaultCommitted | ReleaseReservations |
 | VaultCommitted | Finish | Complete | Finish |
-| Planned, Reserved, Uploading, PartsVerified | Rollback | RolledBack | DeleteParts then ReleaseReservations |
+| Planned, Reserved, Uploading, PartsVerified, VaultCommitInFlight | Rollback | RolledBack | DeleteParts then ReleaseReservations |
 
 A zero-part upload moves from Reserved directly to PartsVerified.
 
@@ -366,6 +368,7 @@ A zero-part upload moves from Reserved directly to PartsVerified.
 | Journal and state | Decision |
 | --- | --- |
 | Upload Planned, Reserved, Uploading, PartsVerified | Roll back: delete recorded objects, release reservations |
+| Upload VaultCommitInFlight | Resolve by listing the log for the stored record name: a winning record rolls forward, an absent or losing record rolls back |
 | Upload VaultCommitted | Roll forward: release reservations, complete |
 | Upload Complete, RolledBack | Nothing |
 | Download Planned, PartsChecked, Streaming | Resume from the persisted state; restart the current read |

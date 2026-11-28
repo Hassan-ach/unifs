@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use unifs_crypto::{ContainerHeader, KeyPurpose};
 use unifs_sync::{prepare_change_record, rebase, resolve_revision_race, RevisionResolution};
@@ -131,9 +132,53 @@ async fn apply_contiguous_winners(
     }
 }
 
+fn mark_vault_commit_in_flight(
+    state: &mut CoreState,
+    operation: unifs_storage::OperationId,
+    record_name: &str,
+) -> Result<(), AppError> {
+    let request = unifs_types::RequestId::from_uuid(uuid::Uuid::from_bytes(*operation.as_bytes()));
+    let entry = state.db.journal_entry(request)?.ok_or(AppError::OperationNotFound)?;
+    let mut record = crate::journal_codec::decode(&entry.payload)?;
+    let unifs_storage::JournalRecord::Upload(journal) = &mut record else {
+        return Err(AppError::OperationNotFound);
+    };
+    let at = now(state)?;
+    {
+        let db_holder = Mutex::new(&mut state.db);
+        let storage =
+            crate::storage_adapters::DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+        unifs_storage::begin_vault_commit(journal, record_name.to_owned(), &storage, at)?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn after_commit(state: &mut CoreState) {
+    let _ = crate::backup::mirror(state).await;
+    if let Err(error) = crate::compaction::maybe_compact(state).await {
+        tracing::warn!(code = %error.code(), kind = ?error.kind(), "compaction failed");
+    }
+}
+
 pub(crate) async fn commit_ops(
     state: &mut CoreState,
     operations: Vec<VaultOp>,
+) -> Result<VaultRevision, AppError> {
+    commit_ops_inner(state, operations, None).await
+}
+
+pub(crate) async fn commit_ops_for_upload(
+    state: &mut CoreState,
+    operations: Vec<VaultOp>,
+    operation: unifs_storage::OperationId,
+) -> Result<VaultRevision, AppError> {
+    commit_ops_inner(state, operations, Some(operation)).await
+}
+
+async fn commit_ops_inner(
+    state: &mut CoreState,
+    operations: Vec<VaultOp>,
+    upload: Option<unifs_storage::OperationId>,
 ) -> Result<VaultRevision, AppError> {
     if state.sync_paused {
         return Err(AppError::SyncPaused);
@@ -174,6 +219,9 @@ pub(crate) async fn commit_ops(
             &mut state.rng,
         )?;
         check_vault_object_size(&bytes)?;
+        if let Some(operation) = upload {
+            mark_vault_commit_in_flight(state, operation, &intent.name.to_string())?;
+        }
         let mut uploaded = store.upload_vault_object(&intent.name.to_string(), &bytes).await?;
         let envelopes = store.envelopes().await?;
         if let Some(latest) = unifs_sync::select_envelope(&envelopes) {
@@ -236,10 +284,6 @@ pub(crate) async fn commit_ops(
                 apply_record(state, &intent.record)?;
                 state.applied.record(intent.record.revision, name)?;
                 update_sync_state(state, intent.record.revision, intent.record.created_at)?;
-                let _ = crate::backup::mirror(state).await;
-                if let Err(error) = crate::compaction::maybe_compact(state).await {
-                    tracing::warn!(code = %error.code(), kind = ?error.kind(), "compaction failed");
-                }
                 return Ok(intent.record.revision);
             }
             RevisionResolution::Lost(lost) => {

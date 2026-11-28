@@ -25,6 +25,8 @@ struct WireUpload {
     file_id: FileId,
     state: u8,
     stored_size: u64,
+    #[serde(default)]
+    vault_commit_record: Option<String>,
     parts: Vec<WireUploadPart>,
     created_at: Timestamp,
     updated_at: Timestamp,
@@ -115,6 +117,7 @@ fn upload_state(value: UploadState) -> u8 {
         UploadState::Reserved => 1,
         UploadState::Uploading => 2,
         UploadState::PartsVerified => 3,
+        UploadState::VaultCommitInFlight => 7,
         UploadState::VaultCommitted => 4,
         UploadState::Complete => 5,
         UploadState::RolledBack => 6,
@@ -130,6 +133,7 @@ fn upload_state_from(value: u8) -> Result<UploadState, AppError> {
         4 => Ok(UploadState::VaultCommitted),
         5 => Ok(UploadState::Complete),
         6 => Ok(UploadState::RolledBack),
+        7 => Ok(UploadState::VaultCommitInFlight),
         _ => Err(AppError::Storage(unifs_storage::Error::JournalStore)),
     }
 }
@@ -250,6 +254,7 @@ pub(crate) fn encode(record: &JournalRecord) -> Result<Vec<u8>, AppError> {
             file_id: journal.file_id,
             state: upload_state(journal.state),
             stored_size: journal.stored_size,
+            vault_commit_record: journal.vault_commit_record.clone(),
             parts: journal
                 .parts
                 .iter()
@@ -364,6 +369,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<JournalRecord, AppError> {
                 file_id: wire.file_id,
                 state: upload_state_from(wire.state)?,
                 stored_size: wire.stored_size,
+                vault_commit_record: wire.vault_commit_record,
                 parts,
                 created_at: wire.created_at,
                 updated_at: wire.updated_at,

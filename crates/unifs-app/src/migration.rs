@@ -335,6 +335,7 @@ pub(crate) async fn remove_secondary(
         storage.save(&unifs_storage::JournalRecord::Relocation(verified.clone()))?;
     }
     commit_ops(state, operations).await?;
+    crate::commit::after_commit(state).await;
     let mut committed = verified;
     let _ = committed.apply(RelocationEvent::Committed, at);
     {

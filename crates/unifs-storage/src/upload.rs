@@ -382,7 +382,13 @@ pub async fn upload(
     match outcome {
         Ok(outcome) => Ok(outcome),
         Err(error) => {
-            if !matches!(journal.state, UploadState::VaultCommitted | UploadState::Complete) {
+            if matches!(
+                journal.state,
+                UploadState::Planned
+                    | UploadState::Reserved
+                    | UploadState::Uploading
+                    | UploadState::PartsVerified
+            ) {
                 rollback_upload(&mut journal, &ports, providers).await;
             }
             Err(error)
@@ -467,13 +473,26 @@ pub fn flag_reason_for_error(error: &Error) -> FlagReason {
     }
 }
 
+pub fn begin_vault_commit(
+    journal: &mut UploadJournal,
+    record: String,
+    store: &dyn JournalStore,
+    now: Timestamp,
+) -> Result<(), Error> {
+    if journal.state == UploadState::PartsVerified {
+        journal.apply(UploadEvent::VaultCommitStarted { record }, now)?;
+        save(store, journal)?;
+    }
+    Ok(())
+}
+
 pub fn finish_upload(
     journal: &mut UploadJournal,
     store: &dyn JournalStore,
     reservations: &dyn ReservationStore,
     now: Timestamp,
 ) -> Result<(), Error> {
-    if journal.state == UploadState::PartsVerified {
+    if journal.state == UploadState::VaultCommitInFlight {
         journal.apply(UploadEvent::VaultCommitted, now)?;
         save(store, journal)?;
         release_plan(reservations, &journal.operation_id)?;
@@ -495,6 +514,7 @@ pub fn abort_upload(
             | UploadState::Reserved
             | UploadState::Uploading
             | UploadState::PartsVerified
+            | UploadState::VaultCommitInFlight
     ) {
         journal.apply(UploadEvent::Rollback, now)?;
         save(store, journal)?;

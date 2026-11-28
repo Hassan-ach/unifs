@@ -475,17 +475,17 @@ Property tests: parts always sum to the stored size; no part exceeds its account
 
 ### 10.2 Upload (journaled)
 
-`Planned → Reserved → Uploading(part i) → PartsVerified → VaultCommitted → Complete`
+`Planned → Reserved → Uploading(part i) → PartsVerified → VaultCommitInFlight → VaultCommitted → Complete`
 
 1. Extract metadata and generate the thumbnail (`unifs-media`).
 2. Derive the per-file key, encrypt as a stream if the mode is encrypted.
 3. Place, reserve, write the journal.
 4. For each part, begin a provider upload with a fresh random name, stream pieces (`transport.piece_size`, concurrency per account), persist the upload token so a crash resumes from the confirmed offset.
 5. **Upload-time verification:** compare the provider's reported checksum and size with what was computed while streaming. No download is needed.
-6. Commit a change record (file, parts, thumbnail), then sync.
-7. Release reservations, mark complete.
+6. Persist `VaultCommitInFlight` with the change-record name, commit the change record (file, parts, thumbnail), then sync.
+7. Only a winning record reaches `VaultCommitted`; release reservations and mark complete after that.
 
-Rollback before `VaultCommitted`: delete the uploaded parts, release reservations. After `VaultCommitted`, the operation only rolls forward.
+Rollback before `VaultCommitInFlight`: delete the uploaded parts, release reservations. At `VaultCommitInFlight`, resolve the outcome by listing the log for the stored record name: the winning record rolls forward (apply it when needed), an absent or losing record rolls back. After a winning `VaultCommitted`, the operation only rolls forward. Mirroring and compaction run after the journal reaches `VaultCommitted`, not between the record upload and that point.
 
 ### 10.3 Download and access-time verification
 

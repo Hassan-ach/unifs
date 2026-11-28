@@ -44,6 +44,7 @@ pub enum UploadState {
     Reserved,
     Uploading,
     PartsVerified,
+    VaultCommitInFlight,
     VaultCommitted,
     Complete,
     RolledBack,
@@ -57,6 +58,7 @@ impl UploadState {
             Self::Reserved => "reserved",
             Self::Uploading => "uploading",
             Self::PartsVerified => "parts_verified",
+            Self::VaultCommitInFlight => "vault_commit_in_flight",
             Self::VaultCommitted => "vault_committed",
             Self::Complete => "complete",
             Self::RolledBack => "rolled_back",
@@ -84,6 +86,9 @@ pub enum UploadEvent {
         app_hash: AppHash,
     },
     PartsVerified,
+    VaultCommitStarted {
+        record: String,
+    },
     VaultCommitted,
     Finish,
     Rollback,
@@ -98,6 +103,7 @@ impl UploadEvent {
             Self::PieceSent { .. } => "piece_sent",
             Self::PartFinished { .. } => "part_finished",
             Self::PartsVerified => "parts_verified",
+            Self::VaultCommitStarted { .. } => "vault_commit_started",
             Self::VaultCommitted => "vault_committed",
             Self::Finish => "finish",
             Self::Rollback => "rollback",
@@ -111,6 +117,7 @@ pub enum UploadEffect {
     UploadPart { part_index: u32 },
     VerifyParts,
     CommitVault,
+    ResolveVaultCommit,
     DeleteParts,
     ReleaseReservations,
     Finish,
@@ -123,6 +130,7 @@ pub struct UploadJournal {
     pub file_id: FileId,
     pub state: UploadState,
     pub stored_size: u64,
+    pub vault_commit_record: Option<String>,
     pub parts: Vec<UploadPartJournal>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -156,6 +164,7 @@ impl UploadJournal {
             file_id,
             state: UploadState::Planned,
             stored_size: plan.stored_size,
+            vault_commit_record: None,
             parts,
             created_at: now,
             updated_at: now,
@@ -266,7 +275,12 @@ impl UploadJournal {
                 self.state = UploadState::PartsVerified;
                 UploadEffect::CommitVault
             }
-            (UploadState::PartsVerified, UploadEvent::VaultCommitted) => {
+            (UploadState::PartsVerified, UploadEvent::VaultCommitStarted { record }) => {
+                self.state = UploadState::VaultCommitInFlight;
+                self.vault_commit_record = Some(record);
+                UploadEffect::CommitVault
+            }
+            (UploadState::VaultCommitInFlight, UploadEvent::VaultCommitted) => {
                 self.state = UploadState::VaultCommitted;
                 UploadEffect::ReleaseReservations
             }
@@ -277,7 +291,8 @@ impl UploadJournal {
             (UploadState::Planned, UploadEvent::Rollback)
             | (UploadState::Reserved, UploadEvent::Rollback)
             | (UploadState::Uploading, UploadEvent::Rollback)
-            | (UploadState::PartsVerified, UploadEvent::Rollback) => {
+            | (UploadState::PartsVerified, UploadEvent::Rollback)
+            | (UploadState::VaultCommitInFlight, UploadEvent::Rollback) => {
                 self.state = UploadState::RolledBack;
                 UploadEffect::DeleteParts
             }
@@ -301,6 +316,7 @@ impl UploadJournal {
                 None => UploadEffect::VerifyParts,
             },
             UploadState::PartsVerified => UploadEffect::CommitVault,
+            UploadState::VaultCommitInFlight => UploadEffect::ResolveVaultCommit,
             UploadState::VaultCommitted => UploadEffect::ReleaseReservations,
             UploadState::Complete | UploadState::RolledBack => UploadEffect::None,
         }
@@ -313,6 +329,7 @@ impl UploadJournal {
             | UploadState::Reserved
             | UploadState::Uploading
             | UploadState::PartsVerified => CrashDecision::RollBack,
+            UploadState::VaultCommitInFlight => CrashDecision::Resume,
             UploadState::VaultCommitted => CrashDecision::RollForward,
             UploadState::Complete | UploadState::RolledBack => CrashDecision::Nothing,
         }

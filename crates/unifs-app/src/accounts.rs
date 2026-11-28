@@ -141,6 +141,7 @@ async fn connect_new(state: &mut CoreState, cancel: CancelFlag) -> Result<Comman
                 provider_references: std::collections::HashMap::new(),
             };
             commit_ops(state, vec![VaultOp::AccountAdded { record: record.clone() }]).await?;
+            crate::commit::after_commit(state).await;
             state.accounts.insert(
                 account_id,
                 AccountRuntime {
@@ -205,6 +206,7 @@ async fn reconnect(
         ..AccountRecordPatch::default()
     };
     commit_ops(state, vec![VaultOp::AccountUpdated { account_id, patch: patch.clone() }]).await?;
+    crate::commit::after_commit(state).await;
     let mut record = existing;
     record.display_identifier = display;
     record.status = AccountStatus::Active;
@@ -234,6 +236,7 @@ pub(crate) async fn disconnect(
         ..AccountRecordPatch::default()
     };
     commit_ops(state, vec![VaultOp::AccountUpdated { account_id, patch }]).await?;
+    crate::commit::after_commit(state).await;
     if let Some(runtime) = state.accounts.get(&account_id) {
         if let Some(provider) = &runtime.provider {
             let _ = provider.revoke().await;
@@ -276,6 +279,7 @@ pub(crate) async fn finish_removal(
 ) -> Result<CommandResult, AppError> {
     let vault_id = state.vault_id.ok_or(AppError::VaultNotFound)?;
     commit_ops(state, vec![VaultOp::AccountRemoved { account_id }]).await?;
+    crate::commit::after_commit(state).await;
     let slot = CredentialSlot::oauth_account(vault_id, account_id);
     state.credstore.delete(&slot)?;
     state.accounts.remove(&account_id);

@@ -1041,6 +1041,7 @@ async fn rotate_inner(
             ],
         )
         .await?;
+        crate::commit::after_commit(state).await;
         state.persist_key_journal(
             request_id,
             unifs_db::JournalKind::VaultKeyRotation,
@@ -1077,6 +1078,7 @@ async fn rotate_inner(
                     ],
                 )
                 .await?;
+                crate::commit::after_commit(state).await;
                 state.persist_key_journal(
                     request_id,
                     unifs_db::JournalKind::VaultKeyRotation,
@@ -1210,6 +1212,7 @@ async fn rotate_inner(
             ],
         )
         .await?;
+        crate::commit::after_commit(state).await;
         state.persist_key_journal(
             request_id,
             unifs_db::JournalKind::VaultKeyRotation,

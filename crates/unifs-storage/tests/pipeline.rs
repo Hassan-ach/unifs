@@ -128,6 +128,12 @@ fn run_upload(
     assert_eq!(outcome.journal.state, UploadState::PartsVerified);
     assert!(!reservations.rows().is_empty());
     let at = clock.now().expect("clock");
+    unifs_storage::begin_vault_commit(
+        &mut outcome.journal,
+        "change-00000000000000000001-00000000".to_owned(),
+        &journal,
+        at,
+    )?;
     unifs_storage::finish_upload(&mut outcome.journal, &journal, &reservations, at)?;
     assert_eq!(outcome.journal.state, UploadState::Complete);
     assert!(reservations.rows().is_empty());
