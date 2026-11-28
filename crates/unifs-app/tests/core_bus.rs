@@ -915,6 +915,64 @@ async fn interrupted_upload_journal_rolls_back_after_database_restart() {
     assert_eq!(entry.state, unifs_db::JournalState::Applied);
 }
 
+async fn vault_change_record_count(
+    harness: &common::Harness,
+    vault_id: unifs_types::VaultId,
+) -> usize {
+    let credentials = master_credentials(harness, vault_id).await;
+    let provider = harness.factory.restore(credentials.as_bytes()).expect("provider restore");
+    let vault = provider.ensure_location(LocationKind::Vault).await.expect("vault location");
+    let mut count = 0;
+    let mut token = None;
+    loop {
+        let page = provider
+            .list_page(
+                &vault,
+                &PageRequest { page_size: 1000, page_token: token.clone() },
+                &CancelFlag::new(),
+            )
+            .await
+            .expect("vault listing");
+        count += page
+            .items
+            .iter()
+            .filter(|object| {
+                std::str::from_utf8(&object.name).is_ok_and(|name| name.starts_with("change-"))
+            })
+            .count();
+        token = page.next_token;
+        if token.is_none() {
+            break;
+        }
+    }
+    count
+}
+
+#[tokio::test]
+async fn a_failed_compaction_verification_keeps_the_change_records() {
+    let harness = common::build_harness_with_config(common::eager_compaction_config());
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    let credentials = master_credentials(&harness, vault_id).await;
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "stat", "provider.transient", None)
+        .expect("arm the snapshot verification");
+    let events = harness
+        .submit_and_wait(Command::CreateFolder { parent_id: root_id(), name: "Docs".to_owned() })
+        .await;
+    assert!(matches!(common::completed(&events), CommandResult::FolderCreated { .. }));
+    assert!(
+        vault_change_record_count(&harness, vault_id).await >= 1,
+        "a failed snapshot verification must not delete the change records"
+    );
+}
+
 #[tokio::test]
 async fn rotation_resume_keeps_the_dual_envelope_key() {
     let harness = common::build_harness_quiet();

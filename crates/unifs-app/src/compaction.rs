@@ -59,7 +59,29 @@ pub(crate) async fn maybe_compact(state: &mut CoreState) -> Result<(), AppError>
             &encode_options(state),
             &mut state.rng,
         )?;
-        store.upload_vault_object(&name.to_string(), &bytes).await?;
+        let uploaded = store.upload_vault_object(&name.to_string(), &bytes).await?;
+        let object_id =
+            unifs_provider_api::ProviderObjectId::parse_bytes(&uploaded.provider_object_id)
+                .map_err(AppError::Types)?;
+        let info = store.provider.stat(&object_id).await?;
+        if info.size != u64::try_from(bytes.len()).unwrap_or(u64::MAX) {
+            return Err(AppError::VaultCorrupt);
+        }
+        if let Some(checksum) = &info.checksum {
+            if checksum != &unifs_storage::md5_hash(&bytes) {
+                return Err(AppError::VaultCorrupt);
+            }
+        }
+        let stored = store.download(&uploaded).await?;
+        let vault_id = state.context_vault_id().ok_or(AppError::VaultLocked)?;
+        unifs_vault::decode_snapshot(
+            &name,
+            key,
+            vault_id,
+            &stored,
+            &crate::commit::decode_limits(),
+        )
+        .map_err(|_| AppError::VaultCorrupt)?;
     } else if !plan.change_records_to_delete().is_empty() {
         let target = unifs_vault::SnapshotObjectName::new(live_revision);
         let object = store
