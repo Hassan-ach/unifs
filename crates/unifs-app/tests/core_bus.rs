@@ -34,6 +34,28 @@ async fn settings_report_plain_encryption_before_a_vault_exists() {
     }
 }
 
+#[tokio::test]
+async fn password_at_launch_keeps_the_key_blob_out_of_the_credential_store() {
+    let harness = common::build_harness_with_launch_policy(true);
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let slot = CredentialSlot::vault_keys(vault_id);
+    assert!(harness.credstore.load(&slot).expect("credential store read").is_none());
+
+    let folder = harness
+        .submit_and_wait(Command::CreateFolder { parent_id: root_id(), name: "Docs".to_owned() })
+        .await;
+    assert!(matches!(common::completed(&folder), CommandResult::FolderCreated { .. }));
+
+    let unlocked = harness.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+    assert!(harness.credstore.load(&slot).expect("credential store read").is_none());
+}
+
 use unifs_protocol::{Command, CommandResult, SecretString, UnlockMethod};
 use unifs_types::{EncryptionMode, ProviderId};
 

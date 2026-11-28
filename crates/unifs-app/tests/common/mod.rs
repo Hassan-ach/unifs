@@ -173,6 +173,14 @@ pub fn build_harness_quiet() -> Harness {
 }
 
 pub fn build_harness_with_config(config: AppConfig) -> Harness {
+    build_harness_with_policy(config, false)
+}
+
+pub fn build_harness_with_launch_policy(password_at_launch: bool) -> Harness {
+    build_harness_with_policy(test_config(), password_at_launch)
+}
+
+pub fn build_harness_with_policy(config: AppConfig, password_at_launch: bool) -> Harness {
     let clock: Arc<ManualClock> = Arc::new(build_manual_clock(START_MS).expect("clock"));
     let factory = Arc::new(
         build_factory(
@@ -194,6 +202,7 @@ pub fn build_harness_with_config(config: AppConfig) -> Harness {
         .with_credstore(credstore.clone())
         .with_files(files.clone())
         .with_browser(browser.clone())
+        .with_password_at_launch(password_at_launch)
         .with_bus_capacity(128, 128, 512)
         .build()
         .expect("app");

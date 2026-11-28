@@ -137,6 +137,13 @@ impl CoreState {
             }
         }
         let credstore_available = credstore.probe().is_ok();
+        if settings.password_at_launch {
+            if let Some(vault_id) = vault_id {
+                if credstore.delete(&CredentialSlot::vault_keys(vault_id)).is_err() {
+                    tracing::warn!("the stored key blob could not be removed");
+                }
+            }
+        }
         Ok(Self {
             config: settings.config.clone(),
             settings,
@@ -248,10 +255,16 @@ impl CoreState {
 
     pub(crate) fn save_keys(&mut self, keys: &EnvelopeKeys) -> Result<(), AppError> {
         let blob = encode_keys_blob(keys)?;
-        let store_blob = StoreSecret::new(blob.expose().to_vec());
-        match self.credstore.store(&self.key_slot(), &store_blob) {
-            Ok(()) => self.credstore_available = true,
-            Err(_) => self.credstore_available = false,
+        if self.settings.password_at_launch {
+            if self.credstore.delete(&self.key_slot()).is_err() {
+                tracing::warn!("the stored key blob could not be removed");
+            }
+        } else {
+            let store_blob = StoreSecret::new(blob.expose().to_vec());
+            match self.credstore.store(&self.key_slot(), &store_blob) {
+                Ok(()) => self.credstore_available = true,
+                Err(_) => self.credstore_available = false,
+            }
         }
         self.key_blob = Some(blob);
         Ok(())
@@ -316,7 +329,7 @@ impl CoreState {
     }
 
     pub(crate) fn load_keys(&self) -> Result<EnvelopeKeys, AppError> {
-        if self.credstore_available {
+        if self.credstore_available && !self.settings.password_at_launch {
             if let Ok(Some(bytes)) = self.credstore.load(&self.key_slot()) {
                 return decode_keys_blob(bytes.as_bytes()).map_err(AppError::Crypto);
             }
