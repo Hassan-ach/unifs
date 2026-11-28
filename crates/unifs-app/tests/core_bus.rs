@@ -537,6 +537,29 @@ async fn sync_state_events_report_pending_local_work() {
 }
 
 #[tokio::test]
+async fn a_failed_password_attempt_leaves_no_pending_journal() {
+    let harness = ready_harness().await;
+    let wrong = harness
+        .submit_and_wait(Command::ChangePassword {
+            current_password: SecretString::new("not the password"),
+            new_password: SecretString::new(common::NEW_PASSWORD.to_owned()),
+        })
+        .await;
+    let _ = common::failed(&wrong);
+    match harness
+        .app
+        .resume_password_change(
+            &SecretString::new(common::PASSWORD.to_owned()),
+            &SecretString::new(common::NEW_PASSWORD.to_owned()),
+        )
+        .await
+    {
+        Err(error) => assert_eq!(error.code(), "app.operation.not_found"),
+        Ok(_) => panic!("a failed attempt must not leave a pending password journal"),
+    }
+}
+
+#[tokio::test]
 async fn polling_applies_a_remote_change_record_and_broadcasts_sync_state() {
     let harness = common::build_harness();
     harness.submit_and_wait(connect_command()).await;

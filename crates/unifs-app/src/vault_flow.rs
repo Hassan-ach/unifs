@@ -656,6 +656,14 @@ pub(crate) async fn change_password(
 ) -> Result<CommandResult, AppError> {
     state.session_state()?;
     let store = load_store(state).await?;
+    let envelopes = store.envelopes().await?;
+    let selected = unifs_sync::select_envelope(&envelopes).ok_or(AppError::VaultNotFound)?;
+    let bytes = store.download(&selected.object).await?;
+    match open_envelope(current, &bytes, &argon2_limits(state)) {
+        Ok(_) => {}
+        Err(unifs_crypto::Error::Aead) => return Err(AppError::InvalidPassword),
+        Err(error) => return Err(AppError::Crypto(error)),
+    }
     state.persist_key_journal(request_id, unifs_db::JournalKind::PasswordChange, "started", &[])?;
     let (mut journal, _effect) = PasswordChangeJournal::start();
     for _ in 0..3 {
