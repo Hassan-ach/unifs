@@ -351,7 +351,7 @@ pub fn decrypt_container(key: &SecretKey, object: &[u8]) -> Result<Vec<u8>, Erro
         position += segment_len;
         index += 1;
     }
-    if index == 0 || !plaintext.len() <= ciphertext.len() {
+    if index == 0 {
         return Err(Error::SegmentOrder);
     }
     Ok(plaintext)
