@@ -117,17 +117,17 @@ impl OperationRegistry {
         }
     }
 
-    pub(crate) fn finish(&self, request_id: RequestId, event: RequestEvent) {
+    pub(crate) fn finish(&self, request_id: RequestId, event: RequestEvent) -> RequestEvent {
         if let Ok(mut inner) = self.inner.lock() {
             if let Some(entry) = inner.entries.get_mut(&request_id) {
-                let event = if entry.state == OperationState::Cancelled {
+                let canonical = if entry.state == OperationState::Cancelled {
                     RequestEvent::Failed(
                         AppError::OperationCancelled.to_dto(Some(request_id), None),
                     )
                 } else {
                     event
                 };
-                entry.state = match &event {
+                entry.state = match &canonical {
                     RequestEvent::Completed(_) => OperationState::Completed,
                     RequestEvent::Failed(error)
                         if error.kind == unifs_types::ErrorKind::UserActionRequired
@@ -138,10 +138,12 @@ impl OperationRegistry {
                     RequestEvent::Failed(_) => OperationState::Failed,
                     RequestEvent::Accepted | RequestEvent::Progress(_) => entry.state,
                 };
-                entry.terminal = Some(event.clone());
-                entry.sender.send_replace(Some(event));
+                entry.terminal = Some(canonical.clone());
+                entry.sender.send_replace(Some(canonical.clone()));
+                return canonical;
             }
         }
+        event
     }
 
     pub(crate) fn cancel(&self, request_id: RequestId) -> Result<(), AppError> {
@@ -261,6 +263,28 @@ mod tests {
                 assert_eq!(error.code.as_str(), "app.operation.cancelled");
             }
             _ => panic!("expected a cancelled terminal event"),
+        }
+    }
+
+    #[test]
+    fn finish_returns_the_canonical_terminal_event() {
+        let registry = OperationRegistry::new();
+        let request_id = id(7);
+        let Registration::New(_) = registry.register(request_id, CommandKind::UploadFiles) else {
+            panic!("expected a new operation");
+        };
+        registry.cancel(request_id).unwrap();
+        let completed = RequestEvent::Completed(CommandResult::VaultKeyRotated {
+            key_version: unifs_types::KeyVersion(2),
+            envelope_revision: unifs_types::EnvelopeRevision(3),
+            recovery_keys: None,
+        });
+        let canonical = registry.finish(request_id, completed);
+        match &canonical {
+            RequestEvent::Failed(error) => {
+                assert_eq!(error.code.as_str(), "app.operation.cancelled");
+            }
+            other => panic!("expected the cancelled terminal, got {other:?}"),
         }
     }
 

@@ -78,8 +78,7 @@ async fn handle_command(
                 let terminal = RequestEvent::Failed(
                     AppError::OperationCancelled.to_dto(Some(request_id), None),
                 );
-                let _ = events.send(terminal.clone());
-                operations.finish(request_id, terminal);
+                let _ = events.send(operations.finish(request_id, terminal));
                 return;
             }
             operations.mark_running(request_id);
@@ -93,8 +92,8 @@ async fn handle_command(
             } else {
                 execute(&state, request_id, &command, &events, &new_operation.cancel).await
             };
-            let _ = events.send(terminal.clone());
-            operations.finish(request_id, terminal);
+            let terminal = operations.finish(request_id, terminal);
+            let _ = events.send(terminal);
             tracing::info!(command = ?kind, "command.finished");
         }
         Registration::Replay { terminal, receiver } => {
