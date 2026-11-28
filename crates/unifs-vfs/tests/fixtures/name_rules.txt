@@ -7,5 +7,5 @@ err	.
 err	..
 err	é
 ok	é
-ok	a/b
-ok	a	b
+err	a/b
+err	a	b

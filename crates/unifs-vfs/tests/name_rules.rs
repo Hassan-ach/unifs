@@ -44,7 +44,9 @@ fn decomposed_text_is_rejected_and_nfc_text_is_accepted() {
 }
 
 #[test]
-fn slash_and_tab_are_ordinary_name_text() {
-    assert!(validate_node_name("a/b").is_ok());
-    assert!(validate_node_name("a\tb").is_ok());
+fn separators_nul_and_controls_are_rejected() {
+    assert_eq!(validate_node_name("a/b"), Err(Error::InvalidName));
+    assert_eq!(validate_node_name("a\\b"), Err(Error::InvalidName));
+    assert_eq!(validate_node_name("a\0b"), Err(Error::InvalidName));
+    assert_eq!(validate_node_name("a\tb"), Err(Error::InvalidName));
 }

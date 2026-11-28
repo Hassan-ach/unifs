@@ -22,11 +22,11 @@ fn key_debug_redacts_every_byte() {
 }
 
 #[test]
-fn secret_bytes_debug_redacts_content_and_reports_only_length() {
+fn secret_bytes_debug_is_fully_redacted() {
     let secret = SecretBytes::from_vec(vec![0x5A; 11]);
     let rendered = format!("{secret:?}");
-    assert!(rendered.contains("redacted"));
-    assert!(rendered.contains("11"));
+    assert_eq!(rendered, "[redacted]");
+    assert!(!rendered.contains("11"));
     assert!(!rendered.contains("90"));
     assert!(!rendered.contains("5a"));
 }

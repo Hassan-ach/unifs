@@ -200,7 +200,12 @@ impl NodeRecordPatch {
 }
 
 fn validate_node_name(name: &str) -> Result<(), Error> {
-    if name == "." || name == ".." {
+    if name == "."
+        || name == ".."
+        || name.chars().any(|character| {
+            character == '/' || character == '\\' || character == '\0' || character.is_control()
+        })
+    {
         return Err(Error::validate("node", "name"));
     }
     let scalar_count = name.chars().count();
