@@ -24,6 +24,7 @@ pub enum RotationObservation {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RebuildReason {
     LateWinner { revision: VaultRevision, applied: ChangeRecordName, arriving: ChangeRecordName },
+    SnapshotAhead { applied_through: VaultRevision, snapshot: VaultRevision },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,6 +53,7 @@ pub struct PollInput<'a> {
     pub rotation: RotationObservation,
     pub now: Timestamp,
     pub poll_interval_ms: u64,
+    pub snapshot_revision: Option<VaultRevision>,
 }
 
 impl AppliedLog {
@@ -157,6 +159,22 @@ pub fn plan_poll(state: &PollState, input: &PollInput<'_>) -> Result<PollPlan, E
         };
         actions.push(PollAction::Apply { revision: VaultRevision(revision), name: winner.name });
         next = revision.checked_add(1);
+    }
+
+    if actions.is_empty() {
+        let applied = state.applied.applied_through();
+        let next_revision = applied.0.saturating_add(1);
+        let missing = !winners.contains_key(&next_revision);
+        if let (true, Some(snapshot)) = (missing, input.snapshot_revision) {
+            if snapshot.0 > applied.0 {
+                return Ok(PollPlan {
+                    actions: vec![PollAction::Rebuild {
+                        reason: RebuildReason::SnapshotAhead { applied_through: applied, snapshot },
+                    }],
+                    next_poll_at,
+                });
+            }
+        }
     }
 
     Ok(PollPlan { actions, next_poll_at })

@@ -19,7 +19,13 @@ fn poll(
     records: &[unifs_sync::RevisionCandidate],
 ) -> unifs_sync::PollPlan {
     let state = PollState { applied: AppliedLog::empty(), paused_for_rotation: paused };
-    let input = PollInput { records, rotation, now: timestamp(1_000), poll_interval_ms: 1_000 };
+    let input = PollInput {
+        records,
+        rotation,
+        now: timestamp(1_000),
+        poll_interval_ms: 1_000,
+        snapshot_revision: None,
+    };
     plan_poll(&state, &input).unwrap()
 }
 

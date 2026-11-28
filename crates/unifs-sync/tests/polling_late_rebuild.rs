@@ -32,6 +32,7 @@ fn poll(applied: AppliedLog, records: &[unifs_sync::RevisionCandidate]) -> unifs
         rotation: RotationObservation::None,
         now: timestamp(1_000),
         poll_interval_ms: 1_000,
+        snapshot_revision: None,
     };
     plan_poll(&state, &input).unwrap()
 }

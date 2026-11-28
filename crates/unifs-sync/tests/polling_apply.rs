@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use unifs_sync::{
     change_record_candidate, plan_poll, AppliedLog, PollAction, PollInput, PollState,
-    RotationObservation,
+    RebuildReason, RotationObservation,
 };
 use unifs_types::VaultRevision;
 
@@ -27,12 +27,51 @@ fn poll(
         rotation: RotationObservation::None,
         now: timestamp(now_ms),
         poll_interval_ms: 60_000,
+        snapshot_revision: None,
     };
     plan_poll(&state, &input).unwrap()
 }
 
 fn empty_log() -> AppliedLog {
     AppliedLog::empty()
+}
+
+fn poll_with_snapshot(
+    applied: AppliedLog,
+    records: &[unifs_sync::RevisionCandidate],
+    snapshot: Option<VaultRevision>,
+) -> unifs_sync::PollPlan {
+    let state = PollState { applied, paused_for_rotation: false };
+    let input = PollInput {
+        records,
+        rotation: RotationObservation::None,
+        now: timestamp(1_000),
+        poll_interval_ms: 60_000,
+        snapshot_revision: snapshot,
+    };
+    plan_poll(&state, &input).unwrap()
+}
+
+#[test]
+fn a_gap_with_a_newer_snapshot_requests_a_rebuild() {
+    let records = vec![candidate(2, "00000001", 20, "b")];
+    let plan = poll_with_snapshot(empty_log(), &records, Some(VaultRevision(5)));
+    assert_eq!(
+        plan.actions,
+        vec![PollAction::Rebuild {
+            reason: RebuildReason::SnapshotAhead {
+                applied_through: VaultRevision(0),
+                snapshot: VaultRevision(5),
+            },
+        }]
+    );
+}
+
+#[test]
+fn a_gap_without_a_newer_snapshot_stays_idle() {
+    let records = vec![candidate(2, "00000001", 20, "b")];
+    let plan = poll_with_snapshot(empty_log(), &records, Some(VaultRevision(0)));
+    assert!(plan.actions.is_empty());
 }
 
 #[test]

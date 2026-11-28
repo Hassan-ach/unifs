@@ -146,9 +146,9 @@ The rebase table is in section 6.3. A plan with a conflict is fail-closed: it ca
 | --- | --- | --- | --- | --- | --- |
 | Applied log | Applied-through revision, winner map | Applied log | No recorded revision exceeds the applied-through revision | Immutable; winner lookup by revision | sync.poll.inconsistent |
 | Record applied | Applied log, revision, winner name | New applied log | Revision is the applied-through revision plus one or already recorded | Advances the applied-through revision or replaces a recorded winner | sync.poll.out_of_order |
-| Plan poll | Poll state, candidates, rotation observation, current time, poll interval | Poll plan | Poll interval is positive | Rebuild wins over apply when both are possible; actions are deterministic | sync.poll.inconsistent, sync.revision.overflow |
+| Plan poll | Poll state, candidates, rotation observation, current time, poll interval, newest snapshot revision | Poll plan | Poll interval is positive | Rebuild wins over apply when both are possible; actions are deterministic | sync.poll.inconsistent, sync.revision.overflow |
 
-Polling returns one plan per poll. The decisions are in section 6.5. The plan never applies a gap: it applies the contiguous ascending run of winners above the applied-through revision and stops at the first missing revision. A late winner for an already applied revision produces only a rebuild action. Rotation actions suppress apply actions for that poll.
+Polling returns one plan per poll. The decisions are in section 6.5. The plan never applies a gap: it applies the contiguous ascending run of winners above the applied-through revision and stops at the first missing revision. When no winner follows the applied-through revision and the supplied newest snapshot revision is greater than the applied-through revision, the plan returns only a rebuild action with a snapshot-ahead reason naming both revisions. A late winner for an already applied revision produces only a rebuild action. Rotation actions suppress apply actions for that poll.
 
 ### 4.6 Rotation guard
 
