@@ -1754,6 +1754,178 @@ fn a_closed_event_endpoint_shows_a_retry_banner(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn file_shortcuts_open_the_forms_and_escape_dismisses_the_delete_dialog(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let dialogs = Arc::new(FakeDialogs::new());
+    let root = crate::files::root_id().expect("root");
+    let file_id = NodeId::parse_str("22222222-2222-4222-8222-222222222222").expect("file");
+    let (handle, view) = open_files_view(
+        cx,
+        &core,
+        dialogs,
+        QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+            parent_id: root,
+            entries: vec![node(file_id, "Report.txt", NodeKind::File)],
+        })),
+    );
+    wait_for_files(cx, &core, handle, &view, 1);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(format!("file-row-{file_id}"), cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.press("f2", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "files-rename-name");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("files-mutation-cancel", cx);
+    })
+    .expect("window");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.press("ctrl-shift-n", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "files-new-folder-name");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("files-mutation-cancel", cx);
+    })
+    .expect("window");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.press("delete", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("ok").is_some());
+        window.press("escape", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    assert!(core.commands().is_empty());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("ok").is_none());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn ctrl_f_selects_files_and_focuses_the_search_field(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(&core);
+    core.script_query(QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+        parent_id: crate::files::root_id().expect("root"),
+        entries: Vec::new(),
+    })));
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    cx.update_window(handle, |_, window, cx| {
+        window.press("ctrl-f", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "files-search");
+    core.script_query(QueryReply::Ok(QueryResult::SearchResults(unifs_protocol::SearchResults {
+        text: "report".to_owned(),
+        matches: Vec::new(),
+    })));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("report", cx);
+        window.press("enter", cx);
+    })
+    .expect("window");
+    for _ in 0..50 {
+        cx.run_until_parked();
+        core.pump();
+        cx.run_until_parked();
+        let searched = core.queries().iter().any(
+            |query| matches!(query, unifs_protocol::Query::Search { text, .. } if text == "report"),
+        );
+        if searched {
+            return;
+        }
+    }
+    panic!("the search query was never submitted");
+}
+
+#[gpui_kit::test]
+fn secrets_stay_in_masked_fields_and_the_keys_surface_then_drop_on_lock(cx: &mut TestAppContext) {
+    let canary = "canary-secret-password-xyz";
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Locked, vec![account()]);
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-unlock");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("unlock-password", cx);
+        window.input(canary, cx);
+    })
+    .expect("window");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_ne!(window.find("unlock-password").value(), Some(canary));
+    })
+    .expect("window");
+
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::VaultUnlocked {
+            vault_id: VaultId::parse_str("33333333-3333-4333-8333-333333333333").expect("vault"),
+            envelope_revision: EnvelopeRevision(1),
+            method: UnlockMethod::Password,
+            recovery_keys: Some(unifs_protocol::RecoveryKeySet::new([
+                unifs_protocol::SecretString::new("canary-recovery-key-xyz"),
+                unifs_protocol::SecretString::new("key-two"),
+                unifs_protocol::SecretString::new("key-three"),
+                unifs_protocol::SecretString::new("key-four"),
+                unifs_protocol::SecretString::new("key-five"),
+            ])),
+        }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("unlock-submit", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| view.read(cx).recovery.is_some()));
+    wait_for_surface(cx, &core, handle, "recovery-confirm");
+
+    core.send_event(GlobalEvent::VaultLocked);
+    for _ in 0..50 {
+        cx.run_until_parked();
+        if cx.update(|cx| view.read(cx).recovery.is_none()) {
+            break;
+        }
+    }
+    assert!(cx.update(|cx| view.read(cx).recovery.is_none()));
+    assert!(cx.update(|cx| view.read(cx).recovery_unlock.is_none()));
+    let mut still_open = true;
+    for _ in 0..50 {
+        cx.run_until_parked();
+        still_open = cx
+            .update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("recovery-confirm").is_some()
+            })
+            .expect("window");
+        if !still_open {
+            break;
+        }
+    }
+    assert!(!still_open, "the keys surface stayed open after locking");
+}
+
+#[gpui_kit::test]
 fn the_settings_screen_shows_session_info_and_sets_encryption(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::Unlocked, vec![account()]);

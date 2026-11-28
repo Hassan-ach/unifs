@@ -88,7 +88,10 @@ impl Workspace {
                 self.recovery = None;
                 self.create = None;
                 self.recovery_unlock = None;
-                self.recovery_dialog_open = false;
+                self.move_picker = None;
+                self.mutation = None;
+                self.security = Security::default();
+                self.recovery_close_requested = self.recovery_dialog_open;
                 self.destination = Destination::Dashboard;
             }
             GlobalEvent::SyncStateChanged(payload) => {

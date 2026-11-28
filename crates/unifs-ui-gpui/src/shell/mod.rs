@@ -353,8 +353,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ShowSettings, _, cx| {
                 this.select(Destination::Settings, cx);
             }))
-            .on_action(cx.listener(|this, _: &Search, _, cx| {
+            .on_action(cx.listener(|this, _: &Search, window, cx| {
                 this.select(Destination::Files, cx);
+                let handle = this.search.read(cx).focus_handle(cx);
+                window.focus(&handle, cx);
             }))
             .on_action(cx.listener(|this, _: &NewFolder, window, cx| {
                 this.select(Destination::Files, cx);

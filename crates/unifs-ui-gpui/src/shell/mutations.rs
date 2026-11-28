@@ -90,6 +90,12 @@ impl Workspace {
         };
         self.move_picker = None;
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
+        let subscription = cx.subscribe_in(&name, window, |this, _, event, _window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.submit_mutation(cx);
+            }
+        });
+        self._subscriptions.push(subscription);
         let initial = entry.name.clone();
         name.update(cx, |state, cx| state.set_value(initial, window, cx));
         self.mutation = Some(Mutation::Rename {

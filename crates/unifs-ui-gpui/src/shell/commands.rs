@@ -152,7 +152,10 @@ impl Workspace {
                     (
                         Some(Intent::Unlock),
                         CommandResult::VaultUnlocked {
-                            vault_id, envelope_revision, method, ..
+                            vault_id,
+                            envelope_revision,
+                            method,
+                            recovery_keys,
                         },
                     ) => {
                         self.session_vault = Some(vault_id);
@@ -163,6 +166,11 @@ impl Workspace {
                         self.unlock.field_error = None;
                         self.unlock.failure = None;
                         self.unlock_clear_pending = true;
+                        if let Some(keys) = recovery_keys {
+                            self.recovery = Some(RecoveryKeys::new(keys));
+                            self.recovery_close_requested = false;
+                            self.recovery_dialog_open = false;
+                        }
                         self.boot.set_session(unifs_protocol::SessionState::Unlocked);
                     }
                     (Some(Intent::Unlock), _) => {
