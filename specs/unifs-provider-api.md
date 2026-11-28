@@ -137,6 +137,7 @@ The concrete factory is built by `unifs-app` with its clock, its `Rng`, and prov
 | identify | — | `ProviderId` | — | The value is `gdrive` | — | — |
 | authorize | Host | Connected account | Host clock is the factory clock | Section 6.7. Display identifier and credentials pass section 4.1. Intermediate authorization codes and URLs are wiped and are not part of the result | provider.cancelled, provider.authorize.browser_failed, provider.authorize.url_invalid, provider.auth.expired, provider.rate_limited, provider.quota_exceeded, provider.transient, provider.display_identifier.invalid, provider.credentials.empty, provider.credentials.too_long | Asynchronous. May use the host browser and the network. Writes no credential store and no vault |
 | restore | Credential bytes | Storage provider | — | Local only. Length failures use section 4.1. Bytes of legal length that the implementation cannot interpret return provider.credentials.rejected. No network call is made | provider.credentials.empty, provider.credentials.too_long, provider.credentials.rejected | None |
+| restore_with_credential_update | Credential bytes, optional credential-update sink | Storage provider | — | Same as restore; the sink receives a newly encoded credential blob whenever the provider rotates the refresh token | provider.credentials.empty, provider.credentials.too_long, provider.credentials.rejected | None |
 
 A restored provider uses the factory clock for any later time reading. Randomness, when a later implementation needs it, uses the factory `Rng`.
 
@@ -341,7 +342,7 @@ The call returns the kind folder's provider object id. A later call, with the sa
 7. Abandoning a session without finish does not produce a listed object. Cleanup of a finished object is `delete_object` on the returned id. Session expiry is reported as provider.upload.session_missing so the caller starts a new begin (technical-spec.md 6.3). This crate does not define the expiry duration.
 8. Overlapping send or finish on one session cannot be expressed through the typed surface: send takes exclusive mutable access and finish consumes the session. The catalog has no code for that overlap.
 
-There is no credential-update channel. Implementations refresh short-lived access material in memory. When the stored blob can no longer authorize the account, the operation returns provider.auth.expired and the user authorizes again (technical-spec.md 6.1, 10.4).
+When a refresh response carries a rotated refresh token, the provider reports the newly encoded credential blob through the optional `CredentialUpdate` sink supplied to `restore_with_credential_update`; the core re-saves it in the credential store. Access material is otherwise refreshed in memory. When the stored blob can no longer authorize the account, the operation returns provider.auth.expired and the user authorizes again (technical-spec.md 6.1, 10.4).
 
 ### 6.7 Cancellation
 

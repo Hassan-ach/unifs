@@ -131,7 +131,7 @@ The Drive-specific behaviour for each trait operation:
 | stat | `files.get?fields=...` with explicit field list. A trashed object is untrashed on encounter and then returned normally (section 6.8). An absent object is `provider.stat.not_found` |
 | find_by_name | `files.list` with a `q` that matches the name in the location folder. Trashed matches are untrashed on encounter and included in the results (section 6.8). Results ordered by the sort key of specs/unifs-provider-api.md 6.4 |
 | list_page | `files.list` with the location folder as parent, explicit `fields`, page token and page size. Trashed objects are untrashed on encounter and included in the page (section 6.8) |
-| delete_object | `files.delete?fileId=...`. A 403 with `insufficientPermissions` or `forbidden` is mapped to `provider.delete.not_found` with a warn-level log; `unifs-storage` treats this as success (specs/unifs-provider-api.md 4.6; technical-spec.md 10.6) |
+| delete_object | `files.delete?fileId=...`. A 403 with `insufficientPermissions` or `forbidden` is mapped to `provider.auth.expired` with a warn-level log; the object still occupies quota (specs/unifs-provider-api.md 4.6; technical-spec.md 10.6) |
 | revoke | Calls the token revocation endpoint. Objects and folders remain. A second call succeeds |
 
 ### 4.5 Upload session
@@ -237,6 +237,8 @@ The authorization URL contains: `client_id`, `redirect_uri` (from oauth-kit), `r
 The token exchange sends `grant_type=authorization_code`, `code`, `redirect_uri`, `client_id`, `client_secret`, `code_verifier`.
 
 A token response without `refresh_token` is an authorize error: `provider.internal`.
+
+A refresh response may carry a new `refresh_token`. The provider replaces its in-memory token and reports the re-encoded credential blob through the optional credential-update sink supplied when the provider was restored (specs/unifs-provider-api.md 4.5, 7). Authorization-code responses that omit a refresh token remain `provider.internal`.
 
 ### 6.3 Quota mapping
 

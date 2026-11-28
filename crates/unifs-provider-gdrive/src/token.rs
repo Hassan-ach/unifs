@@ -17,6 +17,8 @@ pub(crate) struct Tokens {
     pub(crate) expires_in_seconds: u64,
 }
 
+pub(crate) type AccessGrant = (Zeroizing<String>, u64, Option<Zeroizing<String>>);
+
 impl TokenResponse {
     pub(crate) fn parse(body: &str) -> Result<Self, Error> {
         serde_json::from_str(body).map_err(|_| Error::internal())
@@ -32,13 +34,13 @@ impl TokenResponse {
         Ok(Tokens { access_token, refresh_token, expires_in_seconds })
     }
 
-    pub(crate) fn into_access(self) -> Result<(Zeroizing<String>, u64), Error> {
+    pub(crate) fn into_access(self) -> Result<AccessGrant, Error> {
         let access_token = self.access_token.unwrap_or_default();
-        let _refresh_token = self.refresh_token.unwrap_or_default();
+        let refresh_token = self.refresh_token;
         if access_token.is_empty() {
             return Err(Error::internal());
         }
         let expires_in_seconds = self.expires_in.ok_or_else(Error::internal)?;
-        Ok((access_token, expires_in_seconds))
+        Ok((access_token, expires_in_seconds, refresh_token))
     }
 }

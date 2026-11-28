@@ -113,7 +113,7 @@ pub(crate) async fn connect(
 }
 
 async fn connect_new(state: &mut CoreState, cancel: CancelFlag) -> Result<CommandResult, AppError> {
-    let (display, credentials, provider, info) = authorize(state, cancel).await?;
+    let (display, credentials, _, info) = authorize(state, cancel).await?;
     let duplicate =
         state.accounts.values().any(|runtime| runtime.record.display_identifier == display)
             || state.pending.values().any(|pending| pending.display_identifier == display);
@@ -127,6 +127,11 @@ async fn connect_new(state: &mut CoreState, cancel: CancelFlag) -> Result<Comman
     };
     let secret = unifs_credstore::SecretBytes::new(credentials.bytes().to_vec());
     state.credstore.store(&slot, &secret)?;
+    let provider = state.factory.restore_with_credential_update(
+        credentials.bytes(),
+        Some(state.credential_updater(slot)),
+    )?;
+    let provider: Arc<dyn StorageProvider> = Arc::from(provider);
     let (total, used) = quota_fields(info.quota);
     let record = match state.vault_id {
         Some(_vault_id) => {
@@ -189,10 +194,15 @@ async fn reconnect(
         return Err(AppError::AccountNotDisconnected);
     }
     let vault_id = state.vault_id.ok_or(AppError::VaultNotFound)?;
-    let (display, credentials, provider, info) = authorize(state, cancel).await?;
+    let (display, credentials, _, info) = authorize(state, cancel).await?;
     let slot = CredentialSlot::oauth_account(vault_id, account_id);
     let secret = unifs_credstore::SecretBytes::new(credentials.bytes().to_vec());
     state.credstore.store(&slot, &secret)?;
+    let provider: Arc<dyn StorageProvider> =
+        Arc::from(state.factory.restore_with_credential_update(
+            credentials.bytes(),
+            Some(state.credential_updater(slot)),
+        )?);
     if let Some(runtime) = state.accounts.get_mut(&account_id) {
         runtime.provider = Some(Arc::clone(&provider));
         runtime.locations = LocationIds::default();

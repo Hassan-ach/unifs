@@ -73,12 +73,34 @@ pub enum LocationKind {
     Recovery,
 }
 
+pub trait CredentialUpdate: Send + Sync {
+    fn update(&self, credentials: &[u8]);
+}
+
+impl<F> CredentialUpdate for F
+where
+    F: Fn(&[u8]) + Send + Sync,
+{
+    fn update(&self, credentials: &[u8]) {
+        self(credentials);
+    }
+}
+
 pub trait ProviderFactory: Send + Sync {
     fn identify(&self) -> ProviderId;
 
     fn authorize<'a>(&'a self, host: &'a dyn AuthHost) -> ProviderFuture<'a, ConnectedAccount>;
 
     fn restore(&self, credentials: &[u8]) -> Result<Box<dyn StorageProvider>, Error>;
+
+    fn restore_with_credential_update(
+        &self,
+        credentials: &[u8],
+        update: Option<Arc<dyn CredentialUpdate>>,
+    ) -> Result<Box<dyn StorageProvider>, Error> {
+        let _ = update;
+        self.restore(credentials)
+    }
 }
 
 pub trait StorageProvider: Send + Sync {

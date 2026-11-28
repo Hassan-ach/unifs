@@ -14,8 +14,8 @@ pub use rules::{
 };
 pub use secrets::{Credentials, UploadToken, CREDENTIALS_MAX_LEN, UPLOAD_TOKEN_MAX_LEN};
 pub use traits::{
-    AccountInfo, AuthHost, CancelFlag, ConnectedAccount, DownloadBody, LocationKind,
-    ProviderFactory, ProviderFuture, StorageProvider, UploadSession,
+    AccountInfo, AuthHost, CancelFlag, ConnectedAccount, CredentialUpdate, DownloadBody,
+    LocationKind, ProviderFactory, ProviderFuture, StorageProvider, UploadSession,
 };
 pub use unifs_support::Clock;
 pub use unifs_types::{

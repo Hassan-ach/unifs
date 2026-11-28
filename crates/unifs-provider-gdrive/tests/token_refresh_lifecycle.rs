@@ -65,6 +65,47 @@ async fn about_request_count(server: &MockServer) -> usize {
 }
 
 #[tokio::test]
+async fn a_rotated_refresh_token_is_reported_to_the_updater() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "access-token-1",
+            "refresh_token": "rotated-refresh-token-2",
+            "expires_in": 3600,
+            "token_type": "Bearer"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/drive/v3/about"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(about_body()))
+        .mount(&server)
+        .await;
+
+    let clock = Arc::new(common::TestClock::new(START_MS));
+    let captured: Arc<std::sync::Mutex<Vec<Vec<u8>>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let update: Arc<dyn unifs_provider_api::CredentialUpdate> = {
+        let captured = Arc::clone(&captured);
+        Arc::new(move |credentials: &[u8]| {
+            if let Ok(mut captured) = captured.lock() {
+                captured.push(credentials.to_vec());
+            }
+        })
+    };
+    let blob = CredentialBlob::encode_refresh_token("refresh-token-1").expect("the blob encodes");
+    let provider = factory(common::config(&server.uri()), clock)
+        .restore_with_credential_update(blob.bytes(), Some(update))
+        .expect("the provider restores");
+    provider.account_info().await.expect("the refresh succeeds");
+
+    let updates = captured.lock().expect("the updates are readable");
+    assert_eq!(updates.len(), 1);
+    let rotated = CredentialBlob::decode(&updates[0]).expect("the updated blob decodes");
+    assert_eq!(rotated.refresh_token(), "rotated-refresh-token-2");
+}
+
+#[tokio::test]
 async fn proactive_refresh_replaces_the_token_sixty_seconds_before_expiry() {
     let server = MockServer::start().await;
     mount_token_once(&server, "access-token-1").await;

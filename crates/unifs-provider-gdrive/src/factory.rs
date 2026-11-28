@@ -178,6 +178,7 @@ impl GDriveFactory {
         &self,
         refresh_token: Zeroizing<String>,
         initial_access: Option<AccessToken>,
+        credential_update: Option<Arc<dyn unifs_provider_api::CredentialUpdate>>,
     ) -> Box<dyn StorageProvider> {
         let auth = Arc::new(Auth::new(AuthConfig {
             refresh_token,
@@ -188,6 +189,7 @@ impl GDriveFactory {
             http: self.http.clone(),
             clock: Arc::clone(&self.clock),
             initial_access,
+            credential_update,
         }));
         let rate_limit = Arc::new(UploadRateLimiter::new(Arc::clone(&self.clock)));
         Box::new(GDriveProvider::new(auth, self.config.clone(), self.http.clone(), rate_limit))
@@ -219,6 +221,7 @@ impl ProviderFactory for GDriveFactory {
             let provider = self.build_provider(
                 tokens.refresh_token,
                 Some(AccessToken::new(tokens.access_token, expires_at_ms)),
+                None,
             );
             Ok(ConnectedAccount {
                 display_identifier: display,
@@ -229,9 +232,17 @@ impl ProviderFactory for GDriveFactory {
     }
 
     fn restore(&self, credentials: &[u8]) -> Result<Box<dyn StorageProvider>, Error> {
+        self.restore_with_credential_update(credentials, None)
+    }
+
+    fn restore_with_credential_update(
+        &self,
+        credentials: &[u8],
+        update: Option<Arc<dyn unifs_provider_api::CredentialUpdate>>,
+    ) -> Result<Box<dyn StorageProvider>, Error> {
         let blob = CredentialBlob::decode(credentials)?;
         let refresh_token = Zeroizing::new(blob.refresh_token().to_owned());
-        Ok(self.build_provider(refresh_token, None))
+        Ok(self.build_provider(refresh_token, None, update))
     }
 }
 

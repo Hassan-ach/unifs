@@ -131,7 +131,21 @@ impl CoreState {
                 let slot = CredentialSlot::oauth_account(vault_id, record.account_id);
                 let provider = match credstore.load(&slot) {
                     Ok(Some(bytes)) => {
-                        factory.restore(bytes.as_bytes()).ok().map(Arc::<dyn StorageProvider>::from)
+                        let update_store = Arc::clone(&credstore);
+                        let update_slot = slot;
+                        let update: Arc<dyn unifs_provider_api::CredentialUpdate> =
+                            Arc::new(move |credentials: &[u8]| {
+                                let secret = StoreSecret::new(credentials.to_vec());
+                                if update_store.store(&update_slot, &secret).is_err() {
+                                    tracing::warn!(
+                                        "rotated provider credentials could not be stored"
+                                    );
+                                }
+                            });
+                        factory
+                            .restore_with_credential_update(bytes.as_bytes(), Some(update))
+                            .ok()
+                            .map(Arc::<dyn StorageProvider>::from)
                     }
                     _ => None,
                 };
@@ -183,6 +197,19 @@ impl CoreState {
     pub(crate) fn set_recovery_present(&mut self, count: u8) {
         self.recovery_present = count;
         self.recovery_shared.store(count, Ordering::Relaxed);
+    }
+
+    pub(crate) fn credential_updater(
+        &self,
+        slot: CredentialSlot,
+    ) -> Arc<dyn unifs_provider_api::CredentialUpdate> {
+        let credstore = Arc::clone(&self.credstore);
+        Arc::new(move |credentials: &[u8]| {
+            let secret = StoreSecret::new(credentials.to_vec());
+            if credstore.store(&slot, &secret).is_err() {
+                tracing::warn!("rotated provider credentials could not be stored");
+            }
+        })
     }
 
     pub(crate) fn context_vault_id(&self) -> Option<VaultId> {

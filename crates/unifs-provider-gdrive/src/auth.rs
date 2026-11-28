@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use reqwest::{Client, RequestBuilder, Response};
 use tokio::sync::Mutex;
-use unifs_provider_api::Error;
+use unifs_provider_api::{CredentialUpdate, Error};
 use unifs_support::Clock;
 use zeroize::Zeroizing;
 
@@ -32,10 +32,10 @@ impl AccessToken {
 #[derive(Default)]
 struct TokenState {
     access: Option<AccessToken>,
+    refresh_token: Zeroizing<String>,
 }
 
 pub(crate) struct Auth {
-    refresh_token: Zeroizing<String>,
     client_id: String,
     client_secret: String,
     token_url: String,
@@ -43,6 +43,7 @@ pub(crate) struct Auth {
     http: Client,
     clock: Arc<dyn Clock>,
     state: Mutex<TokenState>,
+    credential_update: Option<Arc<dyn CredentialUpdate>>,
     revoked: AtomicBool,
 }
 
@@ -55,19 +56,23 @@ pub(crate) struct AuthConfig {
     pub(crate) http: Client,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) initial_access: Option<AccessToken>,
+    pub(crate) credential_update: Option<Arc<dyn CredentialUpdate>>,
 }
 
 impl Auth {
     pub(crate) fn new(config: AuthConfig) -> Self {
         Self {
-            refresh_token: config.refresh_token,
             client_id: config.client_id,
             client_secret: config.client_secret,
             token_url: config.token_url,
             revocation_url: config.revocation_url,
             http: config.http,
             clock: config.clock,
-            state: Mutex::new(TokenState { access: config.initial_access }),
+            state: Mutex::new(TokenState {
+                access: config.initial_access,
+                refresh_token: config.refresh_token,
+            }),
+            credential_update: config.credential_update,
             revoked: AtomicBool::new(false),
         }
     }
@@ -88,7 +93,8 @@ impl Auth {
         if self.is_revoked() {
             return Ok(());
         }
-        let form = [("token", self.refresh_token.as_str())];
+        let refresh_token = self.state.lock().await.refresh_token.clone();
+        let form = [("token", refresh_token.as_str())];
         let response = self
             .http
             .post(&self.revocation_url)
@@ -163,25 +169,36 @@ impl Auth {
         state: &mut TokenState,
         now_ms: i64,
     ) -> Result<Zeroizing<String>, Error> {
-        let form = [
-            ("grant_type", "refresh_token"),
-            ("refresh_token", self.refresh_token.as_str()),
-            ("client_id", self.client_id.as_str()),
-            ("client_secret", self.client_secret.as_str()),
-        ];
-        let response = self
-            .http
-            .post(&self.token_url)
-            .form(&form)
-            .send()
-            .await
-            .map_err(|_| map_network_error(DriveOperation::Other))?;
+        let response = {
+            let form = [
+                ("grant_type", "refresh_token"),
+                ("refresh_token", state.refresh_token.as_str()),
+                ("client_id", self.client_id.as_str()),
+                ("client_secret", self.client_secret.as_str()),
+            ];
+            self.http
+                .post(&self.token_url)
+                .form(&form)
+                .send()
+                .await
+                .map_err(|_| map_network_error(DriveOperation::Other))?
+        };
         let status = response.status().as_u16();
         let body = Zeroizing::new(read_text(response).await?);
         if !(200..300).contains(&status) {
             return Err(map_token_exchange_error(body.as_str()));
         }
-        let (access, expires_in_seconds) = TokenResponse::parse(body.as_str())?.into_access()?;
+        let (access, expires_in_seconds, rotated) =
+            TokenResponse::parse(body.as_str())?.into_access()?;
+        if let Some(rotated) = rotated {
+            let blob =
+                crate::credential_blob::CredentialBlob::encode_refresh_token(rotated.as_str())
+                    .map_err(|_| Error::internal())?;
+            state.refresh_token = rotated;
+            if let Some(update) = &self.credential_update {
+                update.update(blob.bytes());
+            }
+        }
         let expires_at_ms = expiry_instant(now_ms, expires_in_seconds)?;
         let access = AccessToken::new(access, expires_at_ms);
         let value = access.value.clone();
