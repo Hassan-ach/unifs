@@ -5,7 +5,8 @@ Informational only — findings were not acted on and no source files were modif
 - Base: merge-base `802f3cfe`
 - Scope: 32 commits, ~5,090 insertions / 747 deletions across 84 files
 - Areas: streaming upload/download, incremental container codec, credential rotation, journal/idempotency, Drive error mapping, config limits
-- Verdict: Do not merge yet — 4 confirmed High findings plus 2 spec conflicts that must be resolved explicitly
+- Original verdict: Do not merge yet — 4 confirmed High findings plus 2 spec conflicts that must be resolved explicitly
+- Current status: all four High findings fixed, both spec conflicts resolved, the requested medium items fixed or covered, and the ledger verified at HEAD. Merge waits only on the user's Linux smoke test
 
 ## Remediation status (branch `feat/unifs-ui-gpui`)
 
