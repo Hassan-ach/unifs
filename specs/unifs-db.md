@@ -619,6 +619,8 @@ No binary fixture exists. The database is disposable and no golden bytes belong 
 | Topic | Decision | Source |
 | --- | --- | --- |
 | Rebuild preservation | Rebuild replaces only vault-apply and rebuild journal rows; storage and key-operation journals and their reservations survive so a restart can resume | technical-spec.md 9.2, 10.5; app durability |
+| Master uniqueness | Triggers reject a second master on insert and on a role update, including during rebuild | technical-spec.md 9.1 |
+| Rotation marker | Rebuild reconstructs the rotation marker from a pending vault-key-rotation operation so replayed `RotationFinished` records apply | technical-spec.md 11.4 |
 | Crate responsibility | Schema, projection, journal, reservations, sync state, search, rebuild | technical-spec.md 3.1, 9 |
 | Local storage | SQLite with WAL, bundled FTS5, one writer | technical-spec.md 2, 9 |
 | Schema versioning | rusqlite_migration user version mirrored in meta | technical-spec.md 3.3, 9 |

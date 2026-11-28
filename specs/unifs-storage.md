@@ -128,7 +128,9 @@ Every journal exposes start, apply, resume and crash decision. Apply returns an 
 
 | Operation | Input | Output | Preconditions | Postconditions | Errors |
 | --- | --- | --- | --- | --- | --- |
-| save | Journal record | Success | Record belongs to this crate | The record is durable when the call returns; a later load returns an equal value | storage.journal.store |
+| save | Journal record | Success | Record belongs to this crate | The record is durable when the call returns; a later load returns an equal value. Upload remains at `PartsVerified` and delete at `NodeRemoved` until the caller finishes the vault commit | storage.journal.store |
+| finish_upload | upload journal, journal store, reservation store, timestamp | success | Journal at `PartsVerified` | VaultCommitted then Complete; reservations released | storage.journal.* |
+| finish_delete | delete journal, journal store, timestamp | success | Journal at `NodeRemoved` | Done | storage.journal.* |
 | load | Operation id | Optional record | — | Absent means no record | storage.journal.store |
 | remove | Operation id | Success | — | Absent is success | storage.journal.store |
 | list | — | Records | — | Every live record; order is not significant | storage.journal.store |

@@ -144,9 +144,10 @@ A name is accepted exactly when it satisfies specs/unifs-types.md section 5.6:
 
 - Between 1 and 255 Unicode scalar values inclusive.
 - Not the single text `.` and not the single text `..`.
+- No path separator, NUL or control character.
 - Unicode NFC.
 
-This crate adds no second rule. In particular, a slash is an ordinary name character because the virtual tree is addressed by identifiers and paths are sequences, not slash-joined strings. Validation is delegated to the shared node-name rule so the two crates cannot drift.
+This crate adds no second rule. The virtual tree is addressed by identifiers and paths are sequences, but a name containing a separator or control character is rejected at the shared boundary. Validation is delegated to the shared node-name rule so the two crates cannot drift.
 
 ### 5.3 Path rule
 
@@ -357,7 +358,7 @@ Each micro-feature begins with a failing test whose failure reason is verified, 
 | # | Name | Sections | Layer | Key cases including edges and failures |
 | --- | --- | --- | --- | --- |
 | 1 | tree_build | 5.5, 6.1 | unit | Empty input; one root; two roots; file root; duplicate identifier; missing parent; detached cycle; duplicate sibling name; same name under different parents; invalid record shape; node iterator order |
-| 2 | name_rules | 5.2, 6.2 | unit, fixtures | Empty; one scalar; 255 scalars; 256 scalars; `.`; `..`; decomposed accent; NFC accent; slash accepted; tab accepted as ordinary text |
+| 2 | name_rules | 5.2, 6.2 | unit, fixtures | Empty; one scalar; 255 scalars; 256 scalars; `.`; `..`; decomposed accent; NFC accent; slash, backslash, NUL and tab rejected |
 | 3 | paths_and_accessors | 4.1, 5.3 | unit | Root path; nested path order; names exclude the root; missing node; node count; node lookup |
 | 4 | create | 6.2, 6.9 | unit | Folder record fields; file record fields; missing parent; file parent; duplicate identifier; duplicate sibling; invalid name; file record missing MIME; timestamp relation |
 | 5 | rename | 6.3, 6.9 | unit | Successful patch; same-name no-op; sibling collision; root; missing node; invalid name; timestamp before creation |
@@ -406,7 +407,7 @@ Fixtures are plain tab-separated text with no citations. Tests read them; produc
 | Crate input | The current projection, as owned node records; the crate never reads the database | technical-spec.md 9.1, 9.2; blueprint.md 10.2 |
 | Crate output | Ordered `VaultOp` batches plus typed results; the caller commits them | technical-spec.md 8.3, 9.2 |
 | Identity and time | Caller-supplied; the crate generates none | technical-spec.md 4.1; default, not overruled |
-| Name rule | Exactly the shared `unifs-types` node-name rule; no extra ban on slash | specs/unifs-types.md 5.6; default, not overruled |
+| Name rule | Exactly the shared `unifs-types` node-name rule; separators, NUL and control characters rejected | specs/unifs-types.md 5.6; security review |
 | Path representation | Identifier and name sequences; no slash-joined path parsing | blueprint.md 7.2; default, not overruled |
 | Root | Unique, folder, immutable; excluded from search, not from child listing | specs/unifs-types.md 5.10; default, not overruled |
 | Tree build input shape | Reject records that fail the shared shape rule instead of trusting the projection | technical-spec.md 4.3, 9.1; default, not overruled |
