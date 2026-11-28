@@ -284,7 +284,7 @@ Queries never perform network access. A query on a locked vault still answers fr
 ### 9.4 Remove
 
 - Removal with parts plans a migration with the storage engine: whole parts are preferred, split only when no remaining account fits, and insufficient space fails before any copy.
-- Migration is journaled, copies through the real providers, verifies size and provider checksum, commits `PartsSet`, deletes old objects only after the commit, and removes the account last.
+- Migration is journaled, streams each source part once through bounded chunks into the destination segments, hashes the source part and each destination segment incrementally, verifies size and provider checksum, commits `PartsSet`, deletes old objects only after the commit, and removes the account last.
 - Master removal copies every envelope, snapshot, change record and recovery copy to the lowest other active account, verifies each copy, commits the role swap, mirrors the new change record, deletes the old vault and recovery objects, and then removes the old account.
 - One removal or master move runs at a time; a second request fails with `app.operation.in_progress`.
 - A cancellation before the vault commit rolls back only the new copies and releases reservations; after the commit the operation rolls forward.
