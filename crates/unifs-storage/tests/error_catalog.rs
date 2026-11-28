@@ -63,6 +63,8 @@ fn cases() -> Vec<(Error, &'static str, ErrorKind)> {
             "storage.transfer.incomplete",
             ErrorKind::Bug,
         ),
+        (Error::SourceFailed, "storage.transfer.source", ErrorKind::Transient),
+        (Error::SinkFailed, "storage.transfer.sink", ErrorKind::Transient),
     ]
 }
 

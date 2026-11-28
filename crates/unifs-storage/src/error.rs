@@ -43,6 +43,10 @@ pub enum Error {
     OffsetMismatch { expected: u64, actual: u64 },
     #[error("storage.transfer.incomplete")]
     UploadIncomplete { confirmed: u64, total: u64 },
+    #[error("storage.transfer.source")]
+    SourceFailed,
+    #[error("storage.transfer.sink")]
+    SinkFailed,
     #[error("{0}")]
     Provider(#[from] unifs_provider_api::Error),
     #[error("{0}")]
@@ -75,6 +79,8 @@ impl Error {
             Self::PieceRule => "storage.transfer.piece_rule",
             Self::OffsetMismatch { .. } => "storage.transfer.offset",
             Self::UploadIncomplete { .. } => "storage.transfer.incomplete",
+            Self::SourceFailed => "storage.transfer.source",
+            Self::SinkFailed => "storage.transfer.sink",
             Self::Provider(error) => error.code(),
             Self::Crypto(error) => error.code(),
             Self::Support(error) => error.code(),
@@ -104,6 +110,7 @@ impl Error {
             | Self::MetadataMismatch
             | Self::DownloadShort { .. } => ErrorKind::Integrity,
             Self::JournalMissing => ErrorKind::NotFound,
+            Self::SourceFailed | Self::SinkFailed => ErrorKind::Transient,
             Self::Provider(error) => unifs_provider_api::error_kind_of(error),
             Self::Crypto(error) => error.stable_kind(),
             Self::Support(error) => error.stable_kind(),

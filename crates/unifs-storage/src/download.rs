@@ -42,6 +42,47 @@ pub struct DownloadOutcome {
     pub flagged: Option<FlagReason>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DownloadSummary {
+    pub file_id: FileId,
+    pub plaintext_len: u64,
+    pub parts: Vec<PartRecord>,
+    pub flagged: Option<FlagReason>,
+}
+
+pub trait PlaintextSink {
+    fn write(&mut self, bytes: &[u8]) -> Result<(), Error>;
+}
+
+pub struct VecSink {
+    bytes: Vec<u8>,
+}
+
+impl VecSink {
+    #[must_use]
+    pub fn new() -> Self {
+        Self { bytes: Vec::new() }
+    }
+
+    #[must_use]
+    pub fn into_inner(self) -> Vec<u8> {
+        self.bytes
+    }
+}
+
+impl Default for VecSink {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PlaintextSink for VecSink {
+    fn write(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+}
+
 fn now(clock: &dyn Clock) -> Result<Timestamp, Error> {
     Ok(clock.now()?)
 }
@@ -81,7 +122,7 @@ fn flag_outcome(
     ports: &DownloadPorts<'_>,
     request: &DownloadRequest<'_>,
     reason: FlagReason,
-) -> Result<DownloadOutcome, Error> {
+) -> Result<DownloadSummary, Error> {
     let effect = journal.apply(DownloadEvent::Mismatch { reason }, now(ports.clock)?)?;
     save(ports.journal, journal)?;
     ports.flags.flag(&request.file_id, reason);
@@ -93,9 +134,9 @@ fn flag_outcome(
         request.profile.plaintext_size,
     );
     let _ = effect;
-    Ok(DownloadOutcome {
+    Ok(DownloadSummary {
         file_id: request.file_id,
-        plaintext: Vec::new(),
+        plaintext_len: 0,
         parts: request.parts.to_vec(),
         flagged: Some(reason),
     })
@@ -148,30 +189,19 @@ async fn open_with_retry<'a>(
     }
 }
 
-async fn read_body_with_retry(
+async fn next_chunk_with_retry(
     body: &mut dyn unifs_provider_api::DownloadBody,
     chunk_size: u64,
     policy: &RetryPolicy,
     rng: &mut dyn Rng,
     retry: &dyn RetryControl,
-    store: &mut Vec<u8>,
-    hasher: &mut dyn crate::transform::StoredHasher,
-) -> Result<u64, Error> {
+) -> Result<Option<Vec<u8>>, Error> {
     let cancel = CancelFlag::new();
     let mut attempt = 0u32;
-    let before = store.len();
     loop {
         match body.read_chunk(chunk_size, &cancel).await {
-            Ok(chunk) => {
-                if chunk.is_empty() {
-                    let delivered =
-                        u64::try_from(store.len().saturating_sub(before)).unwrap_or(u64::MAX);
-                    return Ok(delivered);
-                }
-                hasher.update(&chunk);
-                store.extend_from_slice(&chunk);
-                attempt = 0;
-            }
+            Ok(chunk) if chunk.is_empty() => return Ok(None),
+            Ok(chunk) => return Ok(Some(chunk)),
             Err(error) => {
                 let wrapped = Error::Provider(error);
                 if plan_retry(&wrapped, attempt, policy, rng, retry)? {
@@ -189,6 +219,23 @@ pub async fn download(
     ports: DownloadPorts<'_>,
     providers: &crate::ports::Providers<'_>,
 ) -> Result<DownloadOutcome, Error> {
+    let mut sink = VecSink::new();
+    let summary = download_to(request, &mut sink, ports, providers).await?;
+    let plaintext = if summary.flagged.is_some() { Vec::new() } else { sink.into_inner() };
+    Ok(DownloadOutcome {
+        file_id: summary.file_id,
+        plaintext,
+        parts: summary.parts,
+        flagged: summary.flagged,
+    })
+}
+
+pub async fn download_to(
+    request: DownloadRequest<'_>,
+    sink: &mut dyn PlaintextSink,
+    ports: DownloadPorts<'_>,
+    providers: &crate::ports::Providers<'_>,
+) -> Result<DownloadSummary, Error> {
     let stored_size = request
         .parts
         .iter()
@@ -229,7 +276,15 @@ pub async fn download(
     save(ports.journal, &journal)?;
     emit(ports.progress, request.operation_id, ProgressPhase::Downloading, 0, stored_size);
 
-    let mut stored = Vec::with_capacity(usize::try_from(stored_size).unwrap_or(0));
+    let mut decoder = match ports.crypto.decoder(&request.profile, request.key) {
+        Ok(decoder) => Some(decoder),
+        Err(error) => {
+            let reason = flag_for(&error);
+            return flag_outcome(&mut journal, &ports, &request, reason);
+        }
+    };
+    let mut stored: Vec<u8> = Vec::new();
+    let mut written = 0u64;
     let mut completed = 0u64;
     for part in request.parts {
         let provider = providers.get(&part.account_id)?;
@@ -237,24 +292,36 @@ pub async fn download(
             open_with_retry(provider, part, None, &request.retry_policy, ports.rng, ports.retry)
                 .await?;
         let mut hasher = ports.hasher.hasher();
-        let before = stored.len();
         let mut part_completed = 0u64;
         loop {
-            let delivered = read_body_with_retry(
+            let Some(chunk) = next_chunk_with_retry(
                 body.as_mut(),
                 request.chunk_size,
                 &request.retry_policy,
                 ports.rng,
                 ports.retry,
-                &mut stored,
-                hasher.as_mut(),
             )
-            .await?;
-            if delivered == 0 {
+            .await?
+            else {
                 break;
+            };
+            hasher.update(&chunk);
+            part_completed =
+                part_completed.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+            completed = completed.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+            if request.range.is_some() {
+                stored.extend_from_slice(&chunk);
+            } else {
+                let decoded = match decoder.as_mut().ok_or(Error::InvalidLayout)?.push(&chunk) {
+                    Ok(decoded) => decoded,
+                    Err(error) => {
+                        let reason = flag_for(&error);
+                        return flag_outcome(&mut journal, &ports, &request, reason);
+                    }
+                };
+                sink.write(&decoded)?;
+                written = written.saturating_add(u64::try_from(decoded.len()).unwrap_or(u64::MAX));
             }
-            part_completed = part_completed.saturating_add(delivered);
-            completed = completed.saturating_add(delivered);
             emit(
                 ports.progress,
                 request.operation_id,
@@ -263,8 +330,7 @@ pub async fn download(
                 stored_size,
             );
         }
-        let actual = u64::try_from(stored.len().saturating_sub(before)).unwrap_or(u64::MAX);
-        if actual != part.byte_length || part_completed != part.byte_length {
+        if part_completed != part.byte_length {
             let reason = FlagReason::DownloadShort;
             return flag_outcome(&mut journal, &ports, &request, reason);
         }
@@ -286,7 +352,10 @@ pub async fn download(
             range.start,
             range.max_len,
         ),
-        None => ports.crypto.decode(&request.profile, request.key, &stored),
+        None => match decoder.take() {
+            Some(mut decoder) => decoder.finish(),
+            None => Err(Error::InvalidLayout),
+        },
     };
     let plaintext = match plaintext {
         Ok(plaintext) => plaintext,
@@ -295,15 +364,21 @@ pub async fn download(
             return flag_outcome(&mut journal, &ports, &request, reason);
         }
     };
+    sink.write(&plaintext)?;
+    if request.range.is_some() {
+        written = u64::try_from(plaintext.len()).unwrap_or(u64::MAX);
+    } else {
+        written = written.saturating_add(u64::try_from(plaintext.len()).unwrap_or(u64::MAX));
+    }
 
     journal.apply(DownloadEvent::Verified, now(ports.clock)?)?;
     save(ports.journal, &journal)?;
     journal.apply(DownloadEvent::Finish, now(ports.clock)?)?;
     save(ports.journal, &journal)?;
     emit(ports.progress, request.operation_id, ProgressPhase::Done, stored_size, stored_size);
-    Ok(DownloadOutcome {
+    Ok(DownloadSummary {
         file_id: request.file_id,
-        plaintext,
+        plaintext_len: written,
         parts: request.parts.to_vec(),
         flagged: None,
     })

@@ -16,7 +16,10 @@ mod verify;
 pub use delete::{
     delete_objects, finish_delete, resume_delete, DeleteOutcome, DeletePorts, DeleteRequest,
 };
-pub use download::{download, DownloadOutcome, DownloadPorts, DownloadRequest};
+pub use download::{
+    download, download_to, DownloadOutcome, DownloadPorts, DownloadRequest, DownloadSummary,
+    PlaintextSink, VecSink,
+};
 pub use error::Error;
 pub use event::{
     FlagReason, FlagSink, NoFlags, NoProgress, NoRetryControl, ProgressEvent, ProgressPhase,
@@ -40,15 +43,16 @@ pub use reservation::{
 };
 pub use transform::{
     hash_bytes, Blake3HasherFactory, ContainerTransform, CryptoTransform, EncodeRequest,
-    HasherFactory, ObjectProfile, StoredHasher,
+    HasherFactory, ObjectDecoder, ObjectEncoder, ObjectProfile, StoredHasher,
 };
 pub use upload::{
     abort_upload, begin_vault_commit, finish_upload, flag_reason_for_error, remaining_upload_parts,
-    resume_part, upload, FinishedPart, UploadOutcome, UploadPorts, UploadRequest,
+    resume_part, upload, upload_stream, FinishedPart, PlaintextSource, SliceSource,
+    StreamingUploadRequest, UploadOutcome, UploadPorts, UploadRequest,
 };
 pub use verify::{
     md5_hash, plan_download_ranges, validate_part_plans, validate_part_records,
-    verify_part_metadata, verify_uploaded_part, DownloadRange,
+    verify_part_metadata, verify_uploaded_part, DownloadRange, Md5Hasher,
 };
 
 pub use unifs_provider_api::{

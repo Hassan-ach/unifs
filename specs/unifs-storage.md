@@ -41,7 +41,7 @@ Crate specification for placement and splitting, space reservations, the journal
 | Depends on | `unifs-types` | `AccountId`, `AccountStatus`, `FileId`, `PartIndex`, `PartStatus`, `NodeStatus`, `EncryptionMode`, `KeyVersion`, `ProviderObjectId`, `CloudObjectName`, `ProviderHash`, `AppHash`, `ProviderTimestamp`, `Timestamp`, `PartRecord`, `StorageConfig` |
 | Depends on | `unifs-support` | `Clock`, `Rng`, `RetryPolicy`, `RetryAction`, `retry_decision`, `ErrorKindOf` |
 | Depends on | `unifs-provider-api` | `StorageProvider`, `UploadSession`, `DownloadBody`, `ObjectName`, `MimeType`, `ObjectInfo`, `Capabilities`, `LocationKind`, `ProviderObjectId`, `QuotaState`, `ByteRange`, `CancelFlag`, `piece_accepted`, `confirmed_offset_accepted`, `error_kind_of`, `retry_after_ms`, `Error` |
-| Depends on | `unifs-crypto` | `ContainerHeader`, `ContainerContentType`, `container_stored_size`, `encrypt_container`, `decrypt_container`, `read_plaintext_range`, `segments_covering`, `stored_range_for_segments`, `StoredBytesHasher`, `SecretKey`, `Error` |
+| Depends on | `unifs-crypto` | `ContainerHeader`, `ContainerContentType`, `ContainerEncoder`, `ContainerDecoder`, `container_stored_size`, `encrypt_container`, `decrypt_container`, `read_plaintext_range`, `segments_covering`, `stored_range_for_segments`, `StoredBytesHasher`, `SecretKey`, `Error` |
 | Depended on by | `unifs-app` | Upload, download, delete and relocation pipelines; journal, reservation, commit and progress adapters |
 | Depended on by | `unifs-sync` | Nothing at first; sync verifies records through types, not through this crate |
 | Must not depend on | `unifs-provider-gdrive`, `unifs-provider-mock`, `unifs-db`, `unifs-vault`, `unifs-sync`, `unifs-media`, `unifs-protocol`, `unifs-ui-*` | technical-spec.md 3.2; mock and testkit are dev-dependencies only |
@@ -159,7 +159,7 @@ Pure helpers aggregate a placement plan into per-account byte counts, reserve it
 | Flag sink | flag file | Receives file id and a stable reason token. Never deletes. |
 | Retry control | before retry with delay | Performs the wait the retry decision chose. A test records calls; a runtime adapter sleeps. This crate never sleeps itself. |
 | Hasher factory | new incremental hasher | Returns a hasher whose final value is BLAKE3 over exactly the fed bytes. Production uses `unifs-crypto`; tests may use a deterministic stub. |
-| Crypto transform | stored size, encode, decode, decode range, stored range for plaintext range | Section 5.4. Production uses the `unifs-crypto` container; tests may use an identity transform. |
+| Crypto transform | stored size, buffered encode and decode, range decode, stored range, incremental encoder and decoder | Section 5.4. Production uses the `unifs-crypto` container; tests may use an identity transform. |
 
 Ports are injected per pipeline call. This crate stores no port implementation and no global state.
 
@@ -167,7 +167,8 @@ Ports are injected per pipeline call. This crate stores no port implementation a
 
 | Operation | Input | Output | Preconditions | Postconditions | Errors |
 | --- | --- | --- | --- | --- | --- |
-| upload | Request, ports | Upload outcome: file id, ordered committed parts, whole stored size, whole application hash | Profile and plaintext consistent; accounts carry fresh free space | Section 6.5. Reservations exist from before the first provider call and are released only after commit or rollback | any pipeline error from section 7 |
+| upload | Request, ports | Upload outcome: file id, ordered committed parts, whole stored size, whole application hash | Profile and plaintext consistent; accounts carry fresh free space | Section 6.5. Buffers the plaintext and delegates to the streaming upload | any pipeline error from section 7 |
+| upload_stream | Request, plaintext source, ports | Upload outcome: file id, ordered committed parts, whole stored size, whole application hash | Profile consistent with the plaintext the source yields; accounts carry fresh free space | Section 6.5. Reads only bounded chunks, encrypts and hashes incrementally, and keeps at most one part piece and one container segment buffered | any pipeline error from section 7 |
 | resume_part | Provider, upload token, persisted confirmed offset, part plan, stored bytes, ports | Finished part information | Token still valid; persisted offset accepted for the part | Section 6.6. Sends only from the provider's confirmed offset and never rewinds | any pipeline error from section 7 |
 
 The upload pipeline begins a new operation. A caller that finds an existing record on startup uses the journalled crash decision before starting again: rollback deletes the recorded objects and releases reservations; a committed record is rolled forward by releasing reservations; a record at `VaultCommitInFlight` is resolved by listing the log for its stored record name, rolling forward when that object is the revision winner and rolling back when it is absent or lost.
@@ -176,7 +177,8 @@ The upload pipeline begins a new operation. A caller that finds an existing reco
 
 | Operation | Input | Output | Preconditions | Postconditions | Errors |
 | --- | --- | --- | --- | --- | --- |
-| download | Request, ports | Plaintext bytes, ordered part records, optional flag reason, flagged boolean | Part records are complete and inside one file | Section 6.7. Every part is stat-checked before any body opens; a mismatch flags and returns without deleting | any pipeline error from section 7 |
+| download | Request, ports | Plaintext bytes, ordered part records, optional flag reason, flagged boolean | Part records are complete and inside one file | Section 6.7. Collects the plaintext through the streaming download | any pipeline error from section 7 |
+| download_to | Request, plaintext sink, ports | Summary: file id, plaintext length, ordered part records, optional flag reason | Part records are complete and inside one file | Section 6.7. Every part is stat-checked before any body opens; authenticated plaintext is written to the sink as it is decoded; a mismatch flags and returns without deleting | any pipeline error from section 7 |
 
 ### 4.9 Delete pipeline
 
@@ -232,7 +234,7 @@ Segments are ordered by source part order, then by increasing source offset.
 | segment size | 32-bit unsigned | Container segment size from the vault `StorageConfig` |
 | plaintext size | 64-bit unsigned | Original file byte count |
 
-For plain mode the stored size equals the plaintext size. For encrypted mode the stored size is the container stored size for that plaintext size and segment size. The production transform creates a file-content container whose binding id is the file id and whose binding number is zero, and authenticates that binding on decode. A range decode authenticates only the segments covering the requested range; it deliberately cannot detect damage in segments it did not read.
+For plain mode the stored size equals the plaintext size. For encrypted mode the stored size is the container stored size for that plaintext size and segment size. The production transform creates a file-content container whose binding id is the file id and whose binding number is zero, and authenticates that binding on decode. A range decode authenticates only the segments covering the requested range; it deliberately cannot detect damage in segments it did not read. The incremental encoder consumes plaintext chunks and produces the same stored stream as the buffered encode; the incremental decoder consumes stored chunks, authenticates each complete segment, and returns plaintext chunks, buffering at most one segment and one incomplete header. Both incremental operations reject a total size different from the profile.
 
 ### 5.5 Upload part journal
 
@@ -306,7 +308,7 @@ No progress event carries file bytes, object names or tokens. Byte counts and ph
 
 ### 6.5 Upload
 
-1. Compute stored size through the transform and encode the plaintext. A produced length different from the computed stored size is an integrity error before any provider call.
+1. Compute the exact stored size through the transform. Feed the plaintext to the transform's incremental encoder as parts are sent; the encoder seals segments as bytes arrive. A plaintext length different from the profile or a final stored length different from the computed size is an integrity error, and any part already uploaded is rolled back.
 2. Compute BLAKE3 over the whole stored object and over each planned part's stored slice with a fresh hasher.
 3. Re-read quota before planning is the caller's responsibility: the request carries fresh account space values. Plan placement.
 4. Create the upload journal in Planned, persist it, transition to Reserved with effect Reserve, reserve each account's aggregate bytes, and persist again. Reservation precedes every provider call.
@@ -330,9 +332,9 @@ No progress event carries file bytes, object names or tokens. Byte counts and ph
 
 1. Validate the part layout against the stored size before any provider call.
 2. For every part in order: stat the object, then compare provider size, provider checksum when both sides carry one, and provider modification time with the record. A mismatch transitions the journal to Flagged, emits the flag and returns without opening any body, without deleting and without repairing.
-3. Open each part in order, read chunks until the planned length is delivered, and feed every stored byte to a per-part hasher. A body that ends early is a download-short integrity error and a flag.
+3. Open each part in order, read chunks until the planned length is delivered, feed every stored byte to a per-part hasher, and push it to the transform's incremental decoder. A body that ends early is a download-short integrity error and a flag.
 4. Compare each part's BLAKE3 with the record. A mismatch is an application-hash integrity error and a flag.
-5. Concatenate the part bytes in order. Decode the whole object for a full read. For a partial read, decode only the requested plaintext range and authenticate only the covering segments. A decode failure is an integrity error and a flag.
+5. A full read writes authenticated plaintext to the sink as each chunk is decoded, then flushes the final segment, and rejects a decoded length different from the profile. A partial read buffers the covering parts, decodes only the requested plaintext range and authenticates only the covering segments. A decode failure is an integrity error and a flag.
 6. Emit progress after each chunk and at completion. A flagged result is a successful outcome carrying the flag, not a crash: the UI shows the file as flagged and the operation is complete.
 7. Nothing in this pipeline deletes, repairs or overwrites an object.
 
@@ -493,6 +495,8 @@ One `thiserror` enum, `storage::Error`. Each variant carries a stable code, a sa
 | storage.transfer.piece_rule | Bug | A piece violates the provider alignment rule |
 | storage.transfer.offset | Bug | A send offset is not the confirmed offset |
 | storage.transfer.incomplete | Bug | Finish was attempted before the confirmed offset reached the size |
+| storage.transfer.source | Transient | The caller-supplied plaintext source failed; the caller maps it to its own error |
+| storage.transfer.sink | Transient | The caller-supplied plaintext sink failed; the caller maps it to its own error |
 
 Wrapped codes: every `unifs_provider_api::Error` keeps its provider code and kind, every `unifs_crypto::Error` keeps its crypto code and kind, and `unifs_support::Error` keeps its support code and kind. A provider cancel is `UserActionRequired`; a provider session-missing is `NotFound`; a crypto authentication failure is `Integrity`; an injected RNG or clock failure is `Bug`.
 
@@ -621,7 +625,7 @@ No binary golden file exists for this crate; container and envelope goldens stay
 | Headroom and reservations | Both subtract from remaining quota before planning; reservations are per account, not per part | technical-spec.md 4.5, 10.5 |
 | Migration | Reuses placement per part, may split a part, preserves file offsets, returns no partial plan on failure | technical-spec.md 12.2 |
 | Consolidation | Placement result is offered only when the part count strictly decreases; insufficient space is an error | blueprint.md 8.5; technical-spec.md 12.2 |
-| Transformation | The transform port receives whole plaintext and returns stored bytes; the provider transfer still streams the result in aligned pieces. A streaming transform is an adapter change, not a pipeline change | technical-spec.md 7.5; refined here |
+| Transformation | The transform port offers buffered and incremental forms. The pipeline uses the incremental encoder and decoder, so plaintext and stored bytes move in bounded chunks; the buffered forms remain for small objects, range reads and tests | technical-spec.md 7.5; refined here |
 | Upload verification | Provider size and checksum are checked against values computed while streaming; BLAKE3 is recorded per part and per file | technical-spec.md 7.6, 10.2 |
 | Download verification | Stat every part before any body opens; metadata mismatch flags immediately; BLAKE3 and container authentication run during the read; partial reads authenticate covering segments only | technical-spec.md 10.3; specs/unifs-crypto.md 5.6 |
 | Flagging | A flag is terminal for the operation, returns a successful flagged outcome, and never deletes or repairs | blueprint.md 14.2; technical-spec.md 10.3 |

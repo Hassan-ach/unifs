@@ -78,11 +78,36 @@ pub fn plan_download_ranges(
     Ok(ranges)
 }
 
+pub struct Md5Hasher {
+    inner: Md5,
+}
+
+impl Md5Hasher {
+    #[must_use]
+    pub fn new() -> Self {
+        Self { inner: Md5::new() }
+    }
+
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.inner.update(bytes);
+    }
+
+    #[must_use]
+    pub fn finish(self) -> ProviderHash {
+        ProviderHash { algorithm: ProviderChecksumAlg::Md5, digest: self.inner.finalize().to_vec() }
+    }
+}
+
+impl Default for Md5Hasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub fn md5_hash(bytes: &[u8]) -> ProviderHash {
-    let mut hasher = Md5::new();
+    let mut hasher = Md5Hasher::new();
     hasher.update(bytes);
-    let digest = hasher.finalize();
-    ProviderHash { algorithm: ProviderChecksumAlg::Md5, digest: digest.to_vec() }
+    hasher.finish()
 }
 
 pub fn verify_uploaded_part(
