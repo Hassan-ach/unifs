@@ -81,10 +81,6 @@ pub(crate) fn apply_record(
     Ok(())
 }
 
-fn applied_log(state: &CoreState) -> Result<unifs_sync::AppliedLog, AppError> {
-    Ok(state.applied.clone())
-}
-
 pub(crate) async fn commit_ops(
     state: &mut CoreState,
     operations: Vec<VaultOp>,
@@ -155,8 +151,7 @@ pub(crate) async fn commit_ops(
         match resolve_revision_race(&local, &listed)? {
             RevisionResolution::Won { name } => {
                 apply_record(state, &intent.record)?;
-                let applied = applied_log(state)?;
-                state.applied = applied.record(intent.record.revision, name)?;
+                state.applied.record(intent.record.revision, name)?;
                 update_sync_state(state, intent.record.revision, intent.record.created_at)?;
                 let _ = crate::backup::mirror(state).await;
                 let _ = crate::compaction::maybe_compact(state).await;
@@ -180,8 +175,7 @@ pub(crate) async fn commit_ops(
                     &decode_limits(),
                 )?;
                 apply_record(state, &record)?;
-                let applied = applied_log(state)?;
-                state.applied = applied.record(record.revision, lost.winner.name)?;
+                state.applied.record(record.revision, lost.winner.name)?;
                 update_sync_state(state, record.revision, record.created_at)?;
                 let after = state.session.as_ref().ok_or(AppError::VaultLocked)?.state.clone();
                 let plan = rebase(&pending_ops, &record, &after)?;

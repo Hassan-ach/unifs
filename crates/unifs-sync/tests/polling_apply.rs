@@ -104,7 +104,7 @@ fn applied_log_rejects_a_winner_above_its_applied_through() {
 
 #[test]
 fn applied_log_rejects_a_non_contiguous_advance() {
-    let log = AppliedLog::empty();
+    let mut log = AppliedLog::empty();
     let error = log.record(revision(2), record_name(2, [0, 0, 0, 1])).unwrap_err();
     assert_eq!(error.code(), "sync.poll.out_of_order");
 }
@@ -112,18 +112,29 @@ fn applied_log_rejects_a_non_contiguous_advance() {
 #[test]
 fn applied_log_rejects_an_unrecorded_revision_below_the_applied_through() {
     let winners = BTreeMap::from([(3u64, record_name(3, [0, 0, 0, 1]))]);
-    let log = AppliedLog::new(revision(3), winners).unwrap();
+    let mut log = AppliedLog::new(revision(3), winners).unwrap();
     let error = log.record(revision(1), record_name(1, [0, 0, 0, 1])).unwrap_err();
     assert_eq!(error.code(), "sync.poll.out_of_order");
 }
 
 #[test]
 fn applied_log_advances_contiguously_and_replaces_a_recorded_winner() {
-    let log = AppliedLog::empty();
-    let log = log.record(revision(1), record_name(1, [0, 0, 0, 1])).unwrap();
-    let log = log.record(revision(1), record_name(1, [0, 0, 0, 2])).unwrap();
+    let mut log = AppliedLog::empty();
+    log.record(revision(1), record_name(1, [0, 0, 0, 1])).unwrap();
+    log.record(revision(1), record_name(1, [0, 0, 0, 2])).unwrap();
     assert_eq!(log.applied_through(), revision(1));
     assert_eq!(log.winner(revision(1)), Some(record_name(1, [0, 0, 0, 2])));
+}
+
+#[test]
+fn pruning_drops_winners_at_or_below_the_prune_revision() {
+    let mut log = AppliedLog::empty();
+    log.record(revision(1), record_name(1, [0, 0, 0, 1])).unwrap();
+    log.record(revision(2), record_name(2, [0, 0, 0, 1])).unwrap();
+    let pruned = log.prune_below(revision(1));
+    assert_eq!(pruned.applied_through(), revision(2));
+    assert_eq!(pruned.winner(revision(2)), Some(record_name(2, [0, 0, 0, 1])));
+    assert_eq!(pruned.winner(revision(1)), None);
 }
 
 #[test]

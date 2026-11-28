@@ -88,8 +88,7 @@ pub(crate) async fn poll_once(state: &mut CoreState) -> Result<(), AppError> {
                     &decode_limits(),
                 )?;
                 apply_record(state, &record)?;
-                let applied = state.applied.clone().record(revision, name)?;
-                state.applied = applied;
+                state.applied.record(revision, name)?;
                 update_sync_state(state, revision, record.created_at)?;
                 emit(state, unifs_protocol::SyncState::Idle, Some(revision));
             }

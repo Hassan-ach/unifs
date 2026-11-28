@@ -95,5 +95,6 @@ pub(crate) async fn maybe_compact(state: &mut CoreState) -> Result<(), AppError>
             store.delete(object).await?;
         }
     }
+    state.applied = state.applied.prune_below(live_revision);
     Ok(())
 }

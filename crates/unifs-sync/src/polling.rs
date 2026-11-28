@@ -80,21 +80,32 @@ impl AppliedLog {
         self.winners.get(&revision.0).copied()
     }
 
-    pub fn record(&self, revision: VaultRevision, name: ChangeRecordName) -> Result<Self, Error> {
-        let mut winners = self.winners.clone();
+    pub fn record(&mut self, revision: VaultRevision, name: ChangeRecordName) -> Result<(), Error> {
         if revision.0 <= self.applied_through.0 {
-            if !winners.contains_key(&revision.0) {
+            if !self.winners.contains_key(&revision.0) {
                 return Err(Error::poll_out_of_order());
             }
-            winners.insert(revision.0, name);
-            return Ok(Self { applied_through: self.applied_through, winners });
+            self.winners.insert(revision.0, name);
+            return Ok(());
         }
         let next = self.applied_through.0.checked_add(1).ok_or_else(Error::poll_out_of_order)?;
         if revision.0 != next {
             return Err(Error::poll_out_of_order());
         }
-        winners.insert(revision.0, name);
-        Ok(Self { applied_through: revision, winners })
+        self.winners.insert(revision.0, name);
+        self.applied_through = revision;
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn prune_below(&self, revision: VaultRevision) -> Self {
+        let winners = self
+            .winners
+            .iter()
+            .filter(|(applied, _)| **applied > revision.0)
+            .map(|(applied, name)| (*applied, *name))
+            .collect();
+        Self { applied_through: self.applied_through, winners }
     }
 
     fn winners(&self) -> impl Iterator<Item = (VaultRevision, &ChangeRecordName)> {
