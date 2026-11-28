@@ -2,7 +2,9 @@
 
 pub mod boot;
 pub mod catalog;
+pub mod dashboard;
 pub mod error;
+pub mod files;
 pub mod onboarding;
 pub mod ports;
 pub mod recovery_keys;

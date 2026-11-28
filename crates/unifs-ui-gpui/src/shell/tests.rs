@@ -5,13 +5,15 @@ use gpui_kit::{
     point, px, size, AppContext as _, Bounds, TestAppContext, WindowBounds, WindowOptions,
 };
 use unifs_protocol::{
-    AccountList, AccountSummary, CommandResult, ErrorCode, ErrorContext, ErrorDto, GlobalEvent,
-    ProtocolError, QueryReply, QueryResult, RecoveryKeySet, RequestEvent, SecretString,
-    SessionState, SessionStateReport, SyncState, SyncStateChanged, UnlockMethod,
+    AccountList, AccountSummary, AccountUsage, CommandResult, ErrorCode, ErrorContext, ErrorDto,
+    FlagReason, FolderListing, GlobalEvent, NodeSummary, ProtocolError, QueryReply, QueryResult,
+    RecoveryKeySet, RecoveryStatusReport, RequestEvent, SecretString, SessionState,
+    SessionStateReport, SettingsSnapshot, StorageStatsReport, SyncState, SyncStateChanged,
+    UnlockMethod,
 };
 use unifs_types::{
-    AccountId, AccountRole, AccountStatus, EncryptionMode, EnvelopeRevision, ErrorKind, ProviderId,
-    VaultId, VaultRevision,
+    AccountId, AccountRole, AccountStatus, EncryptionMode, EnvelopeRevision, ErrorKind, NodeId,
+    NodeKind, NodeStatus, ProviderId, VaultId, VaultRevision,
 };
 
 use crate::ports::UiPorts;
@@ -55,9 +57,50 @@ fn recovery_keys() -> RecoveryKeySet {
     ])
 }
 
+fn node(node_id: NodeId, name: &str, kind: NodeKind) -> NodeSummary {
+    NodeSummary {
+        node_id,
+        parent_id: Some(crate::files::root_id().expect("root")),
+        kind,
+        name: name.to_owned(),
+        size_bytes: if kind == NodeKind::File { Some(2_048) } else { None },
+        stored_size_bytes: if kind == NodeKind::File { Some(2_048) } else { None },
+        encryption_mode: if kind == NodeKind::File {
+            Some(EncryptionMode::Encrypted)
+        } else {
+            None
+        },
+        status: NodeStatus::Complete,
+        part_count: if kind == NodeKind::File { 2 } else { 0 },
+        has_thumbnail: false,
+    }
+}
+
 fn script_settings(core: &FakeCore) {
     core.script_query(QueryReply::Ok(QueryResult::Settings(unifs_protocol::SettingsSnapshot {
         encryption_default: EncryptionMode::Plain,
+        password_at_launch: false,
+    })));
+}
+
+fn script_dashboard(core: &FakeCore) {
+    core.script_query(QueryReply::Ok(QueryResult::StorageStats(StorageStatsReport {
+        total_capacity_bytes: 4_096,
+        used_capacity_bytes: 1_024,
+        available_bytes: 3_072,
+        accounts: vec![AccountUsage {
+            account_id: account().account_id,
+            total_capacity_bytes: Some(4_096),
+            used_capacity_bytes: 1_024,
+            reserved_bytes: 0,
+        }],
+    })));
+    core.script_query(QueryReply::Ok(QueryResult::RecoveryStatus(RecoveryStatusReport {
+        copies_present: 3,
+        copies_total: 5,
+    })));
+    core.script_query(QueryReply::Ok(QueryResult::Settings(SettingsSnapshot {
+        encryption_default: EncryptionMode::Encrypted,
         password_at_launch: false,
     })));
 }
@@ -91,6 +134,42 @@ fn open_with_ports(
     .expect("open test window")
 }
 
+fn wait_for_files(
+    cx: &mut TestAppContext,
+    core: &FakeCore,
+    _handle: gpui_kit::AnyWindowHandle,
+    view: &gpui_kit::Entity<Workspace>,
+    count: usize,
+) {
+    for _ in 0..400 {
+        cx.run_until_parked();
+        core.pump();
+        cx.run_until_parked();
+        if cx.update(|cx| view.read(cx).files.entries.len() == count) {
+            return;
+        }
+    }
+    panic!("files listing never held {count} entries");
+}
+
+fn wait_for_path(
+    cx: &mut TestAppContext,
+    core: &FakeCore,
+    _handle: gpui_kit::AnyWindowHandle,
+    view: &gpui_kit::Entity<Workspace>,
+    depth: usize,
+) {
+    for _ in 0..400 {
+        cx.run_until_parked();
+        core.pump();
+        cx.run_until_parked();
+        if cx.update(|cx| view.read(cx).files.path.len() == depth) {
+            return;
+        }
+    }
+    panic!("files path never reached depth {depth}");
+}
+
 fn wait_for_surface(
     cx: &mut TestAppContext,
     core: &FakeCore,
@@ -112,6 +191,30 @@ fn wait_for_surface(
         }
     }
     panic!("boot surface {id} did not appear");
+}
+
+fn wait_for_value(
+    cx: &mut TestAppContext,
+    core: &FakeCore,
+    handle: gpui_kit::AnyWindowHandle,
+    id: &'static str,
+    expected: &str,
+) {
+    for _ in 0..400 {
+        cx.run_until_parked();
+        core.pump();
+        cx.run_until_parked();
+        let value = cx
+            .update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find(id).and_then(|snapshot| snapshot.value().map(str::to_owned))
+            })
+            .expect("window");
+        if value.as_deref() == Some(expected) {
+            return;
+        }
+    }
+    panic!("{id} never showed {expected}");
 }
 
 #[gpui_kit::test]
@@ -411,11 +514,136 @@ fn the_sidebar_switches_between_destinations(cx: &mut TestAppContext) {
         window.click("0-1", cx);
     })
     .expect("window");
+    wait_for_surface(cx, &core, handle, "files-search");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("destination-files").value(), Some("Files"));
+        assert_eq!(window.find("files-breadcrumb").value(), Some("My files"));
     })
     .expect("window");
+}
+
+#[gpui_kit::test]
+fn the_dashboard_shows_stats_recovery_and_encryption(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(&core);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("dashboard-stat-accounts").value(), Some("1"));
+        assert_eq!(window.find("dashboard-stat-used").value(), Some("1.0 KiB"));
+        assert_eq!(window.find("dashboard-stat-available").value(), Some("3.0 KiB"));
+        assert_eq!(window.find("dashboard-stat-recovery").value(), Some("3 of 5"));
+        assert_eq!(window.find("dashboard-stat-encryption").value(), Some("Encrypted"));
+        assert!(window.try_find("dashboard-flagged-empty").is_some());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn a_flagged_file_event_reaches_the_dashboard(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(&core);
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+
+    let file_id =
+        unifs_types::NodeId::parse_str("22222222-2222-4222-8222-222222222222").expect("node");
+    core.send_event(GlobalEvent::FileFlagged(unifs_protocol::FileFlagged {
+        file_id,
+        reason: FlagReason::ProviderChecksumMismatch,
+    }));
+    cx.run_until_parked();
+    let flagged = cx.update(|cx| view.read(cx).dashboard.flagged.clone());
+    assert_eq!(flagged, vec![(file_id, FlagReason::ProviderChecksumMismatch)]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("dashboard-flagged-empty").is_none());
+        assert_eq!(
+            window.find(format!("flagged-reason-{file_id}")).value(),
+            Some("Checksum mismatch")
+        );
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn the_files_listing_shows_rows_and_navigates_into_a_folder(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(&core);
+    let folder_id = NodeId::parse_str("44444444-4444-4444-8444-444444444444").expect("folder");
+    let file_id = NodeId::parse_str("22222222-2222-4222-8222-222222222222").expect("file");
+    core.script_query(QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+        parent_id: crate::files::root_id().expect("root"),
+        entries: vec![
+            node(folder_id, "Docs", NodeKind::Folder),
+            node(file_id, "Report.txt", NodeKind::File),
+        ],
+    })));
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-1", cx);
+    })
+    .expect("window");
+    wait_for_files(cx, &core, handle, &view, 2);
+    let entries = cx.update(|cx| view.read(cx).files.entries.clone());
+    assert_eq!(entries.len(), 2);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(format!("file-row-{folder_id}")).is_some());
+        assert!(window.try_find(format!("file-row-{file_id}")).is_some());
+    })
+    .expect("window");
+
+    core.script_query(QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+        parent_id: folder_id,
+        entries: Vec::new(),
+    })));
+    cx.update_window(handle, |_, window, cx| {
+        window.double_click(format!("file-row-{folder_id}"), cx);
+    })
+    .expect("window");
+    wait_for_path(cx, &core, handle, &view, 1);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("files-breadcrumb").value(), Some("My files / Docs"));
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn searching_from_the_files_screen_shows_the_result_set(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(&core);
+    core.script_query(QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+        parent_id: crate::files::root_id().expect("root"),
+        entries: Vec::new(),
+    })));
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-1", cx);
+    })
+    .expect("window");
+    wait_for_value(cx, &core, handle, "files-breadcrumb", "My files");
+
+    let file_id = NodeId::parse_str("22222222-2222-4222-8222-222222222222").expect("file");
+    core.script_query(QueryReply::Ok(QueryResult::SearchResults(unifs_protocol::SearchResults {
+        text: "report".to_owned(),
+        matches: vec![node(file_id, "Report.txt", NodeKind::File)],
+    })));
+    cx.update_window(handle, |_, window, cx| {
+        window.click("files-search", cx);
+        window.input("report", cx);
+        window.press("enter", cx);
+    })
+    .expect("window");
+    wait_for_value(cx, &core, handle, "files-search-active", "Results for report");
 }
 
 #[gpui_kit::test]
