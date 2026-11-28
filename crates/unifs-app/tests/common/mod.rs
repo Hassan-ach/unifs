@@ -193,6 +193,19 @@ pub fn quiet_test_config() -> AppConfig {
     .expect("config")
 }
 
+pub fn thumbnail_upload_config() -> AppConfig {
+    build_config([
+        ("sync.poll_interval", ConfigValue::U64(3_600_000)),
+        ("transport.max_retries", ConfigValue::U32(1)),
+        ("transport.piece_size", ConfigValue::U32(4096)),
+        ("placement.headroom", ConfigValue::U64(0)),
+        ("argon2.memory_kib", ConfigValue::U32(19_456)),
+        ("argon2.iterations", ConfigValue::U32(2)),
+        ("argon2.parallelism", ConfigValue::U32(1)),
+    ])
+    .expect("config")
+}
+
 pub fn eager_compaction_config() -> AppConfig {
     build_config([
         ("sync.poll_interval", ConfigValue::U64(3_600_000)),

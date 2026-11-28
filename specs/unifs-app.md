@@ -232,8 +232,9 @@ No engine crate learns about these adapters. The app passes trait objects across
 | `GetSettings` | Storage configuration and local launch policy | `SettingsSnapshot` | database errors |
 | `GetOperations` | Operation registry | `OperationList`, newest last | none |
 | `GetSessionState` | In-memory vault identity and session | `SessionStateReport` | none |
+| `GetThumbnail` | `Database::thumbnail_ref` and the cache directory through `LocalFiles` | `Thumbnail` with optional JPEG bytes | `app.node.not_found`, `app.node.not_file` |
 
-Queries never perform network access. A query on a locked vault still answers from the persisted projection. `GetRecoveryStatus` reports the last known count, zero before any unlock.
+Queries never perform network access. A query on a locked vault still answers from the persisted projection. `GetRecoveryStatus` reports the last known count, zero before any unlock. Thumbnail bytes cross the bus only as the reply to `GetThumbnail`; a stored reference whose cache file cannot be read yields the absent image and a warn-level log.
 
 ---
 
@@ -563,6 +564,7 @@ Every test is headless and drives the core through the protocol bus, except pure
 | 15 | backup_and_compaction | 10.7 | integration | The second account holds mirror copies; mirror failure sets the behind status without failing the commit; compaction folds the log at the record trigger |
 | 16 | video_frame_port | 11.1 | unit | An injected video frame decoder produces a thumbnail; absent decoder keeps metadata and skips the thumbnail |
 | 17 | launch_session_restore | 6, 10.8 | integration | `GetSessionState` reports no vault, locked and unlocked; a file-backed relaunch rebuilds the session without a password; password-at-launch keeps the relaunch locked |
+| 18 | thumbnail_query | 6 | integration | A file without a thumbnail returns the absent image; an uploaded image returns the cached JPEG bytes; a folder and an unknown node are rejected with their stable codes |
 
 Coverage: 85.89% line coverage measured with `cargo llvm-cov -p unifs-app --all-targets`, with full line coverage on the error mapping, operation registry and secret-log gate.
 
@@ -616,6 +618,7 @@ Coverage: 85.89% line coverage measured with `cargo llvm-cov -p unifs-app --all-
 | Launch session restore | At build the core rebuilds the session from the persisted projection and stored key blob when password-at-launch is off; no password and no network; failures leave the vault locked | blueprint.md 4.3; refined here |
 | Launch applied log | The applied log restarts at the local revision without remembered winners; the first poll reconciles, and a late winner below that revision is detected after a rebuild | refined here |
 | Session state query | `GetSessionState` answers from local state regardless of lock, because the launch unlock event may precede subscribers | protocol 5.5; refined here |
+| Thumbnail query | `GetThumbnail` reads the cache file through `LocalFiles`; bytes never appear on `NodeSummary` or events; a missing cache file yields the absent image | protocol 9; refined here |
 | Snapshot fallback | Corrupt newest snapshot falls back to the next lower valid snapshot | blueprint.md 13.4 |
 | Corrupt change record | Stop at the last valid revision and report conflict; never repair silently | blueprint.md 13.4 |
 | Password change | Requires the current password even when unlocked; keys unchanged | blueprint.md 4.4 |

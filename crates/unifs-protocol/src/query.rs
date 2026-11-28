@@ -18,6 +18,7 @@ pub enum Query {
     GetSettings,
     GetOperations,
     GetSessionState,
+    GetThumbnail { node_id: NodeId },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +39,13 @@ pub struct AccountList {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Thumbnail {
+    pub node_id: NodeId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "reply", content = "payload")]
 pub enum QueryResult {
     FolderListing(FolderListing),
@@ -49,4 +57,5 @@ pub enum QueryResult {
     Settings(SettingsSnapshot),
     Operations(OperationList),
     SessionState(SessionStateReport),
+    Thumbnail(Thumbnail),
 }

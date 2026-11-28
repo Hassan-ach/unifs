@@ -5,12 +5,13 @@ use std::sync::{Arc, Mutex};
 use unifs_protocol::{
     AccountList, AccountSummary, AccountUsage, FileDetail, FlagReason, FolderListing, MediaSummary,
     NodeSummary, OperationList, Query, QueryResult, RecoveryStatusReport, SearchResults,
-    SessionState, SessionStateReport, SettingsSnapshot, StorageStatsReport,
+    SessionState, SessionStateReport, SettingsSnapshot, StorageStatsReport, Thumbnail,
 };
 use unifs_types::{AccountRecord, EncryptionMode, NodeId, NodeKind, StorageConfig};
 
 use crate::error::AppError;
 use crate::ops::OperationRegistry;
+use crate::ports::LocalFiles;
 use crate::state::CoreState;
 
 pub(crate) struct QueryContext {
@@ -21,6 +22,8 @@ pub(crate) struct QueryContext {
     pub(crate) flag_reasons: Mutex<BTreeMap<NodeId, FlagReason>>,
     pub(crate) vault_id: Mutex<Option<unifs_types::VaultId>>,
     pub(crate) session_state: Mutex<SessionState>,
+    pub(crate) cache_dir: std::path::PathBuf,
+    pub(crate) files: Arc<dyn LocalFiles>,
 }
 
 impl QueryContext {
@@ -29,6 +32,8 @@ impl QueryContext {
         operations: Arc<OperationRegistry>,
         password_at_launch: bool,
         recovery_present: Arc<AtomicU8>,
+        cache_dir: std::path::PathBuf,
+        files: Arc<dyn LocalFiles>,
     ) -> Self {
         Self {
             db,
@@ -38,6 +43,8 @@ impl QueryContext {
             flag_reasons: Mutex::new(BTreeMap::new()),
             vault_id: Mutex::new(None),
             session_state: Mutex::new(SessionState::NoVault),
+            cache_dir,
+            files,
         }
     }
 
@@ -73,6 +80,8 @@ pub(crate) trait QuerySource {
     fn flag_reason(&self, node_id: &NodeId) -> Option<FlagReason>;
 
     fn session_state(&self) -> SessionState;
+
+    fn thumbnail(&self, node_id: &NodeId) -> Result<Option<Vec<u8>>, AppError>;
 }
 
 impl QuerySource for CoreState {
@@ -101,6 +110,11 @@ impl QuerySource for CoreState {
 
     fn session_state(&self) -> SessionState {
         CoreState::bus_session_state(self)
+    }
+
+    fn thumbnail(&self, node_id: &NodeId) -> Result<Option<Vec<u8>>, AppError> {
+        let reference = self.db.thumbnail_ref(*node_id)?;
+        Ok(read_thumbnail(&self.settings.cache_dir, self.files.as_ref(), reference))
     }
 }
 
@@ -131,6 +145,11 @@ impl QuerySource for QueryContext {
 
     fn session_state(&self) -> SessionState {
         self.session_state.lock().map(|state| *state).unwrap_or(SessionState::NoVault)
+    }
+
+    fn thumbnail(&self, node_id: &NodeId) -> Result<Option<Vec<u8>>, AppError> {
+        let reference = self.with_db(|db| Ok(db.thumbnail_ref(*node_id)?))?;
+        Ok(read_thumbnail(&self.cache_dir, self.files.as_ref(), reference))
     }
 }
 
@@ -199,7 +218,37 @@ pub(crate) fn execute<S: QuerySource>(source: &S, query: &Query) -> Result<Query
         Query::GetSessionState => {
             Ok(QueryResult::SessionState(SessionStateReport { state: source.session_state() }))
         }
+        Query::GetThumbnail { node_id } => thumbnail(source, *node_id),
     }
+}
+
+fn read_thumbnail(
+    cache_dir: &std::path::Path,
+    files: &dyn LocalFiles,
+    reference: Option<String>,
+) -> Option<Vec<u8>> {
+    let path = cache_dir.join(reference?);
+    match files.read(&path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) => {
+            tracing::warn!(code = error.code(), "thumbnail cache entry could not be read");
+            None
+        }
+    }
+}
+
+fn thumbnail<S: QuerySource>(source: &S, node_id: NodeId) -> Result<QueryResult, AppError> {
+    let row = source.with_db(|db| Ok(db.node(node_id)?))?.ok_or(AppError::NodeNotFound)?;
+    if row.record.kind != NodeKind::File {
+        return Err(AppError::NodeNotFile);
+    }
+    if matches!(
+        row.record.status,
+        unifs_types::NodeStatus::Deleting | unifs_types::NodeStatus::Pending
+    ) {
+        return Err(AppError::NodeNotFound);
+    }
+    Ok(QueryResult::Thumbnail(Thumbnail { node_id, image: source.thumbnail(&node_id)? }))
 }
 
 fn list_folder<S: QuerySource>(source: &S, parent_id: NodeId) -> Result<QueryResult, AppError> {

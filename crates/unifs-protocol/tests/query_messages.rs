@@ -7,7 +7,7 @@ use unifs_protocol::{
     AccountList, AccountSummary, AccountUsage, CommandKind, FileDetail, FlagReason, FolderListing,
     MediaSummary, NodeSummary, OperationKind, OperationList, OperationState, OperationSummary,
     Progress, ProgressUnit, Query, QueryResult, RecoveryStatusReport, SearchResults, SessionState,
-    SessionStateReport, SettingsSnapshot, StorageStatsReport,
+    SessionStateReport, SettingsSnapshot, StorageStatsReport, Thumbnail,
 };
 use unifs_types::{
     AccountId, AccountRole, AccountStatus, AppHash, EncryptionMode, KeyVersion, NodeId, NodeKind,
@@ -91,6 +91,7 @@ fn query_samples() -> Vec<Query> {
         Query::GetSettings,
         Query::GetOperations,
         Query::GetSessionState,
+        Query::GetThumbnail { node_id: node_id() },
     ]
 }
 
@@ -128,6 +129,7 @@ fn result_samples() -> Vec<QueryResult> {
             }],
         }),
         QueryResult::SessionState(SessionStateReport { state: SessionState::Unlocked }),
+        QueryResult::Thumbnail(Thumbnail { node_id: node_id(), image: Some(vec![0xFF, 0xD8]) }),
     ]
 }
 

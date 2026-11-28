@@ -43,6 +43,7 @@ query.GetRecoveryStatus
 query.GetSettings
 query.GetOperations
 query.GetSessionState
+query.GetThumbnail
 query_result.FolderListing
 query_result.File
 query_result.SearchResults
@@ -52,6 +53,7 @@ query_result.RecoveryStatusReport
 query_result.SettingsSnapshot
 query_result.OperationList
 query_result.SessionStateReport
+query_result.Thumbnail
 request_event.Accepted
 request_event.Progress
 request_event.Completed

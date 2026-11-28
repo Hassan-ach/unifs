@@ -31,7 +31,7 @@ pub use event::{
     RequestEvent, SyncStateChanged, VaultUnlockedEvent,
 };
 pub use progress::ProgressCoalescer;
-pub use query::{AccountList, FolderListing, Query, QueryResult, SearchResults};
+pub use query::{AccountList, FolderListing, Query, QueryResult, SearchResults, Thumbnail};
 pub use result::{CommandResult, UnlockMethod};
 pub use secret::{RecoveryKeySet, SecretString};
 pub use version::{ProtocolVersion, PROTOCOL_VERSION};

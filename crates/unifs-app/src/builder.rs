@@ -196,6 +196,8 @@ impl UnifsAppBuilder {
                 Arc::clone(&operations),
                 self.password_at_launch,
                 Arc::clone(&recovery_shared),
+                self.cache_dir.clone(),
+                Arc::clone(&files),
             ))
         });
         let settings = CoreSettings {

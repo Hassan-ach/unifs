@@ -428,6 +428,84 @@ async fn folder_lifecycle_round_trips_through_the_bus() {
 }
 
 #[tokio::test]
+async fn thumbnail_query_reports_absence_for_a_file_without_one() {
+    let harness = ready_harness().await;
+    harness.files.put("/in/notes.txt", b"a plain text file");
+    let events = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/notes.txt")],
+            encryption: None,
+        })
+        .await;
+    let node_id = match common::completed(&events) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    match harness.query(Query::GetThumbnail { node_id }).await {
+        QueryReply::Ok(QueryResult::Thumbnail(thumbnail)) => {
+            assert_eq!(thumbnail.node_id, node_id);
+            assert!(thumbnail.image.is_none());
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn thumbnail_query_returns_the_cached_jpeg_for_an_image() {
+    let harness = common::build_harness_with_config(common::thumbnail_upload_config());
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    harness.files.put("/in/pixel.png", include_bytes!("fixtures/pixel.png"));
+    let events = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/pixel.png")],
+            encryption: None,
+        })
+        .await;
+    let uploaded = match common::completed(&events) {
+        CommandResult::UploadCompleted { files } => files.clone(),
+        other => panic!("unexpected result {other:?}"),
+    };
+    assert!(uploaded[0].has_thumbnail);
+    match harness.query(Query::GetThumbnail { node_id: uploaded[0].node_id }).await {
+        QueryReply::Ok(QueryResult::Thumbnail(thumbnail)) => {
+            let image = thumbnail.image.expect("thumbnail bytes");
+            assert!(image.starts_with(&[0xFF, 0xD8]));
+            assert!(!image.is_empty());
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn thumbnail_query_rejects_a_folder() {
+    let harness = ready_harness().await;
+    let events = harness
+        .submit_and_wait(Command::CreateFolder { parent_id: root_id(), name: "Docs".to_owned() })
+        .await;
+    let node_id = match common::completed(&events) {
+        CommandResult::FolderCreated { folder } => folder.node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    match harness.query(Query::GetThumbnail { node_id }).await {
+        QueryReply::Failed(error) => assert_eq!(error.code.as_str(), "app.node.not_file"),
+        other => panic!("unexpected reply {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn thumbnail_query_rejects_an_unknown_node() {
+    let harness = ready_harness().await;
+    let node_id = NodeId::from_uuid(Uuid::new_v4());
+    match harness.query(Query::GetThumbnail { node_id }).await {
+        QueryReply::Failed(error) => assert_eq!(error.code.as_str(), "app.node.not_found"),
+        other => panic!("unexpected reply {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn plain_upload_download_and_delete_round_trip_bytes() {
     let harness = ready_harness().await;
     let content = b"the quick brown fox jumps over the lazy dog";
