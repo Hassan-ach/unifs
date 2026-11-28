@@ -1,0 +1,58 @@
+# Unifs configuration example.
+#
+# Copy this file to the OS configuration directory and edit it:
+#   Linux:   ~/.config/unifs/config.toml   (or $XDG_CONFIG_HOME/unifs/config.toml)
+#   macOS:   ~/Library/Application Support/Unifs/config.toml
+#   Windows: %APPDATA%\Unifs\config.toml
+#
+# Every key is optional. A missing file, a missing key, or an invalid value
+# falls back to the documented default; unknown keys are ignored.
+
+[argon2]
+# memory_kib = 65536
+# iterations = 3
+# parallelism = 4
+
+[container]
+# segment_size = 1048576
+
+[transport]
+# piece_size = 8388608
+# concurrency_per_account = 3
+# max_retries = 5
+# backoff_base = 500
+# backoff_cap = 60000
+
+[placement]
+# headroom = 104857600
+
+[sync]
+# poll_interval = 60000
+
+[orphan]
+# safety_window = 86400000
+
+[compaction]
+# max_records = 100
+# max_age = 604800000
+# keep_snapshots = 3
+
+[compression]
+# zstd_level = 3
+
+[thumbnail]
+# max_edge = 160
+
+[bus]
+# progress_max_rate = 10
+
+[vault]
+# decode_limit_bytes = 134217728
+# object_limit_bytes = 268435456
+
+# Google Drive OAuth desktop client identity. Leave both commented (or empty)
+# to launch without Google Drive; connecting an account then reports that
+# Google Drive is not configured. Never commit real credentials.
+[gdrive]
+# client_id = "your-desktop-client-id"
+# client_secret = "your-desktop-client-secret"

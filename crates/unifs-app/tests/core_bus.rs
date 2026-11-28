@@ -979,10 +979,6 @@ async fn an_unused_secondary_account_can_be_removed() {
 
 #[test]
 fn builder_rejects_incomplete_or_invalid_configuration() {
-    assert_eq!(
-        unifs_app::UnifsAppBuilder::new().build().err().unwrap().code(),
-        "app.config.provider"
-    );
     let harness = common::build_harness();
     let _ = harness;
     assert_eq!(

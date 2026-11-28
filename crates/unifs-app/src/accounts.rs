@@ -87,8 +87,11 @@ async fn authorize(
     state: &mut CoreState,
     cancel: CancelFlag,
 ) -> Result<(String, Credentials, Arc<dyn StorageProvider>, AccountInfo), AppError> {
+    let Some(factory) = state.factory.as_ref() else {
+        return Err(AppError::GdriveNotConfigured);
+    };
     let host = ConnectHost::new(Arc::clone(&state.browser), cancel, Arc::clone(&state.clock));
-    let account = state.factory.authorize(&host).await?;
+    let account = factory.authorize(&host).await?;
     let (display, credentials, provider) = connected(account);
     let info = provider.account_info().await?;
     Ok((display, credentials, provider, info))
@@ -100,7 +103,10 @@ pub(crate) async fn connect(
     reconnect_account_id: Option<AccountId>,
     cancel: CancelFlag,
 ) -> Result<CommandResult, AppError> {
-    if provider != ProviderId::Gdrive || state.factory.identify() != ProviderId::Gdrive {
+    let Some(factory) = state.factory.as_ref() else {
+        return Err(AppError::GdriveNotConfigured);
+    };
+    if provider != ProviderId::Gdrive || factory.identify() != ProviderId::Gdrive {
         return Err(AppError::UnsupportedProvider);
     }
     if state.vault_id.is_some() && state.session.is_none() {
@@ -127,7 +133,8 @@ async fn connect_new(state: &mut CoreState, cancel: CancelFlag) -> Result<Comman
     };
     let secret = unifs_credstore::SecretBytes::new(credentials.bytes().to_vec());
     state.credstore.store(&slot, &secret)?;
-    let provider = state.factory.restore_with_credential_update(
+    let factory = state.factory.as_ref().ok_or(AppError::GdriveNotConfigured)?;
+    let provider = factory.restore_with_credential_update(
         credentials.bytes(),
         Some(state.credential_updater(slot)),
     )?;
@@ -198,11 +205,11 @@ async fn reconnect(
     let slot = CredentialSlot::oauth_account(vault_id, account_id);
     let secret = unifs_credstore::SecretBytes::new(credentials.bytes().to_vec());
     state.credstore.store(&slot, &secret)?;
-    let provider: Arc<dyn StorageProvider> =
-        Arc::from(state.factory.restore_with_credential_update(
-            credentials.bytes(),
-            Some(state.credential_updater(slot)),
-        )?);
+    let factory = state.factory.as_ref().ok_or(AppError::GdriveNotConfigured)?;
+    let provider: Arc<dyn StorageProvider> = Arc::from(factory.restore_with_credential_update(
+        credentials.bytes(),
+        Some(state.credential_updater(slot)),
+    )?);
     if let Some(runtime) = state.accounts.get_mut(&account_id) {
         runtime.provider = Some(Arc::clone(&provider));
         runtime.locations = LocationIds::default();

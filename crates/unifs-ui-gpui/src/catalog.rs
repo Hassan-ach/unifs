@@ -20,6 +20,7 @@ const KNOWN_CODES: &[&str] = &[
     "protocol.bus.event_stream.overflowed",
     "app.config.provider",
     "app.config.gdrive",
+    "app.config.gdrive_missing",
     "app.config.bus",
     "app.runtime.start",
     "app.vault.exists",
@@ -119,6 +120,9 @@ pub fn message_for_code(code: &str) -> Option<&'static str> {
         }
         "app.config.gdrive" => {
             "Google Drive is not configured correctly. Check the app configuration and restart."
+        }
+        "app.config.gdrive_missing" => {
+            "Google Drive is not configured on this device. Add the client id and secret to config.toml and restart."
         }
         "app.config.bus" => {
             "The app's internal channels could not be created. Check the app configuration and restart."

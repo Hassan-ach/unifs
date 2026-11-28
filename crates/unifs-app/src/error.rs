@@ -33,6 +33,8 @@ pub enum AppError {
     MissingProvider,
     #[error("app.config.gdrive")]
     InvalidGDrive,
+    #[error("app.config.gdrive_missing")]
+    GdriveNotConfigured,
     #[error("app.config.bus")]
     InvalidBus,
     #[error("app.runtime.start")]
@@ -124,6 +126,7 @@ impl AppError {
             Self::Protocol(error) => error.code(),
             Self::MissingProvider => "app.config.provider",
             Self::InvalidGDrive => "app.config.gdrive",
+            Self::GdriveNotConfigured => "app.config.gdrive_missing",
             Self::InvalidBus => "app.config.bus",
             Self::RuntimeStart => "app.runtime.start",
             Self::VaultExists => "app.vault.exists",
@@ -179,6 +182,7 @@ impl AppError {
             Self::Protocol(error) => error.kind(),
             Self::MissingProvider
             | Self::InvalidGDrive
+            | Self::GdriveNotConfigured
             | Self::InvalidBus
             | Self::VaultLocked
             | Self::InvalidPassword
@@ -272,6 +276,7 @@ mod tests {
         use ErrorKind::*;
         check(AppError::MissingProvider, "app.config.provider", UserActionRequired);
         check(AppError::InvalidGDrive, "app.config.gdrive", UserActionRequired);
+        check(AppError::GdriveNotConfigured, "app.config.gdrive_missing", UserActionRequired);
         check(AppError::InvalidBus, "app.config.bus", UserActionRequired);
         check(AppError::RuntimeStart, "app.runtime.start", Bug);
         check(AppError::VaultExists, "app.vault.exists", Conflict);

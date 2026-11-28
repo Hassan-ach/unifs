@@ -77,7 +77,7 @@ pub(crate) struct CoreState {
     pub config: AppConfig,
     pub settings: CoreSettings,
     pub db: Database,
-    pub factory: Arc<dyn ProviderFactory>,
+    pub factory: Option<Arc<dyn ProviderFactory>>,
     pub credstore: Arc<dyn CredStore>,
     pub clock: Arc<dyn Clock>,
     pub rng: AppRng,
@@ -110,7 +110,7 @@ impl CoreState {
     pub(crate) fn new(
         settings: CoreSettings,
         mut db: Database,
-        factory: Arc<dyn ProviderFactory>,
+        factory: Option<Arc<dyn ProviderFactory>>,
         credstore: Arc<dyn CredStore>,
         clock: Arc<dyn Clock>,
         mut rng: AppRng,
@@ -146,8 +146,12 @@ impl CoreState {
                                 }
                             });
                         factory
-                            .restore_with_credential_update(bytes.as_bytes(), Some(update))
-                            .ok()
+                            .as_ref()
+                            .and_then(|factory| {
+                                factory
+                                    .restore_with_credential_update(bytes.as_bytes(), Some(update))
+                                    .ok()
+                            })
                             .map(Arc::<dyn StorageProvider>::from)
                     }
                     _ => None,

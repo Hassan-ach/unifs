@@ -7955,6 +7955,7 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "tokio",
+ "toml 0.8.23",
  "tracing",
  "tracing-subscriber",
  "unifs-credstore",
@@ -8025,8 +8026,11 @@ dependencies = [
 name = "unifs-desktop"
 version = "0.1.0"
 dependencies = [
+ "gpui-kit",
  "unifs-app",
+ "unifs-types",
  "unifs-ui-gpui",
+ "uuid",
 ]
 
 [[package]]

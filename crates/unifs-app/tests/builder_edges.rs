@@ -4,6 +4,9 @@ mod common;
 
 use std::sync::Arc;
 
+use unifs_types::RequestId;
+use uuid::Uuid;
+
 use unifs_app::{AppError, UnifsAppBuilder};
 use unifs_protocol::ProtocolVersion;
 use unifs_provider_gdrive::GDriveConfig;
@@ -17,13 +20,52 @@ fn builder_rejects_zero_bus_capacity() {
     assert_eq!(error.code(), "app.config.bus");
 }
 
+fn builder_without_a_provider() -> UnifsAppBuilder {
+    UnifsAppBuilder::new()
+        .with_config(common::test_config())
+        .with_database_path(None)
+        .with_clock(Arc::new(unifs_testkit::build_manual_clock(common::START_MS).expect("clock"))
+            as Arc<dyn unifs_support::Clock>)
+        .with_rng(Box::new(unifs_testkit::build_fixed_rng(42)))
+        .with_credstore(Arc::new(unifs_credstore::MemoryCredStore::new()))
+        .with_files(Arc::new(common::MemoryFiles::new()))
+        .with_browser(Arc::new(common::RecordingBrowser::new()))
+        .with_bus_capacity(16, 16, 16)
+}
+
 #[test]
-fn builder_requires_a_provider() {
-    let error = match UnifsAppBuilder::new().build() {
-        Ok(_) => panic!("a missing provider must fail"),
-        Err(error) => error,
+fn builder_launches_without_a_drive_configuration() {
+    let mut app = builder_without_a_provider().build().expect("app launches without Drive");
+    app.shutdown();
+}
+
+#[tokio::test]
+async fn connect_account_reports_the_missing_drive_configuration() {
+    let app = builder_without_a_provider().build().expect("app");
+    let handle = app.handle();
+    let request_id = RequestId::from_uuid(Uuid::new_v4());
+    let command = unifs_protocol::CommandEnvelope::new(
+        request_id,
+        unifs_protocol::Command::ConnectAccount {
+            provider: unifs_types::ProviderId::Gdrive,
+            reconnect_account_id: None,
+        },
+    );
+    let request = handle.submit(command).expect("submit");
+    let terminal = loop {
+        if let Some(event) = request.try_next_event().expect("stream") {
+            if event.is_terminal() {
+                break event;
+            }
+        }
+        tokio::task::yield_now().await;
     };
-    assert_eq!(error.code(), "app.config.provider");
+    match terminal {
+        unifs_protocol::RequestEvent::Failed(error) => {
+            assert_eq!(error.code.as_str(), "app.config.gdrive_missing");
+        }
+        other => panic!("unexpected terminal event {other:?}"),
+    }
 }
 
 #[test]
@@ -40,6 +82,7 @@ fn application_error_codes_kinds_and_debug_stay_stable() {
     let errors = [
         AppError::MissingProvider,
         AppError::InvalidGDrive,
+        AppError::GdriveNotConfigured,
         AppError::InvalidBus,
         AppError::RebaseConflict,
         AppError::SyncPaused,

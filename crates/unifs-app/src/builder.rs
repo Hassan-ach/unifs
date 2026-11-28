@@ -156,16 +156,21 @@ impl UnifsAppBuilder {
         }
         let clock: Arc<dyn Clock> = self.clock.unwrap_or_else(|| Arc::new(SystemClock));
         let factory = match (self.factory, self.gdrive) {
-            (Some(factory), _) => factory,
+            (Some(factory), _) => Some(factory),
             (None, Some(config)) => {
                 if config.client_id.is_empty() || config.client_secret.is_empty() {
                     return Err(AppError::InvalidGDrive);
                 }
                 let http =
                     reqwest::Client::builder().build().map_err(|_| AppError::InvalidGDrive)?;
-                Arc::new(GDriveFactory::new(config, http, Arc::clone(&clock), Box::new(SystemRng)))
+                Some(Arc::new(GDriveFactory::new(
+                    config,
+                    http,
+                    Arc::clone(&clock),
+                    Box::new(SystemRng),
+                )) as Arc<dyn ProviderFactory>)
             }
-            (None, None) => return Err(AppError::MissingProvider),
+            (None, None) => None,
         };
         let credstore = self.credstore.unwrap_or_else(default_credstore);
         let rng = AppRng::new(self.rng.unwrap_or_else(|| Box::new(SystemRng)));

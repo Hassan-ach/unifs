@@ -9,6 +9,7 @@ mod builder;
 mod commands;
 mod commit;
 mod compaction;
+mod config_file;
 mod dispatch;
 mod error;
 mod files;
@@ -32,6 +33,7 @@ mod vault_flow;
 mod unit_tests;
 
 pub use builder::{UnifsApp, UnifsAppBuilder};
+pub use config_file::{config_path, load_config, load_config_from, ConfigWarning, LoadedConfig};
 pub use error::AppError;
 pub use ports::{
     AppRng, Browser, DecodedVideoFrame, LocalFiles, ReadHandle, SystemBrowser, SystemClock,
