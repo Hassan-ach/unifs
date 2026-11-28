@@ -50,6 +50,12 @@ Informational only — findings were not acted on and no source files were modif
 
 **B. Partial-read input size.** `specs/unifs-storage.md:337`: "A partial read buffers the covering parts, decodes only the requested plaintext range"; §4.2:111 says only overlapping parts appear. `specs/unifs-crypto.md:161` requires `read_plaintext_range` input where "object length equals the exact stored size". Code (`download.rs:251,312-313,347`) discards the range plan and buffers every part, satisfying crypto but not storage. Options: (a) keep full buffering and amend storage §4.2/§6.7; (b) relax the crypto precondition for sparse input; (c) add a crypto range API over covering segments with explicit offsets. **Recommendation:** (c) if bounded range reads are a goal, otherwise (a) documented explicitly.
 
+## Medium — remediation status
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Poisoned query locks read as empty state | fixed | `QuerySource` returns `Result`; poisoned locks fail with `app.database.unavailable`; `queries::tests::a_poisoned_query_lock_is_an_error_not_empty_state` |
+
 ## Medium
 
 - **Credential rotation persistence is fire-and-forget:** `unifs-provider-api/src/traits.rs:76` `CredentialUpdate::update` returns `()`; `auth.rs:193-200` mutates in-memory token before calling it; `state.rs:136-144,207-212` only warn on store failure. `ProviderFactory::restore_with_credential_update` (`:96-103`) silently drops the sink for any factory that doesn't override it. Spec (`specs/unifs-provider-api.md:345`) requires the core to re-save the blob.

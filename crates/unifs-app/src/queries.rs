@@ -77,9 +77,9 @@ pub(crate) trait QuerySource {
 
     fn password_at_launch(&self) -> bool;
 
-    fn flag_reason(&self, node_id: &NodeId) -> Option<FlagReason>;
+    fn flag_reason(&self, node_id: &NodeId) -> Result<Option<FlagReason>, AppError>;
 
-    fn session_state(&self) -> SessionState;
+    fn session_state(&self) -> Result<SessionState, AppError>;
 
     fn thumbnail(&self, node_id: &NodeId) -> Result<Option<Vec<u8>>, AppError>;
 }
@@ -104,12 +104,12 @@ impl QuerySource for CoreState {
         self.settings.password_at_launch
     }
 
-    fn flag_reason(&self, node_id: &NodeId) -> Option<FlagReason> {
-        self.flag_reasons.get(node_id).copied()
+    fn flag_reason(&self, node_id: &NodeId) -> Result<Option<FlagReason>, AppError> {
+        Ok(self.flag_reasons.get(node_id).copied())
     }
 
-    fn session_state(&self) -> SessionState {
-        CoreState::bus_session_state(self)
+    fn session_state(&self) -> Result<SessionState, AppError> {
+        Ok(CoreState::bus_session_state(self))
     }
 
     fn thumbnail(&self, node_id: &NodeId) -> Result<Option<Vec<u8>>, AppError> {
@@ -139,12 +139,14 @@ impl QuerySource for QueryContext {
         self.password_at_launch
     }
 
-    fn flag_reason(&self, node_id: &NodeId) -> Option<FlagReason> {
-        self.flag_reasons.lock().ok().and_then(|flags| flags.get(node_id).copied())
+    fn flag_reason(&self, node_id: &NodeId) -> Result<Option<FlagReason>, AppError> {
+        let flags = self.flag_reasons.lock().map_err(|_| AppError::PersistenceUnavailable)?;
+        Ok(flags.get(node_id).copied())
     }
 
-    fn session_state(&self) -> SessionState {
-        self.session_state.lock().map(|state| *state).unwrap_or(SessionState::NoVault)
+    fn session_state(&self) -> Result<SessionState, AppError> {
+        let state = self.session_state.lock().map_err(|_| AppError::PersistenceUnavailable)?;
+        Ok(*state)
     }
 
     fn thumbnail(&self, node_id: &NodeId) -> Result<Option<Vec<u8>>, AppError> {
@@ -216,7 +218,7 @@ pub(crate) fn execute<S: QuerySource>(source: &S, query: &Query) -> Result<Query
             operations: source.operations().operations(),
         })),
         Query::GetSessionState => {
-            Ok(QueryResult::SessionState(SessionStateReport { state: source.session_state() }))
+            Ok(QueryResult::SessionState(SessionStateReport { state: source.session_state()? }))
         }
         Query::GetThumbnail { node_id } => thumbnail(source, *node_id),
     }
@@ -300,7 +302,7 @@ fn get_file<S: QuerySource>(source: &S, file_id: NodeId) -> Result<QueryResult, 
         key_version: Some(row.record.key_version),
         provider_hash: row.record.provider_hash.clone(),
         app_hash: row.record.app_hash.clone(),
-        flagged_reason: source.flag_reason(&file_id),
+        flagged_reason: source.flag_reason(&file_id)?,
         media,
     }))
 }
@@ -374,4 +376,33 @@ fn settings<S: QuerySource>(source: &S) -> Result<QueryResult, AppError> {
         encryption_default: config.encryption_default,
         password_at_launch: source.password_at_launch(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::AtomicU8;
+
+    #[test]
+    fn a_poisoned_query_lock_is_an_error_not_empty_state() {
+        let context = QueryContext::new(
+            Arc::new(Mutex::new(unifs_db::Database::open_in_memory().expect("db"))),
+            Arc::new(OperationRegistry::new()),
+            false,
+            Arc::new(AtomicU8::new(0)),
+            PathBuf::new(),
+            Arc::new(crate::ports::SystemFiles),
+        );
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = context.session_state.lock().expect("lock");
+            panic!("poison the query lock");
+        }));
+        assert!(poisoned.is_err());
+        assert!(context.session_state.is_poisoned());
+        assert_eq!(
+            context.session_state().expect_err("poisoned lock must fail").code(),
+            "app.database.unavailable"
+        );
+    }
 }
