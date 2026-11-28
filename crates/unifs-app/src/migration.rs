@@ -61,30 +61,50 @@ async fn read_range(
     Ok(bytes)
 }
 
+async fn read_source_part(
+    provider: &dyn StorageProvider,
+    part: &PartRecord,
+) -> Result<Vec<u8>, AppError> {
+    let info = provider.stat(&part.provider_object_id).await?;
+    unifs_storage::verify_part_metadata(part, &info)?;
+    let bytes = read_range(provider, &part.provider_object_id, 0, part.byte_length).await?;
+    let actual = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    if actual != part.byte_length {
+        return Err(AppError::Storage(unifs_storage::Error::DownloadShort {
+            expected: part.byte_length,
+            actual,
+        }));
+    }
+    if let Some(recorded) = &part.app_hash {
+        let computed = unifs_storage::hash_bytes(&unifs_storage::Blake3HasherFactory, &bytes);
+        if &computed != recorded {
+            return Err(AppError::Storage(unifs_storage::Error::AppHashMismatch));
+        }
+    }
+    Ok(bytes)
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn copy_segment(
-    source: &dyn StorageProvider,
     destination: &dyn StorageProvider,
-    source_part: &PartRecord,
+    source_bytes: &[u8],
     segment: &MigrationSegment,
     name: &ObjectName,
     cloud_name: CloudObjectName,
     piece_size: u32,
     cancel: &CancelFlag,
 ) -> Result<PartRecord, AppError> {
-    let bytes = read_range(
-        source,
-        &source_part.provider_object_id,
-        segment.source_byte_offset,
-        segment.byte_length,
-    )
-    .await?;
-    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) != segment.byte_length {
-        return Err(AppError::Storage(unifs_storage::Error::DownloadShort {
-            expected: segment.byte_length,
-            actual: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-        }));
-    }
+    let start = usize::try_from(segment.source_byte_offset)
+        .map_err(|_| AppError::Storage(unifs_storage::Error::InvalidLayout))?;
+    let end = start
+        .checked_add(
+            usize::try_from(segment.byte_length)
+                .map_err(|_| AppError::Storage(unifs_storage::Error::InvalidLayout))?,
+        )
+        .ok_or(AppError::Storage(unifs_storage::Error::InvalidLayout))?;
+    let bytes = source_bytes
+        .get(start..end)
+        .ok_or(AppError::Storage(unifs_storage::Error::InvalidLayout))?;
     let location = destination.ensure_location(unifs_provider_api::LocationKind::Data).await?;
     let caps = destination.capabilities()?;
     let mime = MimeType::from_bytes(b"application/octet-stream").map_err(AppError::Provider)?;
@@ -114,7 +134,7 @@ async fn copy_segment(
             actual: info.size,
         }));
     }
-    let expected = unifs_storage::md5_hash(&bytes);
+    let expected = unifs_storage::md5_hash(bytes);
     if let Some(checksum) = &info.checksum {
         if checksum != &expected {
             return Err(AppError::Storage(unifs_storage::Error::ChecksumMismatch));
@@ -122,7 +142,7 @@ async fn copy_segment(
     }
     let provider_object_id =
         ProviderObjectId::parse_bytes(&info.provider_object_id).map_err(AppError::Types)?;
-    let app_hash = unifs_storage::hash_bytes(&unifs_storage::Blake3HasherFactory, &bytes);
+    let app_hash = unifs_storage::hash_bytes(&unifs_storage::Blake3HasherFactory, bytes);
     Ok(PartRecord {
         file_id: segment.file_id,
         part_index: PartIndex(0),
@@ -226,25 +246,35 @@ pub(crate) async fn remove_secondary(
                 })?;
             }
         }
+        let mut verified: Option<((NodeId, PartIndex), Vec<u8>)> = None;
         for (index, segment) in plan.segments.iter().enumerate() {
             if cancel.is_cancelled() {
                 return Err(AppError::OperationCancelled);
             }
-            let source_part = parts
-                .iter()
-                .find(|part| {
-                    part.file_id == segment.file_id && part.part_index == segment.source_part_index
-                })
-                .ok_or(AppError::Storage(unifs_storage::Error::InvalidLayout))?;
             let source = state.provider(account_id)?;
             let destination = state.provider(segment.account_id)?;
+            let key = (segment.file_id, segment.source_part_index);
+            if verified.as_ref().is_none_or(|(cached, _)| cached != &key) {
+                let source_part = parts
+                    .iter()
+                    .find(|part| {
+                        part.file_id == segment.file_id
+                            && part.part_index == segment.source_part_index
+                    })
+                    .ok_or(AppError::Storage(unifs_storage::Error::InvalidLayout))?;
+                let bytes = read_source_part(source.as_ref(), source_part).await?;
+                verified = Some((key, bytes));
+            }
+            let source_bytes = verified
+                .as_ref()
+                .map(|(_, bytes)| bytes.as_slice())
+                .ok_or(AppError::Storage(unifs_storage::Error::InvalidLayout))?;
             let name = object_name(operation, u32::try_from(index).unwrap_or(u32::MAX))?;
             let object = ObjectName::from_bytes(name.to_lower_hex().as_bytes())
                 .map_err(AppError::Provider)?;
             let part = copy_segment(
-                source.as_ref(),
                 destination.as_ref(),
-                source_part,
+                source_bytes,
                 segment,
                 &object,
                 name,

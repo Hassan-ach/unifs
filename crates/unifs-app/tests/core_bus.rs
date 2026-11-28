@@ -1042,6 +1042,65 @@ async fn removing_a_secondary_migrates_its_parts_and_deletes_the_old_objects() {
 }
 
 #[tokio::test]
+async fn removing_a_secondary_refuses_to_migrate_a_corrupted_part() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 1);
+    let (vault_id, ids) = three_account_setup(&harness, &path).await;
+    let master_credentials =
+        harness.credstore.load(&CredentialSlot::oauth_account(vault_id, ids[0])).unwrap().unwrap();
+    let secondary_credentials =
+        harness.credstore.load(&CredentialSlot::oauth_account(vault_id, ids[1])).unwrap().unwrap();
+    harness
+        .factory
+        .set_quota(
+            master_credentials.as_bytes(),
+            QuotaState::Finite { total_bytes: 10_000, used_bytes: 0 },
+        )
+        .unwrap();
+    harness
+        .factory
+        .set_quota(
+            secondary_credentials.as_bytes(),
+            QuotaState::Finite { total_bytes: 50, used_bytes: 0 },
+        )
+        .unwrap();
+    harness.files.put("/in/corrupt.txt", b"corrupt this file before migration");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/corrupt.txt")],
+            encryption: None,
+        })
+        .await;
+    let file = match common::completed(&upload) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let object_id = {
+        let database = unifs_db::Database::open(&path).unwrap();
+        let parts = database.parts(file).unwrap();
+        assert_eq!(parts[0].account_id, ids[1]);
+        parts[0].provider_object_id.clone()
+    };
+    harness
+        .factory
+        .modify_object(
+            secondary_credentials.as_bytes(),
+            &object_id,
+            b"corrupt this file BEFORE migration",
+        )
+        .unwrap();
+
+    let removed = harness.submit_and_wait(Command::RemoveAccount { account_id: ids[1] }).await;
+    assert_eq!(common::failed(&removed).kind, unifs_types::ErrorKind::Integrity);
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    assert_eq!(accounts.len(), 3);
+}
+
+#[tokio::test]
 async fn removing_a_secondary_reports_insufficient_space_without_touching_it() {
     let path = common::temp_database_path();
     let harness = common::build_harness_at(path.clone(), 1);
