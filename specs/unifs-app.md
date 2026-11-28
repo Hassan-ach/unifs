@@ -128,9 +128,11 @@ All public types are reachable from the library root. The bus contract stays in 
 | with_browser | shared browser port | Builder | OAuth consent navigation | — |
 | with_password_at_launch | boolean | Builder | Settings snapshot value | — |
 | with_bus_capacity | command capacity, query capacity, event capacity | Builder | Channel sizes | `app.config.bus` when a capacity is zero |
-| build | builder | Running core and `CoreHandle` | Runtime started, service task and sync task spawned | `app.config.provider` when no factory is configured, `app.database.open` on database failure, `app.runtime.start` on runtime failure |
+| build | builder | Running core and `CoreHandle` | Runtime started, service task and sync task spawned; a missing factory is a valid launch that reports `app.config.gdrive_missing` on `ConnectAccount` | `app.database.open` on database failure, `app.runtime.start` on runtime failure |
 
 Defaults: `AppConfig::defaults()`, in-memory database, a cache directory under the operating system temporary directory, a system clock, a system RNG, a system file adapter, a default browser launcher, the operating-system credential store on supported platforms (with `credstore_available=false` after a failed probe; tests inject the memory store) and a command capacity of 64, a query capacity of 64 and a global event capacity of 256.
+
+A missing provider factory and a missing Google Drive client identity are valid launches. The core starts normally; `ConnectAccount` then fails with `app.config.gdrive_missing`. `app.config.provider` remains defined for callers that require a factory but is not a build error.
 
 ### 4.2 Core handle and lifetime
 
@@ -192,7 +194,7 @@ No engine crate learns about these adapters. The app passes trait objects across
 
 | Command | Preconditions | Flow | Result | Stable errors |
 | --- | --- | --- | --- | --- |
-| `ConnectAccount` | Factory identified as Google Drive | Runs the provider authorization with an auth host; reads account info; stores the credential blob in `CredStore`; adds or updates the vault record; commits a change record when a vault exists | `AccountConnected` | `app.provider.unsupported`, `app.account.exists`, `app.account.not_disconnected`, provider and credential-store errors |
+| `ConnectAccount` | A factory configured as Google Drive; otherwise `app.config.gdrive_missing` | Runs the provider authorization with an auth host; reads account info; stores the credential blob in `CredStore`; adds or updates the vault record; commits a change record when a vault exists | `AccountConnected` | `app.config.gdrive_missing`, `app.provider.unsupported`, `app.account.exists`, `app.account.not_disconnected`, provider and credential-store errors |
 | `DisconnectAccount` | Account exists | Best-effort provider revoke; delete the credential slot; commit status `disconnected`; emit account status; keep all vault records and remote data | `AccountDisconnected` | `app.account.not_found`, `app.vault.locked`, database errors |
 | `RemoveAccount` | Account exists | Non-master with parts: plan and journal a migration to the remaining accounts, copy, verify, commit, delete old objects, then remove the account. Master: choose the lowest other active account, copy vault and recovery objects, commit the role swap, mirror, delete the old vault objects, then remove the old account | `AccountRemoved` | `app.account.not_found`, `app.account.master_move_unavailable`, `app.operation.in_progress`, `storage.placement.insufficient_space`, `app.vault.locked` |
 | `CreateVault` | No vault exists; at least one connected account | Generate vault and device identifiers, vault key, file key and five recovery keys; seal and upload the envelope, five recovery copies and snapshot revision zero; initialize and rebuild the database; store the key blob; mark the first account master | `VaultCreated` | `app.vault.exists`, `app.account.none_connected`, `app.vault.create_failed`, provider, crypto and database errors |
@@ -263,7 +265,7 @@ Queries never perform network access. A query on a locked vault still answers fr
 
 ### 9.1 Connect
 
-1. Reject a factory that does not identify as Google Drive.
+1. If no factory is configured, fail with `app.config.gdrive_missing`; otherwise reject a factory that does not identify as Google Drive.
 2. Build an auth host with the injected browser, a fresh cancel flag and the injected clock.
 3. Await authorization. Store the returned credential blob only through `CredStore`.
 4. Read account info and quota. A missing quota becomes unknown.
@@ -451,8 +453,9 @@ One `thiserror` enum. Each variant owns a stable code and maps to one of the nin
 
 | Situation | Code | Kind |
 | --- | --- | --- |
-| No provider factory configured | app.config.provider | UserActionRequired |
+| No provider factory configured (kept for callers that require one; not a build error) | app.config.provider | UserActionRequired |
 | Invalid Google Drive client identity | app.config.gdrive | UserActionRequired |
+| Google Drive client identity not configured | app.config.gdrive_missing | UserActionRequired |
 | Invalid bus capacity | app.config.bus | UserActionRequired |
 | Tokio runtime cannot start | app.runtime.start | Bug |
 | Database open or initialization | app.database.open / app.database.* | passes through the database kind |

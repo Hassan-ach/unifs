@@ -66,7 +66,7 @@ Companion to the *Project Specification & Architecture Blueprint v2.1*. The blue
 | `unifs-vfs` | Virtual tree operations (produce `VaultOp`s) | types |
 | `unifs-app` | Core runtime: wires everything, runs the tokio runtime, serves the bus | all engine crates, both providers |
 | `unifs-ui-gpui` | GPUI user interface | **protocol, types only** |
-| `unifs-desktop` | Binary and composition root: starts `unifs-app`, passes the handle to the UI | app, ui-gpui |
+| `unifs-desktop` | Binary and composition root: starts `unifs-app`, passes the handle to the UI | app, ui-gpui, gpui-kit (file dialogs), types, uuid |
 | `unifs-testkit` | Provider contract suite, fixtures, fake clock and RNG (dev-dependency only) | as needed |
 
 ### 3.2 Dependency rules (enforced in CI)

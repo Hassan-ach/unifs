@@ -180,7 +180,8 @@ This crate owns no binary format, no wire layout and no golden format file. conf
 2. A supplied value outside its allowed range produces support.config.out_of_range with that key path; a value of the wrong type produces support.config.invalid_type.
 3. After all keys, the cross-field rule that backoff_base must not exceed backoff_cap is checked; a violation produces support.config.relation_violation.
 4. Absent keys take the defaults in section 5.1. No value is clamped, rounded or inferred from another key.
-5. The result is one immutable value; on any error nothing is returned.
+5. One `build_config` call returns either one immutable value or the first error.
+6. A composing loader that fills `AppConfig` from a file (unifs-app) rejects an invalid key individually and re-validates the remaining keys, so that key takes its default. A cross-field violation discards every key in that rule and re-validates with their defaults. The loader reports each rejection with the file path and the key path, or the relation code for a cross-field rule.
 
 The phase 2 benchmark may confirm or adjust the three argon2 defaults; because they are read from configuration, no code change is needed (technical-spec.md 4.5, 16 item 10, 17 phase 2).
 
