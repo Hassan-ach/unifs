@@ -4,9 +4,9 @@ use zeroize::Zeroizing;
 
 #[derive(Deserialize)]
 pub(crate) struct TokenResponse {
-    access_token: Option<String>,
+    access_token: Option<Zeroizing<String>>,
 
-    refresh_token: Option<String>,
+    refresh_token: Option<Zeroizing<String>>,
 
     expires_in: Option<u64>,
 }
@@ -23,8 +23,8 @@ impl TokenResponse {
     }
 
     pub(crate) fn into_tokens(self) -> Result<Tokens, Error> {
-        let access_token = Zeroizing::new(self.access_token.unwrap_or_default());
-        let refresh_token = Zeroizing::new(self.refresh_token.unwrap_or_default());
+        let access_token = self.access_token.unwrap_or_default();
+        let refresh_token = self.refresh_token.unwrap_or_default();
         if access_token.is_empty() || refresh_token.is_empty() {
             return Err(Error::internal());
         }
@@ -33,8 +33,8 @@ impl TokenResponse {
     }
 
     pub(crate) fn into_access(self) -> Result<(Zeroizing<String>, u64), Error> {
-        let access_token = Zeroizing::new(self.access_token.unwrap_or_default());
-        let _refresh_token = Zeroizing::new(self.refresh_token.unwrap_or_default());
+        let access_token = self.access_token.unwrap_or_default();
+        let _refresh_token = self.refresh_token.unwrap_or_default();
         if access_token.is_empty() {
             return Err(Error::internal());
         }

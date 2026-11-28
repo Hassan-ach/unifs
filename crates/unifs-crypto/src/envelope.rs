@@ -2,6 +2,7 @@ use core::fmt;
 
 use unifs_support::Rng;
 use unifs_types::EnvelopeRevision;
+use zeroize::Zeroizing;
 
 use crate::aead;
 use crate::error::Error;
@@ -99,7 +100,7 @@ pub fn seal_envelope(
     rng.fill_bytes(&mut nonce)?;
     let header = encode_header(revision, policy, &salt, &nonce)?;
     let key = derive_envelope_key(password, &salt, policy, limits)?;
-    let body = encode_lists(keys)?;
+    let body = Zeroizing::new(encode_lists(keys)?);
     let ciphertext = aead::seal(&key, &nonce, &header, &body)?;
     let mut object = Vec::with_capacity(header.len() + ciphertext.len());
     object.extend_from_slice(&header);
@@ -122,7 +123,7 @@ pub fn open_envelope(
     }
     let header_bytes = object.get(..ENVELOPE_HEADER_LEN).ok_or(Error::Truncated)?;
     let key = derive_envelope_key(password, &header.salt, &header.policy, limits)?;
-    let body = aead::open(&key, &header.nonce, header_bytes, ciphertext)?;
+    let body = Zeroizing::new(aead::open(&key, &header.nonce, header_bytes, ciphertext)?);
     let keys = decode_lists(&body)?;
     Ok(OpenedEnvelope { revision: header.revision, keys })
 }

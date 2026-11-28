@@ -23,7 +23,7 @@ unifs-oauth-kit = { path = "../unifs-oauth-kit" }
 unifs-provider-api = { path = "../unifs-provider-api" }
 unifs-support = { path = "../unifs-support" }
 url = "2.5.7"
-zeroize = "1.8.2"
+zeroize = { version = "1.8.2", features = ["serde"] }
 
 [dev-dependencies]
 proptest = "1.9.0"

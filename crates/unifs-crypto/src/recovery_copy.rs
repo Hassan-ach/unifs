@@ -1,4 +1,5 @@
 use unifs_support::Rng;
+use zeroize::Zeroizing;
 
 use crate::aead;
 use crate::error::Error;
@@ -30,7 +31,7 @@ pub fn seal_recovery_copy(
     header.extend_from_slice(&nonce);
     let header: [u8; HEADER_LEN] = header.try_into().map_err(|_| Error::Truncated)?;
     let key = derive_recovery_copy_key(recovery)?;
-    let body = encode_lists(keys)?;
+    let body = Zeroizing::new(encode_lists(keys)?);
     let ciphertext = aead::seal(&key, &nonce, &header, &body)?;
     let mut object = Vec::with_capacity(HEADER_LEN + ciphertext.len());
     object.extend_from_slice(&header);
@@ -65,6 +66,6 @@ pub fn open_recovery_copy(object: &[u8], recovery: &RecoveryKey) -> Result<Envel
     }
     let header = object.get(..HEADER_LEN).ok_or(Error::Truncated)?;
     let key = derive_recovery_copy_key(recovery)?;
-    let body = aead::open(&key, &nonce, header, ciphertext)?;
+    let body = Zeroizing::new(aead::open(&key, &nonce, header, ciphertext)?);
     decode_lists(&body)
 }
