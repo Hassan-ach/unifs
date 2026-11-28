@@ -647,6 +647,91 @@ fn searching_from_the_files_screen_shows_the_result_set(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn the_accounts_screen_lists_connects_and_disconnects(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "destination-title");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-2", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "accounts-title");
+    let account_id = account().account_id;
+    assert_eq!(cx.update(|cx| view.read(cx).boot.accounts().map(|a| a.len())), Some(1));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(format!("account-row-{account_id}")).is_some());
+        window.click("accounts-connect", cx);
+    })
+    .expect("window");
+    core.pump();
+    assert_eq!(
+        core.commands().last().map(|entry| entry.1.kind()),
+        Some(unifs_protocol::CommandKind::ConnectAccount)
+    );
+
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::AccountDisconnected { account_id }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click(format!("account-disconnect-{account_id}"), cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.click("ok", cx);
+    })
+    .expect("window");
+    core.pump();
+    assert_eq!(
+        core.commands().last().map(|entry| entry.1.kind()),
+        Some(unifs_protocol::CommandKind::DisconnectAccount)
+    );
+}
+
+#[gpui_kit::test]
+fn a_disconnected_account_can_be_removed_after_naming_it(cx: &mut TestAppContext) {
+    let mut disconnected = account();
+    disconnected.status = AccountStatus::Disconnected;
+    let account_id = disconnected.account_id;
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![disconnected]);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "destination-title");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-2", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "accounts-title");
+    cx.update_window(handle, |_, window, cx| {
+        window.click(format!("account-remove-{account_id}"), cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.click("ok", cx);
+    })
+    .expect("window");
+    core.pump();
+    assert_eq!(
+        core.commands().last().map(|entry| entry.1.kind()),
+        Some(unifs_protocol::CommandKind::RemoveAccount)
+    );
+}
+
+#[gpui_kit::test]
 fn the_status_bar_shows_time_since_the_last_sync(cx: &mut TestAppContext) {
     let clock = Arc::new(FakeClock::new(1_000));
     let ports = UiPorts::new(
