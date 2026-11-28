@@ -917,7 +917,11 @@ async fn interrupted_upload_journal_rolls_back_after_database_restart() {
     let path = common::temp_database_path();
     let harness = common::build_harness_at(path.clone(), 0);
     harness.submit_and_wait(connect_command()).await;
-    harness.submit_and_wait(create_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
     harness.files.put("/in/source.txt", b"a durable upload source");
     let upload = harness
         .submit_and_wait(Command::UploadFiles {
@@ -936,10 +940,14 @@ async fn interrupted_upload_journal_rolls_back_after_database_restart() {
     let operation = unifs_storage::OperationId::from_bytes([31u8; 16]);
     let request_id = RequestId::from_uuid(Uuid::from_bytes(*operation.as_bytes()));
     let now = Timestamp { unix_ms: common::START_MS + 10 };
+    let part_id;
+    let part_account;
     {
         let mut database = unifs_db::Database::open(&path).unwrap();
         let parts = database.parts(file).unwrap();
         let part = parts[0].clone();
+        part_id = part.provider_object_id.clone();
+        part_account = part.account_id;
         let plan = unifs_storage::PlacementPlan {
             stored_size: part.byte_length,
             parts: vec![unifs_storage::PartPlan {
@@ -973,6 +981,14 @@ async fn interrupted_upload_journal_rolls_back_after_database_restart() {
     assert!(database.reservations().unwrap().is_empty());
     let entry = database.journal_entry(request_id).unwrap().unwrap();
     assert_eq!(entry.state, unifs_db::JournalState::Applied);
+    drop(database);
+    let credentials = restarted
+        .credstore
+        .load(&CredentialSlot::oauth_account(vault_id, part_account))
+        .unwrap()
+        .unwrap();
+    let provider = restarted.factory.restore(credentials.as_bytes()).unwrap();
+    provider.stat(&part_id).await.expect("a committed part must survive the rollback");
 }
 
 async fn vault_change_record_count(
@@ -1282,7 +1298,8 @@ async fn a_failed_rollback_cleanup_keeps_the_journal_pending() {
         let mut journal =
             unifs_storage::UploadJournal::start(operation, interrupted_file, &plan, now);
         journal.state = unifs_storage::UploadState::Uploading;
-        journal.parts[0].provider_object_id = Some(part.provider_object_id.clone());
+        journal.parts[0].provider_object_id =
+            Some(unifs_types::ProviderObjectId::parse_bytes(b"orphan-part").unwrap());
         journal.parts[0].confirmed_offset = part.byte_length;
         journal.parts[0].provider_hash = part.provider_hash.clone();
         journal.parts[0].app_hash = part.app_hash.clone();

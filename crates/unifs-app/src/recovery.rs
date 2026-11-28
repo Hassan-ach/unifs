@@ -30,9 +30,14 @@ async fn rollback_upload(
     let unifs_storage::JournalRecord::Upload(journal) = record else {
         return Ok(());
     };
+    let referenced: Vec<_> =
+        state.db.projection()?.parts.into_iter().map(|part| part.provider_object_id).collect();
     let mut failure = None;
     for part in &journal.parts {
         if let Some(object_id) = &part.provider_object_id {
+            if referenced.contains(object_id) {
+                continue;
+            }
             let provider = state.provider(part.plan.account_id)?;
             if let Err(error) = provider.delete_object(object_id).await {
                 failure = Some(AppError::Provider(error));

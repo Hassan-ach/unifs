@@ -399,7 +399,17 @@ pub(crate) async fn upload_files(
             ops.push(VaultOp::ThumbnailSet { node_id, inline_thumbnail: Some(thumbnail) });
         }
         if let Err(error) = commit_ops(state, ops).await {
+            let referenced: Vec<_> = state
+                .db
+                .projection()?
+                .parts
+                .into_iter()
+                .map(|part| part.provider_object_id)
+                .collect();
             for part in &outcome.parts {
+                if referenced.contains(&part.provider_object_id) {
+                    continue;
+                }
                 if let Ok(provider) = state.provider(part.account_id) {
                     let _ = provider.delete_object(&part.provider_object_id).await;
                 }
