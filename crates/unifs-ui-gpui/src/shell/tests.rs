@@ -10,7 +10,7 @@ use unifs_protocol::{
     FileDetail, FlagReason, FolderListing, GlobalEvent, NodeSummary, Progress, ProgressUnit,
     ProtocolError, QueryReply, QueryResult, RecoveryKeySet, RecoveryStatusReport, RequestEvent,
     SecretString, SessionState, SessionStateReport, SettingsSnapshot, StorageStatsReport,
-    SyncState, SyncStateChanged, UnlockMethod,
+    SyncState, SyncStateChanged, UnlockMethod, VaultUnlockedEvent,
 };
 use unifs_types::{
     AccountId, AccountRole, AccountStatus, EncryptionMode, EnvelopeRevision, ErrorKind, KeyVersion,
@@ -1926,6 +1926,88 @@ fn secrets_stay_in_masked_fields_and_the_keys_surface_then_drop_on_lock(cx: &mut
         }
     }
     assert!(!still_open, "the keys surface stayed open after locking");
+}
+
+#[gpui_kit::test]
+fn lock_and_unlock_events_switch_the_surface_live(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(&core);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+
+    core.send_event(GlobalEvent::VaultLocked);
+    wait_for_surface(cx, &core, handle, "boot-unlock");
+
+    script_dashboard(&core);
+    core.send_event(GlobalEvent::VaultUnlocked(VaultUnlockedEvent {
+        vault_id: VaultId::parse_str("33333333-3333-4333-8333-333333333333").expect("vault"),
+    }));
+    wait_for_surface(cx, &core, handle, "destination-title");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("boot-unlock").is_none());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn a_failed_keys_confirmation_keeps_the_surface_and_retry(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::NoVault, vec![account()]);
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-interrupted");
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::VaultCreated {
+            vault_id: VaultId::parse_str("33333333-3333-4333-8333-333333333333").expect("vault"),
+            encryption_default: EncryptionMode::Plain,
+            recovery_keys: Some(recovery_keys()),
+        }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("boot-create", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    script_settings(&core);
+    core.pump();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("setup-password", cx);
+        window.input("correct horse", cx);
+        window.click("setup-confirm", cx);
+        window.input("correct horse", cx);
+        window.click("setup-submit", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    wait_for_surface(cx, &core, handle, "recovery-confirm");
+
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Failed(ErrorDto::from_protocol_error(ProtocolError::RequestStreamClosed)),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("recovery-confirm", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| view
+        .read(cx)
+        .recovery
+        .as_ref()
+        .and_then(|recovery| recovery.failure())
+        .is_some()));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("recovery-confirm").is_some());
+        assert_ne!(window.find("recovery-confirm").disabled(), Some(true));
+    })
+    .expect("window");
 }
 
 #[gpui_kit::test]
