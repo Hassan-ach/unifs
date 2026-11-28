@@ -150,7 +150,7 @@ impl Workspace {
             )));
         }
         let mut view = v_flex().gap_3().p_4().size_full();
-        let mut toolbar = h_flex()
+        let mut search_bar = h_flex()
             .gap_2()
             .items_center()
             .child(Input::new(&self.search).id("files-search").cleanable(true).w_56())
@@ -160,16 +160,19 @@ impl Workspace {
                     .on_click(cx.listener(|this, _, _, cx| this.submit_search(cx))),
             );
         if self.files.query_text.is_some() {
-            toolbar = toolbar.child(Button::new("files-clear").ghost().label("Clear").on_click(
-                cx.listener(|this, _, _, cx| {
-                    if let Some(folder) = this.files.folder {
-                        let path = this.files.path.clone();
-                        this.load_folder(folder, path, cx);
-                    }
-                }),
-            ));
+            search_bar =
+                search_bar.child(Button::new("files-clear").ghost().label("Clear").on_click(
+                    cx.listener(|this, _, _, cx| {
+                        if let Some(folder) = this.files.folder {
+                            let path = this.files.path.clone();
+                            this.load_folder(folder, path, cx);
+                        }
+                    }),
+                ));
         }
-        toolbar = toolbar
+        let actions_bar = h_flex()
+            .gap_2()
+            .items_center()
             .child(
                 Button::new("files-new-folder")
                     .label("New folder")
@@ -181,6 +184,22 @@ impl Workspace {
                     .label("Rename")
                     .disabled(self.selected_entry().is_none())
                     .on_click(cx.listener(|this, _, window, cx| this.begin_rename(window, cx))),
+            )
+            .child(
+                Button::new("files-upload")
+                    .outline()
+                    .label("Upload")
+                    .on_click(cx.listener(|this, _, _, cx| this.begin_upload(cx))),
+            )
+            .child(
+                Button::new("files-download")
+                    .outline()
+                    .label("Download")
+                    .disabled(
+                        self.selected_entry()
+                            .is_none_or(|entry| entry.kind != unifs_types::NodeKind::File),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.begin_download(cx))),
             )
             .child(
                 Button::new("files-move")
@@ -196,7 +215,44 @@ impl Workspace {
                     .disabled(self.selected_entry().is_none())
                     .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx))),
             );
-        view = view.child(toolbar).child(Label::new(breadcrumb_text).id("files-breadcrumb"));
+        view = view
+            .child(v_flex().gap_2().child(search_bar).child(actions_bar))
+            .child(Label::new(breadcrumb_text).id("files-breadcrumb"));
+        for operation in &self.operations {
+            let request_id = operation.request_id;
+            view = view.child(
+                h_flex()
+                    .id(format!("operation-{request_id}"))
+                    .test_support()
+                    .gap_3()
+                    .items_center()
+                    .child(Label::new(operation.label.clone()))
+                    .child(
+                        Label::new(super::transfers::progress_text(operation.progress.as_ref()))
+                            .id(format!("operation-progress-{request_id}")),
+                    )
+                    .child(
+                        Button::new(format!("operation-cancel-{request_id}"))
+                            .outline()
+                            .label("Cancel")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.cancel_operation(request_id, cx);
+                            })),
+                    ),
+            );
+        }
+        if let Some(notice) = self.files.notice.as_ref() {
+            let notice: gpui_kit::AnyElement = if self.files.notice_error {
+                div()
+                    .id("files-notice")
+                    .test_support()
+                    .child(Alert::error("files-notice-alert", SharedString::from(notice.clone())))
+                    .into_any_element()
+            } else {
+                Label::new(notice.clone()).id("files-notice").into_any_element()
+            };
+            view = view.child(notice);
+        }
         if let Some(form) = self.render_mutation_form(cx) {
             view = view.child(form);
         }

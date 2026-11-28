@@ -28,6 +28,8 @@ pub struct Files {
     pub loading: bool,
     pub query_text: Option<String>,
     pub selected: Option<usize>,
+    pub notice: Option<String>,
+    pub notice_error: bool,
 }
 
 impl Files {

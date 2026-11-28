@@ -11,6 +11,7 @@ mod events;
 mod files_view;
 mod mutations;
 mod settings_view;
+mod transfers;
 
 #[cfg(test)]
 mod tests;
@@ -37,8 +38,8 @@ mod prelude {
         Window,
     };
     pub(crate) use unifs_protocol::{
-        Command, CommandResult, CoreHandle, GlobalEvent, ProtocolError, Query, QueryResult,
-        RequestEvent, SecretString,
+        Command, CommandResult, CoreHandle, FlagReason, GlobalEvent, Progress, ProtocolError,
+        Query, QueryResult, RequestEvent, SecretString,
     };
     pub(crate) use unifs_types::{EncryptionMode, ProviderId, RequestId, Timestamp};
 
@@ -54,6 +55,7 @@ mod prelude {
 
     pub(crate) use super::actions::*;
     pub(crate) use super::mutations::{MovePicker, Mutation};
+    pub(crate) use super::transfers::UiOperation;
 }
 
 use actions::{bindings, menus};
@@ -86,6 +88,7 @@ pub struct Workspace {
     files_table: gpui_kit::Entity<TableState<FilesDelegate>>,
     mutation: Option<Mutation>,
     move_picker: Option<MovePicker>,
+    operations: Vec<UiOperation>,
     files_loaded: bool,
     search: gpui_kit::Entity<InputState>,
     focus_handle: gpui_kit::FocusHandle,
@@ -154,6 +157,7 @@ impl Workspace {
             files: Files::default(),
             mutation: None,
             move_picker: None,
+            operations: Vec::new(),
             files_table,
             files_loaded: false,
             search,

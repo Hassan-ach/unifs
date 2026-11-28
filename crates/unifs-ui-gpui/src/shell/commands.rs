@@ -2,7 +2,12 @@ use super::prelude::*;
 use super::{Intent, Workspace};
 
 impl Workspace {
-    pub(crate) fn submit(&mut self, command: Command, intent: Intent, cx: &mut Context<Self>) {
+    pub(crate) fn submit(
+        &mut self,
+        command: Command,
+        intent: Intent,
+        cx: &mut Context<Self>,
+    ) -> Option<RequestId> {
         match self.bus.submit(command) {
             Ok(submission) => {
                 let request_id = submission.request_id;
@@ -20,51 +25,59 @@ impl Workspace {
                     }
                 });
                 self.tasks.push(task);
+                Some(request_id)
             }
-            Err(failure) => match intent {
-                Intent::ConnectAccount => self.onboarding.fail(failure),
-                Intent::CreateVault => {
-                    if let Some(form) = self.create.as_mut() {
-                        form.submitting = false;
-                        form.failure = Some(failure);
+            Err(failure) => {
+                match intent {
+                    Intent::ConnectAccount => self.onboarding.fail(failure),
+                    Intent::CreateVault => {
+                        if let Some(form) = self.create.as_mut() {
+                            form.submitting = false;
+                            form.failure = Some(failure);
+                        }
                     }
-                }
-                Intent::ConfirmRecoveryKeys => {
-                    if let Some(recovery) = self.recovery.as_mut() {
-                        recovery.fail(failure);
+                    Intent::ConfirmRecoveryKeys => {
+                        if let Some(recovery) = self.recovery.as_mut() {
+                            recovery.fail(failure);
+                        }
                     }
-                }
-                Intent::Unlock => {
-                    self.unlock.submitting = false;
-                    self.unlock.failure = Some(failure);
-                }
-                Intent::UnlockWithRecoveryKey => {
-                    if let Some(form) = self.recovery_unlock.as_mut() {
-                        form.submitting = false;
-                        form.failure = Some(failure);
+                    Intent::Unlock => {
+                        self.unlock.submitting = false;
+                        self.unlock.failure = Some(failure);
                     }
-                }
-                Intent::ConnectMoreAccount
-                | Intent::DisconnectAccount(_)
-                | Intent::RemoveAccount(_) => {
-                    self.accounts_failure = Some(failure);
-                }
-                Intent::SetEncryption(_) => {
-                    self.settings_failure = Some(failure);
-                }
-                Intent::CreateFolder | Intent::Rename => {
-                    if let Some(mutation) = self.mutation.as_mut() {
-                        mutation.fail(failure);
+                    Intent::UnlockWithRecoveryKey => {
+                        if let Some(form) = self.recovery_unlock.as_mut() {
+                            form.submitting = false;
+                            form.failure = Some(failure);
+                        }
                     }
-                }
-                Intent::Move => {
-                    if let Some(picker) = self.move_picker.as_mut() {
-                        picker.submitting = false;
-                        picker.failure = Some(failure);
+                    Intent::ConnectMoreAccount
+                    | Intent::DisconnectAccount(_)
+                    | Intent::RemoveAccount(_) => {
+                        self.accounts_failure = Some(failure);
                     }
+                    Intent::SetEncryption(_) => {
+                        self.settings_failure = Some(failure);
+                    }
+                    Intent::CreateFolder | Intent::Rename => {
+                        if let Some(mutation) = self.mutation.as_mut() {
+                            mutation.fail(failure);
+                        }
+                    }
+                    Intent::Move => {
+                        if let Some(picker) = self.move_picker.as_mut() {
+                            picker.submitting = false;
+                            picker.failure = Some(failure);
+                        }
+                    }
+                    Intent::Delete => self.files.failure = Some(failure),
+                    Intent::Upload | Intent::Download(_) => {
+                        self.show_notice(true, failure.message(), cx);
+                    }
+                    Intent::CancelOperation(_) => {}
                 }
-                Intent::Delete => self.files.failure = Some(failure),
-            },
+                None
+            }
         }
     }
 
@@ -76,7 +89,8 @@ impl Workspace {
     ) {
         let intent = self.intents.get(&request_id).copied();
         match event {
-            RequestEvent::Accepted | RequestEvent::Progress(_) => {}
+            RequestEvent::Accepted => {}
+            RequestEvent::Progress(progress) => self.observe_progress(request_id, progress),
             RequestEvent::Completed(result) => {
                 self.intents.remove(&request_id);
                 match (intent, result) {
@@ -227,6 +241,37 @@ impl Workspace {
                         self.files.failure =
                             Some(Failure::protocol(ProtocolError::RequestStreamClosed));
                     }
+                    (Some(Intent::Upload), CommandResult::UploadCompleted { .. }) => {
+                        self.remove_operation(request_id);
+                        self.refresh_listing(cx);
+                        self.show_notice(false, "Upload complete.", cx);
+                    }
+                    (
+                        Some(Intent::Upload | Intent::Download(_)),
+                        CommandResult::OperationCancelled { .. },
+                    ) => {
+                        self.remove_operation(request_id);
+                    }
+                    (
+                        Some(Intent::Download(_)),
+                        CommandResult::DownloadCompleted { bytes_written, .. },
+                    ) => {
+                        self.remove_operation(request_id);
+                        let message =
+                            format!("Downloaded {}.", dashboard::format_bytes(bytes_written));
+                        self.show_notice(false, &message, cx);
+                    }
+                    (
+                        Some(Intent::CancelOperation(target)),
+                        CommandResult::OperationCancelled { .. },
+                    ) => {
+                        self.remove_operation(target);
+                    }
+                    (Some(Intent::Upload | Intent::Download(_)), _) => {
+                        self.remove_operation(request_id);
+                        let failure = Failure::protocol(ProtocolError::RequestStreamClosed);
+                        self.show_notice(true, failure.message(), cx);
+                    }
                     _ => {}
                 }
             }
@@ -289,6 +334,24 @@ impl Workspace {
                     Some(Intent::Delete) => {
                         self.files.failure = Some(Failure::Bus(Box::new(error)));
                     }
+                    Some(Intent::Upload) => {
+                        self.remove_operation(request_id);
+                        self.show_notice(true, catalog::message_for(&error), cx);
+                    }
+                    Some(Intent::Download(file_id)) => {
+                        self.remove_operation(request_id);
+                        if error.code.as_str() == "app.operation.cancelled" {
+                            self.show_notice(false, "Download cancelled.", cx);
+                        } else {
+                            self.show_notice(true, catalog::message_for(&error), cx);
+                            if error.kind == unifs_types::ErrorKind::Integrity
+                                || error.code.as_str() == "app.file.flagged"
+                            {
+                                self.load_file_flag(file_id, cx);
+                            }
+                        }
+                    }
+                    Some(Intent::CancelOperation(_)) => {}
                     None => {}
                 }
             }

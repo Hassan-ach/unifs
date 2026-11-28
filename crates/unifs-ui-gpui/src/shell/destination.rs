@@ -1,5 +1,5 @@
 use gpui_kit::assets::IconName;
-use unifs_types::EncryptionMode;
+use unifs_types::{EncryptionMode, RequestId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Destination {
@@ -57,4 +57,7 @@ pub(crate) enum Intent {
     Rename,
     Move,
     Delete,
+    Upload,
+    Download(unifs_types::NodeId),
+    CancelOperation(RequestId),
 }

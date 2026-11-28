@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
@@ -6,10 +7,10 @@ use gpui_kit::{
 };
 use unifs_protocol::{
     AccountList, AccountSummary, AccountUsage, CommandResult, ErrorCode, ErrorContext, ErrorDto,
-    FlagReason, FolderListing, GlobalEvent, NodeSummary, ProtocolError, QueryReply, QueryResult,
-    RecoveryKeySet, RecoveryStatusReport, RequestEvent, SecretString, SessionState,
-    SessionStateReport, SettingsSnapshot, StorageStatsReport, SyncState, SyncStateChanged,
-    UnlockMethod,
+    FileDetail, FlagReason, FolderListing, GlobalEvent, NodeSummary, Progress, ProgressUnit,
+    ProtocolError, QueryReply, QueryResult, RecoveryKeySet, RecoveryStatusReport, RequestEvent,
+    SecretString, SessionState, SessionStateReport, SettingsSnapshot, StorageStatsReport,
+    SyncState, SyncStateChanged, UnlockMethod,
 };
 use unifs_types::{
     AccountId, AccountRole, AccountStatus, EncryptionMode, EnvelopeRevision, ErrorKind, NodeId,
@@ -1056,6 +1057,269 @@ fn moving_the_selected_row_uses_a_lazy_folder_picker(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("files-move-path").is_none());
+    })
+    .expect("window");
+}
+
+fn ports_with_dialogs(dialogs: Arc<FakeDialogs>) -> UiPorts {
+    UiPorts::new(Arc::new(FakeIdentifiers::sequence()), dialogs, Arc::new(FakeClock::new(1_000)))
+}
+
+fn open_files_view(
+    cx: &mut TestAppContext,
+    core: &FakeCore,
+    dialogs: Arc<FakeDialogs>,
+    listing: QueryReply,
+) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<Workspace>) {
+    script_boot(core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(core);
+    core.script_query(listing);
+    let (handle, view) = open_with_ports(cx, core, ports_with_dialogs(dialogs));
+    wait_for_surface(cx, core, handle, "dashboard-stat-accounts");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-1", cx);
+    })
+    .expect("window");
+    (handle, view)
+}
+
+#[gpui_kit::test]
+fn uploading_reports_progress_and_refreshes_the_listing(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let dialogs = Arc::new(FakeDialogs::new());
+    let root = crate::files::root_id().expect("root");
+    let listing = || {
+        QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+            parent_id: root,
+            entries: Vec::new(),
+        }))
+    };
+    let (handle, view) = open_files_view(cx, &core, dialogs.clone(), listing());
+    wait_for_files(cx, &core, handle, &view, 0);
+
+    dialogs.set_pick_files(None);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-upload", cx);
+    })
+    .expect("window");
+    core.pump();
+    assert!(core.commands().is_empty(), "an empty pick is a no-op");
+
+    dialogs
+        .set_pick_files(Some(vec![PathBuf::from("/tmp/one.pdf"), PathBuf::from("/tmp/two.pdf")]));
+    core.script_command_partial(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Progress(Progress {
+            completed: 1,
+            total: Some(2),
+            unit: ProgressUnit::Items,
+        }),
+        RequestEvent::Completed(CommandResult::UploadCompleted { files: Vec::new() }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-upload", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    let command = core.commands().first().expect("command").clone();
+    let request_id = command.0;
+    match &command.1 {
+        unifs_protocol::Command::UploadFiles { parent_id, paths, encryption } => {
+            assert_eq!(*parent_id, root);
+            assert_eq!(paths, &vec![PathBuf::from("/tmp/one.pdf"), PathBuf::from("/tmp/two.pdf")]);
+            assert_eq!(*encryption, None);
+        }
+        other => panic!("unexpected command {other:?}"),
+    }
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(format!("operation-{request_id}")).is_some());
+        assert_eq!(window.find(format!("operation-progress-{request_id}")).value(), Some("1 of 2"));
+    })
+    .expect("window");
+
+    core.script_query(listing());
+    core.release_terminal();
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| view.read(cx).operations.is_empty()));
+    assert_eq!(cx.update(|cx| view.read(cx).files.entries.len()), 0);
+}
+
+#[gpui_kit::test]
+fn cancelling_an_upload_sends_the_cancel_command_for_its_request(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let dialogs = Arc::new(FakeDialogs::new());
+    let root = crate::files::root_id().expect("root");
+    let listing = QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+        parent_id: root,
+        entries: Vec::new(),
+    }));
+    let (handle, _view) = open_files_view(cx, &core, dialogs.clone(), listing);
+    dialogs.set_pick_files(Some(vec![PathBuf::from("/tmp/one.pdf")]));
+    core.script_command_partial(vec![RequestEvent::Accepted]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-upload", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    let upload_id = core.commands().first().expect("command").0;
+
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::OperationCancelled { target_request_id: upload_id }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(format!("operation-cancel-{upload_id}"), cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    let commands = core.commands();
+    match &commands.last().expect("cancel command").1 {
+        unifs_protocol::Command::CancelOperation { target_request_id } => {
+            assert_eq!(*target_request_id, upload_id);
+        }
+        other => panic!("unexpected command {other:?}"),
+    }
+    assert!(cx.update(|cx| _view.read(cx).operations.is_empty()));
+}
+
+#[gpui_kit::test]
+fn downloading_reports_the_written_bytes_and_shows_a_notice(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let dialogs = Arc::new(FakeDialogs::new());
+    let root = crate::files::root_id().expect("root");
+    let file_id = NodeId::parse_str("22222222-2222-4222-8222-222222222222").expect("file");
+    let (handle, view) = open_files_view(
+        cx,
+        &core,
+        dialogs.clone(),
+        QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+            parent_id: root,
+            entries: vec![node(file_id, "Report.txt", NodeKind::File)],
+        })),
+    );
+    wait_for_files(cx, &core, handle, &view, 1);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(format!("file-row-{file_id}"), cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    dialogs.set_pick_save(Some(PathBuf::from("/tmp/report.txt")));
+    core.script_command_partial(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Progress(Progress {
+            completed: 512,
+            total: Some(2_048),
+            unit: ProgressUnit::Bytes,
+        }),
+        RequestEvent::Completed(CommandResult::DownloadCompleted { file_id, bytes_written: 2_048 }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-download", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    assert_eq!(dialogs.suggested_names(), vec!["Report.txt".to_owned()]);
+    match &core.commands().first().expect("command").1 {
+        unifs_protocol::Command::DownloadFile { file_id: id, destination } => {
+            assert_eq!(*id, file_id);
+            assert_eq!(destination, &PathBuf::from("/tmp/report.txt"));
+        }
+        other => panic!("unexpected command {other:?}"),
+    }
+    let request_id = core.commands().first().expect("command").0;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find(format!("operation-progress-{request_id}")).value(),
+            Some("512 B of 2.0 KiB")
+        );
+    })
+    .expect("window");
+    core.release_terminal();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("files-notice").value(), Some("Downloaded 2.0 KiB."));
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn an_integrity_failure_flags_the_downloaded_row_and_shows_the_error(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let dialogs = Arc::new(FakeDialogs::new());
+    let root = crate::files::root_id().expect("root");
+    let file_id = NodeId::parse_str("22222222-2222-4222-8222-222222222222").expect("file");
+    let (handle, view) = open_files_view(
+        cx,
+        &core,
+        dialogs.clone(),
+        QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+            parent_id: root,
+            entries: vec![node(file_id, "Report.txt", NodeKind::File)],
+        })),
+    );
+    wait_for_files(cx, &core, handle, &view, 1);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(format!("file-row-{file_id}"), cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    dialogs.set_pick_save(Some(PathBuf::from("/tmp/report.txt")));
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Failed(ErrorDto::new(
+            ErrorCode::new("app.file.flagged").expect("code"),
+            ErrorKind::Integrity,
+            ErrorContext::new(),
+        )),
+    ]);
+    core.script_query(QueryReply::Ok(QueryResult::File(FileDetail {
+        node: node(file_id, "Report.txt", NodeKind::File),
+        mime_type: None,
+        key_version: None,
+        provider_hash: None,
+        app_hash: None,
+        flagged_reason: Some(FlagReason::ProviderSizeMismatch),
+        media: None,
+    })));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-download", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| view.read(cx).dashboard.flagged.clone()),
+        vec![(file_id, FlagReason::ProviderSizeMismatch)]
+    );
+    assert_eq!(
+        cx.update(|cx| view.read(cx).files.notice.clone()),
+        Some(
+            "This file was flagged because its stored data did not match. Re-upload it to repair it."
+                .to_owned()
+        )
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("files-notice").is_some());
     })
     .expect("window");
 }
