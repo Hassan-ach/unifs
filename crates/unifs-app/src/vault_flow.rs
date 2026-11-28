@@ -126,6 +126,54 @@ async fn prune_stale_recovery(state: &CoreState, store: &VaultStore) -> Result<(
     Ok(())
 }
 
+async fn ensure_empty_vault_location(store: &VaultStore) -> Result<(), AppError> {
+    if !store.list_vault().await?.is_empty() || !store.list_recovery().await?.is_empty() {
+        return Err(AppError::VaultExists);
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn upload_fresh_vault(
+    store: &VaultStore,
+    envelope_name: &str,
+    envelope: &[u8],
+    keys: &EnvelopeKeys,
+    recovery: &[RecoveryKey; 5],
+    rng: &mut crate::ports::AppRng,
+    snapshot_name: &SnapshotObjectName,
+    snapshot_bytes: &[u8],
+) -> Result<Vec<String>, AppError> {
+    let mut vault_objects = Vec::new();
+    let mut recovery_objects = Vec::new();
+    let mut lookups = Vec::new();
+    let outcome: Result<(), AppError> = async {
+        let object = store.upload_vault_object(envelope_name, envelope).await?;
+        vault_objects.push(object);
+        for key in recovery {
+            let lookup = derive_recovery_lookup(key)?;
+            let copy = seal_recovery_copy(keys, key, rng)?;
+            let object = store.upload_recovery_object(&lookup.to_lower_hex(), &copy).await?;
+            recovery_objects.push(object);
+            lookups.push(lookup.to_lower_hex());
+        }
+        let object = store.upload_vault_object(&snapshot_name.to_string(), snapshot_bytes).await?;
+        vault_objects.push(object);
+        Ok(())
+    }
+    .await;
+    if let Err(error) = outcome {
+        for object in &vault_objects {
+            let _ = store.delete(object).await;
+        }
+        for object in &recovery_objects {
+            let _ = store.delete(object).await;
+        }
+        return Err(error);
+    }
+    Ok(lookups)
+}
+
 pub(crate) async fn create(
     state: &mut CoreState,
     password: &[u8],
@@ -153,6 +201,7 @@ pub(crate) async fn create(
             state.ensure_location(master, unifs_provider_api::LocationKind::Recovery).await?;
         VaultStore { provider, vault_location, recovery_location }
     };
+    ensure_empty_vault_location(&store).await?;
     let vault_id = VaultId::from_uuid(new_uuid(&mut state.rng)?);
     let vault_key = SecretKey::generate(&mut state.rng)?;
     let file_key = SecretKey::generate(&mut state.rng)?;
@@ -166,7 +215,6 @@ pub(crate) async fn create(
     let envelope =
         seal_envelope(password, EnvelopeRevision(1), &keys, &policy, &limits, &mut state.rng)?;
     let envelope_name = EnvelopeObjectName::new(EnvelopeRevision(1)).to_string();
-    store.upload_vault_object(&envelope_name, &envelope).await?;
 
     let recovery = [
         RecoveryKey::generate(&mut state.rng)?,
@@ -175,14 +223,6 @@ pub(crate) async fn create(
         RecoveryKey::generate(&mut state.rng)?,
         RecoveryKey::generate(&mut state.rng)?,
     ];
-    let mut initial_lookups = Vec::new();
-    for key in &recovery {
-        let lookup = derive_recovery_lookup(key)?;
-        let copy = seal_recovery_copy(&keys, key, &mut state.rng)?;
-        store.upload_recovery_object(&lookup.to_lower_hex(), &copy).await?;
-        initial_lookups.push(lookup.to_lower_hex());
-    }
-    state.db.set_recovery_lookups(&initial_lookups)?;
     let recovery_secrets = recovery.each_ref().map(|key| SecretString::new(key.encode()));
 
     let root_id = NodeId::from_uuid(uuid::Uuid::nil());
@@ -264,7 +304,18 @@ pub(crate) async fn create(
         &encode_options(state),
         &mut state.rng,
     )?;
-    store.upload_vault_object(&snapshot_name.to_string(), &snapshot_bytes).await?;
+    let initial_lookups = upload_fresh_vault(
+        &store,
+        &envelope_name,
+        &envelope,
+        &keys,
+        &recovery,
+        &mut state.rng,
+        &snapshot_name,
+        &snapshot_bytes,
+    )
+    .await?;
+    state.db.set_recovery_lookups(&initial_lookups)?;
 
     state.db.initialize_vault(vault_id, state.device_id, &config)?;
     state.db.rebuild(&snapshot, &[], state.device_id, created_at)?;
@@ -1229,4 +1280,140 @@ pub(crate) async fn rotate_resume(
         .pending_key_journal(unifs_db::JournalKind::VaultKeyRotation)?
         .ok_or(AppError::OperationNotFound)?;
     rotate_inner(state, request_id, password, Some(persisted.as_str()), &lookups).await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use unifs_provider_api::{
+        AccountInfo, ByteRange, CancelFlag, Capabilities, Error as ProviderError, ListPage,
+        LocationKind, MimeType, ObjectInfo, ObjectName, PageRequest, ProviderChecksumAlg,
+        ProviderFuture, ProviderObjectId, ProviderTimestamp, StorageProvider, UploadSession,
+        UploadToken,
+    };
+
+    use super::*;
+    use crate::objects::VaultStore;
+
+    struct StaticListing {
+        vault: ProviderObjectId,
+        vault_items: Vec<ObjectInfo>,
+    }
+
+    impl StaticListing {
+        fn unreachable<T>() -> ProviderFuture<'static, T> {
+            Box::pin(async { Err(ProviderError::internal()) })
+        }
+    }
+
+    impl StorageProvider for StaticListing {
+        fn capabilities(&self) -> Result<Capabilities, ProviderError> {
+            Ok(Capabilities {
+                piece_alignment: 1,
+                checksum_algorithm: ProviderChecksumAlg::Md5,
+                range_reads: false,
+            })
+        }
+
+        fn account_info(&self) -> ProviderFuture<'_, AccountInfo> {
+            Self::unreachable()
+        }
+
+        fn ensure_location(&self, _kind: LocationKind) -> ProviderFuture<'_, ProviderObjectId> {
+            Self::unreachable()
+        }
+
+        fn begin_upload<'a>(
+            &'a self,
+            _location_id: &'a ProviderObjectId,
+            _name: &'a ObjectName,
+            _total_size: u64,
+            _mime: &'a MimeType,
+        ) -> ProviderFuture<'a, Box<dyn UploadSession>> {
+            Self::unreachable()
+        }
+
+        fn resume_upload(
+            &self,
+            _token: &UploadToken,
+        ) -> ProviderFuture<'_, Box<dyn UploadSession>> {
+            Self::unreachable()
+        }
+
+        fn open_download(
+            &self,
+            _object_id: &ProviderObjectId,
+            _range: Option<ByteRange>,
+        ) -> ProviderFuture<'_, Box<dyn unifs_provider_api::DownloadBody>> {
+            Self::unreachable()
+        }
+
+        fn stat(&self, _object_id: &ProviderObjectId) -> ProviderFuture<'_, ObjectInfo> {
+            Self::unreachable()
+        }
+
+        fn find_by_name(
+            &self,
+            _location_id: &ProviderObjectId,
+            _name: &ObjectName,
+        ) -> ProviderFuture<'_, Vec<ObjectInfo>> {
+            Self::unreachable()
+        }
+
+        fn list_page<'a>(
+            &'a self,
+            location_id: &'a ProviderObjectId,
+            _request: &'a PageRequest,
+            _cancel: &'a CancelFlag,
+        ) -> ProviderFuture<'a, ListPage> {
+            let items =
+                if location_id == &self.vault { self.vault_items.clone() } else { Vec::new() };
+            Box::pin(async move { Ok(ListPage { items, next_token: None }) })
+        }
+
+        fn delete_object(&self, _object_id: &ProviderObjectId) -> ProviderFuture<'_, ()> {
+            Self::unreachable()
+        }
+
+        fn revoke(&self) -> ProviderFuture<'_, ()> {
+            Self::unreachable()
+        }
+    }
+
+    fn store_with(items: Vec<ObjectInfo>) -> VaultStore {
+        let vault = ProviderObjectId::parse_bytes(b"vault").expect("vault id");
+        let recovery = ProviderObjectId::parse_bytes(b"recovery").expect("recovery id");
+        VaultStore {
+            provider: Arc::new(StaticListing { vault: vault.clone(), vault_items: items }),
+            vault_location: vault,
+            recovery_location: recovery,
+        }
+    }
+
+    fn object(name: &str) -> ObjectInfo {
+        let stamp = ProviderTimestamp::from_provider_string("2026-01-01T00:00:00Z".to_owned());
+        ObjectInfo {
+            provider_object_id: b"m1".to_vec(),
+            name: name.as_bytes().to_vec(),
+            size: 1,
+            created_at: stamp.clone(),
+            modified_at: stamp,
+            checksum: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_existing_cloud_vault_is_refused() {
+        let error =
+            ensure_empty_vault_location(&store_with(vec![object("envelope-00000000000000000001")]))
+                .await
+                .expect_err("an existing vault must be refused");
+        assert_eq!(error.code(), "app.vault.exists");
+    }
+
+    #[tokio::test]
+    async fn an_empty_cloud_location_is_accepted() {
+        ensure_empty_vault_location(&store_with(Vec::new())).await.expect("empty locations");
+    }
 }
