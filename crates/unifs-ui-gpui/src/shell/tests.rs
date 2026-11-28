@@ -5,8 +5,8 @@ use gpui_kit::{
     point, px, size, AppContext as _, Bounds, TestAppContext, WindowBounds, WindowOptions,
 };
 use unifs_protocol::{
-    AccountList, AccountSummary, ErrorDto, ProtocolError, QueryReply, QueryResult, SessionState,
-    SessionStateReport,
+    AccountList, AccountSummary, CommandResult, ErrorDto, ProtocolError, QueryReply, QueryResult,
+    RequestEvent, SessionState, SessionStateReport,
 };
 use unifs_types::{AccountId, AccountRole, AccountStatus, ProviderId};
 
@@ -28,7 +28,7 @@ fn account() -> AccountSummary {
 
 fn ports() -> UiPorts {
     UiPorts::new(
-        Arc::new(FakeIdentifiers::with(Vec::new())),
+        Arc::new(FakeIdentifiers::sequence()),
         Arc::new(FakeDialogs::new()),
         Arc::new(FakeClock::new(1_000)),
     )
@@ -41,7 +41,10 @@ fn script_boot(core: &FakeCore, session: SessionState, accounts: Vec<AccountSumm
     core.script_query(QueryReply::Ok(QueryResult::Accounts(AccountList { accounts })));
 }
 
-fn open(cx: &mut TestAppContext, core: &FakeCore) -> gpui_kit::AnyWindowHandle {
+fn open(
+    cx: &mut TestAppContext,
+    core: &FakeCore,
+) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<Workspace>) {
     cx.update(gpui_kit::init);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -52,14 +55,12 @@ fn open(cx: &mut TestAppContext, core: &FakeCore) -> gpui_kit::AnyWindowHandle {
     };
     let core = core.handle();
     let ports = ports();
-    let (handle, _view) = cx
-        .update(|cx| {
-            gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| Workspace::new(core, ports, window, cx))
-            })
+    cx.update(|cx| {
+        gpui_kit::open_window(options, cx, |window, cx| {
+            cx.new(|cx| Workspace::new(core, ports, window, cx))
         })
-        .expect("open test window");
-    handle
+    })
+    .expect("open test window")
 }
 
 fn wait_for_surface(
@@ -89,7 +90,7 @@ fn wait_for_surface(
 fn a_vault_less_install_shows_the_first_use_welcome(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::NoVault, Vec::new());
-    let handle = open(cx, &core);
+    let (handle, _view) = open(cx, &core);
     wait_for_surface(cx, &core, handle, "boot-first-use");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -103,7 +104,7 @@ fn a_vault_less_install_shows_the_first_use_welcome(cx: &mut TestAppContext) {
 fn connected_accounts_without_a_vault_report_interrupted_onboarding(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::NoVault, vec![account()]);
-    let handle = open(cx, &core);
+    let (handle, _view) = open(cx, &core);
     wait_for_surface(cx, &core, handle, "boot-interrupted");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -119,7 +120,7 @@ fn connected_accounts_without_a_vault_report_interrupted_onboarding(cx: &mut Tes
 fn a_locked_vault_shows_the_unlock_gate(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::Locked, vec![account()]);
-    let handle = open(cx, &core);
+    let (handle, _view) = open(cx, &core);
     wait_for_surface(cx, &core, handle, "boot-unlock");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -132,7 +133,7 @@ fn a_locked_vault_shows_the_unlock_gate(cx: &mut TestAppContext) {
 fn an_unlocked_session_enters_the_workspace_with_no_unlock_event(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::Unlocked, vec![account()]);
-    let handle = open(cx, &core);
+    let (handle, _view) = open(cx, &core);
     wait_for_surface(cx, &core, handle, "boot-workspace");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -147,7 +148,7 @@ fn a_failed_boot_query_shows_retry_and_recovers(cx: &mut TestAppContext) {
     core.script_query(QueryReply::Failed(ErrorDto::from_protocol_error(
         ProtocolError::QueryBusClosed,
     )));
-    let handle = open(cx, &core);
+    let (handle, _view) = open(cx, &core);
     wait_for_surface(cx, &core, handle, "boot-retry");
     script_boot(&core, SessionState::NoVault, Vec::new());
     cx.update_window(handle, |_, window, cx| {
@@ -160,4 +161,81 @@ fn a_failed_boot_query_shows_retry_and_recovers(cx: &mut TestAppContext) {
         assert!(window.try_find("boot-error").is_none());
     })
     .expect("window");
+}
+
+#[gpui_kit::test]
+fn connecting_an_account_disables_the_action_and_routes_to_the_choice(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::NoVault, Vec::new());
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-first-use");
+
+    core.script_command_partial(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::AccountConnected { account: account() }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("boot-connect", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    assert_eq!(core.commands().len(), 1, "the connect action was submitted");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .expect("window");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("boot-connect", cx);
+    })
+    .expect("window");
+    core.pump();
+    assert_eq!(core.commands().len(), 1);
+    assert_eq!(
+        core.commands().first().map(|entry| entry.1.kind()),
+        Some(unifs_protocol::CommandKind::ConnectAccount,)
+    );
+    assert_eq!(core.held_terminals(), 1);
+
+    script_boot(&core, SessionState::NoVault, vec![account()]);
+    core.release_terminal();
+    wait_for_surface(cx, &core, handle, "boot-interrupted");
+}
+
+#[gpui_kit::test]
+fn a_failed_connect_shows_the_catalog_message_and_re_enables_the_action(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::NoVault, Vec::new());
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-first-use");
+
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Failed(ErrorDto::from_protocol_error(ProtocolError::CommandBusClosed)),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("boot-connect", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    assert_eq!(core.commands().len(), 1, "the connect action was submitted");
+    let failure =
+        cx.update(|cx| view.read(cx).onboarding_failure().map(|failure| failure.message()));
+    assert_eq!(failure, Some("The core stopped accepting commands. Restart the app."));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_ne!(window.find("boot-connect").disabled(), Some(true));
+    })
+    .expect("window");
+
+    core.script_command(vec![RequestEvent::Accepted]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("boot-connect", cx);
+    })
+    .expect("window");
+    core.pump();
+    assert_eq!(core.commands().len(), 2, "the action is available again");
 }

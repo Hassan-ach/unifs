@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::component::{
@@ -5,21 +6,30 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     label::Label,
     spinner::Spinner,
-    v_flex, ActiveTheme as _,
+    v_flex, ActiveTheme as _, Disableable as _,
 };
 use gpui_kit::{
     div, Context, IntoElement, ParentElement, Render, SharedString, Styled, Task, Window,
 };
-use unifs_protocol::CoreHandle;
+use unifs_protocol::{Command, CommandResult, CoreHandle, ProtocolError, RequestEvent};
+use unifs_types::{ProviderId, RequestId};
 
 use crate::boot::{self, BootModel, BootSurface};
+use crate::onboarding::Onboarding;
 use crate::ports::UiPorts;
-use crate::state::Bus;
+use crate::state::{Bus, Failure};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Intent {
+    ConnectAccount,
+}
 
 pub struct Workspace {
     bus: Bus,
     ports: UiPorts,
     boot: BootModel,
+    onboarding: Onboarding,
+    intents: HashMap<RequestId, Intent>,
     tasks: Vec<Task<()>>,
 }
 
@@ -34,6 +44,8 @@ impl Workspace {
             bus: Bus::new(core, Arc::clone(ports.identifiers())),
             ports,
             boot: BootModel::default(),
+            onboarding: Onboarding::default(),
+            intents: HashMap::new(),
             tasks: Vec::new(),
         };
         workspace.start_boot(cx);
@@ -42,6 +54,10 @@ impl Workspace {
 
     pub fn ports(&self) -> &UiPorts {
         &self.ports
+    }
+
+    pub fn onboarding_failure(&self) -> Option<&Failure> {
+        self.onboarding.failure()
     }
 
     pub fn surface(&self) -> BootSurface {
@@ -75,18 +91,102 @@ impl Workspace {
         cx.notify();
     }
 
+    fn connect_account(&mut self, cx: &mut Context<Self>) {
+        if self.onboarding.is_connecting() {
+            return;
+        }
+        self.onboarding.begin_connect();
+        self.submit(
+            Command::ConnectAccount { provider: ProviderId::Gdrive, reconnect_account_id: None },
+            Intent::ConnectAccount,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn submit(&mut self, command: Command, intent: Intent, cx: &mut Context<Self>) {
+        match self.bus.submit(command) {
+            Ok(submission) => {
+                let request_id = submission.request_id;
+                self.intents.insert(request_id, intent);
+                let events = submission.handle.event_receiver().clone();
+                let task = cx.spawn(async move |this, cx| {
+                    while let Ok(event) = events.recv().await {
+                        let terminal = event.is_terminal();
+                        let _ = this.update(cx, |this, cx| {
+                            this.apply_request_event(request_id, event, cx);
+                        });
+                        if terminal {
+                            break;
+                        }
+                    }
+                });
+                self.tasks.push(task);
+            }
+            Err(failure) => match intent {
+                Intent::ConnectAccount => self.onboarding.fail(failure),
+            },
+        }
+    }
+
+    fn apply_request_event(
+        &mut self,
+        request_id: RequestId,
+        event: RequestEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let intent = self.intents.get(&request_id).copied();
+        match event {
+            RequestEvent::Accepted | RequestEvent::Progress(_) => {}
+            RequestEvent::Completed(result) => {
+                self.intents.remove(&request_id);
+                match (intent, result) {
+                    (Some(Intent::ConnectAccount), CommandResult::AccountConnected { .. }) => {
+                        self.onboarding.finish();
+                        self.start_boot(cx);
+                    }
+                    (Some(Intent::ConnectAccount), _) => {
+                        self.onboarding.finish();
+                        self.onboarding.fail(Failure::protocol(ProtocolError::RequestStreamClosed));
+                    }
+                    _ => {}
+                }
+            }
+            RequestEvent::Failed(error) => {
+                self.intents.remove(&request_id);
+                if let Some(Intent::ConnectAccount) = intent {
+                    self.onboarding.fail(Failure::Bus(Box::new(error)));
+                }
+            }
+        }
+        cx.notify();
+    }
+
     fn render_loading(&self) -> impl IntoElement {
         centered().child(Spinner::new()).child(Label::new("Loading").id("boot-loading"))
     }
 
-    fn render_first_use(&self) -> impl IntoElement {
-        centered()
+    fn render_first_use(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let connecting = self.onboarding.is_connecting();
+        let mut view = centered()
             .child(Label::new("Welcome to Unifs").id("boot-first-use"))
             .child(
                 Label::new("Connect a storage account to create your encrypted vault.")
                     .id("boot-first-use-detail"),
             )
-            .child(Button::new("boot-connect").primary().label("Connect account"))
+            .child(
+                Button::new("boot-connect")
+                    .primary()
+                    .label("Connect account")
+                    .loading(connecting)
+                    .disabled(connecting)
+                    .on_click(cx.listener(|this, _, _, cx| this.connect_account(cx))),
+            );
+        if let Some(failure) = self.onboarding.failure() {
+            view =
+                view.child(Alert::error("onboarding-error", SharedString::from(failure.message())));
+        }
+        view
     }
 
     fn render_interrupted(&self) -> impl IntoElement {
@@ -134,7 +234,7 @@ impl Render for Workspace {
         let surface = self.boot.surface();
         let body: gpui_kit::AnyElement = match surface {
             BootSurface::Loading => self.render_loading().into_any_element(),
-            BootSurface::FirstUse => self.render_first_use().into_any_element(),
+            BootSurface::FirstUse => self.render_first_use(cx).into_any_element(),
             BootSurface::InterruptedOnboarding => self.render_interrupted().into_any_element(),
             BootSurface::Unlock => self.render_unlock().into_any_element(),
             BootSurface::Workspace => self.render_workspace().into_any_element(),

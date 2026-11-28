@@ -9,7 +9,7 @@ use async_broadcast::{broadcast, Sender as EventSender};
 use async_channel::{bounded, Receiver};
 use unifs_protocol::{
     Command, CommandRequest, CoreHandle, ErrorDto, GlobalEvent, ProtocolError, Query,
-    QueryEnvelope, QueryReply, RequestEvent,
+    QueryEnvelope, QueryReply, RequestEvent, RequestEventSender,
 };
 use unifs_types::{RequestId, Timestamp};
 
@@ -23,8 +23,14 @@ pub struct FakeCore {
     query_receiver: Receiver<QueryEnvelope>,
     commands: Arc<Mutex<Vec<(RequestId, Command)>>>,
     queries: Arc<Mutex<Vec<Query>>>,
-    command_scripts: Arc<Mutex<VecDeque<Vec<RequestEvent>>>>,
+    command_scripts: Arc<Mutex<VecDeque<CommandScript>>>,
     query_scripts: Arc<Mutex<VecDeque<QueryReply>>>,
+    held_terminals: Arc<Mutex<VecDeque<(RequestEventSender, RequestEvent)>>>,
+}
+
+struct CommandScript {
+    events: Vec<RequestEvent>,
+    hold_terminal: bool,
 }
 
 impl FakeCore {
@@ -42,6 +48,7 @@ impl FakeCore {
             queries: Arc::new(Mutex::new(Vec::new())),
             command_scripts: Arc::new(Mutex::new(VecDeque::new())),
             query_scripts: Arc::new(Mutex::new(VecDeque::new())),
+            held_terminals: Arc::new(Mutex::new(VecDeque::new())),
         }
     }
 
@@ -50,7 +57,28 @@ impl FakeCore {
     }
 
     pub fn script_command(&self, events: Vec<RequestEvent>) {
-        self.command_scripts.lock().expect("scripts").push_back(events);
+        self.command_scripts
+            .lock()
+            .expect("scripts")
+            .push_back(CommandScript { events, hold_terminal: false });
+    }
+
+    pub fn script_command_partial(&self, events: Vec<RequestEvent>) {
+        self.command_scripts
+            .lock()
+            .expect("scripts")
+            .push_back(CommandScript { events, hold_terminal: true });
+    }
+
+    pub fn release_terminal(&self) {
+        let held = self.held_terminals.lock().expect("held").pop_front();
+        if let Some((sender, event)) = held {
+            let _ = sender.send(event);
+        }
+    }
+
+    pub fn held_terminals(&self) -> usize {
+        self.held_terminals.lock().expect("held").len()
     }
 
     pub fn script_query(&self, reply: QueryReply) {
@@ -59,19 +87,34 @@ impl FakeCore {
 
     pub fn pump(&self) {
         while let Ok(request) = self.command_receiver.try_recv() {
-            let (envelope, events) = request.into_parts();
+            let (envelope, event_sender) = request.into_parts();
             let (request_id, command) = envelope.into_parts();
             self.commands.lock().expect("commands").push((request_id, command));
             let script = self.command_scripts.lock().expect("scripts").pop_front();
             match script {
                 Some(script) => {
-                    for event in script {
-                        let _ = events.send(event);
+                    let mut script_events = script.events;
+                    if script.hold_terminal
+                        && script_events.last().is_some_and(RequestEvent::is_terminal)
+                    {
+                        if let Some(terminal) = script_events.pop() {
+                            for event in script_events {
+                                let _ = event_sender.send(event);
+                            }
+                            self.held_terminals
+                                .lock()
+                                .expect("held")
+                                .push_back((event_sender.clone(), terminal));
+                        }
+                    } else {
+                        for event in script_events {
+                            let _ = event_sender.send(event);
+                        }
                     }
                 }
                 None => {
                     let error = ErrorDto::from_protocol_error(ProtocolError::CommandBusClosed);
-                    let _ = events.send(RequestEvent::Failed(error));
+                    let _ = event_sender.send(RequestEvent::Failed(error));
                 }
             }
         }
@@ -121,11 +164,21 @@ impl Drop for FakeCore {
 
 pub struct FakeIdentifiers {
     ids: Mutex<VecDeque<RequestId>>,
+    next: Mutex<u64>,
+    sequence: bool,
 }
 
 impl FakeIdentifiers {
     pub fn with(ids: Vec<RequestId>) -> Self {
-        Self { ids: Mutex::new(ids.into()) }
+        Self { ids: Mutex::new(ids.into()), next: Mutex::new(1), sequence: false }
+    }
+
+    pub fn sequence() -> Self {
+        Self { ids: Mutex::new(VecDeque::new()), next: Mutex::new(1), sequence: true }
+    }
+
+    pub fn exhausted() -> Self {
+        Self::with(Vec::new())
     }
 
     pub fn push(&self, id: RequestId) {
@@ -135,7 +188,17 @@ impl FakeIdentifiers {
 
 impl IdentifierSource for FakeIdentifiers {
     fn next_request_id(&self) -> Result<RequestId, Error> {
-        self.ids.lock().expect("identifiers").pop_front().ok_or(Error::IdentifiersExhausted)
+        if let Some(id) = self.ids.lock().expect("identifiers").pop_front() {
+            return Ok(id);
+        }
+        if !self.sequence {
+            return Err(Error::IdentifiersExhausted);
+        }
+        let mut next = self.next.lock().expect("identifier counter");
+        let value = *next;
+        *next = next.saturating_add(1);
+        let text = format!("00000000-0000-4000-8000-{value:012}");
+        RequestId::parse_str(&text).map_err(|_| Error::IdentifiersExhausted)
     }
 }
 

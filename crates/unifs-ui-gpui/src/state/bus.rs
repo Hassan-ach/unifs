@@ -28,6 +28,10 @@ impl Failure {
             Self::Bus(_) => "bus",
         }
     }
+
+    pub fn protocol(error: ProtocolError) -> Self {
+        Self::Bus(Box::new(ErrorDto::from_protocol_error(error)))
+    }
 }
 
 #[derive(Debug)]
@@ -186,7 +190,7 @@ mod tests {
     #[test]
     fn an_exhausted_identifier_source_is_a_ui_failure() {
         let core = FakeCore::new();
-        let identifiers = Arc::new(FakeIdentifiers::with(vec![]));
+        let identifiers = Arc::new(FakeIdentifiers::exhausted());
         let bus = Bus::new(core.handle(), identifiers as Arc<dyn IdentifierSource>);
         let failure = bus
             .submit(Command::CreateFolder { parent_id: root_id(), name: "Docs".to_owned() })
