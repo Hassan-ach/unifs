@@ -4,17 +4,6 @@
 
 Unifs is a Rust desktop app that unifies several cloud storage accounts into one encrypted virtual drive (private vault metadata, optional file encryption). Behavior is defined in [blueprint.md](blueprint.md) (v2.2); implementation is defined in [technical-spec.md](technical-spec.md) (v1.0).
 
-## Autonomous delivery policy (`agent/dev` and its feature branches)
-
-The operator has authorized autonomous work on `agent/dev` and the crate branches cut from it:
-
-- Do not stop for a document conflict, ambiguity, missing value, or a request for approval. Choose the recommended, least-surprising option that stays closest to `blueprint.md` and `technical-spec.md`, record the choice in the crate spec and commit message, and continue.
-- Commit each validated micro-feature without waiting for approval. Merge the feature branch back into `agent/dev` after its checks pass.
-- Never push and never merge into `main`.
-- Work in `order.md` order. Stop before `unifs-ui-gpui`; the UI and its dependent desktop composition root are out of scope for this run.
-- Keep the existing hard bans: no comments or spec citations in code, no `unsafe`, no panicking helpers outside tests, no secrets, no weakened or deleted tests.
-- Never add a dependency outside technical-spec §3.3 without checking whether an existing approved crate covers the need; if a new one is required, use the smallest maintained option and document it in the crate spec.
-
 ## Document hierarchy
 
 | Document | Role |
