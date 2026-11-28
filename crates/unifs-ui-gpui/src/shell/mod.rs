@@ -5,28 +5,90 @@ use gpui_kit::component::{
     alert::Alert,
     button::{Button, ButtonVariants as _},
     clipboard::Clipboard,
+    h_flex,
     input::{Input, InputContentType, InputEvent, InputState},
     label::Label,
+    sidebar::{Sidebar, SidebarMenu, SidebarMenuItem},
     spinner::Spinner,
+    status_bar::StatusBar,
     switch::Switch,
-    v_flex, ActiveTheme as _, Disableable as _, WindowExt as _,
+    v_flex, ActiveTheme as _, Disableable as _, Icon, WindowExt as _,
 };
 use gpui_kit::{
-    div, AppContext as _, Context, Focusable as _, IntoElement, ParentElement, Render,
-    SharedString, Styled, Subscription, Task, Window,
+    assets::IconName, div, AppContext as _, Context, Focusable as _, InteractiveElement as _,
+    IntoElement, Menu, MenuItem, ParentElement, Render, SharedString, Styled, Subscription, Task,
+    Window,
 };
 use unifs_protocol::{
-    Command, CommandResult, CoreHandle, ProtocolError, RequestEvent, SecretString,
+    Command, CommandResult, CoreHandle, GlobalEvent, ProtocolError, RequestEvent, SecretString,
 };
-use unifs_types::{EncryptionMode, ProviderId, RequestId};
+use unifs_types::{EncryptionMode, ProviderId, RequestId, Timestamp};
 
 use crate::boot::{self, BootModel, BootSurface};
 use crate::catalog;
 use crate::onboarding::{CreateVault, Onboarding};
 use crate::ports::UiPorts;
 use crate::recovery_keys::RecoveryKeys;
-use crate::state::{Bus, Failure};
+use crate::state::{Bus, Failure, SyncModel};
 use crate::unlock::Unlock;
+
+gpui_kit::actions!(
+    unifs_ui,
+    [
+        Quit,
+        About,
+        ShowDashboard,
+        ShowFiles,
+        ShowAccounts,
+        ShowSecurity,
+        ShowSettings,
+        Search,
+        NewFolder,
+        RenameSelected,
+        DeleteSelected
+    ]
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Destination {
+    Dashboard,
+    Files,
+    Accounts,
+    Security,
+    Settings,
+}
+
+impl Destination {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Dashboard => "Dashboard",
+            Self::Files => "Files",
+            Self::Accounts => "Accounts",
+            Self::Security => "Security",
+            Self::Settings => "Settings",
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Self::Dashboard => IconName::LayoutDashboard,
+            Self::Files => IconName::FolderClosed,
+            Self::Accounts => IconName::Users,
+            Self::Security => IconName::ShieldCheck,
+            Self::Settings => IconName::Settings,
+        }
+    }
+
+    fn element_id(self) -> &'static str {
+        match self {
+            Self::Dashboard => "destination-dashboard",
+            Self::Files => "destination-files",
+            Self::Accounts => "destination-accounts",
+            Self::Security => "destination-security",
+            Self::Settings => "destination-settings",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Intent {
@@ -48,7 +110,12 @@ pub struct Workspace {
     unlock: Unlock,
     unlock_focus_pending: bool,
     unlock_clear_pending: bool,
-    subscriptions: Vec<Subscription>,
+    destination: Destination,
+    sync: SyncModel,
+    recovery_present: Option<(u8, u8)>,
+    focus_handle: gpui_kit::FocusHandle,
+    focus_pending: bool,
+    _subscriptions: Vec<Subscription>,
     intents: HashMap<RequestId, Intent>,
     tasks: Vec<Task<()>>,
 }
@@ -70,6 +137,15 @@ impl Workspace {
                 }
             })
         };
+        cx.bind_keys([
+            gpui_kit::KeyBinding::new("ctrl-q", Quit, None),
+            gpui_kit::KeyBinding::new("ctrl-f", Search, None),
+            gpui_kit::KeyBinding::new("f2", RenameSelected, None),
+            gpui_kit::KeyBinding::new("delete", DeleteSelected, None),
+            gpui_kit::KeyBinding::new("ctrl-shift-n", NewFolder, None),
+        ]);
+        cx.set_menus(menus());
+        let focus_handle = cx.focus_handle();
         let mut workspace = Self {
             bus: Bus::new(core, Arc::clone(ports.identifiers())),
             ports,
@@ -82,11 +158,17 @@ impl Workspace {
             unlock,
             unlock_focus_pending: false,
             unlock_clear_pending: false,
-            subscriptions: vec![subscription],
+            destination: Destination::Dashboard,
+            sync: SyncModel::default(),
+            recovery_present: None,
+            focus_handle,
+            focus_pending: true,
+            _subscriptions: vec![subscription],
             intents: HashMap::new(),
             tasks: Vec::new(),
         };
         workspace.start_boot(cx);
+        workspace.start_events(cx);
         workspace
     }
 
@@ -128,6 +210,72 @@ impl Workspace {
                 }
             }
             Err(failure) => self.boot.fail(failure),
+        }
+        cx.notify();
+    }
+
+    fn select(&mut self, destination: Destination, cx: &mut Context<Self>) {
+        self.destination = destination;
+        cx.notify();
+    }
+
+    fn start_events(&mut self, cx: &mut Context<Self>) {
+        let mut core = self.bus.handle();
+        let mut events = core.event_receiver().clone();
+        let task = cx.spawn(async move |this, cx| loop {
+            match events.recv().await {
+                Ok(event) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.apply_global_event(event, cx);
+                    });
+                }
+                Err(_) => {
+                    if events.is_closed() {
+                        break;
+                    }
+                    let _ = this.update(cx, |this, cx| {
+                        this.start_boot(cx);
+                    });
+                }
+            }
+        });
+        self.tasks.push(task);
+    }
+
+    fn apply_global_event(&mut self, event: GlobalEvent, cx: &mut Context<Self>) {
+        match event {
+            GlobalEvent::VaultUnlocked(_) => {
+                self.boot.set_session(unifs_protocol::SessionState::Unlocked);
+            }
+            GlobalEvent::VaultLocked => {
+                self.boot.set_session(unifs_protocol::SessionState::Locked);
+                self.unlock_clear_pending = true;
+                self.unlock_focus_pending = true;
+                self.unlock.field_error = None;
+                self.unlock.failure = None;
+                self.recovery = None;
+                self.create = None;
+                self.recovery_dialog_open = false;
+                self.destination = Destination::Dashboard;
+            }
+            GlobalEvent::SyncStateChanged(payload) => {
+                if let Ok(now) = self.ports.clock().now() {
+                    self.sync.observe(
+                        payload.state,
+                        payload.last_synced_revision,
+                        payload.pending_local_changes,
+                        now,
+                    );
+                }
+            }
+            GlobalEvent::RecoveryStatusChanged(payload) => {
+                self.recovery_present = Some((payload.copies_present, payload.copies_total));
+            }
+            GlobalEvent::AccountStatusChanged(_) => {
+                self.start_boot(cx);
+                return;
+            }
+            GlobalEvent::FileFlagged(_) | GlobalEvent::OperationProgress(_) => {}
         }
         cx.notify();
     }
@@ -566,8 +714,59 @@ impl Workspace {
         view
     }
 
-    fn render_workspace(&self) -> impl IntoElement {
-        centered().child(Label::new("Workspace").id("boot-workspace"))
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let menu = SidebarMenu::new()
+            .child(self.render_nav_item(Destination::Dashboard, cx))
+            .child(self.render_nav_item(Destination::Files, cx))
+            .child(self.render_nav_item(Destination::Accounts, cx))
+            .child(self.render_nav_item(Destination::Security, cx))
+            .child(self.render_nav_item(Destination::Settings, cx));
+        Sidebar::new("nav")
+            .header(
+                gpui_kit::component::sidebar::SidebarHeader::new()
+                    .child(Label::new("Unifs").id("nav-title")),
+            )
+            .child(menu)
+    }
+
+    fn render_nav_item(&self, destination: Destination, cx: &mut Context<Self>) -> SidebarMenuItem {
+        SidebarMenuItem::new(destination.title())
+            .icon(Icon::new(destination.icon()))
+            .active(self.destination == destination)
+            .on_click(cx.listener(move |this, _, _, cx| this.select(destination, cx)))
+    }
+
+    fn render_status_bar(&self) -> impl IntoElement {
+        let now = self.ports.clock().now().unwrap_or(Timestamp { unix_ms: 0 });
+        StatusBar::new()
+            .left(Label::new(self.sync.line(now)).id("status-sync"))
+            .right(Label::new(format!("{} running", self.sync.pending())).id("status-pending"))
+    }
+
+    fn render_workspace(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex().items_stretch().size_full().child(self.render_sidebar(cx)).child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .px_4()
+                        .py_3()
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .child(Label::new(self.destination.title()).id("destination-title")),
+                )
+                .child(div().flex_1().min_h_0().child(self.render_destination(cx)))
+                .child(self.render_status_bar()),
+        )
+    }
+
+    fn render_destination(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let _ = cx;
+        centered().child(Label::new(self.destination.title()).id(self.destination.element_id()))
     }
 
     fn render_failure(
@@ -589,7 +788,7 @@ impl Render for Workspace {
         if self.unlock_clear_pending {
             self.unlock_clear_pending = false;
             let password = self.unlock.password.clone();
-            let _ = password.update(cx, |state, cx| state.set_value("", window, cx));
+            password.update(cx, |state, cx| state.set_value("", window, cx));
         }
         if self.recovery_close_requested {
             self.recovery_close_requested = false;
@@ -608,6 +807,10 @@ impl Render for Workspace {
             let handle = self.unlock.password.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
+        if matches!(surface, BootSurface::Workspace) && self.focus_pending {
+            self.focus_pending = false;
+            window.focus(&self.focus_handle, cx);
+        }
         let body: gpui_kit::AnyElement = match surface {
             BootSurface::Loading => self.render_loading().into_any_element(),
             BootSurface::FirstUse => self.render_first_use(cx).into_any_element(),
@@ -616,11 +819,64 @@ impl Render for Workspace {
                 None => self.render_interrupted(cx).into_any_element(),
             },
             BootSurface::Unlock => self.render_unlock(cx).into_any_element(),
-            BootSurface::Workspace => self.render_workspace().into_any_element(),
+            BootSurface::Workspace => self.render_workspace(cx).into_any_element(),
             BootSurface::Failed(failure) => self.render_failure(failure, cx).into_any_element(),
         };
-        div().size_full().bg(cx.theme().background).text_color(cx.theme().foreground).child(body)
+        div()
+            .size_full()
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|_this, _: &Quit, _, cx| cx.quit()))
+            .on_action(cx.listener(|this, _: &About, _, cx| {
+                this.select(Destination::Dashboard, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowDashboard, _, cx| {
+                this.select(Destination::Dashboard, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowFiles, _, cx| {
+                this.select(Destination::Files, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowAccounts, _, cx| {
+                this.select(Destination::Accounts, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowSecurity, _, cx| {
+                this.select(Destination::Security, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowSettings, _, cx| {
+                this.select(Destination::Settings, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Search, _, cx| {
+                this.select(Destination::Files, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewFolder, _, cx| {
+                this.select(Destination::Files, cx);
+            }))
+            .on_action(cx.listener(|_, _: &RenameSelected, _, _cx| {}))
+            .on_action(cx.listener(|_, _: &DeleteSelected, _, _cx| {}))
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(body)
     }
+}
+
+fn menus() -> Vec<Menu> {
+    vec![
+        Menu::new("File").items([
+            MenuItem::action("New folder…", NewFolder),
+            MenuItem::action("Rename", RenameSelected),
+            MenuItem::action("Delete", DeleteSelected),
+            MenuItem::separator(),
+            MenuItem::action("Quit", Quit),
+        ]),
+        Menu::new("Edit").items([MenuItem::action("Search", Search)]),
+        Menu::new("View").items([
+            MenuItem::action("Dashboard", ShowDashboard),
+            MenuItem::action("Files", ShowFiles),
+            MenuItem::action("Accounts", ShowAccounts),
+            MenuItem::action("Security", ShowSecurity),
+            MenuItem::action("Settings", ShowSettings),
+        ]),
+        Menu::new("Help").items([MenuItem::action("About Unifs", About)]),
+    ]
 }
 
 fn centered() -> gpui_kit::Div {

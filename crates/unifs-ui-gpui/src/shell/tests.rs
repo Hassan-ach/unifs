@@ -5,13 +5,13 @@ use gpui_kit::{
     point, px, size, AppContext as _, Bounds, TestAppContext, WindowBounds, WindowOptions,
 };
 use unifs_protocol::{
-    AccountList, AccountSummary, CommandResult, ErrorCode, ErrorContext, ErrorDto, ProtocolError,
-    QueryReply, QueryResult, RecoveryKeySet, RequestEvent, SecretString, SessionState,
-    SessionStateReport, UnlockMethod,
+    AccountList, AccountSummary, CommandResult, ErrorCode, ErrorContext, ErrorDto, GlobalEvent,
+    ProtocolError, QueryReply, QueryResult, RecoveryKeySet, RequestEvent, SecretString,
+    SessionState, SessionStateReport, SyncState, SyncStateChanged, UnlockMethod,
 };
 use unifs_types::{
     AccountId, AccountRole, AccountStatus, EncryptionMode, EnvelopeRevision, ErrorKind, ProviderId,
-    VaultId,
+    VaultId, VaultRevision,
 };
 
 use crate::ports::UiPorts;
@@ -66,6 +66,14 @@ fn open(
     cx: &mut TestAppContext,
     core: &FakeCore,
 ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<Workspace>) {
+    open_with_ports(cx, core, ports())
+}
+
+fn open_with_ports(
+    cx: &mut TestAppContext,
+    core: &FakeCore,
+    ports: UiPorts,
+) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<Workspace>) {
     cx.update(gpui_kit::init);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -75,7 +83,6 @@ fn open(
         ..Default::default()
     };
     let core = core.handle();
-    let ports = ports();
     cx.update(|cx| {
         gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| Workspace::new(core, ports, window, cx))
@@ -155,10 +162,10 @@ fn an_unlocked_session_enters_the_workspace_with_no_unlock_event(cx: &mut TestAp
     let core = FakeCore::new();
     script_boot(&core, SessionState::Unlocked, vec![account()]);
     let (handle, _view) = open(cx, &core);
-    wait_for_surface(cx, &core, handle, "boot-workspace");
+    wait_for_surface(cx, &core, handle, "destination-title");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("boot-workspace").value(), Some("Workspace"));
+        assert_eq!(window.find("destination-title").value(), Some("Dashboard"));
     })
     .expect("window");
 }
@@ -224,7 +231,7 @@ fn entering_the_password_commits_the_unlock_and_reaches_the_workspace(cx: &mut T
     .expect("window");
     core.pump();
     cx.run_until_parked();
-    wait_for_surface(cx, &core, handle, "boot-workspace");
+    wait_for_surface(cx, &core, handle, "destination-title");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("boot-unlock").is_none());
@@ -382,6 +389,68 @@ fn a_password_mismatch_keeps_the_create_form_without_submitting(cx: &mut TestApp
     .expect("window");
 }
 
+#[test]
+fn the_menu_bar_offers_file_edit_view_and_help() {
+    let menus = super::menus();
+    let names: Vec<String> = menus.iter().map(|menu| menu.name.to_string()).collect();
+    assert_eq!(names, ["File", "Edit", "View", "Help"]);
+    assert_eq!(menus.first().map(|menu| menu.items.len()), Some(5));
+    assert_eq!(menus.get(1).map(|menu| menu.items.len()), Some(1));
+    assert_eq!(menus.get(2).map(|menu| menu.items.len()), Some(5));
+}
+
+#[gpui_kit::test]
+fn the_sidebar_switches_between_destinations(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "destination-title");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("0-1", cx);
+    })
+    .expect("window");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("destination-files").value(), Some("Files"));
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn the_status_bar_shows_time_since_the_last_sync(cx: &mut TestAppContext) {
+    let clock = Arc::new(FakeClock::new(1_000));
+    let ports = UiPorts::new(
+        Arc::new(FakeIdentifiers::sequence()),
+        Arc::new(FakeDialogs::new()),
+        clock.clone(),
+    );
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    let (handle, _view) = open_with_ports(cx, &core, ports);
+    wait_for_surface(cx, &core, handle, "destination-title");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("status-sync").value(), Some("Sync idle"));
+    })
+    .expect("window");
+
+    core.send_event(GlobalEvent::SyncStateChanged(SyncStateChanged {
+        state: SyncState::Idle,
+        last_synced_revision: Some(VaultRevision(3)),
+        pending_local_changes: 0,
+    }));
+    cx.run_until_parked();
+    clock.advance(5_000);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("status-sync").value(), Some("Up to date · Synced 5 seconds ago"));
+    })
+    .expect("window");
+}
+
 #[gpui_kit::test]
 fn creating_a_vault_shows_the_keys_and_requires_confirmation(cx: &mut TestAppContext) {
     let core = FakeCore::new();
@@ -425,7 +494,7 @@ fn creating_a_vault_shows_the_keys_and_requires_confirmation(cx: &mut TestAppCon
     wait_for_surface(cx, &core, handle, "recovery-confirm");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("boot-workspace").is_some());
+        assert!(window.try_find("destination-title").is_some());
     })
     .expect("window");
 
@@ -442,7 +511,7 @@ fn creating_a_vault_shows_the_keys_and_requires_confirmation(cx: &mut TestAppCon
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("recovery-confirm").is_none());
-        assert!(window.try_find("boot-workspace").is_some());
+        assert!(window.try_find("destination-title").is_some());
     })
     .expect("window");
 }

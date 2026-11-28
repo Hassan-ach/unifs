@@ -600,6 +600,7 @@ No dev-dependency on `unifs-app` or `unifs-testkit` is allowed.
 | G7 | Envelope rollback is not detected; the UI does not claim otherwise | blueprint 22 |
 | G8 | Thumbnails inflate snapshots; the first release targets modest libraries | technical-spec.md 16 item 6 |
 | G9 | The launch applied log has no remembered winner names; a late winner below the local revision is detected after a snapshot-ahead rebuild | specs/unifs-app.md 10.8 |
+| G10 | The kit's `SidebarMenu` derives each item's element identifier from its position. The fixed five-destination order keeps this stable, but a reordering would change those identities; the UI does not use them for behavior | user decision A-k rule 4 |
 
 ### 14.2 Decision log
 
