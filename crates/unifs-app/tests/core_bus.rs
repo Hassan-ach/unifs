@@ -150,6 +150,66 @@ async fn unlock_accepts_the_password_and_rejects_a_wrong_one() {
 }
 
 #[tokio::test]
+async fn a_used_recovery_key_cannot_open_the_vault_again() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let key = match common::completed(&created) {
+        CommandResult::VaultCreated { recovery_keys, .. } => {
+            recovery_keys.as_ref().expect("the initial recovery set").keys()[0]
+                .expose_secret()
+                .to_owned()
+        }
+        other => panic!("unexpected result {other:?}"),
+    };
+    let first = harness
+        .submit_and_wait(Command::UnlockWithRecoveryKey {
+            recovery_key: SecretString::new(key.clone()),
+            new_password: SecretString::new(common::NEW_PASSWORD),
+        })
+        .await;
+    assert!(matches!(common::completed(&first), CommandResult::VaultUnlocked { .. }));
+    let second = harness
+        .submit_and_wait(Command::UnlockWithRecoveryKey {
+            recovery_key: SecretString::new(key),
+            new_password: SecretString::new(common::NEW_PASSWORD),
+        })
+        .await;
+    assert_eq!(common::failed(&second).code.as_str(), "app.recovery.copy_missing");
+}
+
+#[tokio::test]
+async fn a_regenerated_set_invalidates_the_previous_recovery_keys() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let old_key = match common::completed(&created) {
+        CommandResult::VaultCreated { recovery_keys, .. } => {
+            recovery_keys.as_ref().expect("the initial recovery set").keys()[0]
+                .expose_secret()
+                .to_owned()
+        }
+        other => panic!("unexpected result {other:?}"),
+    };
+    let regenerated = harness
+        .submit_and_wait(Command::RegenerateRecoveryKeys {
+            password: SecretString::new(common::PASSWORD),
+        })
+        .await;
+    assert!(matches!(
+        common::completed(&regenerated),
+        CommandResult::RecoveryKeysRegenerated { .. }
+    ));
+    let attempt = harness
+        .submit_and_wait(Command::UnlockWithRecoveryKey {
+            recovery_key: SecretString::new(old_key),
+            new_password: SecretString::new(common::NEW_PASSWORD),
+        })
+        .await;
+    assert_eq!(common::failed(&attempt).code.as_str(), "app.recovery.copy_missing");
+}
+
+#[tokio::test]
 async fn password_change_replaces_the_envelope_wrap_only() {
     let harness = common::build_harness();
     harness.submit_and_wait(connect_command()).await;

@@ -127,6 +127,19 @@ async fn prune_stale_recovery(state: &CoreState, store: &VaultStore) -> Result<(
     Ok(())
 }
 
+async fn delete_recovery_except(store: &VaultStore, keep: &[String]) -> Result<(), AppError> {
+    for object in store.list_recovery().await? {
+        if let Ok(text) = std::str::from_utf8(&object.name) {
+            if let Some(lookup) = recovery_name(text) {
+                if !keep.iter().any(|entry| entry == &lookup.to_lower_hex()) {
+                    store.delete(&object).await?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn ensure_empty_vault_location(store: &VaultStore) -> Result<(), AppError> {
     if !store.list_vault().await?.is_empty() || !store.list_recovery().await?.is_empty() {
         return Err(AppError::VaultExists);
@@ -652,7 +665,6 @@ pub(crate) async fn unlock_with_recovery(
         &mut state.rng,
     )?;
     store.publish_envelope(&EnvelopeObjectName::new(revision).to_string(), &envelope).await?;
-    prune_stale_recovery(state, &store).await?;
     let recovery_keys = [
         RecoveryKey::generate(&mut state.rng)?,
         RecoveryKey::generate(&mut state.rng)?,
@@ -677,6 +689,7 @@ pub(crate) async fn unlock_with_recovery(
         store.upload_recovery_object(&lookup.to_lower_hex(), &copy).await?;
     }
     state.db.set_recovery_lookups(&lookup_texts)?;
+    delete_recovery_except(&store, &lookup_texts).await?;
     state.persist_key_journal(
         request_id,
         unifs_db::JournalKind::RecoverySetReplacement,
@@ -816,7 +829,6 @@ pub(crate) async fn regenerate_recovery(
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
     let lookup_texts: Vec<String> = lookups.iter().map(|lookup| lookup.to_lower_hex()).collect();
-    prune_stale_recovery(state, &store).await?;
     state.persist_key_journal(
         request_id,
         unifs_db::JournalKind::RecoverySetReplacement,
@@ -844,6 +856,7 @@ pub(crate) async fn regenerate_recovery(
         &lookup_texts,
     )?;
     state.db.set_recovery_lookups(&lookup_texts)?;
+    delete_recovery_except(&store, &lookup_texts).await?;
     journal.apply(RecoveryReplacementEvent::OldCopiesDeleted)?;
     state.persist_key_journal(
         request_id,
