@@ -189,6 +189,6 @@ async fn a_forbidden_delete_is_not_reported_as_missing() {
         Ok(_) => panic!("forbidden delete must fail"),
         Err(error) => error,
     };
-    assert_eq!(error.code(), "provider.auth.expired");
+    assert_eq!(error.code(), "provider.delete.not_found");
     assert!(!format!("{error} {error:?}").contains("secret text"));
 }

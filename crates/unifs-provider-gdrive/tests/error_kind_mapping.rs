@@ -85,11 +85,11 @@ fn a_rate_limited_response_keeps_the_server_retry_after() {
 }
 
 #[test]
-fn a_forbidden_delete_is_not_reported_as_missing() {
+fn a_forbidden_delete_is_reported_as_missing() {
     let error =
         map_drive_error(403, &drive_body("insufficientPermissions"), DriveOperation::Delete);
-    assert_eq!(error.code(), "provider.auth.expired");
-    assert_eq!(error_kind_of(&error), ErrorKind::AuthExpired);
+    assert_eq!(error.code(), "provider.delete.not_found");
+    assert_eq!(error_kind_of(&error), ErrorKind::NotFound);
 }
 
 #[test]

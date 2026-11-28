@@ -68,7 +68,7 @@ pub fn map_token_exchange_error(body: &str) -> Error {
 fn map_forbidden(body: &str, retry_after_ms: Option<u64>, operation: DriveOperation) -> Error {
     if is_forbidden_reason(body) {
         return match operation {
-            DriveOperation::Delete => Error::auth_expired(),
+            DriveOperation::Delete => Error::delete_not_found(),
             DriveOperation::Stat
             | DriveOperation::Download
             | DriveOperation::Location

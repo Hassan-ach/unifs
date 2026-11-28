@@ -138,7 +138,7 @@ async fn warn_logs_name_the_object_but_never_drive_text_or_secrets() {
     let provider = restored(&server);
     let id = ProviderObjectId::new("object-id".to_owned()).expect("id");
     let error = provider.delete_object(&id).await.expect_err("forbidden delete fails");
-    assert_eq!(error.code(), "provider.auth.expired");
+    assert_eq!(error.code(), "provider.delete.not_found");
     provider.stat(&id).await.expect("trashed stat succeeds");
 
     let location = ProviderObjectId::new("loc-id".to_owned()).expect("id");

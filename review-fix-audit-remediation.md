@@ -37,9 +37,11 @@ Informational only — findings were not acted on and no source files were modif
 
 4. **Internal command queue is unbounded.** `crates/unifs-app/src/dispatch.rs:42-43` uses `async_channel::unbounded` behind the bounded ingress (`builder.rs:182`). `serve` drains ingress and immediately re-queues, so the configured `command_capacity` no longer bounds accepted work. Eviction intentionally keeps running operations (`ops.rs:121-139`, test asserts `MAX_OPERATIONS + 1`), so the registry is not a backstop. **Fix:** bound the worker channel or feed the worker directly from `command_receiver`.
 
-## Spec conflicts — must be resolved, not silently chosen
+## Spec conflicts — resolved
 
-**A. Forbidden-delete mapping is contradictory in `specs/unifs-provider-gdrive.md`.**
+**A — resolved:** forbidden delete now follows section 7 (`provider.delete.not_found`, warn-logged); only 401 maps to `provider.auth.expired`. Section 4.3 corrected; code, fixture and wiremock tests updated.
+
+**A (closed). Forbidden-delete mapping is contradictory in `specs/unifs-provider-gdrive.md`.**
 - §4.3:131 (changed this branch): "A 403 with `insufficientPermissions` or `forbidden` is mapped to `provider.auth.expired` with a warn-level log; the object still occupies quota".
 - §7:344: "`403 | insufficientPermissions or forbidden | delete | provider.delete.not_found, warn-logged | NotFound`"; §7:417 and §14:467 repeat the old expectation.
 - Code and fixture implement `auth.expired`. Options: (a) make §7 authoritative → revert code/fixture, re-hiding quota-occupying objects; (b) make §4.3 authoritative → update §7:344/417/467 and the test, surfacing auth failure on delete. **Recommendation:** (b), matching the branch's stated intent and the security rationale.

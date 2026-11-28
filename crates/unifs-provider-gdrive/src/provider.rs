@@ -522,7 +522,7 @@ impl StorageProvider for GDriveProvider {
                     object_id = %object,
                     "Drive refused a permanent delete; the object still occupies quota"
                 );
-                return Err(Error::auth_expired());
+                return Err(Error::delete_not_found());
             }
             Err(map_drive_error_with_retry(status, retry_after, &body, DriveOperation::Delete))
         })
