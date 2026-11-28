@@ -34,8 +34,8 @@ mod unit_tests;
 pub use builder::{UnifsApp, UnifsAppBuilder};
 pub use error::AppError;
 pub use ports::{
-    AppRng, Browser, DecodedVideoFrame, LocalFiles, SystemBrowser, SystemClock, SystemFiles,
-    SystemRng, VideoFrameDecoder,
+    AppRng, Browser, DecodedVideoFrame, LocalFiles, ReadHandle, SystemBrowser, SystemClock,
+    SystemFiles, SystemRng, VideoFrameDecoder, WriteHandle,
 };
 pub use recovery::RecoveryReport;
 

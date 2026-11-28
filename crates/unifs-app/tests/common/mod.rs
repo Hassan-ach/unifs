@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use unifs_app::{AppError, Browser, LocalFiles, UnifsApp, UnifsAppBuilder};
+use unifs_app::{
+    AppError, Browser, LocalFiles, ReadHandle, UnifsApp, UnifsAppBuilder, WriteHandle,
+};
 use unifs_credstore::MemoryCredStore;
 use unifs_protocol::{
     Command, CommandEnvelope, CommandHandle, CoreHandle, Query, QueryHandle, QueryReply,
@@ -22,12 +24,12 @@ pub const PASSWORD: &str = "correct horse battery staple";
 pub const NEW_PASSWORD: &str = "a different long password";
 
 pub struct MemoryFiles {
-    files: Mutex<BTreeMap<PathBuf, Vec<u8>>>,
+    files: Arc<Mutex<BTreeMap<PathBuf, Vec<u8>>>>,
 }
 
 impl MemoryFiles {
     pub fn new() -> Self {
-        Self { files: Mutex::new(BTreeMap::new()) }
+        Self { files: Arc::new(Mutex::new(BTreeMap::new())) }
     }
 
     pub fn put(&self, path: &str, bytes: &[u8]) {
@@ -36,6 +38,41 @@ impl MemoryFiles {
 
     pub fn get(&self, path: &str) -> Option<Vec<u8>> {
         self.files.lock().expect("files").get(&PathBuf::from(path)).cloned()
+    }
+}
+
+struct MemoryRead {
+    bytes: Vec<u8>,
+    position: usize,
+}
+
+impl ReadHandle for MemoryRead {
+    fn read(&mut self, out: &mut [u8]) -> Result<usize, AppError> {
+        let remaining = self.bytes.get(self.position..).ok_or(AppError::FileRead)?;
+        let length = remaining.len().min(out.len());
+        let source = remaining.get(..length).ok_or(AppError::FileRead)?;
+        let destination = out.get_mut(..length).ok_or(AppError::FileRead)?;
+        destination.copy_from_slice(source);
+        self.position += length;
+        Ok(length)
+    }
+}
+
+struct MemoryWrite {
+    files: Arc<Mutex<BTreeMap<PathBuf, Vec<u8>>>>,
+    path: PathBuf,
+    bytes: Vec<u8>,
+}
+
+impl WriteHandle for MemoryWrite {
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), AppError> {
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn finish(self: Box<Self>) -> Result<(), AppError> {
+        self.files.lock().map_err(|_| AppError::FileWrite)?.insert(self.path, self.bytes);
+        Ok(())
     }
 }
 
@@ -58,6 +95,37 @@ impl LocalFiles for MemoryFiles {
     }
 
     fn ensure_dir(&self, _path: &Path) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    fn open_read(&self, path: &Path) -> Result<Box<dyn ReadHandle>, AppError> {
+        let bytes = self.read(path)?;
+        Ok(Box::new(MemoryRead { bytes, position: 0 }))
+    }
+
+    fn open_write(&self, path: &Path) -> Result<Box<dyn WriteHandle>, AppError> {
+        Ok(Box::new(MemoryWrite {
+            files: Arc::clone(&self.files),
+            path: path.to_path_buf(),
+            bytes: Vec::new(),
+        }))
+    }
+
+    fn size(&self, path: &Path) -> Result<u64, AppError> {
+        let files = self.files.lock().map_err(|_| AppError::FileRead)?;
+        let bytes = files.get(path).ok_or(AppError::FileRead)?;
+        Ok(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> Result<(), AppError> {
+        let mut files = self.files.lock().map_err(|_| AppError::FileWrite)?;
+        let bytes = files.remove(from).ok_or(AppError::FileWrite)?;
+        files.insert(to.to_path_buf(), bytes);
+        Ok(())
+    }
+
+    fn remove(&self, path: &Path) -> Result<(), AppError> {
+        self.files.lock().map_err(|_| AppError::FileWrite)?.remove(path);
         Ok(())
     }
 }

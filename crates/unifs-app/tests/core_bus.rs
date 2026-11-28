@@ -417,6 +417,38 @@ async fn plain_upload_download_and_delete_round_trip_bytes() {
 }
 
 #[tokio::test]
+async fn a_streamed_upload_and_download_leave_no_partial_file() {
+    let harness = ready_harness().await;
+    let content: Vec<u8> = (0..32u8).collect();
+    harness.files.put("/in/large.bin", &content);
+    let events = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/large.bin")],
+            encryption: Some(EncryptionMode::Encrypted),
+        })
+        .await;
+    let uploaded = match common::completed(&events) {
+        CommandResult::UploadCompleted { files } => files.clone(),
+        other => panic!("unexpected result {other:?}"),
+    };
+    assert_eq!(uploaded[0].size_bytes, Some(content.len() as u64));
+    let events = harness
+        .submit_and_wait(Command::DownloadFile {
+            file_id: uploaded[0].node_id,
+            destination: PathBuf::from("/out/large.bin"),
+        })
+        .await;
+    let written = match common::completed(&events) {
+        CommandResult::DownloadCompleted { bytes_written, .. } => *bytes_written,
+        other => panic!("unexpected result {other:?}"),
+    };
+    assert_eq!(written, content.len() as u64);
+    assert_eq!(harness.files.get("/out/large.bin").as_deref(), Some(content.as_slice()));
+    assert!(harness.files.get("/out/large.bin.unifs-part").is_none());
+}
+
+#[tokio::test]
 async fn encrypted_upload_is_not_readable_and_decrypts_on_download() {
     let harness = ready_harness().await;
     let content = b"secret payload that must not appear in the cloud object";

@@ -1,5 +1,6 @@
 use std::fmt;
 use std::fs;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -10,12 +11,32 @@ use unifs_types::Timestamp;
 
 use crate::error::AppError;
 
+pub trait ReadHandle: Send {
+    fn read(&mut self, out: &mut [u8]) -> Result<usize, AppError>;
+}
+
+pub trait WriteHandle: Send {
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), AppError>;
+
+    fn finish(self: Box<Self>) -> Result<(), AppError>;
+}
+
 pub trait LocalFiles: Send + Sync {
     fn read(&self, path: &Path) -> Result<Vec<u8>, AppError>;
 
     fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), AppError>;
 
     fn ensure_dir(&self, path: &Path) -> Result<(), AppError>;
+
+    fn open_read(&self, path: &Path) -> Result<Box<dyn ReadHandle>, AppError>;
+
+    fn open_write(&self, path: &Path) -> Result<Box<dyn WriteHandle>, AppError>;
+
+    fn size(&self, path: &Path) -> Result<u64, AppError>;
+
+    fn rename(&self, from: &Path, to: &Path) -> Result<(), AppError>;
+
+    fn remove(&self, path: &Path) -> Result<(), AppError>;
 }
 
 pub trait Browser: Send + Sync {
@@ -34,6 +55,30 @@ pub trait VideoFrameDecoder: Send + Sync {
 
 pub struct SystemFiles;
 
+struct SystemRead {
+    file: fs::File,
+}
+
+impl ReadHandle for SystemRead {
+    fn read(&mut self, out: &mut [u8]) -> Result<usize, AppError> {
+        self.file.read(out).map_err(|_| AppError::FileRead)
+    }
+}
+
+struct SystemWrite {
+    file: fs::File,
+}
+
+impl WriteHandle for SystemWrite {
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), AppError> {
+        self.file.write_all(bytes).map_err(|_| AppError::FileWrite)
+    }
+
+    fn finish(mut self: Box<Self>) -> Result<(), AppError> {
+        self.file.flush().map_err(|_| AppError::FileWrite)
+    }
+}
+
 impl LocalFiles for SystemFiles {
     fn read(&self, path: &Path) -> Result<Vec<u8>, AppError> {
         fs::read(path).map_err(|_| AppError::FileRead)
@@ -48,6 +93,36 @@ impl LocalFiles for SystemFiles {
 
     fn ensure_dir(&self, path: &Path) -> Result<(), AppError> {
         fs::create_dir_all(path).map_err(|_| AppError::FileWrite)
+    }
+
+    fn open_read(&self, path: &Path) -> Result<Box<dyn ReadHandle>, AppError> {
+        let file = fs::File::open(path).map_err(|_| AppError::FileRead)?;
+        Ok(Box::new(SystemRead { file }))
+    }
+
+    fn open_write(&self, path: &Path) -> Result<Box<dyn WriteHandle>, AppError> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|_| AppError::FileWrite)?;
+        }
+        let file = fs::File::create(path).map_err(|_| AppError::FileWrite)?;
+        Ok(Box::new(SystemWrite { file }))
+    }
+
+    fn size(&self, path: &Path) -> Result<u64, AppError> {
+        let metadata = fs::metadata(path).map_err(|_| AppError::FileRead)?;
+        Ok(metadata.len())
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> Result<(), AppError> {
+        fs::rename(from, to).map_err(|_| AppError::FileWrite)
+    }
+
+    fn remove(&self, path: &Path) -> Result<(), AppError> {
+        match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(AppError::FileWrite),
+        }
     }
 }
 
@@ -160,6 +235,32 @@ mod filesystem_tests {
         files.write(&file, b"payload").unwrap();
         assert_eq!(files.read(&file).unwrap(), b"payload");
         assert_eq!(files.read(&path("missing")).unwrap_err().code(), "app.file.read");
+    }
+
+    #[test]
+    fn system_file_handles_stream_rename_and_remove() {
+        let files = SystemFiles;
+        let directory = path("handles");
+        files.ensure_dir(&directory).unwrap();
+        let source = directory.join("source.bin");
+        {
+            let mut handle = files.open_write(&source).unwrap();
+            handle.write_all(b"first").unwrap();
+            handle.write_all(b"-second").unwrap();
+            handle.finish().unwrap();
+        }
+        assert_eq!(files.size(&source).unwrap(), 12);
+        {
+            let mut handle = files.open_read(&source).unwrap();
+            let mut buffer = [0u8; 5];
+            assert_eq!(handle.read(&mut buffer).unwrap(), 5);
+            assert_eq!(&buffer, b"first");
+        }
+        let target = directory.join("target.bin");
+        files.rename(&source, &target).unwrap();
+        assert_eq!(files.read(&target).unwrap(), b"first-second");
+        files.remove(&target).unwrap();
+        files.remove(&target).unwrap();
     }
 
     #[test]

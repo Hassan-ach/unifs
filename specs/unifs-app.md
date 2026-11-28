@@ -167,7 +167,7 @@ The last two are test utilities implemented in the integration tests, not in the
 | `Clock` | now | `SystemClock` | `unifs-testkit::ManualClock` |
 | `Rng` | fill bytes, next u64 | `AppRng` over OS entropy | `unifs-testkit::FixedSeedRng` |
 | `Browser` | open URL | `SystemBrowser` over the OAuth kit launcher | recording browser |
-| `LocalFiles` | read, write, ensure directory | `SystemFiles` | in-memory file map |
+| `LocalFiles` | read, write, ensure directory, open a read handle, open a write handle, size, rename, remove | `SystemFiles` | in-memory file map |
 | `CredStore` | probe, store, load, delete | keyring adapter or explicit store | `MemoryCredStore` |
 | `ProviderFactory` | identify, authorize, restore | `GDriveFactory` | `MockFactory` |
 
@@ -367,12 +367,12 @@ Queries never perform network access. A query on a locked vault still answers fr
 ### 11.1 Upload
 
 1. Resolve the parent folder and validate every path.
-2. Read the local bytes through `LocalFiles`. The storage engine owns a buffer-based transform and transport contract, so the app boundary passes one buffer; chunked adapters are recorded as the examined alternative in the decision log.
+2. Open the file through `LocalFiles`, take its size, and read one transport-piece prefix for MIME and media probing. The rest of the file is read through the source adapter as the storage engine asks for plaintext, so the app never holds the whole file.
 3. Detect MIME with the media crate, falling back to the extension and then to `application/octet-stream`.
 4. Probe media best effort and render an image thumbnail best effort. Unsupported media never blocks an upload.
 5. Choose the encryption mode from the command override or the vault default. File Key version one is used.
 6. Create a pending file node and commit `NodeCreated`.
-7. Refresh each account's quota, build account spaces with reservations and headroom, plan placement and run the journaled upload with the real storage engine. The commit sink captures the storage change; the vault commit follows immediately.
+7. Refresh each account's quota, build account spaces with reservations and headroom, plan placement and run the journaled streaming upload with the real storage engine. The prefix is replayed and the remaining bytes come from the open file one bounded chunk at a time. The commit sink captures the storage change; the vault commit follows immediately.
 8. Derive the per-file key for encrypted files.
 9. Persist `VaultCommitInFlight` with the change-record name before uploading `PartsSet`, a completed `NodeUpdated` and `ThumbnailSet` in one change record.
 10. A winning record reaches `VaultCommitted`; release reservations through the storage engine, mark the journal complete, then mirror and compact, and emit progress.
@@ -385,7 +385,7 @@ Queries never perform network access. A query on a locked vault still answers fr
 2. Verify provider metadata for every part before reading data.
 3. Stream the parts in order, verify the application hash and decrypt when needed.
 4. A mismatch flags the node, emits `FileFlagged`, and fails with an `Integrity` error. Nothing is repaired or deleted.
-5. Write the plaintext to the destination through `LocalFiles`.
+5. Stream the plaintext into a temporary file beside the destination through `LocalFiles`. A complete read is flushed and renamed over the destination; a failure or flag removes the temporary file and leaves the destination untouched.
 6. Partial ranges are supported by the storage engine; the first-release protocol command downloads the whole file because its payload carries no range.
 
 ### 11.3 Delete
@@ -634,7 +634,7 @@ Coverage: 85.89% line coverage measured with `cargo llvm-cov -p unifs-app --all-
 | Download journal | Not persisted; a download is restartable from the projection and has no resumable provider session | storage public API; scope decision |
 | Migration and master move | Journaled copy, verify, commit and delete with deterministic destination object names for rollback | technical-spec 12.2, 12.3 |
 | Backup role | The second connected account becomes `Backup` automatically; no separate backup-selection command exists in the frozen protocol | protocol 5.1; refined here |
-| Streaming | Whole-file buffering remains at the app boundary because `CryptoTransform`, `UploadRequest` and `DownloadOutcome` are buffer-based; a stream would require a cross-crate contract change, recorded here as the examined alternative | storage and crypto public APIs |
+| Streaming | Upload reads plaintext from a source in bounded chunks and download writes authenticated plaintext to a sink, so neither side holds a whole file. The prefix read is one transport piece. Memory is bounded by one piece and one container segment | storage and crypto public APIs; technical-spec.md 7.5, 10.2, 10.3 |
 | Sync loop | One polling task; commit and poll share the core mutex | technical-spec.md 11.4 |
 | Late winner | Rebuild the projection from the last snapshot and log | technical-spec.md 11.4 |
 | Range downloads | The storage engine accepts ranges; the protocol command has no range field and therefore requests the whole file | protocol 5.3 |

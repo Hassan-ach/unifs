@@ -5,9 +5,8 @@ use unifs_media::{probe_media, render_thumbnail, ThumbnailPolicy};
 use unifs_protocol::{CommandResult, OperationKind, Progress, ProgressUnit, RequestEventSender};
 use unifs_provider_api::{CancelFlag, MimeType, StorageProvider};
 use unifs_storage::{
-    delete_objects, download, upload, Blake3HasherFactory, ContainerTransform, DeletePartLocation,
-    DeletePorts, DeleteRequest, DownloadPorts, DownloadRequest, ObjectProfile, Providers,
-    UploadPorts, UploadRequest,
+    delete_objects, Blake3HasherFactory, ContainerTransform, DeletePartLocation, DeletePorts,
+    DeleteRequest, DownloadPorts, DownloadRequest, ObjectProfile, Providers, UploadPorts,
 };
 use unifs_support::RetryPolicy;
 use unifs_types::{
@@ -77,6 +76,81 @@ fn mime_of(bytes: &[u8]) -> Result<MimeType, AppError> {
     MimeType::from_bytes(text.as_bytes())
         .or_else(|_| MimeType::from_bytes(OCTET_STREAM.as_bytes()))
         .map_err(AppError::Provider)
+}
+
+struct LocalSource {
+    prefix: Vec<u8>,
+    position: usize,
+    handle: Box<dyn crate::ports::ReadHandle>,
+    failure: Option<AppError>,
+}
+
+impl LocalSource {
+    fn new(prefix: Vec<u8>, handle: Box<dyn crate::ports::ReadHandle>) -> Self {
+        Self { prefix, position: 0, handle, failure: None }
+    }
+
+    fn take_failure(&mut self) -> Option<AppError> {
+        self.failure.take()
+    }
+}
+
+impl unifs_storage::PlaintextSource for LocalSource {
+    fn read(&mut self, out: &mut [u8]) -> Result<usize, unifs_storage::Error> {
+        if self.position < self.prefix.len() {
+            let remaining =
+                self.prefix.get(self.position..).ok_or(unifs_storage::Error::InvalidLayout)?;
+            let length = remaining.len().min(out.len());
+            let destination = out.get_mut(..length).ok_or(unifs_storage::Error::InvalidLayout)?;
+            let source = remaining.get(..length).ok_or(unifs_storage::Error::InvalidLayout)?;
+            destination.copy_from_slice(source);
+            self.position += length;
+            return Ok(length);
+        }
+        match self.handle.read(out) {
+            Ok(read) => Ok(read),
+            Err(error) => {
+                self.failure = Some(error);
+                Err(unifs_storage::Error::SourceFailed)
+            }
+        }
+    }
+}
+
+struct LocalSink {
+    handle: Box<dyn crate::ports::WriteHandle>,
+    failure: Option<AppError>,
+}
+
+impl LocalSink {
+    fn new(handle: Box<dyn crate::ports::WriteHandle>) -> Self {
+        Self { handle, failure: None }
+    }
+
+    fn take_failure(&mut self) -> Option<AppError> {
+        self.failure.take()
+    }
+
+    fn finish(self) -> Result<(), AppError> {
+        self.handle.finish()
+    }
+}
+
+impl unifs_storage::PlaintextSink for LocalSink {
+    fn write(&mut self, bytes: &[u8]) -> Result<(), unifs_storage::Error> {
+        match self.handle.write_all(bytes) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.failure = Some(error);
+                Err(unifs_storage::Error::SinkFailed)
+            }
+        }
+    }
+}
+
+fn download_temp_path(destination: &std::path::Path) -> std::path::PathBuf {
+    let name = destination.file_name().and_then(|name| name.to_str()).unwrap_or("download");
+    destination.with_file_name(format!("{name}.unifs-part"))
 }
 
 pub(crate) async fn create_folder(
@@ -273,26 +347,42 @@ pub(crate) async fn upload_files(
         };
         state.operations.update_progress(request_id, progress);
         let _ = events.send(unifs_protocol::RequestEvent::Progress(progress));
-        let bytes = state.files.read(path)?;
         let name =
             path.file_name().and_then(|name| name.to_str()).ok_or(AppError::FileRead)?.to_owned();
         unifs_vfs::validate_node_name(&name)?;
         let mode = encryption_override.unwrap_or(default_mode);
-        let mime = mime_of(&bytes)?;
+        let size = state.files.size(path)?;
+        let prefix_limit =
+            usize::try_from(state.config.transport_piece_size()).unwrap_or(usize::MAX);
+        let (prefix, handle) = {
+            let mut handle = state.files.open_read(path)?;
+            let mut buffer = vec![0u8; prefix_limit];
+            let mut filled = 0usize;
+            while filled < buffer.len() {
+                let read = handle.read(buffer.get_mut(filled..).ok_or(AppError::FileRead)?)?;
+                if read == 0 {
+                    break;
+                }
+                filled += read;
+            }
+            buffer.truncate(filled);
+            (buffer, handle)
+        };
+        let mime = mime_of(&prefix)?;
         let mut media = None;
         let mut thumbnail = None;
-        if let Ok(probe) = probe_media(&bytes) {
+        if let Ok(probe) = probe_media(&prefix) {
             media = Some(probe.metadata().clone());
             if let Ok(policy) = ThumbnailPolicy::from_config(state.config.thumbnail_max_edge()) {
                 match probe.kind() {
                     unifs_media::MediaKind::Image => {
-                        if let Ok(rendered) = render_thumbnail(&bytes, &policy) {
+                        if let Ok(rendered) = render_thumbnail(&prefix, &policy) {
                             thumbnail = Some(rendered.bytes().to_vec());
                         }
                     }
                     unifs_media::MediaKind::Video => {
                         if let Some(decoder) = video_decoder.as_ref() {
-                            thumbnail = video_thumbnail(decoder.as_ref(), &bytes, &policy);
+                            thumbnail = video_thumbnail(decoder.as_ref(), &prefix, &policy);
                         }
                     }
                 }
@@ -307,8 +397,8 @@ pub(crate) async fn upload_files(
             name,
             created_at,
             modified_at: created_at,
-            mime_type: unifs_media::detect_mime(&bytes).unwrap_or(OCTET_STREAM).to_owned(),
-            size_bytes: Some(u64::try_from(bytes.len()).unwrap_or(u64::MAX)),
+            mime_type: unifs_media::detect_mime(&prefix).unwrap_or(OCTET_STREAM).to_owned(),
+            size_bytes: Some(size),
             stored_size_bytes: None,
             encryption_mode: mode,
             key_version: file_key_version,
@@ -329,7 +419,7 @@ pub(crate) async fn upload_files(
             key_version: file_key_version,
             encryption_mode: mode,
             segment_size: state.config.container_segment_size(),
-            plaintext_size: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+            plaintext_size: size,
         };
         let commit = CapturedCommit::default();
         let bus_progress = BusProgress::new(
@@ -344,17 +434,17 @@ pub(crate) async fn upload_files(
         let retry = CancelRetry { cancel: cancel.clone() };
         let spaces = account_spaces(state, &provider_list).await?;
         let operation = crate::ids::operation_id(request_id, node_id, 1);
-        let request = UploadRequest {
+        let request = unifs_storage::StreamingUploadRequest {
             operation_id: operation,
             file_id: node_id,
             profile,
             key: derived.as_ref(),
-            plaintext: &bytes,
             mime: &mime,
             accounts: spaces,
             piece_size: state.config.transport_piece_size(),
             retry_policy: RetryPolicy::from(&state.config),
         };
+        let mut source = LocalSource::new(prefix, handle);
         let upload_result = {
             let db_holder = Mutex::new(&mut state.db);
             let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
@@ -369,17 +459,23 @@ pub(crate) async fn upload_files(
                 progress: &bus_progress,
                 retry: &retry,
             };
-            upload(request, ports, &provider_port).await
+            unifs_storage::upload_stream(request, &mut source, ports, &provider_port).await
         };
         let outcome = match upload_result {
             Ok(outcome) => outcome,
             Err(error) => {
+                let mapped = match error {
+                    unifs_storage::Error::SourceFailed => {
+                        source.take_failure().unwrap_or(AppError::FileRead)
+                    }
+                    other => AppError::Storage(other),
+                };
                 if let Err(cleanup) =
                     commit_ops(state, vec![VaultOp::NodeDeleted { node_id }]).await
                 {
                     tracing::warn!(node_id = %node_id, code = %cleanup.code(), "rollback cleanup failed");
                 }
-                return Err(AppError::Storage(error));
+                return Err(mapped);
             }
         };
         let parts: Vec<PartRecord> =
@@ -508,8 +604,9 @@ pub(crate) async fn download_file(
     )?;
     let retry = CancelRetry { cancel: cancel.clone() };
     let chunk_size = u64::from(state.config.transport_piece_size()).min(DOWNLOAD_CHUNK_MAX);
+    let operation = crate::ids::operation_id(request_id, file_id, 2);
     let request = DownloadRequest {
-        operation_id: crate::ids::operation_id(request_id, file_id, 2),
+        operation_id: operation,
         file_id,
         profile,
         key: derived.as_ref(),
@@ -518,6 +615,8 @@ pub(crate) async fn download_file(
         chunk_size,
         retry_policy: RetryPolicy::from(&state.config),
     };
+    let temp = download_temp_path(&destination);
+    let mut sink = LocalSink::new(state.files.open_write(&temp)?);
     let download_result = {
         let db_holder = Mutex::new(&mut state.db);
         let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
@@ -531,25 +630,46 @@ pub(crate) async fn download_file(
             flags: &flag_sink,
             retry: &retry,
         };
-        download(request, ports, &provider_port).await
+        unifs_storage::download_to(request, &mut sink, ports, &provider_port).await
     };
-    let outcome = download_result?;
+    let summary = match download_result {
+        Ok(summary) => summary,
+        Err(error) => {
+            let mapped = match error {
+                unifs_storage::Error::SinkFailed => {
+                    sink.take_failure().unwrap_or(AppError::FileWrite)
+                }
+                other => AppError::Storage(other),
+            };
+            drop(sink);
+            let _ = state.files.remove(&temp);
+            return Err(mapped);
+        }
+    };
     if let Ok(entries) = flags.lock() {
         for (node_id, reason) in entries.iter() {
             state.flag_reasons.insert(*node_id, *reason);
         }
     }
-    if let Some(reason) = outcome.flagged {
+    if let Some(reason) = summary.flagged {
         let _ = reason;
+        drop(sink);
+        let _ = state.files.remove(&temp);
         let patch =
             NodeRecordPatch { status: Some(NodeStatus::Flagged), ..NodeRecordPatch::default() };
         commit_ops(state, vec![VaultOp::NodeUpdated { node_id: file_id, patch }]).await?;
         crate::commit::after_commit(state).await;
         return Err(AppError::FileFlagged);
     }
-    state.files.write(&destination, &outcome.plaintext)?;
-    let bytes_written = u64::try_from(outcome.plaintext.len()).unwrap_or(u64::MAX);
-    Ok(CommandResult::DownloadCompleted { file_id, bytes_written })
+    if let Err(error) = sink.finish() {
+        let _ = state.files.remove(&temp);
+        return Err(error);
+    }
+    if let Err(error) = state.files.rename(&temp, &destination) {
+        let _ = state.files.remove(&temp);
+        return Err(error);
+    }
+    Ok(CommandResult::DownloadCompleted { file_id, bytes_written: summary.plaintext_len })
 }
 
 pub(crate) async fn set_encryption_default(
