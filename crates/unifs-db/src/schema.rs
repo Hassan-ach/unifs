@@ -17,7 +17,21 @@ CREATE TABLE accounts (
     provider_references BLOB NOT NULL
 );
 
-CREATE UNIQUE INDEX accounts_single_master ON accounts (account_id) WHERE role = 'master';
+CREATE TRIGGER accounts_single_master_insert
+BEFORE INSERT ON accounts
+WHEN NEW.role = 'master' AND EXISTS (SELECT 1 FROM accounts WHERE role = 'master')
+BEGIN
+    SELECT RAISE(ABORT, 'accounts.master_exists');
+END;
+
+CREATE TRIGGER accounts_single_master_update
+BEFORE UPDATE OF role ON accounts
+WHEN NEW.role = 'master' AND EXISTS (
+    SELECT 1 FROM accounts WHERE role = 'master' AND account_id <> NEW.account_id
+)
+BEGIN
+    SELECT RAISE(ABORT, 'accounts.master_exists');
+END;
 
 CREATE TABLE nodes (
     node_id BLOB PRIMARY KEY NOT NULL CHECK (length(node_id) = 16),

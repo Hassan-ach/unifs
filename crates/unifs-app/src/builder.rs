@@ -7,7 +7,6 @@ use tokio::runtime::Runtime;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use unifs_credstore::MemoryCredStore;
 use unifs_db::Database;
 use unifs_protocol::{CoreHandle, GlobalEvent};
 use unifs_provider_api::ProviderFactory;
@@ -22,6 +21,17 @@ use crate::ports::{
 };
 use crate::state::{CoreSettings, CoreState};
 use crate::sync_task;
+
+fn default_credstore() -> Arc<dyn unifs_credstore::CredStore> {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        Arc::new(unifs_credstore::KeyringCredStore::new())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        Arc::new(unifs_credstore::MemoryCredStore::new())
+    }
+}
 
 const DEFAULT_COMMAND_CAPACITY: usize = 64;
 const DEFAULT_QUERY_CAPACITY: usize = 64;
@@ -156,7 +166,7 @@ impl UnifsAppBuilder {
             }
             (None, None) => return Err(AppError::MissingProvider),
         };
-        let credstore = self.credstore.unwrap_or_else(|| Arc::new(MemoryCredStore::new()));
+        let credstore = self.credstore.unwrap_or_else(default_credstore);
         let rng = AppRng::new(self.rng.unwrap_or_else(|| Box::new(SystemRng)));
         let files = self.files.unwrap_or_else(|| Arc::new(SystemFiles));
         let browser = self.browser.unwrap_or_else(|| Arc::new(SystemBrowser::new()));
@@ -237,6 +247,80 @@ impl UnifsApp {
     pub async fn recover_interrupted(&self) -> Result<crate::RecoveryReport, AppError> {
         let mut state = self.state.lock().await;
         crate::recovery::recover_interrupted(&mut state).await
+    }
+
+    pub async fn resume_password_change(
+        &self,
+        current: &unifs_protocol::SecretString,
+        new: &unifs_protocol::SecretString,
+    ) -> Result<unifs_protocol::CommandResult, AppError> {
+        let mut state = self.state.lock().await;
+        let (request_id, _, _) = state
+            .pending_key_journal(unifs_db::JournalKind::PasswordChange)?
+            .ok_or(AppError::OperationNotFound)?;
+        crate::vault_flow::change_password(
+            &mut state,
+            request_id,
+            current.expose_secret().as_bytes(),
+            new.expose_secret().as_bytes(),
+        )
+        .await
+    }
+
+    pub async fn rollback_recovery_replacement(&self) -> Result<(), AppError> {
+        let mut state = self.state.lock().await;
+        let Some((request_id, _, lookups)) =
+            state.pending_key_journal(unifs_db::JournalKind::RecoverySetReplacement)?
+        else {
+            return Err(AppError::OperationNotFound);
+        };
+        let store = crate::commit::load_store(&mut state).await?;
+        for lookup in lookups {
+            if let Some(object) = store.find_recovery(&lookup).await? {
+                store.delete(&object).await?;
+            }
+        }
+        let entry = state.db.journal_entry(request_id)?.ok_or(AppError::OperationNotFound)?;
+        let now = state.clock.now()?;
+        let at = if now.unix_ms < entry.updated_at.unix_ms { entry.updated_at } else { now };
+        state.db.mark_journal_failed(request_id, at)?;
+        Ok(())
+    }
+
+    pub async fn scan_orphans(&self) -> Result<unifs_sync::OrphanPlan, AppError> {
+        let mut state = self.state.lock().await;
+        let mut listed = Vec::new();
+        for account_id in state.accounts.keys().copied().collect::<Vec<_>>() {
+            if let Ok(provider) = state.provider(account_id) {
+                let location = state
+                    .ensure_location(account_id, unifs_provider_api::LocationKind::Data)
+                    .await?;
+                let cancel = unifs_provider_api::CancelFlag::new();
+                let mut token = None;
+                loop {
+                    let page = provider
+                        .list_page(
+                            &location,
+                            &unifs_provider_api::PageRequest { page_size: 1000, page_token: token },
+                            &cancel,
+                        )
+                        .await?;
+                    listed.extend(page.items);
+                    token = page.next_token;
+                    if token.is_none() {
+                        break;
+                    }
+                }
+            }
+        }
+        let referenced =
+            state.db.projection()?.parts.into_iter().map(|part| part.provider_object_id).collect();
+        Ok(unifs_sync::plan_orphan_scan(
+            &listed,
+            &referenced,
+            state.clock.now()?,
+            state.config.orphan_safety_window(),
+        ))
     }
 
     pub async fn backup_behind(&self) -> bool {

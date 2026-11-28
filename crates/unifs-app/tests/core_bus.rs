@@ -206,6 +206,16 @@ async fn vault_key_rotation_advances_the_key_and_envelope_versions() {
         }
         other => panic!("unexpected result {other:?}"),
     }
+    let second = harness
+        .submit_and_wait(Command::RotateVaultKey { password: SecretString::new(common::PASSWORD) })
+        .await;
+    match common::completed(&second) {
+        CommandResult::VaultKeyRotated { key_version, recovery_keys, .. } => {
+            assert_eq!(key_version.0, 3);
+            assert!(recovery_keys.is_some());
+        }
+        other => panic!("unexpected result {other:?}"),
+    }
     let events = harness.submit_and_wait(unlock_command(common::PASSWORD)).await;
     assert!(matches!(common::completed(&events), CommandResult::VaultUnlocked { .. }));
 }
@@ -823,6 +833,8 @@ async fn interrupted_upload_journal_rolls_back_after_database_restart() {
     assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
     let report = restarted.app.recover_interrupted().await.unwrap();
     assert_eq!(report.uploads_rolled_back, 1);
+    let again = restarted.app.recover_interrupted().await.unwrap();
+    assert_eq!(again.uploads_rolled_back, 0);
     let database = unifs_db::Database::open(&path).unwrap();
     assert!(database.reservations().unwrap().is_empty());
     let entry = database.journal_entry(request_id).unwrap().unwrap();
@@ -1237,4 +1249,236 @@ async fn a_failed_backup_mirror_sets_the_behind_status_without_failing_the_commi
         .await;
     assert!(matches!(common::completed(&upload), CommandResult::UploadCompleted { .. }));
     assert!(harness.app.backup_behind().await);
+}
+
+#[tokio::test]
+async fn a_stale_recovery_copy_is_refused_before_the_envelope_changes() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let (vault_id, old_keys) = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, recovery_keys, .. } => {
+            (*vault_id, recovery_keys.clone().unwrap())
+        }
+        other => panic!("unexpected result {other:?}"),
+    };
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    let credentials = harness
+        .credstore
+        .load(&CredentialSlot::oauth_account(vault_id, accounts[0].account_id))
+        .unwrap()
+        .unwrap();
+    let provider = harness.factory.restore(credentials.as_bytes()).unwrap();
+    let recovery_location = provider.ensure_location(LocationKind::Recovery).await.unwrap();
+    let old_key_text = old_keys.keys()[0].expose_secret().to_owned();
+    let old_key = unifs_crypto::RecoveryKey::parse(&old_key_text).unwrap();
+    let lookup = unifs_crypto::derive_recovery_lookup(&old_key).unwrap();
+    let old_name =
+        unifs_provider_api::ObjectName::from_bytes(lookup.to_lower_hex().as_bytes()).unwrap();
+    let old_objects = provider.find_by_name(&recovery_location, &old_name).await.unwrap();
+    let old_object = old_objects[0].clone();
+    let mut body = provider
+        .open_download(
+            &unifs_types::ProviderObjectId::parse_bytes(&old_object.provider_object_id).unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+    let mut old_copy = Vec::new();
+    loop {
+        let chunk = body.read_chunk(8 * 1024 * 1024, &CancelFlag::new()).await.unwrap();
+        if chunk.is_empty() {
+            break;
+        }
+        old_copy.extend_from_slice(&chunk);
+    }
+    let rotated = harness
+        .submit_and_wait(Command::RotateVaultKey { password: SecretString::new(common::PASSWORD) })
+        .await;
+    let rotated_revision = match common::completed(&rotated) {
+        CommandResult::VaultKeyRotated { envelope_revision, .. } => *envelope_revision,
+        other => panic!("unexpected result {other:?}"),
+    };
+    unifs_sync::upload_object(
+        &*provider,
+        &recovery_location,
+        &old_name,
+        &old_copy,
+        &unifs_provider_api::MimeType::from_bytes(b"application/octet-stream").unwrap(),
+        &CancelFlag::new(),
+    )
+    .await
+    .unwrap();
+    let stale = harness
+        .submit_and_wait(Command::UnlockWithRecoveryKey {
+            recovery_key: SecretString::new(old_key_text),
+            new_password: SecretString::new(common::NEW_PASSWORD),
+        })
+        .await;
+    assert_eq!(common::failed(&stale).code.as_str(), "app.recovery.copy_stale");
+    let unlocked = harness.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    match common::completed(&unlocked) {
+        CommandResult::VaultUnlocked { envelope_revision, .. } => {
+            assert_eq!(*envelope_revision, rotated_revision);
+        }
+        other => panic!("unexpected result {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn rotation_deletes_the_old_snapshot_with_the_same_name() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness
+        .submit_and_wait(Command::RotateVaultKey { password: SecretString::new(common::PASSWORD) })
+        .await;
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    let credentials = harness
+        .credstore
+        .load(&CredentialSlot::oauth_account(vault_id, accounts[0].account_id))
+        .unwrap()
+        .unwrap();
+    let provider = harness.factory.restore(credentials.as_bytes()).unwrap();
+    let vault = provider.ensure_location(LocationKind::Vault).await.unwrap();
+    let page = provider
+        .list_page(
+            &vault,
+            &unifs_provider_api::PageRequest { page_size: 1000, page_token: None },
+            &CancelFlag::new(),
+        )
+        .await
+        .unwrap();
+    let snapshots = page
+        .items
+        .iter()
+        .filter(|object| {
+            std::str::from_utf8(&object.name)
+                .map(|name| name.starts_with("snapshot-"))
+                .unwrap_or(false)
+        })
+        .count();
+    assert_eq!(snapshots, 1);
+}
+
+#[tokio::test]
+async fn a_pending_password_change_resumes_from_its_persisted_journal() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let request_id = RequestId::from_uuid(Uuid::new_v4());
+    let payload = unifs_app::encode_key_journal_payload("started", &[]).unwrap();
+    let now = Timestamp { unix_ms: common::START_MS + 30 };
+    {
+        let mut database = unifs_db::Database::open(&path).unwrap();
+        database
+            .append_journal(request_id, unifs_db::JournalKind::PasswordChange, &payload, now)
+            .unwrap();
+    }
+    let result = harness
+        .app
+        .resume_password_change(
+            &SecretString::new(common::PASSWORD),
+            &SecretString::new(common::NEW_PASSWORD),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(result, CommandResult::PasswordChanged { .. }));
+    let unlocked = harness.submit_and_wait(unlock_command(common::NEW_PASSWORD)).await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+    let database = unifs_db::Database::open(&path).unwrap();
+    let entry = database.journal_entry(request_id).unwrap().unwrap();
+    assert_eq!(entry.state, unifs_db::JournalState::Applied);
+}
+
+struct NoVideoDecoder;
+
+impl unifs_app::VideoFrameDecoder for NoVideoDecoder {
+    fn decode_frame(
+        &self,
+        _bytes: &[u8],
+    ) -> Result<Option<unifs_app::DecodedVideoFrame>, unifs_app::AppError> {
+        Ok(None)
+    }
+}
+
+#[test]
+fn builder_accepts_an_injected_video_decoder() {
+    let harness = common::build_harness_with_decoder(std::sync::Arc::new(NoVideoDecoder));
+    assert_eq!(harness.app.protocol_version().0, 1);
+}
+
+#[tokio::test]
+async fn recovery_helpers_handle_empty_and_absent_state() {
+    let harness = ready_harness().await;
+    let report = harness.app.recover_interrupted().await.unwrap();
+    assert_eq!(report, unifs_app::RecoveryReport::default());
+    let orphans = harness.app.scan_orphans().await.unwrap();
+    assert!(orphans.candidates.is_empty());
+    assert_eq!(
+        harness.app.rollback_recovery_replacement().await.unwrap_err().code(),
+        "app.operation.not_found"
+    );
+    assert_eq!(
+        harness.app.resume_rotation(&SecretString::new(common::PASSWORD)).await.unwrap_err().code(),
+        "app.operation.not_found"
+    );
+    assert_eq!(
+        harness
+            .app
+            .resume_password_change(
+                &SecretString::new(common::PASSWORD),
+                &SecretString::new(common::NEW_PASSWORD),
+            )
+            .await
+            .unwrap_err()
+            .code(),
+        "app.operation.not_found"
+    );
+}
+
+#[tokio::test]
+async fn an_unconfirmed_recovery_replacement_rolls_back_its_new_copies() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let (vault_id, keys) = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, recovery_keys, .. } => {
+            (*vault_id, recovery_keys.clone().unwrap())
+        }
+        other => panic!("unexpected result {other:?}"),
+    };
+    let recovery = unifs_crypto::RecoveryKey::parse(keys.keys()[0].expose_secret()).unwrap();
+    let lookup = unifs_crypto::derive_recovery_lookup(&recovery).unwrap().to_lower_hex();
+    let request_id = RequestId::from_uuid(Uuid::new_v4());
+    let payload = unifs_app::encode_key_journal_payload("user_confirmed", &[lookup]).unwrap();
+    let now = Timestamp { unix_ms: common::START_MS + 40 };
+    {
+        let mut database = unifs_db::Database::open(&path).unwrap();
+        database
+            .append_journal(
+                request_id,
+                unifs_db::JournalKind::RecoverySetReplacement,
+                &payload,
+                now,
+            )
+            .unwrap();
+    }
+    harness.app.rollback_recovery_replacement().await.unwrap();
+    let database = unifs_db::Database::open(&path).unwrap();
+    let entry = database.journal_entry(request_id).unwrap().unwrap();
+    assert_eq!(entry.state, unifs_db::JournalState::Failed);
+    let _ = vault_id;
 }

@@ -130,7 +130,7 @@ All public types are reachable from the library root. The bus contract stays in 
 | with_bus_capacity | command capacity, query capacity, event capacity | Builder | Channel sizes | `app.config.bus` when a capacity is zero |
 | build | builder | Running core and `CoreHandle` | Runtime started, service task and sync task spawned | `app.config.provider` when no factory is configured, `app.database.open` on database failure, `app.runtime.start` on runtime failure |
 
-Defaults: `AppConfig::defaults()`, in-memory database, a cache directory under the operating system temporary directory, a system clock, a system RNG, a system file adapter, a default browser launcher, an in-memory credential store by default (the desktop composition root injects the operating system store) and a command capacity of 64, a query capacity of 64 and a global event capacity of 256.
+Defaults: `AppConfig::defaults()`, in-memory database, a cache directory under the operating system temporary directory, a system clock, a system RNG, a system file adapter, a default browser launcher, the operating-system credential store on supported platforms (with `credstore_available=false` after a failed probe; tests inject the memory store) and a command capacity of 64, a query capacity of 64 and a global event capacity of 256.
 
 ### 4.2 Core handle and lifetime
 
@@ -329,6 +329,7 @@ Queries never perform network access. A query on a locked vault still answers fr
 
 - The recovery key is validated locally by checksum before any network request.
 - The lookup identifier selects exactly one recovery copy. A missing copy is `app.recovery.copy_missing`.
+- Before any new envelope is published, the recovered key lists must authenticate the newest readable snapshot. A copy left behind by an older rotation or master move fails `app.recovery.copy_stale` and the envelope and other copies stay untouched.
 - A new envelope is written under the mandated new password at revision plus one.
 - A fresh set of five recovery copies is generated, uploaded and returned in the `VaultUnlocked` result. The old copies are deleted only after the new copies and the new envelope are confirmed, so the recovery status returns to five of five.
 - The database is rebuilt from the cloud after the envelope is replaced.
@@ -349,13 +350,14 @@ Queries never perform network access. A query on a locked vault still answers fr
 5. Write a snapshot at the current revision under the new key.
 6. Delete old-key snapshots, change records and any old backup vault objects.
 7. Upload a single-key envelope at revision plus two.
-8. Generate five new recovery copies, upload them, delete the old set, emit the recovery status and return the new keys in the `VaultKeyRotated` result.
-9. The rotation is driven through the engine rotation-journal states in order. Every state is persisted in SQLite under the request identifier. `UnifsApp::resume_rotation` reads the pending state, opens the latest envelope (including a dual-key envelope), converges the snapshot and envelopes, regenerates the recovery set and finishes the journal. The new Vault Key is read from the dual-key envelope, never from the journal. Password change and recovery-set replacement persist their journals in the same way.
+8. Generate five new recovery copies and upload them, emit the recovery status and return the new keys in the `VaultKeyRotated` result. Old copies are pruned only by a later completed replacement, never before the new keys are delivered.
+9. After the single-key envelope is published, commit one final change record that clears this rotation's pending operation and records `RotationFinished`; the snapshot no longer drops unrelated pending operations.
+11. Every rotation state is persisted in SQLite under the request identifier. `UnifsApp::resume_rotation` reads the pending state, opens the latest envelope (including a dual-key envelope), converges the snapshot and envelopes, regenerates the recovery set and finishes the journal. The new Vault Key is read from the dual-key envelope, never from the journal. Password change and recovery-set replacement persist their journals in the same way.
 
 ### 10.7 Compaction and backup
 
 - Backup: the second connected account receives the `Backup` role. After every master commit, compaction and recovery/rotation step, the latest envelope, snapshots, change records and recovery copies are mirrored with the vault mirror plan. A mirror failure never fails the master commit; it sets the local `backup_behind` status for the desktop.
-- Compaction runs after every master commit (except while a rotation is open). It uses the configured record and age triggers, writes the target snapshot when needed, deletes folded change records and excess snapshots, and is safe when two devices compact the same revision.
+- Compaction runs after every master commit (except while a rotation is open). It selects each revision's winner with the sync rule, uses the configured record and age triggers, writes the target snapshot when needed, deletes folded change records and excess snapshots, and is safe when two devices compact the same revision.
 
 ---
 
@@ -394,6 +396,7 @@ Queries never perform network access. A query on a locked vault still answers fr
 
 ### 11.4 Folder, rename, move
 
+- List, search and get hide nodes with `pending` or `deleting` status.
 - The app builds a `vfs::Tree` from the current projection for every mutation.
 - Duplicate names, root protection, cycles and moves into descendants are rejected by the vfs crate and mapped unchanged.
 - An operation with no changes still returns its success result.
@@ -408,9 +411,9 @@ Queries never perform network access. A query on a locked vault still answers fr
 2. Prepare a change record for revision plus one with the injected clock and RNG.
 3. Encode, compress and encrypt it, then upload it with its structural name.
 4. List the location and resolve the same-revision race using provider creation time and suffix order.
-5. A win applies the record to the in-memory state and to SQLite in one database transaction.
+5. A win validates the record against the pure vault state first, applies the SQLite transaction next, writes thumbnails, and swaps the in-memory state. A retry of an already applied revision converges without a second mutation.
 6. A loss deletes the local record, downloads and applies the winner, rebases the local operations, and retries while the rebase is mergeable. A rebase conflict returns `app.sync.rebase_conflict` with `Conflict`.
-7. After the commit, verify the envelope key version. A rotation that finished in between re-encrypts and re-uploads the record under the current key.
+7. After the upload, re-read the envelope and call the sync commit verification. A rotation that changed the key version re-encodes and re-uploads the record under the current key before race resolution.
 8. Update the sync state and emit `SyncStateChanged`.
 
 ### 12.2 Polling
@@ -450,6 +453,7 @@ One `thiserror` enum. Each variant owns a stable code and maps to one of the nin
 | Envelope race lost | app.envelope.conflict | Conflict |
 | Recovery key malformed or checksum mismatch | app.recovery.invalid_key | UserActionRequired |
 | Recovery copy absent | app.recovery.copy_missing | NotFound |
+| Recovery copy predates the current vault key | app.recovery.copy_stale | UserActionRequired |
 | Recovery set generation failed | app.recovery.set_incomplete | UserActionRequired |
 | No connected account | app.account.none_connected | UserActionRequired |
 | Master account missing or not connected | app.account.master_missing | UserActionRequired |
@@ -458,6 +462,7 @@ One `thiserror` enum. Each variant owns a stable code and maps to one of the nin
 | Account not disconnected | app.account.not_disconnected | Conflict |
 | Master move has no other account | app.account.master_move_unavailable | UserActionRequired |
 | A removal or master move is already running | app.operation.in_progress | Conflict |
+| Commit attempted while synchronization is paused | app.sync.paused | Conflict |
 | Provider identifier unsupported | app.provider.unsupported | UserActionRequired |
 | Local file read or write | app.file.read / app.file.write | Transient |
 | File not found or not a file | app.file.not_found / app.node.not_file | NotFound |
@@ -587,7 +592,9 @@ Coverage: 85.89% line coverage measured with `cargo llvm-cov -p unifs-app --all-
 | Credentials | Stored only through `CredStore`; bootstrap slot before a vault identifier exists | technical-spec.md 7.7; refined here |
 | Keys | CBOR key blob in `CredStore`; session fallback only when the store is unavailable | technical-spec.md 7.7 |
 | Vault creation | Upload envelope, five recovery copies and snapshot revision zero before database initialization | technical-spec.md 8.1, 10.2 |
-| Initial account role | Lowest account identifier becomes master; the rest become secondary | refined here |
+| Initial account role | The first connected account becomes master; the second becomes backup; the rest become secondary | refined here |
+| Folder key version | A new folder records the current vault key version | refined here |
+| Default credential store | The operating-system keyring is the default on supported platforms; tests inject the memory store and `credstore_available` reflects the probe | technical-spec.md 7.7 |
 | Root node identity | The root folder uses the nil UUID so the frozen protocol can address it without a new query | protocol 5.5; refined here |
 | Unlock | Always re-reads the envelope and rebuilds from the newest valid snapshot plus records | technical-spec.md 12.4 |
 | Snapshot fallback | Corrupt newest snapshot falls back to the next lower valid snapshot | blueprint.md 13.4 |
@@ -598,7 +605,23 @@ Coverage: 85.89% line coverage measured with `cargo llvm-cov -p unifs-app --all-
 | Rotation set | The rotation replaces the recovery set and returns the new keys with the result | blueprint 4.8; refined here |
 | Rotation crash recovery | Journal states are persisted in SQLite; `resume_rotation` converges a pending dual- or single-key envelope and finishes the recovery set | technical-spec.md 7.8; blueprint 4.8 |
 | Backup location | The second connected account is the backup; every master commit mirrors vault and recovery objects and sets `backup_behind` on failure | technical-spec.md 8.6 |
-| Compaction | Runs after every master commit on the configured record and age triggers, never while a rotation is open | technical-spec.md 8.4 |
+| Compaction | Runs after every master commit on the configured record and age triggers, chooses winners with `unifs_sync::select_revision_winner`, and never runs while a rotation is open | technical-spec.md 8.4 |
+| Storage commit ordering | The engine leaves upload at `PartsVerified` and delete at `NodeRemoved`; the app commits the vault record and then finishes the journal | technical-spec.md 10.2, 10.6 |
+| Rotation close | A final change record clears the rotation op and records `RotationFinished`; snapshots preserve unrelated pending operations | technical-spec.md 11.4 |
+| Stale recovery copy | Verification against the newest authenticating snapshot runs before publishing; code `app.recovery.copy_stale` | blueprint 4.6, 13.2 |
+| Envelope verification | After every change-record upload the app re-reads the envelope and re-encodes under the current key when the key version changed | technical-spec.md 11.1 |
+| Object identity cleanup | Rotation deletes old snapshots and change records by provider object id, so duplicate names cannot preserve old-key copies | technical-spec.md 4.8, 8.1 |
+| Recovery replacement resume | Generated, uploaded and confirmed states are persisted; unconfirmed new copies roll back from the lookup IDs, and a confirmed replacement is completed | technical-spec.md 7.8 |
+| Recovery copy pruning | Old copies are pruned by a later completed replacement after the new keys were delivered; stale copies are refused before any envelope change | blueprint 4.7; refined here |
+| Envelope candidate walk | Unlock tries envelope candidates from highest revision down and accepts the highest authenticating one, tolerating decoy duplicates | technical-spec.md 12.4 |
+| Recovery duplicate copies | Every object matching a recovery lookup is tried; a decoy does not mask the usable copy | technical-spec.md 7.4 |
+| Master move verification | Every copied vault and recovery object is compared by size and provider checksum before source deletion | technical-spec.md 12.3 |
+| Bounded reads | Vault object downloads stop at the vault cap and migration ranges stop at the declared segment length | technical-spec.md 4.1, 14 |
+| Terminal upload journal | A completed upload journal row is removed after the vault commit so resumable bearer tokens do not persist | technical-spec.md 7.7, 10.2 |
+| Node names | Separators, NUL and control characters are rejected in addition to `.`/`..` and NFC checks | blueprint 7.2 |
+| Secret rendering | Crypto secret byte debug output is exactly `[redacted]` | technical-spec.md 4.4 |
+| Node visibility | Pending and deleting nodes are hidden from list, search and get | blueprint 17.3 |
+| Master accounts | Insert and update triggers enforce at most one master; rebuild restores the rotation marker from pending operations | technical-spec.md 9.1, 11.4 |
 | Account removal | Parts are migrated with a journaled copy/verify/commit/delete plan; master removal copies the complete vault and recovery set and swaps roles | technical-spec.md 12.2, 12.3 |
 | Media thumbnails | Image thumbnails rendered; video frames render through the injected `VideoFrameDecoder`; when no decoder is supplied the video metadata is still stored and the thumbnail is absent | media public API; injected adapter |
 | Storage and key-operation journals | SQLite adapters for the storage upload/delete/relocation journal, its reservations and the crypto password/rotation/recovery journals; orphan reservations are swept at startup | storage and crypto public APIs; database schema |

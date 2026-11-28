@@ -143,10 +143,66 @@ async fn resume_delete(state: &mut CoreState, operation_id: OperationId) -> Resu
         )
         .await
     };
-    let outcome = outcome?;
+    let mut outcome = outcome?;
     if state.db.node(outcome.file_id)?.is_some() {
         commit_ops(state, vec![VaultOp::NodeDeleted { node_id: outcome.file_id }]).await?;
     }
+    let at = state.clock.now()?;
+    {
+        let db_holder = std::sync::Mutex::new(&mut state.db);
+        let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+        unifs_storage::finish_delete(&mut outcome.journal, &storage, at)?;
+    }
+    Ok(())
+}
+
+async fn roll_forward_upload(
+    state: &mut CoreState,
+    journal: &unifs_storage::UploadJournal,
+) -> Result<(), AppError> {
+    let Some(node) = state.db.node(journal.file_id)? else {
+        return Ok(());
+    };
+    if node.record.status != NodeStatus::Pending {
+        return Ok(());
+    }
+    let mut parts = Vec::new();
+    for part in &journal.parts {
+        let (Some(provider_object_id), Some(cloud_object_name), Some(app_hash)) =
+            (part.provider_object_id.clone(), part.cloud_object_name, part.app_hash.clone())
+        else {
+            return Ok(());
+        };
+        parts.push(unifs_types::PartRecord {
+            file_id: journal.file_id,
+            part_index: part.plan.part_index,
+            byte_offset: part.plan.byte_offset,
+            byte_length: part.plan.byte_length,
+            account_id: part.plan.account_id,
+            provider_object_id,
+            cloud_object_name,
+            provider_hash: part.provider_hash.clone(),
+            app_hash: Some(app_hash),
+            provider_modified_at: part.provider_modified_at.clone().unwrap_or_else(|| {
+                unifs_types::ProviderTimestamp::from_provider_string(String::new())
+            }),
+            status: unifs_types::PartStatus::Verified,
+        });
+    }
+    let mut operations = Vec::new();
+    if !parts.is_empty() {
+        operations.push(VaultOp::PartsSet { file_id: journal.file_id, parts });
+    }
+    operations.push(VaultOp::NodeUpdated {
+        node_id: journal.file_id,
+        patch: unifs_types::NodeRecordPatch {
+            stored_size_bytes: Some(Some(journal.stored_size)),
+            status: Some(NodeStatus::Complete),
+            modified_at: Some(state.clock.now()?),
+            ..unifs_types::NodeRecordPatch::default()
+        },
+    });
+    commit_ops(state, operations).await?;
     Ok(())
 }
 
@@ -158,6 +214,22 @@ pub(crate) async fn recover_interrupted(state: &mut CoreState) -> Result<Recover
     };
     let entries = state.db.journal_entries(None)?;
     for entry in entries {
+        if entry.state == unifs_db::JournalState::Applied
+            && entry.kind == unifs_db::JournalKind::Upload
+        {
+            if let Ok(unifs_storage::JournalRecord::Upload(journal)) =
+                journal_codec::decode(&entry.payload)
+            {
+                if matches!(
+                    journal.state,
+                    unifs_storage::UploadState::VaultCommitted
+                        | unifs_storage::UploadState::Complete
+                ) {
+                    roll_forward_upload(state, &journal).await?;
+                }
+            }
+            continue;
+        }
         if entry.state != unifs_db::JournalState::Pending {
             continue;
         }

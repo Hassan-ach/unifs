@@ -151,7 +151,16 @@ pub(crate) fn rebuild_in(
     write_vault_id(conn, snapshot.vault_id)?;
     write_storage_config(conn, &snapshot.storage_config)?;
     write_pending_ops(conn, &snapshot.pending_ops)?;
-    write_rotation_marker(conn, None)?;
+    let rotation = snapshot
+        .pending_ops
+        .iter()
+        .find(|pending| pending.kind == unifs_types::PendingVaultOpKind::VaultKeyRotation)
+        .map(|pending| crate::model::RotationMarker {
+            scope: unifs_types::RotationScope::VaultKey,
+            device_id: pending.started_by_device,
+            started_at: pending.started_at,
+        });
+    write_rotation_marker(conn, rotation.as_ref())?;
     write_local_revision(conn, snapshot.revision)?;
 
     for account in &snapshot.accounts {

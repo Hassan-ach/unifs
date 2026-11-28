@@ -17,7 +17,7 @@ use unifs_storage::{
     RetryPolicy, StorageChange, StoredHasher, UploadEvent, UploadJournal, UploadPorts,
     UploadRequest, UploadState,
 };
-use unifs_support::AppConfig;
+use unifs_support::{AppConfig, Clock};
 use unifs_types::{FileId, ProviderObjectId};
 
 fn policy() -> RetryPolicy {
@@ -100,7 +100,7 @@ fn run_upload(
     let crypto = ContainerTransform;
     let mime = octet_stream_mime().expect("mime");
     let retry_policy = policy();
-    let outcome = block_on(upload(
+    let mut outcome = block_on(upload(
         UploadRequest {
             operation_id: operation,
             file_id: file,
@@ -125,6 +125,12 @@ fn run_upload(
         },
         providers,
     ))?;
+    assert_eq!(outcome.journal.state, UploadState::PartsVerified);
+    assert!(!reservations.rows().is_empty());
+    let at = clock.now().expect("clock");
+    unifs_storage::finish_upload(&mut outcome.journal, &journal, &reservations, at)?;
+    assert_eq!(outcome.journal.state, UploadState::Complete);
+    assert!(reservations.rows().is_empty());
     Ok(Uploaded { outcome, journal, reservations, commit })
 }
 
@@ -697,6 +703,9 @@ fn resume_delete_rolls_forward_from_a_persisted_state() {
     .expect("resume delete");
     assert_eq!(outcome.deleted_parts, 0);
     assert_eq!(commit.changes().len(), 1);
+    let mut journal = outcome.journal;
+    unifs_storage::finish_delete(&mut journal, &store, clock.now().expect("clock"))
+        .expect("finish delete");
     match store.records().first().expect("journal") {
         JournalRecord::Delete(journal) => {
             assert_eq!(journal.state, unifs_storage::DeleteState::Done)

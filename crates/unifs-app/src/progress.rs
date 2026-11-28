@@ -8,7 +8,7 @@ use unifs_protocol::{
 };
 use unifs_storage::{FlagSink, ProgressEvent, ProgressPhase, ProgressSink};
 use unifs_support::Clock;
-use unifs_types::{NodeId, Timestamp};
+use unifs_types::NodeId;
 
 use crate::ops::OperationRegistry;
 
@@ -44,8 +44,19 @@ impl BusProgress {
     }
 }
 
-fn protocol_phase(_phase: ProgressPhase) -> ProgressUnit {
-    ProgressUnit::Bytes
+fn protocol_phase(phase: ProgressPhase) -> ProgressUnit {
+    match phase {
+        ProgressPhase::Uploading
+        | ProgressPhase::Downloading
+        | ProgressPhase::Verifying
+        | ProgressPhase::Deleting
+        | ProgressPhase::Relocating => ProgressUnit::Bytes,
+        ProgressPhase::Planned
+        | ProgressPhase::Reserved
+        | ProgressPhase::Committing
+        | ProgressPhase::Done
+        | ProgressPhase::Flagged => ProgressUnit::Steps,
+    }
 }
 
 impl ProgressSink for BusProgress {
@@ -56,12 +67,14 @@ impl ProgressSink for BusProgress {
             unit: protocol_phase(event.phase),
         };
         self.operations.update_progress(self.request_id, progress);
-        let now = self.clock.now().unwrap_or(Timestamp { unix_ms: 0 });
-        let should_emit = self
-            .coalescer
-            .lock()
-            .map(|mut coalescer| coalescer.observe(now, progress).is_some())
-            .unwrap_or(true);
+        let should_emit = match self.clock.now() {
+            Ok(now) => self
+                .coalescer
+                .lock()
+                .map(|mut coalescer| coalescer.observe(now, progress).is_some())
+                .unwrap_or(true),
+            Err(_) => true,
+        };
         if !should_emit {
             return;
         }

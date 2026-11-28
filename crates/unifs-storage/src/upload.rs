@@ -47,6 +47,7 @@ pub struct UploadOutcome {
     pub stored_size: u64,
     pub app_hash: AppHash,
     pub parts: Vec<CommittedPart>,
+    pub journal: UploadJournal,
 }
 
 pub struct FinishedPart {
@@ -367,13 +368,14 @@ pub async fn upload(
             app_hash: app_hash.clone(),
             parts: committed.clone(),
         })?;
-        journal.apply(UploadEvent::VaultCommitted, now(ports.clock)?)?;
-        save(ports.journal, &journal)?;
-        release_plan(ports.reservations, &journal.operation_id)?;
-        journal.apply(UploadEvent::Finish, now(ports.clock)?)?;
-        save(ports.journal, &journal)?;
         emit(ports.progress, request.operation_id, ProgressPhase::Done, stored_size, stored_size);
-        Ok(UploadOutcome { file_id: request.file_id, stored_size, app_hash, parts: committed })
+        Ok(UploadOutcome {
+            file_id: request.file_id,
+            stored_size,
+            app_hash,
+            parts: committed,
+            journal: journal.clone(),
+        })
     }
     .await;
 
@@ -463,6 +465,42 @@ pub fn flag_reason_for_error(error: &Error) -> FlagReason {
         Error::Crypto(_) => FlagReason::DecodeFailed,
         _ => FlagReason::DecodeFailed,
     }
+}
+
+pub fn finish_upload(
+    journal: &mut UploadJournal,
+    store: &dyn JournalStore,
+    reservations: &dyn ReservationStore,
+    now: Timestamp,
+) -> Result<(), Error> {
+    if journal.state == UploadState::PartsVerified {
+        journal.apply(UploadEvent::VaultCommitted, now)?;
+        save(store, journal)?;
+        release_plan(reservations, &journal.operation_id)?;
+        journal.apply(UploadEvent::Finish, now)?;
+        save(store, journal)?;
+    }
+    Ok(())
+}
+
+pub fn abort_upload(
+    journal: &mut UploadJournal,
+    store: &dyn JournalStore,
+    reservations: &dyn ReservationStore,
+    now: Timestamp,
+) -> Result<(), Error> {
+    if matches!(
+        journal.state,
+        UploadState::Planned
+            | UploadState::Reserved
+            | UploadState::Uploading
+            | UploadState::PartsVerified
+    ) {
+        journal.apply(UploadEvent::Rollback, now)?;
+        save(store, journal)?;
+        release_plan(reservations, &journal.operation_id)?;
+    }
+    Ok(())
 }
 
 pub fn remaining_upload_parts(journal: &UploadJournal) -> Vec<&UploadPartJournal> {

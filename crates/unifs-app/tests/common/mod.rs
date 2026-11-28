@@ -125,6 +125,36 @@ pub fn build_harness_with_quota(quota: QuotaState) -> Harness {
     build_harness_with_parts(None, 1, clock, factory, credstore, files, browser)
 }
 
+pub fn build_harness_with_decoder(decoder: Arc<dyn unifs_app::VideoFrameDecoder>) -> Harness {
+    let clock: Arc<ManualClock> = Arc::new(build_manual_clock(START_MS).expect("clock"));
+    let factory = Arc::new(
+        build_factory(
+            Arc::clone(&clock) as Arc<dyn Clock>,
+            1,
+            true,
+            QuotaState::Finite { total_bytes: 10_000_000_000, used_bytes: 0 },
+        )
+        .expect("factory"),
+    );
+    let credstore = Arc::new(MemoryCredStore::new());
+    let files = Arc::new(MemoryFiles::new());
+    let browser = Arc::new(RecordingBrowser::new());
+    let app = UnifsAppBuilder::new()
+        .with_config(test_config())
+        .with_provider_factory(factory.clone())
+        .with_clock(Arc::clone(&clock) as Arc<dyn Clock>)
+        .with_rng(Box::new(build_fixed_rng(42)))
+        .with_credstore(credstore.clone())
+        .with_files(files.clone())
+        .with_browser(browser.clone())
+        .with_video_decoder(decoder)
+        .with_bus_capacity(128, 128, 512)
+        .build()
+        .expect("app");
+    let handle = app.handle();
+    Harness { app, handle, clock, factory, credstore, files, browser }
+}
+
 pub fn build_harness_with_config(config: AppConfig) -> Harness {
     let clock: Arc<ManualClock> = Arc::new(build_manual_clock(START_MS).expect("clock"));
     let factory = Arc::new(

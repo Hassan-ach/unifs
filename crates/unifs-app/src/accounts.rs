@@ -153,6 +153,7 @@ async fn connect_new(state: &mut CoreState, cancel: CancelFlag) -> Result<Comman
             record
         }
         None => {
+            state.pending_order.push(account_id);
             state.pending.insert(
                 account_id,
                 PendingAccount {

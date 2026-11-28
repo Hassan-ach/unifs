@@ -65,13 +65,16 @@ pub(crate) fn apply_record(
     state: &mut CoreState,
     record: &ChangeRecordHeader,
 ) -> Result<(), AppError> {
+    let session = state.session.as_ref().ok_or(AppError::VaultLocked)?;
+    if session.state.revision() >= record.revision {
+        return Ok(());
+    }
+    let next = session.state.clone().apply_change_record(record)?;
     let ids = operation_ids(record.revision, record.operations.len())?;
     let at = now(state)?;
     let outcomes = state.db.apply_change_record(record, &ids, at)?;
     let assets: Vec<_> = outcomes.into_iter().filter_map(|outcome| outcome.thumbnail).collect();
     write_thumbnails(state, &assets)?;
-    let session = state.session.as_ref().ok_or(AppError::VaultLocked)?;
-    let next = session.state.clone().apply_change_record(record)?;
     if let Some(session) = state.session.as_mut() {
         session.state = next;
     }
@@ -86,6 +89,9 @@ pub(crate) async fn commit_ops(
     state: &mut CoreState,
     operations: Vec<VaultOp>,
 ) -> Result<VaultRevision, AppError> {
+    if state.sync_paused {
+        return Err(AppError::SyncPaused);
+    }
     if operations.is_empty() {
         return Err(AppError::Sync(unifs_sync::Error::projection_apply()));
     }
@@ -113,7 +119,37 @@ pub(crate) async fn commit_ops(
             &encode_options(state),
             &mut state.rng,
         )?;
-        let uploaded = store.upload_vault_object(&intent.name.to_string(), &bytes).await?;
+        let mut uploaded = store.upload_vault_object(&intent.name.to_string(), &bytes).await?;
+        let envelopes = store.envelopes().await?;
+        if let Some(latest) = unifs_sync::select_envelope(&envelopes) {
+            let published = unifs_sync::EnvelopeHead {
+                revision: state
+                    .session
+                    .as_ref()
+                    .map(|session| session.envelope_revision)
+                    .unwrap_or(unifs_types::EnvelopeRevision(0)),
+                key_version,
+            };
+            let observed = unifs_sync::EnvelopeHead {
+                revision: latest.name.revision(),
+                key_version: state.session_state()?.vault_key_version(),
+            };
+            if let unifs_sync::CommitVerification::ReencryptAndReupload {
+                key_version: current_version,
+            } = unifs_sync::verify_commit(&published, &observed)
+            {
+                let current_key = keys.key_for_version(KeyPurpose::Vault, current_version)?;
+                let reencoded = encode_change_record(
+                    &intent.name,
+                    &intent.record,
+                    current_key,
+                    current_version,
+                    &encode_options(state),
+                    &mut state.rng,
+                )?;
+                uploaded = store.upload_vault_object(&intent.name.to_string(), &reencoded).await?;
+            }
+        }
         let local = unifs_sync::change_record_candidate(&uploaded)?;
         let listed = store.change_records().await?;
         match resolve_revision_race(&local, &listed)? {

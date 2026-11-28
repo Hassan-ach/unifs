@@ -51,6 +51,12 @@ async fn read_range(
             break;
         }
         bytes.extend_from_slice(&chunk);
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > length {
+            return Err(AppError::Storage(unifs_storage::Error::ProviderSizeMismatch {
+                expected: length,
+                actual: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+            }));
+        }
     }
     Ok(bytes)
 }
