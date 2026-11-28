@@ -58,11 +58,16 @@ fn borrowed_and_owned_text_convert_into_secrets() {
 }
 
 #[test]
-fn secret_round_trips_and_reencodes_identically() {
+fn secret_serializes_to_the_placeholder_and_never_the_value() {
     let secret = fixture_secret();
     round_trip(&secret);
+    let mut bytes = Vec::new();
+    ciborium::into_writer(&secret, &mut bytes).unwrap();
+    let rendered = String::from_utf8_lossy(&bytes);
+    assert!(rendered.contains("[secret]"));
+    assert!(!rendered.contains(SECRET_FIXTURE.trim()));
     let restored: SecretString = decoded(&secret);
-    assert_eq!(restored.expose_secret(), SECRET_FIXTURE.trim());
+    assert_eq!(restored.expose_secret(), "[secret]");
     assert_eq!(format!("{restored:?}"), REDACTION);
 }
 
@@ -83,5 +88,14 @@ proptest! {
         prop_assert_eq!(debug.as_str(), REDACTION);
         prop_assert_eq!(display.as_str(), REDACTION);
         prop_assert_eq!(secret.expose_secret(), text.as_str());
+    }
+
+    #[test]
+    fn arbitrary_text_encodes_to_the_same_placeholder_bytes(text in ".*") {
+        let mut reference = Vec::new();
+        ciborium::into_writer(&SecretString::new("[probe]"), &mut reference).unwrap();
+        let mut bytes = Vec::new();
+        ciborium::into_writer(&SecretString::new(text), &mut bytes).unwrap();
+        prop_assert_eq!(bytes, reference);
     }
 }

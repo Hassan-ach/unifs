@@ -175,6 +175,26 @@ fn secret_bearing_command_debug_never_contains_the_value() {
 }
 
 #[test]
+fn secret_bearing_command_serialization_never_contains_the_value() {
+    let text = SECRET_FIXTURE.trim();
+    for (command, _) in command_samples() {
+        if command.contains_secret() {
+            let mut bytes = Vec::new();
+            ciborium::into_writer(&command, &mut bytes).unwrap();
+            let rendered = String::from_utf8_lossy(&bytes);
+            assert!(!rendered.contains(text), "leaked secret from {command:?}");
+            assert!(rendered.contains("[secret]"), "missing placeholder for {command:?}");
+        }
+    }
+    let envelope = CommandEnvelope::new(request(), Command::UnlockVault { password: password() });
+    let mut bytes = Vec::new();
+    ciborium::into_writer(&envelope, &mut bytes).unwrap();
+    let rendered = String::from_utf8_lossy(&bytes);
+    assert!(!rendered.contains(text), "the envelope leaked the secret");
+    assert!(rendered.contains("[secret]"), "the envelope missed the placeholder");
+}
+
+#[test]
 fn envelope_carries_and_returns_the_request_identifier() {
     let envelope = CommandEnvelope::new(
         request(),

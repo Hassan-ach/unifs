@@ -113,7 +113,7 @@ All operations are pure, infallible or return `protocol::Error`; no operation pe
 | recovery_key_set_keys | `RecoveryKeySet` reference | Array of five secret references | — | — | — |
 | recovery_key_set_debug | `RecoveryKeySet` reference | Redacted text | — | Never contains a key value | — |
 
-`SecretString` implements serialization and deserialization so every message type has a round-trip test and a future in-process encoding mode costs nothing. This crate never serializes anything itself; secret-bearing commands remain confined to the in-process bus until a transport is explicitly added (technical-spec.md 5.2).
+`SecretString` deserializes freely but always serializes to the fixed `[secret]` placeholder, so every message shape has a round-trip test while the value never appears in any encoded form. This crate never serializes anything itself; secret-bearing commands remain confined to the in-process bus until a transport is explicitly added (technical-spec.md 5.2).
 
 ### 4.3 Envelopes and identity
 
@@ -420,7 +420,7 @@ The protocol version and the catalog are frozen by fixtures under the crate test
 4. Secret-bearing commands are exactly the six listed in 5.3; the command type reports this through `contains_secret`.
 5. Secret-bearing command results are exactly `RecoveryKeysRegenerated`; its key set redacts all five keys in `Debug`.
 6. Secret values never appear in error context, global events, the message catalog or logs.
-7. Serialization support exists for uniform testing only; no transport, daemon mode or IPC exists in this crate.
+7. Serialization support exists for uniform testing only, and the serialized form of a secret value is the fixed `[secret]` placeholder, never the value itself; no transport, daemon mode or IPC exists in this crate.
 
 ### 6.6 Progress coalescing
 
@@ -534,7 +534,7 @@ Ordered micro-features for TDD. Each starts with a failing test, is made green m
 | --- | --- | --- | --- | --- |
 | 1 | protocol_version_and_catalog | 4.1, 4.12, 5.2, 5.11 | unit, known-answer | Version equals 1 and the fixture; transparent integer round trip; catalog has every name exactly once and matches the fixture line for line |
 | 2 | secret_string_redaction | 4.2, 6.5, 9 | unit, property, security | Arbitrary text round-trips; `Debug` and `Display` equal the fixed marker and never contain the fixture value; empty secret; drop path does not panic |
-| 3 | recovery_key_set | 4.2, 5.4, 6.5, 9 | unit, security | Exactly five keys survive a round trip; debug of the set contains no key; deserialization rejects arrays of other lengths |
+| 3 | recovery_key_set | 4.2, 5.4, 6.5, 9 | unit, security | Five placeholder entries survive a round trip and no key value appears in the encoded form; debug of the set contains no key; deserialization rejects arrays of other lengths |
 | 4 | error_dto_values | 4.11, 5.10, 7 | unit, property, known-answer | Valid and invalid codes and tokens; decode rejects invalid free text; every protocol error maps to the fixed code and kind; context round-trips with each optional field |
 | 5 | command_catalog_and_envelope | 4.3, 4.4, 5.3, 5.1 | unit, known-answer | All seventeen commands round-trip; envelope stores and returns the request identifier; command kind one-to-one; secret-bearing classification exactly six |
 | 6 | command_idempotency | 4.3, 6.1 | unit, property | Equal identifiers replay regardless of command kind; different identifiers are first submissions; key wraps the identifier; property over arbitrary identifier pairs |
@@ -588,7 +588,7 @@ All fixtures are text. There is no binary golden file in this crate because the 
 | Per-request stream | Unbounded in-process channel; progress coalesced before sending | technical-spec.md 4.5, 5.2 |
 | Query reply | One-slot channel and consuming reply sender make a second reply inexpressible | technical-spec.md 5.1, 5.3 |
 | Secret type | Custom zeroizing `SecretString` rather than `secrecy`; redacted by construction | technical-spec.md 3.3, 4.4 |
-| Secret serialization | Derives exist for uniform testing and a possible in-process mode; no transport exists | technical-spec.md 5.2 |
+| Secret serialization | Serializes to the fixed `[secret]` placeholder so the value never reaches any encoded form; no transport exists | technical-spec.md 5.2 |
 | Recovery key result | Carries exactly five secrets and is per-request only | technical-spec.md 16 item 9; blueprint.md 4.5, 17.4 |
 | Recovery unlock | One command carries the recovery key and the mandatory new password | blueprint.md 4.6, 13.2 |
 | Error DTO | Validated code and token types, typed context, no free text | technical-spec.md 4.3, 4.4 |

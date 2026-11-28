@@ -46,22 +46,27 @@ fn key_set_round_trips_through_its_transparent_array_form() {
     round_trip(&set);
     let restored: RecoveryKeySet = decoded(&set);
     assert_eq!(restored.keys().len(), 5);
-    for (left, right) in restored.keys().iter().zip(keys().iter()) {
-        assert_eq!(left.expose_secret(), right.expose_secret());
+    for key in restored.keys() {
+        assert_eq!(key.expose_secret(), "[secret]");
     }
 }
 
 #[test]
-fn key_set_encodes_as_the_plain_array_of_strings() {
+fn key_set_encodes_as_the_plain_array_of_placeholders() {
     let set = RecoveryKeySet::new(keys());
     let plain = [
-        "alpha-key-0001".to_owned(),
-        "bravo-key-0002".to_owned(),
-        "charlie-key-0003".to_owned(),
-        "delta-key-0004".to_owned(),
-        "echo-key-0005".to_owned(),
+        "[secret]".to_owned(),
+        "[secret]".to_owned(),
+        "[secret]".to_owned(),
+        "[secret]".to_owned(),
+        "[secret]".to_owned(),
     ];
-    assert_eq!(cbor(&set), cbor(&plain));
+    let bytes = cbor(&set);
+    assert_eq!(bytes, cbor(&plain));
+    let rendered = String::from_utf8_lossy(&bytes);
+    for secret in keys() {
+        assert!(!rendered.contains(secret.expose_secret()));
+    }
 }
 
 #[test]
