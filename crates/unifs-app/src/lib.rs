@@ -28,6 +28,9 @@ mod sync_flow;
 mod sync_task;
 mod vault_flow;
 
+#[cfg(test)]
+mod unit_tests;
+
 pub use builder::{UnifsApp, UnifsAppBuilder};
 pub use error::AppError;
 pub use ports::{
