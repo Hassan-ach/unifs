@@ -30,13 +30,17 @@ async fn rollback_upload(
     let unifs_storage::JournalRecord::Upload(journal) = record else {
         return Ok(());
     };
+    let mut failure = None;
     for part in &journal.parts {
         if let Some(object_id) = &part.provider_object_id {
             let provider = state.provider(part.plan.account_id)?;
-            if provider.delete_object(object_id).await.is_err() {
-                let _ = provider.delete_object(object_id).await;
+            if let Err(error) = provider.delete_object(object_id).await {
+                failure = Some(AppError::Provider(error));
             }
         }
+    }
+    if let Some(error) = failure {
+        return Err(error);
     }
     let request =
         unifs_types::RequestId::from_uuid(uuid::Uuid::from_bytes(*operation_id.as_bytes()));
@@ -87,6 +91,7 @@ async fn recover_relocation(
                 | unifs_storage::RelocationState::Verified
         )
     {
+        let mut failure = None;
         for (index, segment) in journal.segments.iter().enumerate() {
             let name = crate::migration::object_name(
                 operation_id,
@@ -97,13 +102,19 @@ async fn recover_relocation(
             let object = unifs_provider_api::ObjectName::from_bytes(name.to_lower_hex().as_bytes())
                 .map_err(AppError::Provider)?;
             for object in provider.find_by_name(&location, &object).await? {
-                let _ = provider
+                if let Err(error) = provider
                     .delete_object(
                         &unifs_types::ProviderObjectId::parse_bytes(&object.provider_object_id)
                             .map_err(AppError::Types)?,
                     )
-                    .await;
+                    .await
+                {
+                    failure = Some(AppError::Provider(error));
+                }
             }
+        }
+        if let Some(error) = failure {
+            return Err(error);
         }
     }
     let request =
@@ -250,7 +261,12 @@ pub(crate) async fn recover_interrupted(state: &mut CoreState) -> Result<Recover
         }
         let record = match journal_codec::decode(&entry.payload) {
             Ok(record) => record,
-            Err(_) => continue,
+            Err(error) => {
+                tracing::warn!(code = %error.code(), "journal entry could not be decoded");
+                state.db.release_transaction(entry.operation_id)?;
+                state.db.mark_journal_failed(entry.operation_id, entry.updated_at)?;
+                continue;
+            }
         };
         match &record {
             unifs_storage::JournalRecord::Upload(journal)

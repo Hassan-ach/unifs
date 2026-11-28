@@ -344,7 +344,9 @@ pub(crate) async fn remove_secondary(
     }
     for part in &parts {
         if let Ok(provider) = state.provider(account_id) {
-            let _ = provider.delete_object(&part.provider_object_id).await;
+            if let Err(error) = provider.delete_object(&part.provider_object_id).await {
+                tracing::warn!(code = %error.code(), "the old migrated part could not be deleted");
+            }
         }
     }
     let at = now(state)?;

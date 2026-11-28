@@ -1179,6 +1179,124 @@ async fn newest_envelope_versions(
 }
 
 #[tokio::test]
+async fn a_failed_rollback_cleanup_keeps_the_journal_pending() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 1);
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.files.put("/in/source.txt", b"a durable upload source");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/source.txt")],
+            encryption: None,
+        })
+        .await;
+    let file = match common::completed(&upload) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let restarted = harness.restart(path.clone(), 1);
+    drop(harness);
+    let interrupted_file = NodeId::from_uuid(Uuid::new_v4());
+    let operation = unifs_storage::OperationId::from_bytes([32u8; 16]);
+    let request_id = RequestId::from_uuid(Uuid::from_bytes(*operation.as_bytes()));
+    let now = Timestamp { unix_ms: common::START_MS + 11 };
+    let account_id = {
+        let mut database = unifs_db::Database::open(&path).unwrap();
+        let parts = database.parts(file).unwrap();
+        let part = parts[0].clone();
+        let plan = unifs_storage::PlacementPlan {
+            stored_size: part.byte_length,
+            parts: vec![unifs_storage::PartPlan {
+                part_index: part.part_index,
+                byte_offset: part.byte_offset,
+                byte_length: part.byte_length,
+                account_id: part.account_id,
+            }],
+        };
+        let mut journal =
+            unifs_storage::UploadJournal::start(operation, interrupted_file, &plan, now);
+        journal.state = unifs_storage::UploadState::Uploading;
+        journal.parts[0].provider_object_id = Some(part.provider_object_id.clone());
+        journal.parts[0].confirmed_offset = part.byte_length;
+        journal.parts[0].provider_hash = part.provider_hash.clone();
+        journal.parts[0].app_hash = part.app_hash.clone();
+        journal.parts[0].provider_modified_at = Some(part.provider_modified_at.clone());
+        journal.parts[0].status = unifs_types::PartStatus::Verified;
+        let record = unifs_storage::JournalRecord::Upload(journal);
+        let payload = unifs_app::encode_storage_journal(&record).unwrap();
+        database.append_journal(request_id, unifs_db::JournalKind::Upload, &payload, now).unwrap();
+        database.reserve(request_id, part.account_id, part.byte_length).unwrap();
+        part.account_id
+    };
+    let credentials = restarted
+        .credstore
+        .load(&CredentialSlot::oauth_account(vault_id, account_id))
+        .unwrap()
+        .unwrap();
+    restarted
+        .factory
+        .arm_failure(credentials.as_bytes(), "delete_object", "provider.transient", None)
+        .unwrap();
+    let unlocked = restarted.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+    assert!(restarted.app.recover_interrupted().await.is_err());
+    let database = unifs_db::Database::open(&path).unwrap();
+    let entry = database.journal_entry(request_id).unwrap().unwrap();
+    assert_eq!(entry.state, unifs_db::JournalState::Pending);
+}
+
+#[tokio::test]
+async fn an_undecodable_journal_entry_fails_and_releases_its_reservation() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    harness.files.put("/in/source.txt", b"a durable upload source");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/source.txt")],
+            encryption: None,
+        })
+        .await;
+    let file = match common::completed(&upload) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let restarted = harness.restart(path.clone(), 0);
+    drop(harness);
+    let request_id = RequestId::from_uuid(Uuid::new_v4());
+    let now = Timestamp { unix_ms: common::START_MS + 12 };
+    {
+        let mut database = unifs_db::Database::open(&path).unwrap();
+        let part = database.parts(file).unwrap()[0].clone();
+        database
+            .append_journal(request_id, unifs_db::JournalKind::Upload, b"not a journal", now)
+            .unwrap();
+        database.reserve(request_id, part.account_id, 10).unwrap();
+    }
+    let unlocked = restarted.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+    restarted.app.recover_interrupted().await.unwrap();
+    let database = unifs_db::Database::open(&path).unwrap();
+    assert_eq!(
+        database.journal_entry(request_id).unwrap().unwrap().state,
+        unifs_db::JournalState::Failed
+    );
+    assert!(database
+        .reservations()
+        .unwrap()
+        .iter()
+        .all(|reservation| reservation.transaction_id != request_id));
+}
+
+#[tokio::test]
 async fn rotation_resumes_from_a_persisted_key_journal_after_restart() {
     let path = common::temp_database_path();
     let harness = common::build_harness_at(path.clone(), 0);
