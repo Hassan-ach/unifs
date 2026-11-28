@@ -683,8 +683,11 @@ fn the_dashboard_shows_stats_recovery_and_encryption(cx: &mut TestAppContext) {
         assert_eq!(window.find("dashboard-stat-recovery").value(), Some("3 of 5"));
         assert_eq!(window.find("dashboard-stat-encryption").value(), Some("Encrypted"));
         assert!(window.try_find("dashboard-flagged-empty").is_some());
+        assert!(window.try_find("dashboard-security-link").is_some());
+        window.click("dashboard-security-link", cx);
     })
     .expect("window");
+    wait_for_surface(cx, &core, handle, "security-title");
 }
 
 #[gpui_kit::test]

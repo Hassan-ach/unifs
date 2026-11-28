@@ -57,9 +57,41 @@ impl Workspace {
                     encryption,
                 )),
         );
+        let recovery_incomplete = self
+            .dashboard
+            .copies
+            .or(self.recovery_present)
+            .is_some_and(|(present, total)| present < total);
+        if recovery_incomplete || self.recovery.is_some() {
+            view = view.child(
+                Button::new("dashboard-security-link")
+                    .outline()
+                    .label("Review recovery in Security")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.select(super::Destination::Security, cx);
+                    })),
+            );
+        }
         if let Some(stats) = self.dashboard.stats.as_ref() {
             let mut rows = v_flex().gap_2();
             for (index, usage) in stats.accounts.iter().enumerate() {
+                let role = self
+                    .boot
+                    .accounts()
+                    .and_then(|accounts| {
+                        accounts.iter().find(|account| account.account_id == usage.account_id)
+                    })
+                    .map_or_else(|| "-".to_owned(), |account| format!("{:?}", account.role));
+                let capacity = usage.total_capacity_bytes.map_or_else(
+                    || dashboard::format_bytes(usage.used_capacity_bytes),
+                    |total| {
+                        format!(
+                            "{} of {}",
+                            dashboard::format_bytes(usage.used_capacity_bytes),
+                            dashboard::format_bytes(total)
+                        )
+                    },
+                );
                 rows = rows.child(
                     h_flex()
                         .id(("account-usage", index))
@@ -70,9 +102,10 @@ impl Workspace {
                         .border_1()
                         .border_color(cx.theme().border)
                         .child(Label::new(usage.account_id.to_string()))
+                        .child(Label::new(role))
+                        .child(Label::new(capacity))
                         .child(Label::new(format!(
-                            "{} used · {} reserved",
-                            dashboard::format_bytes(usage.used_capacity_bytes),
+                            "{} reserved",
                             dashboard::format_bytes(usage.reserved_bytes)
                         ))),
                 );
