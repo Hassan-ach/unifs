@@ -164,3 +164,67 @@ async fn a_failed_poll_is_logged_with_its_error_code() {
     assert!(text.contains("poll failed"), "a failed poll must be observable in the logs");
     assert!(text.contains("provider.transient"), "the stable error code must appear");
 }
+
+#[tokio::test]
+async fn a_failed_compaction_is_logged_with_its_error_code() {
+    let buffer = Arc::new(Mutex::new(Vec::new()));
+    let _ = tracing_subscriber::fmt()
+        .with_writer(Capture(Arc::clone(&buffer)))
+        .with_ansi(false)
+        .with_max_level(tracing::Level::TRACE)
+        .try_init();
+    let config = unifs_support::build_config([
+        ("sync.poll_interval", unifs_support::ConfigValue::U64(3_600_000)),
+        ("transport.max_retries", unifs_support::ConfigValue::U32(1)),
+        ("transport.piece_size", unifs_support::ConfigValue::U32(1)),
+        ("placement.headroom", unifs_support::ConfigValue::U64(0)),
+        ("argon2.memory_kib", unifs_support::ConfigValue::U32(19_456)),
+        ("argon2.iterations", unifs_support::ConfigValue::U32(2)),
+        ("argon2.parallelism", unifs_support::ConfigValue::U32(1)),
+        ("compaction.max_records", unifs_support::ConfigValue::U32(1)),
+    ])
+    .expect("config");
+    let harness = common::build_harness_with_config(config);
+    let connected = harness
+        .submit_and_wait(Command::ConnectAccount {
+            provider: unifs_types::ProviderId::Gdrive,
+            reconnect_account_id: None,
+        })
+        .await;
+    let account_id = match common::completed(&connected) {
+        CommandResult::AccountConnected { account } => account.account_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let created = harness
+        .submit_and_wait(Command::CreateVault {
+            password: SecretString::new(common::PASSWORD),
+            encryption_default: unifs_types::EncryptionMode::Plain,
+        })
+        .await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness
+        .submit_and_wait(Command::UnlockVault { password: SecretString::new(common::PASSWORD) })
+        .await;
+    let slot = unifs_credstore::CredentialSlot::oauth_account(vault_id, account_id);
+    let credentials = harness.credstore.load(&slot).expect("credentials").expect("present");
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "delete_object", "provider.transient", None)
+        .expect("arm");
+    let events = harness
+        .submit_and_wait(Command::CreateFolder {
+            parent_id: unifs_types::NodeId::from_uuid(uuid::Uuid::nil()),
+            name: "Docs".to_owned(),
+        })
+        .await;
+    assert!(matches!(common::completed(&events), CommandResult::FolderCreated { .. }));
+    let text = String::from_utf8_lossy(&buffer.lock().expect("buffer")).to_string();
+    assert!(
+        text.contains("compaction failed"),
+        "a failed compaction must be observable in the logs"
+    );
+    assert!(text.contains("provider.transient"), "the stable error code must appear");
+}

@@ -178,7 +178,9 @@ pub(crate) async fn commit_ops(
                 state.applied.record(intent.record.revision, name)?;
                 update_sync_state(state, intent.record.revision, intent.record.created_at)?;
                 let _ = crate::backup::mirror(state).await;
-                let _ = crate::compaction::maybe_compact(state).await;
+                if let Err(error) = crate::compaction::maybe_compact(state).await {
+                    tracing::warn!(code = %error.code(), kind = ?error.kind(), "compaction failed");
+                }
                 return Ok(intent.record.revision);
             }
             RevisionResolution::Lost(lost) => {
