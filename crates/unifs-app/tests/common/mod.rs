@@ -110,6 +110,19 @@ pub fn test_config_with_retries(retries: u32) -> AppConfig {
     .expect("config")
 }
 
+pub fn quiet_test_config() -> AppConfig {
+    build_config([
+        ("sync.poll_interval", ConfigValue::U64(3_600_000)),
+        ("transport.max_retries", ConfigValue::U32(1)),
+        ("transport.piece_size", ConfigValue::U32(1)),
+        ("placement.headroom", ConfigValue::U64(0)),
+        ("argon2.memory_kib", ConfigValue::U32(19_456)),
+        ("argon2.iterations", ConfigValue::U32(2)),
+        ("argon2.parallelism", ConfigValue::U32(1)),
+    ])
+    .expect("config")
+}
+
 pub fn build_harness() -> Harness {
     build_harness_with_quota(QuotaState::Finite { total_bytes: 10_000_000_000, used_bytes: 0 })
 }
@@ -153,6 +166,10 @@ pub fn build_harness_with_decoder(decoder: Arc<dyn unifs_app::VideoFrameDecoder>
         .expect("app");
     let handle = app.handle();
     Harness { app, handle, clock, factory, credstore, files, browser }
+}
+
+pub fn build_harness_quiet() -> Harness {
+    build_harness_with_config(quiet_test_config())
 }
 
 pub fn build_harness_with_config(config: AppConfig) -> Harness {

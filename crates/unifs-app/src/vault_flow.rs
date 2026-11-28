@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use unifs_crypto::{
     derive_recovery_lookup, open_envelope, open_recovery_copy, seal_envelope, seal_recovery_copy,
-    Argon2Limits, Argon2Policy, EnvelopeKeys, KeyPurpose, PasswordChangeEvent,
+    Argon2Limits, Argon2Policy, ContainerHeader, EnvelopeKeys, KeyPurpose, PasswordChangeEvent,
     PasswordChangeJournal, RecoveryKey, RecoveryReplacementEvent, RecoveryReplacementJournal,
     RotationEvent, RotationJournal, SecretKey, VersionedKey,
 };
@@ -17,11 +17,15 @@ use unifs_types::{
 };
 use unifs_vault::{EnvelopeObjectName, SnapshotObjectName, VaultObjectName};
 
-use crate::commit::{decode_limits, encode_options, load_store, now, update_sync_state};
+use crate::commit::{
+    apply_record, decode_limits, encode_options, load_store, now, update_sync_state,
+};
 use crate::error::AppError;
 use crate::ids::new_uuid;
 use crate::objects::VaultStore;
 use crate::state::{AccountRuntime, CoreState, VaultSession};
+
+const MAX_ROTATION_CONVERGENCE: u32 = 8;
 
 pub(crate) fn argon2_limits(state: &CoreState) -> Argon2Limits {
     Argon2Limits::from_config(&state.config)
@@ -808,6 +812,105 @@ pub(crate) async fn regenerate_recovery(
     Ok(CommandResult::RecoveryKeysRegenerated { keys: RecoveryKeySet::new(secrets) })
 }
 
+async fn write_rotation_snapshot(
+    state: &mut CoreState,
+    store: &VaultStore,
+    new_version: KeyVersion,
+    new_key: &SecretKey,
+    envelope_revision: EnvelopeRevision,
+) -> Result<unifs_provider_api::ObjectInfo, AppError> {
+    let revision = state.session_state()?.revision();
+    let mut payload = state.session_state()?.to_snapshot_payload(now(state)?);
+    payload.vault_key_version = new_version;
+    let snapshot_name = SnapshotObjectName::new(revision);
+    let snapshot_bytes = unifs_vault::encode_snapshot(
+        &snapshot_name,
+        &payload,
+        new_key,
+        &encode_options(state),
+        &mut state.rng,
+    )?;
+    let uploaded = store.upload_vault_object(&snapshot_name.to_string(), &snapshot_bytes).await?;
+    let new_state = unifs_vault::VaultState::from_snapshot(payload)?;
+    if let Some(session) = state.session.as_mut() {
+        session.state = new_state;
+        session.envelope_revision = envelope_revision;
+    }
+    Ok(uploaded)
+}
+
+async fn apply_newer_rotation_records(
+    state: &mut CoreState,
+    store: &VaultStore,
+    keys: &EnvelopeKeys,
+    candidates: &[unifs_sync::RevisionCandidate],
+    above: VaultRevision,
+) -> Result<(), AppError> {
+    let mut revisions: Vec<u64> = candidates
+        .iter()
+        .map(|candidate| candidate.name.revision().0)
+        .filter(|revision| *revision > above.0)
+        .collect();
+    revisions.sort_unstable();
+    revisions.dedup();
+    let vault_id = state.session_state()?.vault_id();
+    let mut expected = above.0.saturating_add(1);
+    for revision in revisions {
+        if revision > expected {
+            return Err(AppError::SyncPaused);
+        }
+        let winner = unifs_sync::select_revision_winner(candidates, VaultRevision(revision))
+            .ok_or(AppError::SyncPaused)?;
+        let bytes = store.download(&winner.object).await?;
+        let header = ContainerHeader::decode(&bytes)?;
+        let key_version = header.key_version();
+        let key = keys
+            .key_for_version(KeyPurpose::Vault, key_version)
+            .map_err(|_| AppError::SyncStaleKey)?;
+        let record = unifs_vault::decode_change_record(
+            &winner.name,
+            key,
+            key_version,
+            vault_id,
+            &bytes,
+            &decode_limits(),
+        )?;
+        apply_record(state, &record)?;
+        state.applied.record(record.revision, winner.name)?;
+        update_sync_state(state, record.revision, record.created_at)?;
+        expected = revision.saturating_add(1);
+    }
+    Ok(())
+}
+
+async fn converge_rotation_snapshot(
+    state: &mut CoreState,
+    store: &VaultStore,
+    keys: &EnvelopeKeys,
+    new_version: KeyVersion,
+    new_key: &SecretKey,
+    envelope_revision: EnvelopeRevision,
+) -> Result<(VaultRevision, unifs_provider_api::ObjectInfo), AppError> {
+    let mut uploaded =
+        write_rotation_snapshot(state, store, new_version, new_key, envelope_revision).await?;
+    for _ in 0..MAX_ROTATION_CONVERGENCE {
+        let revision = state.session_state()?.revision();
+        let candidates = store.change_records().await?;
+        if !candidates.iter().any(|candidate| candidate.name.revision().0 > revision.0) {
+            return Ok((revision, uploaded));
+        }
+        apply_newer_rotation_records(state, store, keys, &candidates, revision).await?;
+        uploaded =
+            write_rotation_snapshot(state, store, new_version, new_key, envelope_revision).await?;
+    }
+    let revision = state.session_state()?.revision();
+    let candidates = store.change_records().await?;
+    if candidates.iter().any(|candidate| candidate.name.revision().0 > revision.0) {
+        return Err(AppError::SyncPaused);
+    }
+    Ok((revision, uploaded))
+}
+
 async fn rotate_inner(
     state: &mut CoreState,
     request_id: unifs_types::RequestId,
@@ -918,25 +1021,9 @@ async fn rotate_inner(
         &[],
     )?;
 
-    let session = state.session.as_ref().ok_or(AppError::VaultLocked)?;
-    let revision = session.state.revision();
-    let mut payload = session.state.to_snapshot_payload(now(state)?);
-    payload.vault_key_version = new_version;
-    let snapshot_name = SnapshotObjectName::new(revision);
-    let snapshot_bytes = unifs_vault::encode_snapshot(
-        &snapshot_name,
-        &payload,
-        &new_key,
-        &encode_options(state),
-        &mut state.rng,
-    )?;
-    let uploaded_snapshot =
-        store.upload_vault_object(&snapshot_name.to_string(), &snapshot_bytes).await?;
-    let new_state = unifs_vault::VaultState::from_snapshot(payload.clone())?;
-    if let Some(session) = state.session.as_mut() {
-        session.state = new_state;
-        session.envelope_revision = dual_revision;
-    }
+    let (revision, uploaded_snapshot) =
+        converge_rotation_snapshot(state, &store, &dual_keys, new_version, &new_key, dual_revision)
+            .await?;
     journal.apply(RotationEvent::SnapshotWritten)?;
     state.persist_key_journal(
         request_id,
@@ -944,15 +1031,15 @@ async fn rotate_inner(
         "new_snapshot_written",
         &[],
     )?;
-    for (name, object) in store.snapshots().await? {
-        if object.provider_object_id != uploaded_snapshot.provider_object_id
-            || name.revision() != revision
-        {
+    for (_, object) in store.snapshots().await? {
+        if object.provider_object_id != uploaded_snapshot.provider_object_id {
             store.delete(&object).await?;
         }
     }
     for candidate in store.change_records().await? {
-        store.delete(&candidate.object).await?;
+        if candidate.name.revision() <= revision {
+            store.delete(&candidate.object).await?;
+        }
     }
     journal.apply(RotationEvent::OldKeyObjectsRemoved)?;
     state.persist_key_journal(

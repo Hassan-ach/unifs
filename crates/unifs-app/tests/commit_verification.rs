@@ -7,15 +7,21 @@ use unifs_crypto::{
     decode_keys_blob, encode_keys_blob, seal_envelope, Argon2Limits, Argon2Policy, ContainerHeader,
     EnvelopeKeys, KeyPurpose, SecretKey, VersionedKey,
 };
-use unifs_protocol::{Command, CommandResult, Query, QueryReply, QueryResult, SecretString};
+use unifs_protocol::{
+    Command, CommandResult, Query, QueryReply, QueryResult, RequestEvent, SecretString,
+};
 use unifs_provider_api::{
     CancelFlag, LocationKind, MimeType, ObjectInfo, ObjectName, PageRequest, ProviderFactory,
     ProviderObjectId, StorageProvider,
 };
-use unifs_types::{EncryptionMode, EnvelopeRevision, KeyVersion, NodeId, ProviderId, VaultId};
+use unifs_support::Clock;
+use unifs_types::{
+    DeviceId, EncryptionMode, EnvelopeRevision, KeyVersion, NodeId, NodeKind, NodeRecord,
+    NodeStatus, ProviderId, VaultId, VaultOp, VaultRevision,
+};
 use unifs_vault::{
-    decode_snapshot, encode_snapshot, DecodeLimits, EncodeOptions, EnvelopeObjectName,
-    SnapshotObjectName,
+    decode_change_record, decode_snapshot, encode_snapshot, DecodeLimits, EncodeOptions,
+    EnvelopeObjectName, SnapshotObjectName, VaultState,
 };
 use uuid::Uuid;
 
@@ -378,6 +384,177 @@ async fn a_commit_fails_fast_when_the_keyring_no_longer_holds_the_session_key_ve
     let handle = cloud_handle(&harness, vault_id).await;
     let objects = listed_objects(&*handle.provider, &handle.vault).await;
     assert!(change_records(&objects).is_empty(), "a refused commit must not upload anything");
+}
+
+async fn replay_cloud_state(
+    handle: &CloudHandle,
+    vault_id: VaultId,
+    keys: &EnvelopeKeys,
+) -> VaultState {
+    let objects = listed_objects(&*handle.provider, &handle.vault).await;
+    let mut newest: Option<(VaultRevision, SnapshotObjectName, ObjectInfo)> = None;
+    for object in &objects {
+        let Ok(text) = std::str::from_utf8(&object.name) else {
+            continue;
+        };
+        let Ok(name) = SnapshotObjectName::parse(text) else {
+            continue;
+        };
+        if newest.as_ref().is_none_or(|(revision, _, _)| name.revision() > *revision) {
+            newest = Some((name.revision(), name, object.clone()));
+        }
+    }
+    let (_, snapshot_name, snapshot_object) = newest.expect("snapshot present");
+    let snapshot_id = ProviderObjectId::parse_bytes(&snapshot_object.provider_object_id)
+        .expect("snapshot identifier");
+    let bytes = read_object(&*handle.provider, &snapshot_id).await;
+    let header = ContainerHeader::decode(&bytes).expect("snapshot header");
+    let key = keys.key_for_version(KeyPurpose::Vault, header.key_version()).expect("vault key");
+    let payload =
+        decode_snapshot(&snapshot_name, key, vault_id, &bytes, &DecodeLimits::new(DECODE_LIMIT))
+            .expect("snapshot decode");
+    let mut state = VaultState::from_snapshot(payload).expect("vault state");
+    let mut records = Vec::new();
+    for object in change_records(&objects) {
+        let candidate = unifs_sync::change_record_candidate(object).expect("change candidate");
+        let id = ProviderObjectId::parse_bytes(&object.provider_object_id).expect("record id");
+        let bytes = read_object(&*handle.provider, &id).await;
+        let header = ContainerHeader::decode(&bytes).expect("record header");
+        let key =
+            keys.key_for_version(KeyPurpose::Vault, header.key_version()).expect("record key");
+        records.push(
+            decode_change_record(
+                &candidate.name,
+                key,
+                header.key_version(),
+                vault_id,
+                &bytes,
+                &DecodeLimits::new(DECODE_LIMIT),
+            )
+            .expect("record decode"),
+        );
+    }
+    records.sort_by_key(|record| record.revision.0);
+    for record in records {
+        state = state.apply_change_record(&record).expect("replay");
+    }
+    state
+}
+
+async fn publish_foreign_folder_commit(
+    harness: &common::Harness,
+    vault_id: VaultId,
+    name: &str,
+) -> VaultRevision {
+    let keys = load_vault_keys(harness, vault_id);
+    let config = common::test_config();
+    let handle = cloud_handle(harness, vault_id).await;
+    let state = replay_cloud_state(&handle, vault_id, &keys).await;
+    let mut rng = unifs_testkit::build_fixed_rng(82);
+    let at = harness.clock.now().expect("clock");
+    let record = NodeRecord {
+        node_id: NodeId::from_uuid(Uuid::new_v4()),
+        parent_id: Some(root_id()),
+        kind: NodeKind::Folder,
+        name: name.to_owned(),
+        created_at: at,
+        modified_at: at,
+        mime_type: None,
+        size_bytes: None,
+        stored_size_bytes: None,
+        encryption_mode: EncryptionMode::Plain,
+        key_version: KeyVersion(1),
+        provider_hash: None,
+        app_hash: None,
+        status: NodeStatus::Complete,
+        media_metadata: None,
+        inline_thumbnail: None,
+    };
+    let intent = unifs_sync::prepare_change_record(
+        &state,
+        DeviceId::from_uuid(Uuid::new_v4()),
+        vec![VaultOp::NodeCreated { record }],
+        &*harness.clock,
+        &mut rng,
+    )
+    .expect("foreign commit intent");
+    let newest =
+        keys.vault_keys().iter().map(|entry| entry.version().0).max().expect("vault key list");
+    let key = keys.key_for_version(KeyPurpose::Vault, KeyVersion(newest)).expect("vault key");
+    let bytes = unifs_vault::encode_change_record(
+        &intent.name,
+        &intent.record,
+        key,
+        KeyVersion(newest),
+        &encode_options_of(&config),
+        &mut rng,
+    )
+    .expect("foreign record encode");
+    upload_named(&*handle.provider, &handle.vault, &intent.name.to_string(), &bytes).await;
+    intent.record.revision
+}
+
+#[tokio::test]
+async fn rotation_keeps_a_foreign_commit_that_lands_after_the_rotation_started() {
+    let harness = common::build_harness_quiet();
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.submit_and_wait(unlock_command(common::PASSWORD)).await;
+
+    let local = harness.submit_and_wait(create_folder_command("Local")).await;
+    assert!(matches!(common::completed(&local), CommandResult::FolderCreated { .. }));
+
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    let credentials = harness
+        .credstore
+        .load(&CredentialSlot::oauth_account(vault_id, accounts[0].account_id))
+        .expect("credstore load")
+        .expect("oauth credentials present");
+
+    harness
+        .factory
+        .arm_failure_after(credentials.as_bytes(), "begin_upload", "provider.transient", None, 1)
+        .expect("arm the dual-envelope upload");
+    let failed = harness
+        .submit_and_wait(Command::RotateVaultKey { password: SecretString::new(common::PASSWORD) })
+        .await;
+    assert!(matches!(common::terminal(&failed), RequestEvent::Failed(_)));
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "revoke", "provider.transient", None)
+        .expect("disarm the staged failure");
+
+    let foreign_revision = publish_foreign_folder_commit(&harness, vault_id, "Foreign").await;
+    assert_eq!(foreign_revision, VaultRevision(3));
+
+    let resumed = harness
+        .app
+        .resume_rotation(&SecretString::new(common::PASSWORD))
+        .await
+        .expect("rotation resume");
+    assert!(matches!(resumed, CommandResult::VaultKeyRotated { .. }));
+
+    let unlocked = harness.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+    match harness.query(Query::ListFolder { parent_id: root_id() }).await {
+        QueryReply::Ok(QueryResult::FolderListing(listing)) => {
+            let names: Vec<&str> =
+                listing.entries.iter().map(|entry| entry.name.as_str()).collect();
+            assert!(names.contains(&"Local"), "the rotation lost its own change: {names:?}");
+            assert!(
+                names.contains(&"Foreign"),
+                "the rotation deleted a concurrent commit: {names:?}"
+            );
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
 }
 
 #[tokio::test]
