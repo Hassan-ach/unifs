@@ -97,7 +97,22 @@ impl Workspace {
         let Some(parent_id) = self.files.folder else {
             return;
         };
-        match self.ports.dialogs().pick_files() {
+        let dialogs = self.ports.dialogs().clone();
+        let picked = dialogs.pick_files(cx);
+        let task = cx.spawn(async move |this, cx| {
+            let picked = picked.await;
+            let _ = this.update(cx, |this, cx| this.apply_upload_pick(parent_id, picked, cx));
+        });
+        self.tasks.push(task);
+    }
+
+    fn apply_upload_pick(
+        &mut self,
+        parent_id: unifs_types::NodeId,
+        picked: Result<Option<Vec<std::path::PathBuf>>, crate::Error>,
+        cx: &mut Context<Self>,
+    ) {
+        match picked {
             Ok(None) => {}
             Ok(Some(paths)) if paths.is_empty() => {}
             Ok(Some(paths)) => {
@@ -119,12 +134,28 @@ impl Workspace {
         if entry.kind != unifs_types::NodeKind::File {
             return;
         }
-        match self.ports.dialogs().pick_save_path(&entry.name) {
+        let file_id = entry.node_id;
+        let dialogs = self.ports.dialogs().clone();
+        let picked = dialogs.pick_save_path(cx, &entry.name);
+        let task = cx.spawn(async move |this, cx| {
+            let picked = picked.await;
+            let _ = this.update(cx, |this, cx| this.apply_download_pick(file_id, picked, cx));
+        });
+        self.tasks.push(task);
+    }
+
+    fn apply_download_pick(
+        &mut self,
+        file_id: unifs_types::NodeId,
+        picked: Result<Option<std::path::PathBuf>, crate::Error>,
+        cx: &mut Context<Self>,
+    ) {
+        match picked {
             Ok(None) => {}
             Ok(Some(destination)) => {
                 self.submit(
-                    Command::DownloadFile { file_id: entry.node_id, destination },
-                    Intent::Download(entry.node_id),
+                    Command::DownloadFile { file_id, destination },
+                    Intent::Download(file_id),
                     cx,
                 );
             }

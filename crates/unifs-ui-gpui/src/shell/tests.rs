@@ -305,6 +305,7 @@ fn a_wrong_password_stays_beside_the_field(cx: &mut TestAppContext) {
         window.click("unlock-submit", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
@@ -349,6 +350,7 @@ fn a_recovery_key_unlock_requires_a_matching_new_password(cx: &mut TestAppContex
         window.click("unlock-recovery-submit", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     assert!(core.commands().is_empty());
     cx.update_window(handle, |_, window, cx| {
@@ -384,6 +386,7 @@ fn an_invalid_recovery_key_stays_beside_the_field(cx: &mut TestAppContext) {
         window.click("unlock-recovery-submit", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     assert_eq!(
@@ -433,6 +436,7 @@ fn unlocking_with_a_recovery_key_opens_the_replacement_keys(cx: &mut TestAppCont
         window.click("unlock-recovery-submit", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     assert_eq!(
@@ -454,6 +458,7 @@ fn unlocking_with_a_recovery_key_opens_the_replacement_keys(cx: &mut TestAppCont
         window.click("recovery-confirm", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
@@ -478,6 +483,7 @@ fn entering_the_password_commits_the_unlock_and_reaches_the_workspace(cx: &mut T
         window.press("enter", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     wait_for_surface(cx, &core, handle, "destination-title");
@@ -498,6 +504,7 @@ fn unlocking_with_an_empty_password_submits_nothing(cx: &mut TestAppContext) {
         window.click("unlock-submit", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     assert!(core.commands().is_empty());
     cx.update_window(handle, |_, window, cx| {
@@ -556,6 +563,7 @@ fn connecting_an_account_disables_the_action_and_routes_to_the_choice(cx: &mut T
         window.click("boot-connect", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     assert_eq!(core.commands().len(), 1);
     assert_eq!(
@@ -584,6 +592,7 @@ fn a_failed_connect_shows_the_catalog_message_and_re_enables_the_action(cx: &mut
         window.click("boot-connect", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     assert_eq!(core.commands().len(), 1, "the connect action was submitted");
@@ -601,6 +610,7 @@ fn a_failed_connect_shows_the_catalog_message_and_re_enables_the_action(cx: &mut
         window.click("boot-connect", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     assert_eq!(core.commands().len(), 2, "the action is available again");
 }
@@ -629,6 +639,7 @@ fn a_password_mismatch_keeps_the_create_form_without_submitting(cx: &mut TestApp
         window.click("setup-submit", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     assert!(core.commands().is_empty());
     cx.update_window(handle, |_, window, cx| {
@@ -837,6 +848,7 @@ fn creating_a_folder_submits_the_parent_and_name(cx: &mut TestAppContext) {
         window.click("files-new-folder-submit", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     let submitted = core.commands();
@@ -913,6 +925,7 @@ fn renaming_the_selected_row_prefills_and_submits_the_name(cx: &mut TestAppConte
         window.click("files-rename-submit", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     match &core.commands().first().expect("command").1 {
@@ -973,6 +986,7 @@ fn deleting_the_selected_row_requires_naming_it_first(cx: &mut TestAppContext) {
         window.click("ok", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     match &core.commands().first().expect("command").1 {
@@ -1047,6 +1061,7 @@ fn moving_the_selected_row_uses_a_lazy_folder_picker(cx: &mut TestAppContext) {
         window.click("files-move-submit", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     match &core.commands().first().expect("command").1 {
@@ -1106,6 +1121,7 @@ fn uploading_reports_progress_and_refreshes_the_listing(cx: &mut TestAppContext)
         window.click("files-upload", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     assert!(core.commands().is_empty(), "an empty pick is a no-op");
 
@@ -1125,6 +1141,7 @@ fn uploading_reports_progress_and_refreshes_the_listing(cx: &mut TestAppContext)
         window.click("files-upload", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     let command = core.commands().first().expect("command").clone();
@@ -1170,6 +1187,7 @@ fn cancelling_an_upload_sends_the_cancel_command_for_its_request(cx: &mut TestAp
         window.click("files-upload", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     let upload_id = core.commands().first().expect("command").0;
@@ -1183,6 +1201,7 @@ fn cancelling_an_upload_sends_the_cancel_command_for_its_request(cx: &mut TestAp
         window.click(format!("operation-cancel-{upload_id}"), cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     let commands = core.commands();
@@ -1240,6 +1259,7 @@ fn downloading_reports_the_written_bytes_and_shows_a_notice(cx: &mut TestAppCont
         window.click("files-download", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     assert_eq!(dialogs.suggested_names(), vec!["Report.txt".to_owned()]);
@@ -1313,6 +1333,7 @@ fn an_integrity_failure_flags_the_downloaded_row_and_shows_the_error(cx: &mut Te
         window.click("files-download", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     core.pump();
@@ -1378,6 +1399,7 @@ fn changing_the_password_submits_both_secrets_and_reports_success(cx: &mut TestA
         window.click("security-change-submit", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     match &core.commands().first().expect("command").1 {
@@ -1416,6 +1438,7 @@ fn a_password_change_requires_the_new_pair_to_match(cx: &mut TestAppContext) {
         window.click("security-change-submit", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     assert!(core.commands().is_empty());
     cx.update_window(handle, |_, window, cx| {
@@ -1450,6 +1473,7 @@ fn a_wrong_current_password_stays_beside_the_field(cx: &mut TestAppContext) {
         window.click("security-change-submit", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
@@ -1484,6 +1508,7 @@ fn regenerating_recovery_keys_opens_the_new_keys_for_confirmation(cx: &mut TestA
         window.click("security-regenerate-submit", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     match &core.commands().first().expect("command").1 {
@@ -1503,6 +1528,7 @@ fn regenerating_recovery_keys_opens_the_new_keys_for_confirmation(cx: &mut TestA
         window.click("recovery-confirm", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     assert!(cx.update(|cx| view.read(cx).recovery.is_none()));
@@ -1541,6 +1567,7 @@ fn rotating_the_vault_key_warns_then_opens_the_new_keys(cx: &mut TestAppContext)
         window.click("security-rotate-submit", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     match &core.commands().first().expect("command").1 {
@@ -1581,6 +1608,7 @@ fn the_dashboard_lists_operations_with_a_cancel_action(cx: &mut TestAppContext) 
         window.click("files-upload", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     let upload_id = core.commands().first().expect("command").0;
@@ -1607,6 +1635,7 @@ fn the_dashboard_lists_operations_with_a_cancel_action(cx: &mut TestAppContext) 
         window.click(format!("activity-cancel-{upload_id}"), cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     match &core.commands().last().expect("cancel command").1 {
@@ -1898,6 +1927,7 @@ fn secrets_stay_in_masked_fields_and_the_keys_surface_then_drop_on_lock(cx: &mut
         window.click("unlock-submit", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     assert!(cx.update(|cx| view.read(cx).recovery.is_some()));
@@ -1982,6 +2012,7 @@ fn a_failed_keys_confirmation_keeps_the_surface_and_retry(cx: &mut TestAppContex
         window.click("setup-submit", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     wait_for_surface(cx, &core, handle, "recovery-confirm");
@@ -1994,6 +2025,7 @@ fn a_failed_keys_confirmation_keeps_the_surface_and_retry(cx: &mut TestAppContex
         window.click("recovery-confirm", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     assert!(cx.update(|cx| view
@@ -2040,6 +2072,7 @@ fn the_settings_screen_shows_session_info_and_sets_encryption(cx: &mut TestAppCo
         window.click("settings-encryption", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     assert_eq!(
@@ -2069,6 +2102,7 @@ fn the_accounts_screen_lists_connects_and_disconnects(cx: &mut TestAppContext) {
         window.click("accounts-connect", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     assert_eq!(
         core.commands().last().map(|entry| entry.1.kind()),
@@ -2093,6 +2127,7 @@ fn the_accounts_screen_lists_connects_and_disconnects(cx: &mut TestAppContext) {
         window.click("ok", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     assert_eq!(
         core.commands().last().map(|entry| entry.1.kind()),
@@ -2128,6 +2163,7 @@ fn a_disconnected_account_can_be_removed_after_naming_it(cx: &mut TestAppContext
         window.click("ok", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     assert_eq!(
         core.commands().last().map(|entry| entry.1.kind()),
@@ -2200,6 +2236,7 @@ fn creating_a_vault_shows_the_keys_and_requires_confirmation(cx: &mut TestAppCon
         window.click("setup-submit", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     assert_eq!(core.commands().len(), 1);
@@ -2223,6 +2260,7 @@ fn creating_a_vault_shows_the_keys_and_requires_confirmation(cx: &mut TestAppCon
         window.click("recovery-confirm", cx);
     })
     .expect("window");
+    cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {

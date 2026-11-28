@@ -120,7 +120,7 @@ mod tests {
 
     use super::*;
     use crate::error::Error as UiError;
-    use crate::ports::{Clock, FileDialogs};
+    use crate::ports::Clock;
     use crate::testing::{FakeClock, FakeCore, FakeDialogs, FakeIdentifiers};
 
     fn request_id(index: u8) -> RequestId {
@@ -253,8 +253,8 @@ mod tests {
 
         let dialogs = FakeDialogs::new();
         dialogs.set_pick_files(Some(vec!["/in/a.txt".into()]));
-        assert!(dialogs.pick_files().expect("pick").is_some());
+        assert!(dialogs.take_pick_files().expect("pick").is_some());
         dialogs.fail_next();
-        assert!(dialogs.pick_files().is_err());
+        assert!(dialogs.take_pick_files().is_err());
     }
 }

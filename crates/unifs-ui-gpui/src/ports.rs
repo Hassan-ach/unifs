@@ -1,5 +1,9 @@
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
+
+use gpui_kit::App;
 
 use unifs_types::{RequestId, Timestamp};
 
@@ -9,10 +13,12 @@ pub trait IdentifierSource: Send + Sync {
     fn next_request_id(&self) -> Result<RequestId, Error>;
 }
 
-pub trait FileDialogs: Send + Sync {
-    fn pick_files(&self) -> Result<Option<Vec<PathBuf>>, Error>;
+pub type DialogFuture<T> = Pin<Box<dyn Future<Output = Result<Option<T>, Error>> + 'static>>;
 
-    fn pick_save_path(&self, suggested_name: &str) -> Result<Option<PathBuf>, Error>;
+pub trait FileDialogs {
+    fn pick_files(&self, cx: &App) -> DialogFuture<Vec<PathBuf>>;
+
+    fn pick_save_path(&self, cx: &App, suggested_name: &str) -> DialogFuture<PathBuf>;
 }
 
 pub trait Clock: Send + Sync {

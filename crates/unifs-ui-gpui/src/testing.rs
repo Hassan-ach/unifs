@@ -248,6 +248,17 @@ impl FakeDialogs {
         self.suggested.lock().expect("suggested").clone()
     }
 
+    pub fn take_pick_files(&self) -> Result<Option<Vec<PathBuf>>, Error> {
+        self.take_failure()?;
+        Ok(self.files.lock().expect("files").clone())
+    }
+
+    pub fn take_pick_save(&self, suggested_name: &str) -> Result<Option<PathBuf>, Error> {
+        self.take_failure()?;
+        self.suggested.lock().expect("suggested").push(suggested_name.to_owned());
+        Ok(self.save.lock().expect("save").clone())
+    }
+
     fn take_failure(&self) -> Result<(), Error> {
         if self.fail_next.swap(false, Ordering::SeqCst) {
             return Err(Error::DialogsFailed);
@@ -263,15 +274,18 @@ impl Default for FakeDialogs {
 }
 
 impl FileDialogs for FakeDialogs {
-    fn pick_files(&self) -> Result<Option<Vec<PathBuf>>, Error> {
-        self.take_failure()?;
-        Ok(self.files.lock().expect("files").clone())
+    fn pick_files(&self, _cx: &gpui_kit::App) -> crate::ports::DialogFuture<Vec<PathBuf>> {
+        let result = self.take_pick_files();
+        Box::pin(async move { result })
     }
 
-    fn pick_save_path(&self, suggested_name: &str) -> Result<Option<PathBuf>, Error> {
-        self.take_failure()?;
-        self.suggested.lock().expect("suggested").push(suggested_name.to_owned());
-        Ok(self.save.lock().expect("save").clone())
+    fn pick_save_path(
+        &self,
+        _cx: &gpui_kit::App,
+        suggested_name: &str,
+    ) -> crate::ports::DialogFuture<PathBuf> {
+        let result = self.take_pick_save(suggested_name);
+        Box::pin(async move { result })
     }
 }
 
