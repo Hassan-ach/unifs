@@ -18,7 +18,8 @@ use unifs_types::{
 use unifs_vault::{EnvelopeObjectName, SnapshotObjectName, VaultObjectName};
 
 use crate::commit::{
-    apply_record, decode_limits, encode_options, load_store, now, update_sync_state,
+    apply_record, check_vault_object_size, decode_limits, encode_options, load_store, now,
+    update_sync_state,
 };
 use crate::error::AppError;
 use crate::ids::new_uuid;
@@ -304,6 +305,7 @@ pub(crate) async fn create(
         &encode_options(state),
         &mut state.rng,
     )?;
+    check_vault_object_size(&snapshot_bytes)?;
     let initial_lookups = upload_fresh_vault(
         &store,
         &envelope_name,
@@ -881,6 +883,7 @@ async fn write_rotation_snapshot(
         &encode_options(state),
         &mut state.rng,
     )?;
+    check_vault_object_size(&snapshot_bytes)?;
     let uploaded = store.upload_vault_object(&snapshot_name.to_string(), &snapshot_bytes).await?;
     let new_state = unifs_vault::VaultState::from_snapshot(payload)?;
     if let Some(session) = state.session.as_mut() {

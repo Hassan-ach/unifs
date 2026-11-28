@@ -7,7 +7,7 @@ use unifs_vault::{
     plan_compaction, ChangeRecordName, CompactionPolicy, SnapshotObjectName, SnapshotRef,
 };
 
-use crate::commit::{encode_options, load_store, now};
+use crate::commit::{check_vault_object_size, encode_options, load_store, now};
 use crate::error::AppError;
 use crate::state::CoreState;
 
@@ -59,6 +59,7 @@ pub(crate) async fn maybe_compact(state: &mut CoreState) -> Result<(), AppError>
             &encode_options(state),
             &mut state.rng,
         )?;
+        check_vault_object_size(&bytes)?;
         let uploaded = store.upload_vault_object(&name.to_string(), &bytes).await?;
         let object_id =
             unifs_provider_api::ProviderObjectId::parse_bytes(&uploaded.provider_object_id)

@@ -30,6 +30,17 @@ pub(crate) fn decode_limits() -> DecodeLimits {
     DecodeLimits::new(DECODE_LIMIT_BYTES)
 }
 
+pub(crate) fn ensure_within_decode_limit(bytes: &[u8], limit: usize) -> Result<(), AppError> {
+    if bytes.len() > limit {
+        return Err(AppError::VaultCorrupt);
+    }
+    Ok(())
+}
+
+pub(crate) fn check_vault_object_size(bytes: &[u8]) -> Result<(), AppError> {
+    ensure_within_decode_limit(bytes, DECODE_LIMIT_BYTES)
+}
+
 pub(crate) fn now(state: &CoreState) -> Result<Timestamp, AppError> {
     Ok(state.clock.now()?)
 }
@@ -162,6 +173,7 @@ pub(crate) async fn commit_ops(
             &encode_options(state),
             &mut state.rng,
         )?;
+        check_vault_object_size(&bytes)?;
         let mut uploaded = store.upload_vault_object(&intent.name.to_string(), &bytes).await?;
         let envelopes = store.envelopes().await?;
         if let Some(latest) = unifs_sync::select_envelope(&envelopes) {
@@ -202,6 +214,7 @@ pub(crate) async fn commit_ops(
                             &encode_options(state),
                             &mut state.rng,
                         )?;
+                        check_vault_object_size(&reencoded)?;
                         uploaded =
                             store.upload_vault_object(&intent.name.to_string(), &reencoded).await?;
                     }
@@ -279,4 +292,15 @@ pub(crate) fn update_sync_state(
     }
     state.db.set_sync_state(&sync)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_object_over_the_decode_limit_is_refused() {
+        assert!(ensure_within_decode_limit(&[0_u8; 5], 4).is_err());
+        assert!(ensure_within_decode_limit(&[0_u8; 4], 4).is_ok());
+    }
 }
