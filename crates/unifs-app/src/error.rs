@@ -97,6 +97,8 @@ pub enum AppError {
     RebaseConflict,
     #[error("app.sync.paused")]
     SyncPaused,
+    #[error("app.sync.stale_key")]
+    SyncStaleKey,
     #[error("app.query.limit")]
     QueryLimit,
     #[error("app.browser.open")]
@@ -154,6 +156,7 @@ impl AppError {
             Self::OperationCancelled => "app.operation.cancelled",
             Self::RebaseConflict => "app.sync.rebase_conflict",
             Self::SyncPaused => "app.sync.paused",
+            Self::SyncStaleKey => "app.sync.stale_key",
             Self::QueryLimit => "app.query.limit",
             Self::BrowserOpen => "app.browser.open",
             Self::InvalidErrorCode => "app.error.code_invalid",
@@ -188,7 +191,8 @@ impl AppError {
             | Self::UnsupportedProvider
             | Self::OperationCancelled
             | Self::QueryLimit
-            | Self::BrowserOpen => ErrorKind::UserActionRequired,
+            | Self::BrowserOpen
+            | Self::SyncStaleKey => ErrorKind::UserActionRequired,
             Self::RuntimeStart | Self::VaultCreateFailed | Self::InvalidErrorCode => ErrorKind::Bug,
             Self::VaultExists
             | Self::EnvelopeConflict
@@ -304,6 +308,7 @@ mod tests {
         check(AppError::OperationCancelled, "app.operation.cancelled", UserActionRequired);
         check(AppError::RebaseConflict, "app.sync.rebase_conflict", Conflict);
         check(AppError::SyncPaused, "app.sync.paused", Conflict);
+        check(AppError::SyncStaleKey, "app.sync.stale_key", UserActionRequired);
         check(AppError::QueryLimit, "app.query.limit", UserActionRequired);
         check(AppError::BrowserOpen, "app.browser.open", UserActionRequired);
         check(AppError::InvalidErrorCode, "app.error.code_invalid", Bug);

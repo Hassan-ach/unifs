@@ -1,11 +1,14 @@
 use std::sync::Arc;
 
+use unifs_crypto::{ContainerHeader, CONTAINER_HEADER_LEN};
 use unifs_provider_api::{
-    CancelFlag, MimeType, ObjectInfo, ObjectName, PageRequest, ProviderObjectId, StorageProvider,
+    ByteRange, CancelFlag, MimeType, ObjectInfo, ObjectName, PageRequest, ProviderObjectId,
+    StorageProvider,
 };
 use unifs_sync::{
     change_record_candidate, envelope_candidate, EnvelopeCandidate, RevisionCandidate,
 };
+use unifs_types::KeyVersion;
 use unifs_vault::SnapshotObjectName;
 
 use crate::error::AppError;
@@ -124,6 +127,39 @@ impl VaultStore {
             }
         }
         Ok(candidates)
+    }
+
+    pub(crate) async fn latest_snapshot_key_version(&self) -> Result<Option<KeyVersion>, AppError> {
+        let snapshots = self.snapshots().await?;
+        let Some(top_revision) = snapshots.first().map(|(name, _)| name.revision()) else {
+            return Ok(None);
+        };
+        let newest = snapshots.iter().filter(|(name, _)| name.revision() == top_revision).max_by(
+            |(_, left), (_, right)| {
+                left.created_at
+                    .cmp(&right.created_at)
+                    .then_with(|| left.provider_object_id.cmp(&right.provider_object_id))
+            },
+        );
+        let Some((_, object)) = newest else {
+            return Ok(None);
+        };
+        let id =
+            ProviderObjectId::parse_bytes(&object.provider_object_id).map_err(AppError::Types)?;
+        let mut body = self
+            .provider
+            .open_download(&id, Some(ByteRange { start: 0, max_len: CONTAINER_HEADER_LEN as u64 }))
+            .await?;
+        let mut header_bytes = Vec::new();
+        while header_bytes.len() < CONTAINER_HEADER_LEN {
+            let chunk = body.read_chunk(CONTAINER_HEADER_LEN as u64, &CancelFlag::new()).await?;
+            if chunk.is_empty() {
+                break;
+            }
+            header_bytes.extend_from_slice(&chunk);
+        }
+        let header = ContainerHeader::decode(&header_bytes)?;
+        Ok(Some(header.key_version()))
     }
 
     pub(crate) async fn publish_envelope(

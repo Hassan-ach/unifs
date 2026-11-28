@@ -413,7 +413,7 @@ Queries never perform network access. A query on a locked vault still answers fr
 4. List the location and resolve the same-revision race using provider creation time and suffix order.
 5. A win validates the record against the pure vault state first, applies the SQLite transaction next, writes thumbnails, and swaps the in-memory state. A retry of an already applied revision converges without a second mutation.
 6. A loss deletes the local record, downloads and applies the winner, rebases the local operations, and retries while the rebase is mergeable. A rebase conflict returns `app.sync.rebase_conflict` with `Conflict`.
-7. After the upload, re-read the envelope and call the sync commit verification. A rotation that changed the key version re-encodes and re-uploads the record under the current key before race resolution.
+7. After the upload, re-read the envelope and call the sync commit verification. The observed key version is the newest published snapshot's container header, read as a bounded ranged download: every rotation republishes the snapshot at the new key version, while password changes and recovery unlocks leave it untouched, so a revision-only difference still commits. A key-version difference re-encodes and re-uploads the record under the observed key when the keyring holds it, and otherwise deletes the uploaded record and refuses with `app.sync.stale_key` so the user re-unlocks onto the rotated key. The initial seal fails fast with the same refusal when the keyring has already moved past the session's version. A vault without any published snapshot skips the comparison.
 8. Update the sync state and emit `SyncStateChanged`.
 
 ### 12.2 Polling
@@ -463,6 +463,7 @@ One `thiserror` enum. Each variant owns a stable code and maps to one of the nin
 | Master move has no other account | app.account.master_move_unavailable | UserActionRequired |
 | A removal or master move is already running | app.operation.in_progress | Conflict |
 | Commit attempted while synchronization is paused | app.sync.paused | Conflict |
+| Session key behind the published vault key | app.sync.stale_key | UserActionRequired |
 | Provider identifier unsupported | app.provider.unsupported | UserActionRequired |
 | Local file read or write | app.file.read / app.file.write | Transient |
 | File not found or not a file | app.file.not_found / app.node.not_file | NotFound |
@@ -593,6 +594,7 @@ Coverage: 85.89% line coverage measured with `cargo llvm-cov -p unifs-app --all-
 | Keys | CBOR key blob in `CredStore`; session fallback only when the store is unavailable | technical-spec.md 7.7 |
 | Vault creation | Upload envelope, five recovery copies and snapshot revision zero before database initialization | technical-spec.md 8.1, 10.2 |
 | Initial account role | The first connected account becomes master; the second becomes backup; the rest become secondary | refined here |
+| Commit verification | Observed key version read from the newest snapshot container header through a bounded ranged download; a stale session refuses with app.sync.stale_key and deletes its upload; the rotation marker window between the dual and single envelope publishes is usually shorter than a poll interval, so this refusal is the practical stale-device backstop | specs/unifs-sync.md 4.2; section 12.1 |
 | Folder key version | A new folder records the current vault key version | refined here |
 | Default credential store | The operating-system keyring is the default on supported platforms; tests inject the memory store and `credstore_available` reflects the probe | technical-spec.md 7.7 |
 | Root node identity | The root folder uses the nil UUID so the frozen protocol can address it without a new query | protocol 5.5; refined here |

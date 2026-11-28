@@ -106,7 +106,13 @@ pub(crate) async fn commit_ops(
             state.clock.as_ref(),
             &mut state.rng,
         )?;
-        let key = keys.key_for_version(KeyPurpose::Vault, key_version)?;
+        let key = match keys.key_for_version(KeyPurpose::Vault, key_version) {
+            Ok(key) => key,
+            Err(_) if keys.vault_keys().iter().any(|entry| entry.version().0 > key_version.0) => {
+                return Err(AppError::SyncStaleKey);
+            }
+            Err(error) => return Err(AppError::Crypto(error)),
+        };
         let bytes = encode_change_record(
             &intent.name,
             &intent.record,
@@ -126,24 +132,42 @@ pub(crate) async fn commit_ops(
                     .unwrap_or(unifs_types::EnvelopeRevision(0)),
                 key_version,
             };
-            let observed = unifs_sync::EnvelopeHead {
-                revision: latest.name.revision(),
-                key_version: state.session_state()?.vault_key_version(),
+            let observed = match store.latest_snapshot_key_version().await? {
+                Some(observed_version) => unifs_sync::EnvelopeHead {
+                    revision: latest.name.revision(),
+                    key_version: observed_version,
+                },
+                None => unifs_sync::EnvelopeHead {
+                    revision: published.revision,
+                    key_version: published.key_version,
+                },
             };
-            if let unifs_sync::CommitVerification::ReencryptAndReupload {
-                key_version: current_version,
-            } = unifs_sync::verify_commit(&published, &observed)
-            {
-                let current_key = keys.key_for_version(KeyPurpose::Vault, current_version)?;
-                let reencoded = encode_change_record(
-                    &intent.name,
-                    &intent.record,
-                    current_key,
-                    current_version,
-                    &encode_options(state),
-                    &mut state.rng,
-                )?;
-                uploaded = store.upload_vault_object(&intent.name.to_string(), &reencoded).await?;
+            match unifs_sync::verify_commit(&published, &observed) {
+                unifs_sync::CommitVerification::Current => {}
+                unifs_sync::CommitVerification::ReencryptAndReupload {
+                    key_version: current_version,
+                } => match keys.key_for_version(KeyPurpose::Vault, current_version) {
+                    Ok(current_key) => {
+                        let reencoded = encode_change_record(
+                            &intent.name,
+                            &intent.record,
+                            current_key,
+                            current_version,
+                            &encode_options(state),
+                            &mut state.rng,
+                        )?;
+                        uploaded =
+                            store.upload_vault_object(&intent.name.to_string(), &reencoded).await?;
+                    }
+                    Err(_) => {
+                        let object_id = unifs_types::ProviderObjectId::parse_bytes(
+                            &uploaded.provider_object_id,
+                        )
+                        .map_err(AppError::Types)?;
+                        store.provider.delete_object(&object_id).await?;
+                        return Err(AppError::SyncStaleKey);
+                    }
+                },
             }
         }
         let local = unifs_sync::change_record_candidate(&uploaded)?;
