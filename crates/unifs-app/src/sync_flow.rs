@@ -34,6 +34,14 @@ fn observation(state: &CoreState) -> Result<RotationObservation, AppError> {
     })
 }
 
+fn needs_snapshot_rebuild(
+    applied: VaultRevision,
+    newest_snapshot: Option<VaultRevision>,
+    next_present: bool,
+) -> bool {
+    !next_present && newest_snapshot.is_some_and(|revision| revision.0 > applied.0)
+}
+
 pub(crate) async fn poll_once(state: &mut CoreState) -> Result<(), AppError> {
     if state.session.is_none() {
         return Ok(());
@@ -50,7 +58,9 @@ pub(crate) async fn poll_once(state: &mut CoreState) -> Result<(), AppError> {
         poll_interval_ms: state.config.sync_poll_interval(),
     };
     let plan = plan_poll(&poll_state, &input)?;
+    let mut acted = false;
     for action in plan.actions {
+        acted = true;
         match action {
             PollAction::PauseForRotation => {
                 state.sync_paused = true;
@@ -111,5 +121,50 @@ pub(crate) async fn poll_once(state: &mut CoreState) -> Result<(), AppError> {
             }
         }
     }
+    if acted {
+        return Ok(());
+    }
+    let applied = state.applied.applied_through();
+    let next_revision = VaultRevision(applied.0.saturating_add(1));
+    let next_present =
+        candidates.iter().any(|candidate| candidate.name.revision() == next_revision);
+    let newest_snapshot = store.snapshots().await?.first().map(|(name, _)| name.revision());
+    if !needs_snapshot_rebuild(applied, newest_snapshot, next_present) {
+        return Ok(());
+    }
+    tracing::warn!(
+        applied = applied.0,
+        snapshot = newest_snapshot.map(|revision| revision.0).unwrap_or(0),
+        "the device fell behind a compacted snapshot; rebuilding"
+    );
+    let keys = state.load_keys()?;
+    let envelope_revision = state
+        .session
+        .as_ref()
+        .map(|session| session.envelope_revision)
+        .ok_or(AppError::VaultLocked)?;
+    crate::vault_flow::rebuild_from_cloud(
+        state,
+        &store,
+        keys,
+        envelope_revision,
+        unifs_protocol::UnlockMethod::Password,
+        None,
+    )
+    .await?;
+    emit(state, unifs_protocol::SyncState::Conflict, Some(state.applied.applied_through()));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_snapshot_ahead_of_a_gap_requires_a_rebuild() {
+        assert!(needs_snapshot_rebuild(VaultRevision(3), Some(VaultRevision(10)), false));
+        assert!(!needs_snapshot_rebuild(VaultRevision(3), Some(VaultRevision(10)), true));
+        assert!(!needs_snapshot_rebuild(VaultRevision(10), Some(VaultRevision(10)), false));
+        assert!(!needs_snapshot_rebuild(VaultRevision(3), None, false));
+    }
 }

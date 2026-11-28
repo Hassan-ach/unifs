@@ -8,7 +8,8 @@ use unifs_crypto::{
     EnvelopeKeys, KeyPurpose, SecretKey, VersionedKey,
 };
 use unifs_protocol::{
-    Command, CommandResult, Query, QueryReply, QueryResult, RequestEvent, SecretString,
+    Command, CommandResult, GlobalEvent, Query, QueryReply, QueryResult, RequestEvent,
+    SecretString, SyncState,
 };
 use unifs_provider_api::{
     CancelFlag, LocationKind, MimeType, ObjectInfo, ObjectName, PageRequest, ProviderFactory,
@@ -698,4 +699,37 @@ async fn a_commit_after_a_local_rotation_seals_under_the_rotated_key() {
         change_record_key_versions(&*handle.provider, &handle.vault).await,
         vec![KeyVersion(2), KeyVersion(2)]
     );
+}
+
+#[tokio::test]
+async fn a_rebuild_after_a_compaction_gap_reports_conflict() {
+    let (harness, vault_id) = ready_harness().await;
+    let one = harness.submit_and_wait(create_folder_command("One")).await;
+    assert!(matches!(common::completed(&one), CommandResult::FolderCreated { .. }));
+    let two = harness.submit_and_wait(create_folder_command("Two")).await;
+    assert!(matches!(common::completed(&two), CommandResult::FolderCreated { .. }));
+
+    let handle = cloud_handle(&harness, vault_id).await;
+    let objects = listed_objects(&*handle.provider, &handle.vault).await;
+    let first = change_records(&objects)
+        .into_iter()
+        .find(|object| {
+            std::str::from_utf8(&object.name)
+                .is_ok_and(|name| name.starts_with("change-00000000000000000001-"))
+        })
+        .expect("the first change record");
+    delete_object(&*handle.provider, first).await;
+
+    let mut events = harness.app.handle();
+    let unlocked = harness.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+    let mut conflict = false;
+    while let Ok(Some(event)) = events.try_next_event() {
+        if let GlobalEvent::SyncStateChanged(change) = event {
+            if change.state == SyncState::Conflict {
+                conflict = true;
+            }
+        }
+    }
+    assert!(conflict, "a replay gap must emit the conflict sync state");
 }

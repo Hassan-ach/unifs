@@ -508,6 +508,7 @@ pub(crate) async fn rebuild_from_cloud(
     while revision <= max_revision {
         let Some(winner) = unifs_sync::select_revision_winner(&candidates, VaultRevision(revision))
         else {
+            truncated = true;
             break;
         };
         let bytes = store.download(&winner.object).await?;
