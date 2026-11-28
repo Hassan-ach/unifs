@@ -18,7 +18,10 @@ use crate::body::read_text;
 use crate::config::GDriveConfig;
 use crate::credential_blob::CredentialBlob;
 use crate::display::pick_display_identifier;
-use crate::error_map::{map_drive_error, map_network_error, map_oauth_error, DriveOperation};
+use crate::error_map::{
+    map_drive_error_with_retry, map_network_error, map_oauth_error, retry_after_from,
+    DriveOperation,
+};
 use crate::provider::GDriveProvider;
 use crate::rate_limit::UploadRateLimiter;
 use crate::token::TokenResponse;
@@ -155,9 +158,15 @@ impl GDriveFactory {
             .await
             .map_err(|_| map_network_error(DriveOperation::Other))?;
         let status = response.status().as_u16();
+        let retry_after = retry_after_from(&response);
         let body = read_text(response).await?;
         if !(200..300).contains(&status) {
-            return Err(map_drive_error(status, &body, DriveOperation::Other));
+            return Err(map_drive_error_with_retry(
+                status,
+                retry_after,
+                &body,
+                DriveOperation::Other,
+            ));
         }
         let value: serde_json::Value =
             serde_json::from_str(&body).map_err(|_| Error::internal())?;

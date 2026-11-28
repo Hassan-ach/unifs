@@ -27,7 +27,8 @@ pub use config::{
 pub use credential_blob::CredentialBlob;
 pub use display::pick_display_identifier;
 pub use error_map::{
-    map_drive_error, map_network_error, map_oauth_error, map_token_exchange_error, DriveOperation,
+    map_drive_error, map_drive_error_with_retry, map_network_error, map_oauth_error,
+    map_token_exchange_error, DriveOperation,
 };
 pub use factory::GDriveFactory;
 pub use q::{q_escape_literal, q_escape_name_eq, q_escape_parent};

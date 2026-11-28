@@ -5,8 +5,8 @@
 403|dailyLimitExceeded|upload|provider.quota_exceeded|QuotaExceeded
 403|dailyLimitExceeded|other|provider.quota_exceeded|QuotaExceeded
 403|teamDriveFileLimitExceeded|upload|provider.quota_exceeded|QuotaExceeded
-403|insufficientPermissions|delete|provider.delete.not_found|NotFound
-403|forbidden|delete|provider.delete.not_found|NotFound
+403|insufficientPermissions|delete|provider.auth.expired|AuthExpired
+403|forbidden|delete|provider.auth.expired|AuthExpired
 403|insufficientPermissions|stat|provider.stat.not_found|NotFound
 403|forbidden|download|provider.download.not_found|NotFound
 403|insufficientPermissions|location|provider.location.not_found|NotFound

@@ -5,8 +5,8 @@ use std::fs;
 use unifs_oauth_kit::{Error as OauthError, ErrorDetail};
 use unifs_provider_api::{error_kind_of, ErrorKind};
 use unifs_provider_gdrive::{
-    map_drive_error, map_network_error, map_oauth_error, map_token_exchange_error, DriveOperation,
-    ESCALATED_RETRY_AFTER_MS,
+    map_drive_error, map_drive_error_with_retry, map_network_error, map_oauth_error,
+    map_token_exchange_error, DriveOperation, ESCALATED_RETRY_AFTER_MS,
 };
 
 fn operation_of(text: &str) -> DriveOperation {
@@ -75,6 +75,21 @@ fn every_error_row_maps_to_its_catalog_code_and_kind() {
         rows += 1;
     }
     assert_eq!(rows, 32);
+}
+
+#[test]
+fn a_rate_limited_response_keeps_the_server_retry_after() {
+    let error = map_drive_error_with_retry(429, Some(1500), "", DriveOperation::Upload);
+    assert_eq!(error.code(), "provider.rate_limited");
+    assert_eq!(unifs_provider_api::retry_after_ms(&error), Some(1500));
+}
+
+#[test]
+fn a_forbidden_delete_is_not_reported_as_missing() {
+    let error =
+        map_drive_error(403, &drive_body("insufficientPermissions"), DriveOperation::Delete);
+    assert_eq!(error.code(), "provider.auth.expired");
+    assert_eq!(error_kind_of(&error), ErrorKind::AuthExpired);
 }
 
 #[test]

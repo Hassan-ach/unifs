@@ -15,7 +15,7 @@ use crate::config::{GDriveConfig, GDRIVE_PIECE_ALIGNMENT};
 use crate::display::pick_display_identifier;
 use crate::download::GDriveDownloadBody;
 use crate::drive::{DriveFile, DriveList, FILE_FIELDS, FOLDER_MIME_TYPE};
-use crate::error_map::{map_drive_error, DriveOperation};
+use crate::error_map::{map_drive_error_with_retry, retry_after_from, DriveOperation};
 use crate::q::{q_escape_name_eq, q_escape_parent};
 use crate::quota::map_quota;
 use crate::rate_limit::UploadRateLimiter;
@@ -75,9 +75,15 @@ impl GDriveProvider {
             .api_url(&format!("/drive/v3/files/{encoded}?fields=id,name,mimeType,trashed"));
         let response = self.auth.execute(|token| self.http.get(&url).bearer_auth(token)).await?;
         let status = response.status().as_u16();
+        let retry_after = retry_after_from(&response);
         let body = read_text(response).await?;
         if !(200..300).contains(&status) {
-            return Err(map_drive_error(status, &body, DriveOperation::Location));
+            return Err(map_drive_error_with_retry(
+                status,
+                retry_after,
+                &body,
+                DriveOperation::Location,
+            ));
         }
         let file: DriveFile = serde_json::from_str(&body).map_err(|_| Error::internal())?;
         if !file.is_folder() || file.is_trashed() {
@@ -172,9 +178,10 @@ async fn checked_body(
     operation: DriveOperation,
 ) -> Result<String, Error> {
     let status = response.status().as_u16();
+    let retry_after = retry_after_from(&response);
     let body = read_text(response).await?;
     if !(200..300).contains(&status) {
-        return Err(map_drive_error(status, &body, operation));
+        return Err(map_drive_error_with_retry(status, retry_after, &body, operation));
     }
     Ok(body)
 }
@@ -273,6 +280,7 @@ impl StorageProvider for GDriveProvider {
                 })
                 .await?;
             let status = response.status().as_u16();
+            let retry_after = retry_after_from(&response);
             let location_header = response
                 .headers()
                 .get("location")
@@ -283,7 +291,12 @@ impl StorageProvider for GDriveProvider {
                 return Err(self.rate_limit.rate_limited_error()?);
             }
             if !(200..300).contains(&status) {
-                return Err(map_drive_error(status, &body, DriveOperation::UploadStart));
+                return Err(map_drive_error_with_retry(
+                    status,
+                    retry_after,
+                    &body,
+                    DriveOperation::UploadStart,
+                ));
             }
             self.rate_limit.success()?;
             let session_uri = location_header.ok_or_else(Error::internal)?;
@@ -360,8 +373,14 @@ impl StorageProvider for GDriveProvider {
                 .await?;
             let status = response.status().as_u16();
             if !(200..300).contains(&status) {
+                let retry_after = retry_after_from(&response);
                 let body = read_text(response).await?;
-                return Err(map_drive_error(status, &body, DriveOperation::Download));
+                return Err(map_drive_error_with_retry(
+                    status,
+                    retry_after,
+                    &body,
+                    DriveOperation::Download,
+                ));
             }
             if status == 206 {
                 let actual_start = response
@@ -490,6 +509,7 @@ impl StorageProvider for GDriveProvider {
             let response =
                 self.auth.execute(|token| self.http.delete(&url).bearer_auth(token)).await?;
             let status = response.status().as_u16();
+            let retry_after = retry_after_from(&response);
             let body = read_text(response).await?;
             if (200..300).contains(&status) {
                 return Ok(());
@@ -500,11 +520,11 @@ impl StorageProvider for GDriveProvider {
             if status == 403 && crate::error_map::is_forbidden_reason(&body) {
                 tracing::warn!(
                     object_id = %object,
-                    "Drive refused a permanent delete; treating the object as absent"
+                    "Drive refused a permanent delete; the object still occupies quota"
                 );
-                return Err(Error::delete_not_found());
+                return Err(Error::auth_expired());
             }
-            Err(map_drive_error(status, &body, DriveOperation::Delete))
+            Err(map_drive_error_with_retry(status, retry_after, &body, DriveOperation::Delete))
         })
     }
 

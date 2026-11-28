@@ -22,15 +22,34 @@ pub enum DriveOperation {
 
 #[must_use]
 pub fn map_drive_error(status: u16, body: &str, operation: DriveOperation) -> Error {
+    map_drive_error_with_retry(status, None, body, operation)
+}
+
+#[must_use]
+pub fn map_drive_error_with_retry(
+    status: u16,
+    retry_after_ms: Option<u64>,
+    body: &str,
+    operation: DriveOperation,
+) -> Error {
     match status {
         401 => Error::auth_expired(),
-        403 => map_forbidden(body, operation),
+        403 => map_forbidden(body, retry_after_ms, operation),
         404 => map_not_found(operation),
         408 => Error::transient(),
-        429 => Error::rate_limited(None),
+        429 => Error::rate_limited(retry_after_ms),
         500..=599 => Error::transient(),
         _ => Error::internal(),
     }
+}
+
+pub(crate) fn retry_after_from(response: &reqwest::Response) -> Option<u64> {
+    response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|text| text.trim().parse::<u64>().ok())
+        .map(|seconds| seconds.saturating_mul(1000))
 }
 
 #[must_use]
@@ -46,11 +65,11 @@ pub fn map_token_exchange_error(body: &str) -> Error {
     }
 }
 
-fn map_forbidden(body: &str, operation: DriveOperation) -> Error {
+fn map_forbidden(body: &str, retry_after_ms: Option<u64>, operation: DriveOperation) -> Error {
     if is_forbidden_reason(body) {
         return match operation {
-            DriveOperation::Delete
-            | DriveOperation::Stat
+            DriveOperation::Delete => Error::auth_expired(),
+            DriveOperation::Stat
             | DriveOperation::Download
             | DriveOperation::Location
             | DriveOperation::Session => map_not_found(operation),
@@ -60,11 +79,11 @@ fn map_forbidden(body: &str, operation: DriveOperation) -> Error {
         };
     }
     match drive_reason(body).as_deref() {
-        Some("userRateLimitExceeded" | "rateLimitExceeded") => Error::rate_limited(None),
-        Some("storageQuotaExceeded") => Error::quota_exceeded(None),
-        Some("dailyLimitExceeded" | "teamDriveFileLimitExceeded") => {
-            Error::quota_exceeded(Some(crate::rate_limit::ESCALATED_RETRY_AFTER_MS))
-        }
+        Some("userRateLimitExceeded" | "rateLimitExceeded") => Error::rate_limited(retry_after_ms),
+        Some("storageQuotaExceeded") => Error::quota_exceeded(retry_after_ms),
+        Some("dailyLimitExceeded" | "teamDriveFileLimitExceeded") => Error::quota_exceeded(Some(
+            retry_after_ms.unwrap_or(crate::rate_limit::ESCALATED_RETRY_AFTER_MS),
+        )),
         _ => Error::internal(),
     }
 }

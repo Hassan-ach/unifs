@@ -171,7 +171,7 @@ async fn a_missing_delete_is_delete_not_found() {
 }
 
 #[tokio::test]
-async fn a_forbidden_delete_is_delete_not_found() {
+async fn a_forbidden_delete_is_not_reported_as_missing() {
     let server = MockServer::start().await;
     mount_token(&server).await;
     Mock::given(method("DELETE"))
@@ -189,6 +189,6 @@ async fn a_forbidden_delete_is_delete_not_found() {
         Ok(_) => panic!("forbidden delete must fail"),
         Err(error) => error,
     };
-    assert_eq!(error.code(), "provider.delete.not_found");
+    assert_eq!(error.code(), "provider.auth.expired");
     assert!(!format!("{error} {error:?}").contains("secret text"));
 }

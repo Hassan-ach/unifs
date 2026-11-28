@@ -11,7 +11,9 @@ use crate::body::read_text;
 use crate::config::GDRIVE_PIECE_ALIGNMENT;
 use crate::drive::{DriveFile, FILE_FIELDS};
 use crate::error_map::is_rate_limit_reason;
-use crate::error_map::{map_drive_error, map_network_error, DriveOperation};
+use crate::error_map::{
+    map_drive_error_with_retry, map_network_error, retry_after_from, DriveOperation,
+};
 use crate::range::parse_308_range;
 use crate::rate_limit::UploadRateLimiter;
 use crate::session_token::SessionToken;
@@ -62,12 +64,18 @@ impl GDriveUploadSession {
         );
         let response = self.auth.execute(|token| self.http.get(&url).bearer_auth(token)).await?;
         let status = response.status().as_u16();
+        let retry_after = retry_after_from(&response);
         let body = read_text(response).await?;
         if status == 404 {
             return Err(Error::transient());
         }
         if !(200..300).contains(&status) {
-            return Err(map_drive_error(status, &body, DriveOperation::Upload));
+            return Err(map_drive_error_with_retry(
+                status,
+                retry_after,
+                &body,
+                DriveOperation::Upload,
+            ));
         }
         let file: DriveFile = serde_json::from_str(&body).map_err(|_| Error::internal())?;
         file.object_info()
@@ -109,6 +117,7 @@ impl GDriveUploadSession {
         counts_as_upload: bool,
     ) -> Result<UploadStatus, Error> {
         let status = response.status().as_u16();
+        let retry_after = retry_after_from(&response);
         let range = response
             .headers()
             .get("range")
@@ -134,7 +143,9 @@ impl GDriveUploadSession {
                 }
                 Ok(UploadStatus::Complete(file))
             }
-            _ => Err(map_drive_error(status, &body, DriveOperation::Session)),
+            _ => {
+                Err(map_drive_error_with_retry(status, retry_after, &body, DriveOperation::Session))
+            }
         }
     }
 
@@ -157,12 +168,18 @@ impl GDriveUploadSession {
             })
             .await?;
         let status = response.status().as_u16();
+        let retry_after = retry_after_from(&response);
         let body = read_text(response).await?;
         if status == 403 && is_rate_limit_reason(&body) {
             return Err(self.rate_limit.rate_limited_error()?);
         }
         if !(200..300).contains(&status) {
-            return Err(map_drive_error(status, &body, DriveOperation::Session));
+            return Err(map_drive_error_with_retry(
+                status,
+                retry_after,
+                &body,
+                DriveOperation::Session,
+            ));
         }
         self.rate_limit.success()?;
         serde_json::from_str(&body).map_err(|_| Error::internal())
