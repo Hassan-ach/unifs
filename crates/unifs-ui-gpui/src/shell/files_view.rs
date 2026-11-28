@@ -26,6 +26,7 @@ impl Workspace {
         self.files.folder = Some(folder);
         self.files.path = path;
         self.files.query_text = None;
+        self.files.selected = None;
         self.files.loading = true;
         self.files.failure = None;
         self.refresh_files_table(cx);
@@ -48,8 +49,13 @@ impl Workspace {
             }
             return;
         }
+        self.run_search(text, cx);
+    }
+
+    pub(crate) fn run_search(&mut self, text: String, cx: &mut Context<Self>) {
         self.files.loading = true;
         self.files.failure = None;
+        self.files.selected = None;
         self.files.query_text = Some(text.clone());
         let bus = self.bus.clone();
         let task = cx.spawn(async move |this, cx| {
@@ -107,8 +113,13 @@ impl Workspace {
     }
 
     pub(crate) fn on_table_event(&mut self, event: &TableEvent, cx: &mut Context<Self>) {
-        if let TableEvent::DoubleClickedRow(index) = event {
-            self.open_file_row(*index, cx);
+        match event {
+            TableEvent::SelectRow(index) => {
+                self.files.selected = Some(*index);
+                cx.notify();
+            }
+            TableEvent::DoubleClickedRow(index) => self.open_file_row(*index, cx),
+            _ => {}
         }
     }
 
@@ -158,7 +169,40 @@ impl Workspace {
                 }),
             ));
         }
+        toolbar = toolbar
+            .child(
+                Button::new("files-new-folder")
+                    .label("New folder")
+                    .on_click(cx.listener(|this, _, window, cx| this.begin_new_folder(window, cx))),
+            )
+            .child(
+                Button::new("files-rename")
+                    .outline()
+                    .label("Rename")
+                    .disabled(self.selected_entry().is_none())
+                    .on_click(cx.listener(|this, _, window, cx| this.begin_rename(window, cx))),
+            )
+            .child(
+                Button::new("files-move")
+                    .outline()
+                    .label("Move")
+                    .disabled(self.selected_entry().is_none())
+                    .on_click(cx.listener(|this, _, _, cx| this.begin_move(cx))),
+            )
+            .child(
+                Button::new("files-delete")
+                    .outline()
+                    .label("Delete")
+                    .disabled(self.selected_entry().is_none())
+                    .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx))),
+            );
         view = view.child(toolbar).child(Label::new(breadcrumb_text).id("files-breadcrumb"));
+        if let Some(form) = self.render_mutation_form(cx) {
+            view = view.child(form);
+        }
+        if let Some(picker) = self.render_move_picker(cx) {
+            view = view.child(picker);
+        }
         if let Some(text) = self.files.query_text.as_ref() {
             view = view.child(Label::new(format!("Results for {text}")).id("files-search-active"));
         }

@@ -52,6 +52,18 @@ impl Workspace {
                 Intent::SetEncryption(_) => {
                     self.settings_failure = Some(failure);
                 }
+                Intent::CreateFolder | Intent::Rename => {
+                    if let Some(mutation) = self.mutation.as_mut() {
+                        mutation.fail(failure);
+                    }
+                }
+                Intent::Move => {
+                    if let Some(picker) = self.move_picker.as_mut() {
+                        picker.submitting = false;
+                        picker.failure = Some(failure);
+                    }
+                }
+                Intent::Delete => self.files.failure = Some(failure),
             },
         }
     }
@@ -187,6 +199,34 @@ impl Workspace {
                         self.settings_failure =
                             Some(Failure::protocol(ProtocolError::RequestStreamClosed));
                     }
+                    (Some(Intent::CreateFolder), CommandResult::FolderCreated { .. })
+                    | (Some(Intent::Rename), CommandResult::Renamed { .. }) => {
+                        self.mutation = None;
+                        self.refresh_listing(cx);
+                    }
+                    (Some(Intent::Move), CommandResult::Moved { .. }) => {
+                        self.move_picker = None;
+                        self.refresh_listing(cx);
+                    }
+                    (Some(Intent::Delete), CommandResult::Deleted { .. }) => {
+                        self.refresh_listing(cx);
+                    }
+                    (Some(Intent::CreateFolder | Intent::Rename), _) => {
+                        if let Some(mutation) = self.mutation.as_mut() {
+                            mutation.fail(Failure::protocol(ProtocolError::RequestStreamClosed));
+                        }
+                    }
+                    (Some(Intent::Move), _) => {
+                        if let Some(picker) = self.move_picker.as_mut() {
+                            picker.submitting = false;
+                            picker.failure =
+                                Some(Failure::protocol(ProtocolError::RequestStreamClosed));
+                        }
+                    }
+                    (Some(Intent::Delete), _) => {
+                        self.files.failure =
+                            Some(Failure::protocol(ProtocolError::RequestStreamClosed));
+                    }
                     _ => {}
                 }
             }
@@ -234,6 +274,20 @@ impl Workspace {
                     }
                     Some(Intent::SetEncryption(_)) => {
                         self.settings_failure = Some(Failure::Bus(Box::new(error)));
+                    }
+                    Some(Intent::CreateFolder | Intent::Rename) => {
+                        if let Some(mutation) = self.mutation.as_mut() {
+                            mutation.fail(Failure::Bus(Box::new(error)));
+                        }
+                    }
+                    Some(Intent::Move) => {
+                        if let Some(picker) = self.move_picker.as_mut() {
+                            picker.submitting = false;
+                            picker.failure = Some(Failure::Bus(Box::new(error)));
+                        }
+                    }
+                    Some(Intent::Delete) => {
+                        self.files.failure = Some(Failure::Bus(Box::new(error)));
                     }
                     None => {}
                 }

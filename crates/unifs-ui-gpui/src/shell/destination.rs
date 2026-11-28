@@ -53,4 +53,8 @@ pub(crate) enum Intent {
     DisconnectAccount(unifs_types::AccountId),
     RemoveAccount(unifs_types::AccountId),
     SetEncryption(EncryptionMode),
+    CreateFolder,
+    Rename,
+    Move,
+    Delete,
 }

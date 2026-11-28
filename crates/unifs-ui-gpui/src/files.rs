@@ -27,6 +27,7 @@ pub struct Files {
     pub failure: Option<Failure>,
     pub loading: bool,
     pub query_text: Option<String>,
+    pub selected: Option<usize>,
 }
 
 impl Files {

@@ -9,6 +9,7 @@ mod dashboard_view;
 mod destination;
 mod events;
 mod files_view;
+mod mutations;
 mod settings_view;
 
 #[cfg(test)]
@@ -52,6 +53,7 @@ mod prelude {
     pub(crate) use crate::unlock::{RecoveryUnlock, Unlock};
 
     pub(crate) use super::actions::*;
+    pub(crate) use super::mutations::{MovePicker, Mutation};
 }
 
 use actions::{bindings, menus};
@@ -82,6 +84,8 @@ pub struct Workspace {
     envelope_revision: Option<unifs_types::EnvelopeRevision>,
     files: Files,
     files_table: gpui_kit::Entity<TableState<FilesDelegate>>,
+    mutation: Option<Mutation>,
+    move_picker: Option<MovePicker>,
     files_loaded: bool,
     search: gpui_kit::Entity<InputState>,
     focus_handle: gpui_kit::FocusHandle,
@@ -148,6 +152,8 @@ impl Workspace {
             session_method: None,
             envelope_revision: None,
             files: Files::default(),
+            mutation: None,
+            move_picker: None,
             files_table,
             files_loaded: false,
             search,
@@ -313,11 +319,16 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &Search, _, cx| {
                 this.select(Destination::Files, cx);
             }))
-            .on_action(cx.listener(|this, _: &NewFolder, _, cx| {
+            .on_action(cx.listener(|this, _: &NewFolder, window, cx| {
                 this.select(Destination::Files, cx);
+                this.begin_new_folder(window, cx);
             }))
-            .on_action(cx.listener(|_, _: &RenameSelected, _, _cx| {}))
-            .on_action(cx.listener(|_, _: &DeleteSelected, _, _cx| {}))
+            .on_action(cx.listener(|this, _: &RenameSelected, window, cx| {
+                this.begin_rename(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &DeleteSelected, window, cx| {
+                this.delete_selected(window, cx);
+            }))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(body)
