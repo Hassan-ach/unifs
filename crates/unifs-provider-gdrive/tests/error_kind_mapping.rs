@@ -104,6 +104,31 @@ fn quota_and_rate_limit_mapping_carries_no_retry_after() {
 }
 
 #[test]
+fn storage_quota_ignores_retry_after_while_rate_limits_keep_it() {
+    let quota = map_drive_error_with_retry(
+        403,
+        Some(2_500),
+        &drive_body("storageQuotaExceeded"),
+        DriveOperation::Upload,
+    );
+    assert_eq!(quota.code(), "provider.quota_exceeded");
+    assert_eq!(unifs_provider_api::retry_after_ms(&quota), None);
+
+    let rate = map_drive_error_with_retry(
+        403,
+        Some(2_500),
+        &drive_body("userRateLimitExceeded"),
+        DriveOperation::Upload,
+    );
+    assert_eq!(rate.code(), "provider.rate_limited");
+    assert_eq!(unifs_provider_api::retry_after_ms(&rate), Some(2_500));
+
+    let daily = map_drive_error_with_retry(429, Some(2_500), "", DriveOperation::Other);
+    assert_eq!(daily.code(), "provider.rate_limited");
+    assert_eq!(unifs_provider_api::retry_after_ms(&daily), Some(2_500));
+}
+
+#[test]
 fn drive_daily_cap_maps_to_quota_exceeded_with_a_long_retry_after() {
     for reason in ["dailyLimitExceeded", "teamDriveFileLimitExceeded"] {
         let error = map_drive_error(403, &drive_body(reason), DriveOperation::Upload);
