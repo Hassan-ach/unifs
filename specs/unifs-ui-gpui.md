@@ -443,7 +443,9 @@ loading indicator. A failed refresh does not erase usable previous data.
   specs/unifs-protocol.md and specs/unifs-app.md, plus the three `ui.*` codes.
 - It also covers every engine code namespace the core can forward (`vfs.*`,
   `sync.*`, `storage.*`, `crypto.*`, `vault.*`, `provider.*`, `db.*`,
-  `media.*`, `credstore.*`, `oauth.*`), using the crates' published catalogs.
+  `media.*`, `credstore.*`, `oauth.*`, `support.*`, `types.*`) with a
+  namespace message plus the kind fallback. Individual engine codes may share
+  the namespace message; the protocol, app and UI codes each carry their own.
 - An unknown code falls back to the message for its kind (`Transient`,
   `RateLimited`, `AuthExpired`, `QuotaExceeded`, `NotFound`, `Integrity`,
   `Conflict`, `UserActionRequired`, `Bug`).
