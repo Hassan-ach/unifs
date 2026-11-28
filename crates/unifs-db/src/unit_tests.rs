@@ -49,10 +49,10 @@ fn in_memory_database_contains_every_schema_object() {
 #[test]
 fn schema_version_is_mirrored_in_meta_and_user_version() {
     let database = Database::open_in_memory().unwrap();
-    assert_eq!(database.schema_version().unwrap(), 1);
+    assert_eq!(database.schema_version().unwrap(), 2);
     let user_version: i64 =
         database.connection().pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-    assert_eq!(user_version, 1);
+    assert_eq!(user_version, 2);
 }
 
 #[test]
@@ -67,10 +67,10 @@ fn foreign_keys_are_enabled() {
 fn file_database_open_is_idempotent() {
     let path = temp_path("idempotent");
     let first = Database::open(&path).unwrap();
-    assert_eq!(first.schema_version().unwrap(), 1);
+    assert_eq!(first.schema_version().unwrap(), 2);
     drop(first);
     let second = Database::open(&path).unwrap();
-    assert_eq!(second.schema_version().unwrap(), 1);
+    assert_eq!(second.schema_version().unwrap(), 2);
     drop(second);
     remove_database(&path);
 }

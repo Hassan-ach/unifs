@@ -214,7 +214,7 @@ No engine crate learns about these adapters. The app passes trait objects across
 ### 5.3 Replay and ordering
 
 - The request identifier is the whole identity. A different payload under the same identifier is a replay, matching the protocol contract.
-- The registry is the only replay store. It is in memory and bounded; a replay after a process restart starts fresh.
+- The registry is the in-memory replay store. Mutating command identifiers are recorded in SQLite when they finish; after a restart, a replay of one of them is refused with `app.operation.finished` instead of re-executing it.
 - A query never carries an identifier and is never cached.
 
 ---

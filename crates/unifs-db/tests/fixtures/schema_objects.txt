@@ -20,3 +20,4 @@ node_names
 node_names_insert
 node_names_delete
 node_names_update
+command_results

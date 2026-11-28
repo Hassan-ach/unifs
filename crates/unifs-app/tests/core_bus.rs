@@ -1270,6 +1270,31 @@ async fn newest_envelope_versions(
 }
 
 #[tokio::test]
+async fn a_mutating_request_id_is_refused_after_a_restart() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let request_id = harness.request_id();
+    let first = harness
+        .submit_and_wait_with_id(
+            request_id,
+            Command::CreateFolder { parent_id: root_id(), name: "Once".to_owned() },
+        )
+        .await;
+    assert!(matches!(common::completed(&first), CommandResult::FolderCreated { .. }));
+    let restarted = harness.restart(path.clone(), 0);
+    drop(harness);
+    let replay = restarted
+        .submit_and_wait_with_id(
+            request_id,
+            Command::CreateFolder { parent_id: root_id(), name: "Once".to_owned() },
+        )
+        .await;
+    assert_eq!(common::failed(&replay).code.as_str(), "app.operation.finished");
+}
+
+#[tokio::test]
 async fn a_failed_rollback_cleanup_keeps_the_journal_pending() {
     let path = common::temp_database_path();
     let harness = common::build_harness_at(path.clone(), 1);

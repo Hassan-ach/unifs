@@ -14,7 +14,7 @@ use crate::ops::OperationRegistry;
 use crate::state::CoreState;
 
 pub(crate) struct QueryContext {
-    pub(crate) db: Mutex<unifs_db::Database>,
+    pub(crate) db: Arc<Mutex<unifs_db::Database>>,
     pub(crate) operations: Arc<OperationRegistry>,
     pub(crate) recovery_present: Arc<AtomicU8>,
     pub(crate) password_at_launch: bool,
@@ -24,13 +24,13 @@ pub(crate) struct QueryContext {
 
 impl QueryContext {
     pub(crate) fn new(
-        db: unifs_db::Database,
+        db: Arc<Mutex<unifs_db::Database>>,
         operations: Arc<OperationRegistry>,
         password_at_launch: bool,
         recovery_present: Arc<AtomicU8>,
     ) -> Self {
         Self {
-            db: Mutex::new(db),
+            db,
             operations,
             recovery_present,
             password_at_launch,

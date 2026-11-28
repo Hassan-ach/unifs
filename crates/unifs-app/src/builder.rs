@@ -183,17 +183,21 @@ impl UnifsAppBuilder {
         let (query_sender, query_receiver) = bounded(self.query_capacity);
         let (mut event_sender, event_receiver) = broadcast::<GlobalEvent>(self.event_capacity);
         event_sender.set_overflow(true);
-        let operations = Arc::new(OperationRegistry::new());
+        let shared_db = match &self.database_path {
+            Some(path) => Some(Arc::new(std::sync::Mutex::new(Database::open(path)?))),
+            None => None,
+        };
+        let operations =
+            Arc::new(OperationRegistry::with_persistence(shared_db.clone(), Arc::clone(&clock)));
         let recovery_shared = Arc::new(AtomicU8::new(0));
-        let query_context = match &self.database_path {
-            Some(path) => Some(Arc::new(crate::queries::QueryContext::new(
-                Database::open(path)?,
+        let query_context = shared_db.map(|db| {
+            Arc::new(crate::queries::QueryContext::new(
+                db,
                 Arc::clone(&operations),
                 self.password_at_launch,
                 Arc::clone(&recovery_shared),
-            ))),
-            None => None,
-        };
+            ))
+        });
         let settings = CoreSettings {
             config: self.config.clone(),
             cache_dir: self.cache_dir,

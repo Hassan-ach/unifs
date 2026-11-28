@@ -101,6 +101,8 @@ All write operations take `&mut self`; reads take `&self`. Time enters as `types
 | open_in_memory | none | Database | — | Same schema and pragmas as open; no file is created | db.schema.unsupported, db.schema.migration, db.storage.failed |
 | initialize_vault | VaultId, DeviceId, StorageConfig | none | Database has no vault identifier | Meta carries vault, device, schema version, storage configuration, an empty pending list, no rotation marker, and local revision zero | db.meta.already_initialized, db.meta.device_mismatch, db.meta.invalid_value, db.projection.constraint |
 | rebuild | SnapshotPayload, ordered change records, DeviceId, Timestamp | RebuildOutcome | Snapshot and records pass shape validation; record revisions are contiguous above the snapshot | Projection equals live replay; vault-apply and rebuild journal rows reset while foreign operation journals and reservations survive; device identifier preserved or set; thumbnail payloads returned | section 13 rebuild and projection codes |
+| record_command_completion | RequestId, Timestamp | none | — | The identifier is recorded once; repeating changes nothing | db.storage.failed |
+| command_completed | RequestId | boolean | — | True when the identifier has a recorded completion | db.storage.failed |
 
 `open` never creates parent directories and never chooses a path. `open_in_memory` is intended for tests and for rebuild staging inside `unifs-app`.
 
@@ -205,6 +207,7 @@ Projection carries vault identifier, local revision, storage configuration, pend
 | journal | operation_id 16-byte blob | kind text, state text, payload blob, created_at integer, updated_at integer |
 | reservations | transaction_id and account_id | reserved_bytes integer |
 | sync_state | key text | value text; keys: remote_revision, last_poll, envelope_revision |
+| command_results | request_id 16-byte blob | completed_at integer |
 | node_names | FTS5 virtual table | node identifier unindexed, name tokenized with the unicode61 tokenizer |
 
 ### 5.2 Constraints
@@ -251,7 +254,7 @@ Projection carries vault identifier, local revision, storage configuration, pend
 
 ### 5.4 Schema version and migration
 
-The schema is created and upgraded with `rusqlite_migration`, which records the applied version in SQLite's user-version pragma. The same version is mirrored into `meta.schema_version`. A database whose user version or meta version exceeds the supported version, or whose migration fails, returns db.schema.unsupported and is rebuilt by the caller; this crate never tries to repair an incompatible projection (technical-spec.md 9). Version 1 of the schema is the table set in section 5.1.
+The schema is created and upgraded with `rusqlite_migration`, which records the applied version in SQLite's user-version pragma. The same version is mirrored into `meta.schema_version`. A database whose user version or meta version exceeds the supported version, or whose migration fails, returns db.schema.unsupported and is rebuilt by the caller; this crate never tries to repair an incompatible projection (technical-spec.md 9). Version 1 is the original table set; version 2 adds `command_results` (section 5.1).
 
 ### 5.5 Indexes and derived state
 

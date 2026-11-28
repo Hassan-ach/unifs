@@ -1,12 +1,14 @@
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use tokio::sync::watch;
+use unifs_db::Database;
 use unifs_protocol::{
     CommandKind, OperationKind, OperationState, OperationSummary, Progress, ProgressUnit,
     RequestEvent,
 };
 use unifs_provider_api::CancelFlag;
+use unifs_support::Clock;
 use unifs_types::RequestId;
 
 use crate::error::AppError;
@@ -38,18 +40,30 @@ struct Inner {
     next_sequence: u64,
 }
 
+type Persistence = (Arc<Mutex<Database>>, Arc<dyn Clock>);
+
 pub(crate) struct OperationRegistry {
     inner: Mutex<Inner>,
+    persistence: Option<Persistence>,
 }
 
 impl OperationRegistry {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
+        Self::with_persistence(None, Arc::new(crate::ports::SystemClock))
+    }
+
+    pub(crate) fn with_persistence(
+        persistence: Option<Arc<Mutex<Database>>>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
         Self {
             inner: Mutex::new(Inner {
                 entries: BTreeMap::new(),
                 order: VecDeque::new(),
                 next_sequence: 0,
             }),
+            persistence: persistence.map(|db| (db, clock)),
         }
     }
 
@@ -70,6 +84,22 @@ impl OperationRegistry {
                 terminal: entry.terminal.clone(),
                 receiver: entry.sender.subscribe(),
             };
+        }
+        if is_mutation(OperationKind::from(kind)) {
+            if let Some((db, _)) = &self.persistence {
+                if let Ok(db) = db.lock() {
+                    if db.command_completed(request_id).unwrap_or(false) {
+                        let event = RequestEvent::Failed(
+                            AppError::OperationFinished.to_dto(Some(request_id), None),
+                        );
+                        let (sender, _) = watch::channel(Some(event.clone()));
+                        return Registration::Replay {
+                            terminal: Some(event),
+                            receiver: sender.subscribe(),
+                        };
+                    }
+                }
+            }
         }
         let (sender, _receiver) = watch::channel(None);
         let cancel = CancelFlag::new();
@@ -154,6 +184,15 @@ impl OperationRegistry {
                 };
                 entry.terminal = Some(canonical.clone());
                 entry.sender.send_replace(Some(canonical.clone()));
+                if is_mutation(entry.kind) {
+                    if let Some((db, clock)) = &self.persistence {
+                        if let Ok(at) = clock.now() {
+                            if let Ok(mut db) = db.lock() {
+                                let _ = db.record_command_completion(request_id, at);
+                            }
+                        }
+                    }
+                }
                 return canonical;
             }
         }

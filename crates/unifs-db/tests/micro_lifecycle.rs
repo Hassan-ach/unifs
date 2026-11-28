@@ -13,7 +13,7 @@ use fixtures::{
 #[test]
 fn uninitialized_database_reports_absent_meta() {
     let database = Database::open_in_memory().unwrap();
-    assert_eq!(database.schema_version().unwrap(), 1);
+    assert_eq!(database.schema_version().unwrap(), 2);
     assert!(database.vault_id().unwrap().is_none());
     assert!(database.device_id().unwrap().is_none());
     assert_eq!(database.local_revision().unwrap().0, 0);

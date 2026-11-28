@@ -178,7 +178,7 @@ All values below are defaults loaded from a `config.toml` with in-code fallbacks
 
 1. All messages are plain data types with `serde` derives (so a future IPC or daemon mode costs nothing). Secret-bearing commands are not serialized until such a mode exists.
 2. Secrets cross the bus as `SecretString` and are zeroized after use.
-3. Every command carries a `request_id` (UUID). Commands are idempotent per `request_id`.
+3. Every command carries a `request_id` (UUID). Commands are idempotent per `request_id`. Mutating command identifiers are recorded in SQLite on completion; a replay after a restart is refused with `app.operation.finished` rather than re-executed.
 4. The core handle is defined in `unifs-protocol` and contains only channel endpoints. `unifs-desktop` creates it by starting the core with the loaded configuration and passes it to the UI.
 5. Progress events are coalesced to `bus.progress_max_rate`.
 6. The protocol carries a version number. Every message type has a serialization round-trip test.
@@ -444,6 +444,7 @@ The backup location is **optional**. Setup offers and recommends it but does not
 | parts | file ID and part index | offset, length, account ID, provider object ID, object name, provider hash, application hash, provider modification time recorded at upload, status |
 | journal | operation ID | kind, state, payload, created, updated |
 | reservations | transaction ID and account ID | reserved bytes |
+| command_results | request ID | completion timestamp |
 | sync_state | key | value (remote revision, last poll, envelope revision) |
 | names index | n/a | Full-text (FTS5) index over node names |
 

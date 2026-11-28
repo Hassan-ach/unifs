@@ -15,7 +15,7 @@ use crate::model::{
     ApplyOutcome, JournalEntry, JournalKind, JournalState, NodeRow, Projection, Reservation,
     RotationMarker, SearchHit, SyncState,
 };
-use crate::schema::{SCHEMA_V1, SCHEMA_VERSION};
+use crate::schema::{SCHEMA_V1, SCHEMA_V2, SCHEMA_VERSION};
 
 const META_SCHEMA_VERSION: &str = "schema_version";
 const META_VAULT_ID: &str = "vault_id";
@@ -47,7 +47,7 @@ impl Database {
     fn prepare(conn: &mut Connection) -> Result<(), Error> {
         conn.pragma_update(None, "foreign_keys", 1)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        let migrations = Migrations::new(vec![M::up(SCHEMA_V1)]);
+        let migrations = Migrations::new(vec![M::up(SCHEMA_V1), M::up(SCHEMA_V2)]);
         migrations.to_latest(conn).map_err(|error| match error {
             rusqlite_migration::Error::InvalidUserVersion
             | rusqlite_migration::Error::Unrecognized(_) => Error::schema_migration(),
@@ -69,6 +69,27 @@ impl Database {
             }
         }
         Ok(())
+    }
+
+    pub fn record_command_completion(
+        &mut self,
+        request_id: RequestId,
+        at: Timestamp,
+    ) -> Result<(), Error> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO command_results (request_id, completed_at) VALUES (?1, ?2)",
+            rusqlite::params![request_id.wire_bytes().as_slice(), at.unix_ms],
+        )?;
+        Ok(())
+    }
+
+    pub fn command_completed(&self, request_id: RequestId) -> Result<bool, Error> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM command_results WHERE request_id = ?1",
+            rusqlite::params![request_id.wire_bytes().as_slice()],
+            |row| row.get(0),
+        )?;
+        Ok(count > 0)
     }
 
     pub fn schema_version(&self) -> Result<u32, Error> {

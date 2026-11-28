@@ -1,4 +1,4 @@
-pub(crate) const SCHEMA_VERSION: i64 = 1;
+pub(crate) const SCHEMA_VERSION: i64 = 2;
 
 pub(crate) const SCHEMA_V1: &str = r#"
 CREATE TABLE meta (
@@ -176,4 +176,11 @@ BEGIN
     INSERT INTO node_names (node_id, name)
     VALUES (lower(hex(NEW.node_id)), NEW.name);
 END;
+"#;
+
+pub(crate) const SCHEMA_V2: &str = r#"
+CREATE TABLE command_results (
+    request_id BLOB PRIMARY KEY NOT NULL CHECK (length(request_id) = 16),
+    completed_at INTEGER NOT NULL
+);
 "#;
