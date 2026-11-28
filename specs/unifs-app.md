@@ -139,6 +139,9 @@ Defaults: `AppConfig::defaults()`, in-memory database, a cache directory under t
 | start | builder | `UnifsApp` | The service loop and synchronization task are running |
 | handle | `UnifsApp` reference | `CoreHandle` | A cloneable handle with the three protocol endpoints |
 | protocol_version | `UnifsApp` reference | `ProtocolVersion` | Equals the protocol constant |
+| recover_interrupted | `UnifsApp` reference | `RecoveryReport` | Rolls back pending uploads, resumes pending deletes, recovers pending relocations and sweeps orphan reservations |
+| resume_rotation | `UnifsApp` reference, password secret | `CommandResult` | Resumes a pending persisted vault-key rotation and returns the new recovery set |
+| backup_behind | `UnifsApp` reference | boolean | True when the latest backup mirror failed |
 | shutdown | `UnifsApp` | none | Background tasks stop; endpoints close; runtime is shut down |
 | drop | `UnifsApp` | none | Equivalent to shutdown |
 
@@ -191,7 +194,7 @@ No engine crate learns about these adapters. The app passes trait objects across
 | --- | --- | --- | --- | --- |
 | `ConnectAccount` | Factory identified as Google Drive | Runs the provider authorization with an auth host; reads account info; stores the credential blob in `CredStore`; adds or updates the vault record; commits a change record when a vault exists | `AccountConnected` | `app.provider.unsupported`, `app.account.exists`, `app.account.not_disconnected`, provider and credential-store errors |
 | `DisconnectAccount` | Account exists | Best-effort provider revoke; delete the credential slot; commit status `disconnected`; emit account status; keep all vault records and remote data | `AccountDisconnected` | `app.account.not_found`, `app.vault.locked`, database errors |
-| `RemoveAccount` | Account exists and is not master | Reject while any part references the account; otherwise delete credentials, commit `AccountRemoved`, drop the runtime | `AccountRemoved` | `app.account.master_protected`, `app.account.in_use`, `app.account.not_found`, `app.vault.locked` |
+| `RemoveAccount` | Account exists | Non-master with parts: plan and journal a migration to the remaining accounts, copy, verify, commit, delete old objects, then remove the account. Master: choose the lowest other active account, copy vault and recovery objects, commit the role swap, mirror, delete the old vault objects, then remove the old account | `AccountRemoved` | `app.account.not_found`, `app.account.master_move_unavailable`, `app.operation.in_progress`, `storage.placement.insufficient_space`, `app.vault.locked` |
 | `CreateVault` | No vault exists; at least one connected account | Generate vault and device identifiers, vault key, file key and five recovery keys; seal and upload the envelope, five recovery copies and snapshot revision zero; initialize and rebuild the database; store the key blob; mark the first account master | `VaultCreated` | `app.vault.exists`, `app.account.none_connected`, `app.vault.create_failed`, provider, crypto and database errors |
 | `UnlockVault` | Account with the master vault is available | Read the highest envelope revision, open it with the password, store the key blob, download the newest valid snapshot and later change records, rebuild the database and projection | `VaultUnlocked` with `Password` | `app.vault.invalid_password`, `app.vault.not_found`, `app.vault.corrupt`, `app.account.master_missing` |
 | `UnlockWithRecoveryKey` | Account with the recovery location is available | Validate the key checksum, derive the lookup identifier, download and open the matching copy, set the new password on a fresh envelope revision, remove the consumed recovery set and rebuild | `VaultUnlocked` with `RecoveryKey` | `app.recovery.invalid_key`, `app.recovery.copy_missing`, `app.vault.corrupt` |
@@ -279,9 +282,11 @@ Queries never perform network access. A query on a locked vault still answers fr
 
 ### 9.4 Remove
 
-- Master removal is outside this run and returns `app.account.master_protected`.
-- Removal with any part in the account returns `app.account.in_use`; migration is not implemented in this core run. The error is stable and documented.
-- Otherwise credentials are deleted, the account record is removed and the runtime is dropped.
+- Removal with parts plans a migration with the storage engine: whole parts are preferred, split only when no remaining account fits, and insufficient space fails before any copy.
+- Migration is journaled, copies through the real providers, verifies size and provider checksum, commits `PartsSet`, deletes old objects only after the commit, and removes the account last.
+- Master removal copies every envelope, snapshot, change record and recovery copy to the lowest other active account, verifies each copy, commits the role swap, mirrors the new change record, deletes the old vault and recovery objects, and then removes the old account.
+- One removal or master move runs at a time; a second request fails with `app.operation.in_progress`.
+- A cancellation before the vault commit rolls back only the new copies and releases reservations; after the commit the operation rolls forward.
 
 ### 9.5 Bootstrap slots
 
@@ -325,7 +330,7 @@ Queries never perform network access. A query on a locked vault still answers fr
 - The recovery key is validated locally by checksum before any network request.
 - The lookup identifier selects exactly one recovery copy. A missing copy is `app.recovery.copy_missing`.
 - A new envelope is written under the mandated new password at revision plus one.
-- The consumed recovery set is removed: the used copy and all sibling copies are deleted, and the recovery status becomes zero of five. The protocol has no field for new recovery keys on `VaultUnlocked`, so the core does not generate an unreachable set. The user must run `RegenerateRecoveryKeys`, which returns the new keys on its private stream. This is a recorded protocol-composition choice.
+- A fresh set of five recovery copies is generated, uploaded and returned in the `VaultUnlocked` result. The old copies are deleted only after the new copies and the new envelope are confirmed, so the recovery status returns to five of five.
 - The database is rebuilt from the cloud after the envelope is replaced.
 
 ### 10.5 Recovery-set regeneration
@@ -344,14 +349,13 @@ Queries never perform network access. A query on a locked vault still answers fr
 5. Write a snapshot at the current revision under the new key.
 6. Delete old-key snapshots, change records and any old backup vault objects.
 7. Upload a single-key envelope at revision plus two.
-8. Remove the old recovery set, emit the recovery status, clear the pending rotation and finish the journal.
-9. The new recovery keys cannot travel on `VaultKeyRotated`, because the protocol result has no secret field. The core therefore leaves the recovery set absent and requires `RegenerateRecoveryKeys` immediately after rotation. This is the same recorded protocol-composition choice as recovery unlock.
-10. The rotation is driven through the engine rotation-journal states in order. The journal instance is held in memory in this headless release, so a process crash leaves the envelope in a safe dual-key or single-key state but automatic resume requires the desktop layer to persist the journal. The new Vault Key is read from the dual-key envelope, never from the journal. Password change and recovery-set replacement use their engine journals in the same way.
+8. Generate five new recovery copies, upload them, delete the old set, emit the recovery status and return the new keys in the `VaultKeyRotated` result.
+9. The rotation is driven through the engine rotation-journal states in order. Every state is persisted in SQLite under the request identifier. `UnifsApp::resume_rotation` reads the pending state, opens the latest envelope (including a dual-key envelope), converges the snapshot and envelopes, regenerates the recovery set and finishes the journal. The new Vault Key is read from the dual-key envelope, never from the journal. Password change and recovery-set replacement persist their journals in the same way.
 
 ### 10.7 Compaction and backup
 
-- Compaction plans are available through the vault crate. This run does not schedule a compaction task; maintenance remains an engine capability rather than a served command.
-- A backup location is not wired in this run. The core operates with the master account as the only source of truth. The vault mirror planner remains available to a later composition.
+- Backup: the second connected account receives the `Backup` role. After every master commit, compaction and recovery/rotation step, the latest envelope, snapshots, change records and recovery copies are mirrored with the vault mirror plan. A mirror failure never fails the master commit; it sets the local `backup_behind` status for the desktop.
+- Compaction runs after every master commit (except while a rotation is open). It uses the configured record and age triggers, writes the target snapshot when needed, deletes folded change records and excess snapshots, and is safe when two devices compact the same revision.
 
 ---
 
@@ -360,7 +364,7 @@ Queries never perform network access. A query on a locked vault still answers fr
 ### 11.1 Upload
 
 1. Resolve the parent folder and validate every path.
-2. Read the local bytes through `LocalFiles`. Streaming is not wired at this layer; the storage engine also receives a complete buffer.
+2. Read the local bytes through `LocalFiles`. The storage engine owns a buffer-based transform and transport contract, so the app boundary passes one buffer; chunked adapters are recorded as the examined alternative in the decision log.
 3. Detect MIME with the media crate, falling back to the extension and then to `application/octet-stream`.
 4. Probe media best effort and render an image thumbnail best effort. Unsupported media never blocks an upload.
 5. Choose the encryption mode from the command override or the vault default. File Key version one is used.
@@ -452,8 +456,8 @@ One `thiserror` enum. Each variant owns a stable code and maps to one of the nin
 | Account not found | app.account.not_found | NotFound |
 | Account already connected | app.account.exists | Conflict |
 | Account not disconnected | app.account.not_disconnected | Conflict |
-| Account holds parts | app.account.in_use | Conflict |
-| Master account removal | app.account.master_protected | UserActionRequired |
+| Master move has no other account | app.account.master_move_unavailable | UserActionRequired |
+| A removal or master move is already running | app.operation.in_progress | Conflict |
 | Provider identifier unsupported | app.provider.unsupported | UserActionRequired |
 | Local file read or write | app.file.read / app.file.write | Transient |
 | File not found or not a file | app.file.not_found / app.node.not_file | NotFound |
@@ -510,6 +514,7 @@ One `thiserror` enum. Each variant owns a stable code and maps to one of the nin
 | `tracing` | Structured logging | technical-spec.md 3.3 |
 | `thiserror` | Application error enum | technical-spec.md 3.3 |
 | `uuid` | Identifier construction from injected randomness | technical-spec.md 3.3 |
+| `serde` + `ciborium` | Durable storage and key-operation journal payloads | technical-spec.md 3.3 |
 | `getrandom` | OS entropy adapter | technical-spec.md 3.3 (`rand`/`getrandom`) |
 | `reqwest` | HTTP client passed to the Google Drive factory | technical-spec.md 3.3 |
 | `zeroize` | Not a direct dependency; secret values stay in the owning crates | technical-spec.md 3.3 |
@@ -525,7 +530,7 @@ Every test is headless and drives the core through the protocol bus, except pure
 | # | Name | Sections | Layer | Key cases |
 | --- | --- | --- | --- | --- |
 | 1 | builder_and_endpoints | 4.1, 4.2, 15 | integration | Build with mock factory and in-memory database; handle protocol version; command and query endpoints open; drop closes them |
-| 2 | account_lifecycle | 5.2, 9 | integration | Connect through auth host and mock factory; credential stored in the memory store; second account; reconnect; disconnect revokes and keeps records; remove unused account; reject master removal and in-use removal |
+| 2 | account_lifecycle | 5.2, 9, 12.2, 12.3 | integration | Connect through auth host and mock factory; credential stored in the memory store; second account; reconnect; disconnect revokes and keeps records; remove unused account; migrate an in-use secondary; move the master; insufficient space; idempotent rerun |
 | 3 | vault_creation | 5.2, 10.1 | integration | Create with one and two accounts; envelope, five recovery copies and snapshot exist; database initialized; recovery status five of five; second create rejected |
 | 4 | vault_unlock_and_rebuild | 5.2, 10.2 | integration | Unlock after create; wrong password; delete projection and unlock again; corrupt newest snapshot falls back; corrupt change record stops at the last revision |
 | 5 | password_recovery_and_rotation | 5.2, 10.3 through 10.6 | integration | Change password; old password fails; regenerate returns five redacted keys and deletes old copies; recovery unlock with a generated key sets the new password; rotation increments key version and envelope revisions; pending rotation blocks a second rotation |
@@ -535,8 +540,13 @@ Every test is headless and drives the core through the protocol bus, except pure
 | 9 | idempotency_and_cancellation | 5.3, 5.1 | integration | Replay returns the cached result once; different payload under the same identifier replays; cancel a queued operation; cancel an unknown identifier fails |
 | 10 | failure_mapping_and_logs | 13, 14 | integration, security | Armed provider failures map code and kind; error context contains no provider text; captured logs contain no password, key or recovery key |
 | 11 | queries_and_operations | 6, 5.1 | integration | Every query after populated state; stats totals; operations list states; search limit validation |
+| 12 | durable_journals_and_restart | 10.2, 12, 15 | integration, crash | Storage and key journals persist; an interrupted upload rolls back; an interrupted delete resumes; a pending rotation resumes from SQLite; orphan reservations are swept |
+| 13 | recovery_key_delivery | 10.1, 10.4, 10.6 | integration | Create, unlock with a recovery key and rotation return the five new keys only on the per-request result |
+| 14 | migration_and_master_move | 9.4, 12.2, 12.3 | integration | Copy, verify, commit and delete a secondary's parts; insufficient space fails before copying; master move copies the vault and recovery set and swaps roles |
+| 15 | backup_and_compaction | 10.7 | integration | The second account holds mirror copies; mirror failure sets the behind status without failing the commit; compaction folds the log at the record trigger |
+| 16 | video_frame_port | 11.1 | unit | An injected video frame decoder produces a thumbnail; absent decoder keeps metadata and skips the thumbnail |
 
-Coverage: at least 85% line coverage for the crate, with full line coverage on the error mapping, operation registry and secret-log gate.
+Coverage: 85.89% line coverage measured with `cargo llvm-cov -p unifs-app --all-targets`, with full line coverage on the error mapping, operation registry and secret-log gate.
 
 ---
 
@@ -583,21 +593,24 @@ Coverage: at least 85% line coverage for the crate, with full line coverage on t
 | Snapshot fallback | Corrupt newest snapshot falls back to the next lower valid snapshot | blueprint.md 13.4 |
 | Corrupt change record | Stop at the last valid revision and report conflict; never repair silently | blueprint.md 13.4 |
 | Password change | Requires the current password even when unlocked; keys unchanged | blueprint.md 4.4 |
-| Recovery unlock set | Consumed set is removed; new keys require `RegenerateRecoveryKeys` because the protocol result has no secret field | protocol 5.4; refined here |
-| Rotation set | Old recovery set is removed; new keys require `RegenerateRecoveryKeys` for the same reason | protocol 5.4; refined here |
-| Rotation crash recovery | Journal states drive forward in process; persistence across a process restart is a desktop-layer responsibility in this release | technical-spec.md 7.8; scope decision |
-| Backup location | Not wired in this run; the master is the only source of truth | technical-spec.md 8.6; scope decision |
-| Compaction | Planner available, no scheduled task in this run | technical-spec.md 8.4; scope decision |
-| Account removal | Reject master removal and any account with parts; no migration in this run | technical-spec.md 12.2; scope decision |
-| Upload buffering | Whole-file read because the storage engine receives a complete buffer | storage public API |
-| Media thumbnails | Image thumbnails rendered; video metadata probed without frame extraction | media public API; no external encoder dependency |
-| Storage and key-operation journals | In-memory adapters for the storage engine's local journal, its reservations and the crypto key-operation journals; vault revisions are durable | storage and crypto public APIs; database schema |
-| Migrations | No migration in this run | scope decision |
+| Recovery key delivery | `VaultCreated`, `VaultUnlocked` and `VaultKeyRotated` carry an optional recovery key set; secrets stay on the per-request stream | protocol 5.4; refined here |
+| Recovery unlock set | The consumed set is replaced by a fresh five-key set returned with the unlock result | blueprint 4.6; refined here |
+| Rotation set | The rotation replaces the recovery set and returns the new keys with the result | blueprint 4.8; refined here |
+| Rotation crash recovery | Journal states are persisted in SQLite; `resume_rotation` converges a pending dual- or single-key envelope and finishes the recovery set | technical-spec.md 7.8; blueprint 4.8 |
+| Backup location | The second connected account is the backup; every master commit mirrors vault and recovery objects and sets `backup_behind` on failure | technical-spec.md 8.6 |
+| Compaction | Runs after every master commit on the configured record and age triggers, never while a rotation is open | technical-spec.md 8.4 |
+| Account removal | Parts are migrated with a journaled copy/verify/commit/delete plan; master removal copies the complete vault and recovery set and swaps roles | technical-spec.md 12.2, 12.3 |
+| Media thumbnails | Image thumbnails rendered; video frames render through the injected `VideoFrameDecoder`; when no decoder is supplied the video metadata is still stored and the thumbnail is absent | media public API; injected adapter |
+| Storage and key-operation journals | SQLite adapters for the storage upload/delete/relocation journal, its reservations and the crypto password/rotation/recovery journals; orphan reservations are swept at startup | storage and crypto public APIs; database schema |
+| Download journal | Not persisted; a download is restartable from the projection and has no resumable provider session | storage public API; scope decision |
+| Migration and master move | Journaled copy, verify, commit and delete with deterministic destination object names for rollback | technical-spec 12.2, 12.3 |
+| Backup role | The second connected account becomes `Backup` automatically; no separate backup-selection command exists in the frozen protocol | protocol 5.1; refined here |
+| Streaming | Whole-file buffering remains at the app boundary because `CryptoTransform`, `UploadRequest` and `DownloadOutcome` are buffer-based; a stream would require a cross-crate contract change, recorded here as the examined alternative | storage and crypto public APIs |
 | Sync loop | One polling task; commit and poll share the core mutex | technical-spec.md 11.4 |
 | Late winner | Rebuild the projection from the last snapshot and log | technical-spec.md 11.4 |
 | Range downloads | The storage engine accepts ranges; the protocol command has no range field and therefore requests the whole file | protocol 5.3 |
 | Error mapping | Engine code and kind pass through; app-namespaced codes for composition failures | technical-spec.md 4.3 |
 | Error context | Typed identifiers, retry-after and request identifier only | protocol 5.10 |
 | Logging | Structured spans; only identifiers, states, revisions and counts | technical-spec.md 4.4 |
-| Test style | Headless bus integration with mock provider, memory database, memory credential store, fixed clock and seed | technical-spec.md 14, 17 phase 7 |
-| External adapters | `getrandom`, `uuid` and `reqwest` documented as approved adapter dependencies | technical-spec.md 3.3; autonomous delivery policy |
+| Test style | Headless bus integration with mock provider, memory database for normal flows, file database for restart tests, memory credential store, fixed clock and seed | technical-spec.md 14, 17 phase 7 |
+| External adapters | `getrandom`, `uuid`, `reqwest`, `serde` and `ciborium` documented as approved dependencies | technical-spec.md 3.3; autonomous delivery policy |

@@ -23,8 +23,7 @@ use crate::progress::{BusFlags, BusProgress};
 use crate::queries;
 use crate::state::CoreState;
 use crate::storage_adapters::{
-    account_spaces, committed_part, CancelRetry, CapturedCommit, MemoryJournalStore,
-    MemoryReservations,
+    account_spaces, committed_part, CancelRetry, CapturedCommit, DbStoragePorts,
 };
 
 const DOWNLOAD_CHUNK_MAX: u64 = 16_777_216;
@@ -59,6 +58,18 @@ fn encryption_default(state: &CoreState) -> Result<EncryptionMode, AppError> {
             state.session.as_ref().map(|session| session.state.storage_config().encryption_default)
         })
         .ok_or(AppError::VaultLocked)
+}
+
+fn video_thumbnail(
+    decoder: &dyn crate::ports::VideoFrameDecoder,
+    bytes: &[u8],
+    policy: &ThumbnailPolicy,
+) -> Option<Vec<u8>> {
+    let frame = decoder.decode_frame(bytes).ok().flatten()?;
+    let frame = unifs_media::RgbFrame::new(frame.width, frame.height, &frame.pixels).ok()?;
+    unifs_media::render_frame_thumbnail(frame, policy)
+        .ok()
+        .map(|thumbnail| thumbnail.bytes().to_vec())
 }
 
 fn mime_of(bytes: &[u8]) -> Result<MimeType, AppError> {
@@ -173,25 +184,33 @@ pub(crate) async fn delete(
                 provider_object_id: part.provider_object_id.clone(),
             })
             .collect();
-        let journal = MemoryJournalStore::new();
         let commit = CapturedCommit::default();
         let progress = unifs_storage::NoProgress;
         let retry = CancelRetry { cancel: CancelFlag::new() };
-        let ports = DeletePorts {
-            journal: &journal,
-            clock: state.clock.as_ref(),
-            rng: &mut state.rng,
-            commit: &commit,
-            progress: &progress,
-            retry: &retry,
-        };
         let request = DeleteRequest {
-            operation_id: unifs_storage::OperationId::from_bytes(id.wire_bytes()),
+            operation_id: crate::ids::operation_id(
+                unifs_types::RequestId::from_uuid(id.as_uuid()),
+                *id,
+                3,
+            ),
             file_id: *id,
             parts: locations,
             retry_policy: RetryPolicy::from(&state.config),
         };
-        delete_objects(request, ports, &provider_port).await?;
+        let delete_result = {
+            let db_holder = Mutex::new(&mut state.db);
+            let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+            let ports = DeletePorts {
+                journal: &storage,
+                clock: state.clock.as_ref(),
+                rng: &mut state.rng,
+                commit: &commit,
+                progress: &progress,
+                retry: &retry,
+            };
+            delete_objects(request, ports, &provider_port).await
+        };
+        delete_result?;
     }
     let remove: Vec<VaultOp> =
         subtree.deleted.iter().map(|id| VaultOp::NodeDeleted { node_id: *id }).collect();
@@ -220,6 +239,7 @@ pub(crate) async fn upload_files(
     let keys = state.load_keys()?;
     let file_root =
         keys.file_keys().first().ok_or(AppError::Crypto(unifs_crypto::Error::KeyVersion))?;
+    let video_decoder = state.video_decoder.clone();
     let file_key_version = file_root.version();
     let provider_list = providers(state)?;
     let spaces = account_spaces(state, &provider_list).await?;
@@ -251,11 +271,17 @@ pub(crate) async fn upload_files(
         let mut thumbnail = None;
         if let Ok(probe) = probe_media(&bytes) {
             media = Some(probe.metadata().clone());
-            if probe.kind() == unifs_media::MediaKind::Image {
-                if let Ok(policy) = ThumbnailPolicy::from_config(state.config.thumbnail_max_edge())
-                {
-                    if let Ok(rendered) = render_thumbnail(&bytes, &policy) {
-                        thumbnail = Some(rendered.bytes().to_vec());
+            if let Ok(policy) = ThumbnailPolicy::from_config(state.config.thumbnail_max_edge()) {
+                match probe.kind() {
+                    unifs_media::MediaKind::Image => {
+                        if let Ok(rendered) = render_thumbnail(&bytes, &policy) {
+                            thumbnail = Some(rendered.bytes().to_vec());
+                        }
+                    }
+                    unifs_media::MediaKind::Video => {
+                        if let Some(decoder) = video_decoder.as_ref() {
+                            thumbnail = video_thumbnail(decoder.as_ref(), &bytes, &policy);
+                        }
                     }
                 }
             }
@@ -292,8 +318,6 @@ pub(crate) async fn upload_files(
             segment_size: state.config.container_segment_size(),
             plaintext_size: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
         };
-        let journal = MemoryJournalStore::new();
-        let reservations = MemoryReservations::new();
         let commit = CapturedCommit::default();
         let bus_progress = BusProgress::new(
             request_id,
@@ -306,7 +330,7 @@ pub(crate) async fn upload_files(
         )?;
         let retry = CancelRetry { cancel: cancel.clone() };
         let request = UploadRequest {
-            operation_id: unifs_storage::OperationId::from_bytes(node_id.wire_bytes()),
+            operation_id: crate::ids::operation_id(request_id, node_id, 1),
             file_id: node_id,
             profile,
             key: derived.as_ref(),
@@ -316,18 +340,22 @@ pub(crate) async fn upload_files(
             piece_size: state.config.transport_piece_size(),
             retry_policy: RetryPolicy::from(&state.config),
         };
-        let ports = UploadPorts {
-            journal: &journal,
-            reservations: &reservations,
-            clock: state.clock.as_ref(),
-            rng: &mut state.rng,
-            hasher: &hasher,
-            crypto: &crypto,
-            commit: &commit,
-            progress: &bus_progress,
-            retry: &retry,
+        let upload_result = {
+            let db_holder = Mutex::new(&mut state.db);
+            let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+            let ports = UploadPorts {
+                journal: &storage,
+                reservations: &storage,
+                clock: state.clock.as_ref(),
+                rng: &mut state.rng,
+                hasher: &hasher,
+                crypto: &crypto,
+                commit: &commit,
+                progress: &bus_progress,
+                retry: &retry,
+            };
+            upload(request, ports, &provider_port).await
         };
-        let upload_result = upload(request, ports, &provider_port).await;
         let outcome = match upload_result {
             Ok(outcome) => outcome,
             Err(error) => {
@@ -406,7 +434,6 @@ pub(crate) async fn download_file(
     let provider_refs: Vec<(AccountId, &dyn StorageProvider)> =
         provider_list.iter().map(|(id, provider)| (*id, provider.as_ref())).collect();
     let provider_port = Providers::new(provider_refs);
-    let journal = MemoryJournalStore::new();
     let hasher = Blake3HasherFactory;
     let crypto = ContainerTransform;
     let flags = Arc::new(Mutex::new(BTreeMap::new()));
@@ -423,7 +450,7 @@ pub(crate) async fn download_file(
     let retry = CancelRetry { cancel: cancel.clone() };
     let chunk_size = u64::from(state.config.transport_piece_size()).min(DOWNLOAD_CHUNK_MAX);
     let request = DownloadRequest {
-        operation_id: unifs_storage::OperationId::from_bytes(file_id.wire_bytes()),
+        operation_id: crate::ids::operation_id(request_id, file_id, 2),
         file_id,
         profile,
         key: derived.as_ref(),
@@ -432,17 +459,21 @@ pub(crate) async fn download_file(
         chunk_size,
         retry_policy: RetryPolicy::from(&state.config),
     };
-    let ports = DownloadPorts {
-        journal: &journal,
-        clock: state.clock.as_ref(),
-        rng: &mut state.rng,
-        hasher: &hasher,
-        crypto: &crypto,
-        progress: &bus_progress,
-        flags: &flag_sink,
-        retry: &retry,
+    let download_result = {
+        let db_holder = Mutex::new(&mut state.db);
+        let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+        let ports = DownloadPorts {
+            journal: &storage,
+            clock: state.clock.as_ref(),
+            rng: &mut state.rng,
+            hasher: &hasher,
+            crypto: &crypto,
+            progress: &bus_progress,
+            flags: &flag_sink,
+            retry: &retry,
+        };
+        download(request, ports, &provider_port).await
     };
-    let download_result = download(request, ports, &provider_port).await;
     let outcome = download_result?;
     if let Ok(entries) = flags.lock() {
         for (node_id, reason) in entries.iter() {
@@ -472,4 +503,31 @@ pub(crate) async fn set_encryption_default(
     };
     commit_ops(state, vec![VaultOp::ConfigChanged { patch }]).await?;
     Ok(CommandResult::EncryptionDefaultSet { mode })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FakeDecoder;
+
+    impl crate::ports::VideoFrameDecoder for FakeDecoder {
+        fn decode_frame(
+            &self,
+            _bytes: &[u8],
+        ) -> Result<Option<crate::ports::DecodedVideoFrame>, AppError> {
+            Ok(Some(crate::ports::DecodedVideoFrame {
+                width: 2,
+                height: 2,
+                pixels: vec![0, 0, 0, 255, 255, 255, 127, 127, 127, 255, 0, 0],
+            }))
+        }
+    }
+
+    #[test]
+    fn a_video_frame_decoder_produces_a_thumbnail() {
+        let policy = ThumbnailPolicy::from_config(160).unwrap();
+        let thumbnail = video_thumbnail(&FakeDecoder, b"video", &policy);
+        assert!(thumbnail.is_some_and(|bytes| !bytes.is_empty()));
+    }
 }

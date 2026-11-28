@@ -77,8 +77,11 @@ async fn vault_creation_persists_the_vault_and_recovery_set() {
     harness.submit_and_wait(connect_command()).await;
     let events = harness.submit_and_wait(create_command()).await;
     match common::completed(&events) {
-        CommandResult::VaultCreated { encryption_default, .. } => {
+        CommandResult::VaultCreated { encryption_default, recovery_keys, .. } => {
             assert_eq!(*encryption_default, EncryptionMode::Plain);
+            assert!(recovery_keys
+                .as_ref()
+                .is_some_and(|keys| { keys.keys().iter().all(|key| !key.is_empty()) }));
         }
         other => panic!("unexpected result {other:?}"),
     }
@@ -169,14 +172,17 @@ async fn recovery_keys_are_returned_once_and_open_the_vault() {
         })
         .await;
     match common::completed(&events) {
-        CommandResult::VaultUnlocked { method, .. } => {
+        CommandResult::VaultUnlocked { method, recovery_keys, .. } => {
             assert_eq!(*method, UnlockMethod::RecoveryKey);
+            assert!(recovery_keys
+                .as_ref()
+                .is_some_and(|keys| { keys.keys().iter().all(|key| !key.is_empty()) }));
         }
         other => panic!("unexpected result {other:?}"),
     }
     match harness.query(Query::GetRecoveryStatus).await {
         QueryReply::Ok(QueryResult::RecoveryStatus(status)) => {
-            assert_eq!(status.copies_present, 0);
+            assert_eq!(status.copies_present, 5);
         }
         other => panic!("unexpected reply {other:?}"),
     }
@@ -191,9 +197,12 @@ async fn vault_key_rotation_advances_the_key_and_envelope_versions() {
         .submit_and_wait(Command::RotateVaultKey { password: SecretString::new(common::PASSWORD) })
         .await;
     match common::completed(&events) {
-        CommandResult::VaultKeyRotated { key_version, envelope_revision } => {
+        CommandResult::VaultKeyRotated { key_version, envelope_revision, recovery_keys } => {
             assert_eq!(key_version.0, 2);
             assert_eq!(envelope_revision.0, 3);
+            assert!(recovery_keys
+                .as_ref()
+                .is_some_and(|keys| { keys.keys().iter().all(|key| !key.is_empty()) }));
         }
         other => panic!("unexpected result {other:?}"),
     }
@@ -368,10 +377,12 @@ async fn encryption_default_applies_to_new_uploads() {
 use unifs_credstore::CredentialSlot;
 use unifs_crypto::{decode_keys_blob, KeyPurpose};
 use unifs_protocol::{GlobalEvent, SyncState};
-use unifs_provider_api::{CancelFlag, LocationKind, MimeType, ObjectName, ProviderFactory};
+use unifs_provider_api::{
+    CancelFlag, LocationKind, MimeType, ObjectName, ProviderFactory, QuotaState,
+};
 use unifs_types::{
-    ChangeRecordHeader, DeviceId, KeyVersion, NodeKind, NodeRecord, NodeStatus, Timestamp, VaultOp,
-    VaultRevision,
+    ChangeRecordHeader, DeviceId, KeyVersion, NodeKind, NodeRecord, NodeStatus, RequestId,
+    Timestamp, VaultOp, VaultRevision,
 };
 use unifs_vault::ChangeRecordName;
 
@@ -620,7 +631,7 @@ async fn disconnect_and_reconnect_preserve_vault_records() {
 }
 
 #[tokio::test]
-async fn master_accounts_are_protected_and_unused_accounts_can_be_removed() {
+async fn an_unused_secondary_account_can_be_removed() {
     let harness = common::build_harness();
     let first = harness.submit_and_wait(connect_command()).await;
     let master = match common::completed(&first) {
@@ -633,8 +644,6 @@ async fn master_accounts_are_protected_and_unused_accounts_can_be_removed() {
         other => panic!("unexpected result {other:?}"),
     };
     harness.submit_and_wait(create_command()).await;
-    let events = harness.submit_and_wait(Command::RemoveAccount { account_id: master }).await;
-    assert_eq!(common::failed(&events).code.as_str(), "app.account.master_protected");
     let events = harness.submit_and_wait(Command::RemoveAccount { account_id: removable }).await;
     assert!(matches!(common::completed(&events), CommandResult::AccountRemoved { .. }));
     let accounts = match harness.query(Query::ListAccounts).await {
@@ -704,4 +713,528 @@ async fn cancelling_a_queued_operation_stops_it_before_it_runs() {
         other => panic!("unexpected reply {other:?}"),
     };
     assert_eq!(cancelled_state, Some(unifs_protocol::OperationState::Cancelled));
+}
+
+#[tokio::test]
+async fn interrupted_delete_resumes_after_database_restart() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.files.put("/in/restart.txt", b"delete me after restart");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/restart.txt")],
+            encryption: None,
+        })
+        .await;
+    let file = match common::completed(&upload) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    let credentials = harness
+        .credstore
+        .load(&CredentialSlot::oauth_account(vault_id, accounts[0].account_id))
+        .unwrap()
+        .unwrap();
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "delete_object", "provider.transient", None)
+        .unwrap();
+    let failed = harness.submit_and_wait(Command::Delete { node_id: file }).await;
+    assert_eq!(common::failed(&failed).kind, unifs_types::ErrorKind::Transient);
+    let restarted = harness.restart(path.clone(), 0);
+    drop(harness);
+    let unlocked = restarted.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+    let report = restarted.app.recover_interrupted().await.unwrap();
+    assert_eq!(report.deletes_resumed, 1);
+    match restarted.query(Query::ListFolder { parent_id: root_id() }).await {
+        QueryReply::Ok(QueryResult::FolderListing(listing)) => assert!(listing.entries.is_empty()),
+        other => panic!("unexpected reply {other:?}"),
+    }
+    drop(restarted);
+    let database = unifs_db::Database::open(&path).unwrap();
+    let journals = database.journal_entries(Some(unifs_db::JournalKind::Delete)).unwrap();
+    assert!(journals.iter().all(|entry| entry.state == unifs_db::JournalState::Applied));
+}
+
+#[tokio::test]
+async fn interrupted_upload_journal_rolls_back_after_database_restart() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    harness.files.put("/in/source.txt", b"a durable upload source");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/source.txt")],
+            encryption: None,
+        })
+        .await;
+    let file = match common::completed(&upload) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let restarted = harness.restart(path.clone(), 0);
+    drop(harness);
+    let interrupted_file = NodeId::from_uuid(Uuid::new_v4());
+    let operation = unifs_storage::OperationId::from_bytes([31u8; 16]);
+    let request_id = RequestId::from_uuid(Uuid::from_bytes(*operation.as_bytes()));
+    let now = Timestamp { unix_ms: common::START_MS + 10 };
+    {
+        let mut database = unifs_db::Database::open(&path).unwrap();
+        let parts = database.parts(file).unwrap();
+        let part = parts[0].clone();
+        let plan = unifs_storage::PlacementPlan {
+            stored_size: part.byte_length,
+            parts: vec![unifs_storage::PartPlan {
+                part_index: part.part_index,
+                byte_offset: part.byte_offset,
+                byte_length: part.byte_length,
+                account_id: part.account_id,
+            }],
+        };
+        let mut journal =
+            unifs_storage::UploadJournal::start(operation, interrupted_file, &plan, now);
+        journal.state = unifs_storage::UploadState::Uploading;
+        journal.parts[0].provider_object_id = Some(part.provider_object_id.clone());
+        journal.parts[0].confirmed_offset = part.byte_length;
+        journal.parts[0].provider_hash = part.provider_hash.clone();
+        journal.parts[0].app_hash = part.app_hash.clone();
+        journal.parts[0].provider_modified_at = Some(part.provider_modified_at.clone());
+        journal.parts[0].status = unifs_types::PartStatus::Verified;
+        let record = unifs_storage::JournalRecord::Upload(journal);
+        let payload = unifs_app::encode_storage_journal(&record).unwrap();
+        database.append_journal(request_id, unifs_db::JournalKind::Upload, &payload, now).unwrap();
+        database.reserve(request_id, part.account_id, part.byte_length).unwrap();
+    }
+    let unlocked = restarted.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+    let report = restarted.app.recover_interrupted().await.unwrap();
+    assert_eq!(report.uploads_rolled_back, 1);
+    let database = unifs_db::Database::open(&path).unwrap();
+    assert!(database.reservations().unwrap().is_empty());
+    let entry = database.journal_entry(request_id).unwrap().unwrap();
+    assert_eq!(entry.state, unifs_db::JournalState::Applied);
+}
+
+#[tokio::test]
+async fn rotation_resumes_from_a_persisted_key_journal_after_restart() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let request_id = RequestId::from_uuid(Uuid::new_v4());
+    let payload = unifs_app::encode_key_journal_payload("started", &[]).unwrap();
+    let now = Timestamp { unix_ms: common::START_MS + 20 };
+    {
+        let mut database = unifs_db::Database::open(&path).unwrap();
+        database
+            .append_journal(request_id, unifs_db::JournalKind::VaultKeyRotation, &payload, now)
+            .unwrap();
+    }
+    let restarted = harness.restart(path.clone(), 0);
+    drop(harness);
+    let unlocked = restarted.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+    let result = restarted.app.resume_rotation(&SecretString::new(common::PASSWORD)).await.unwrap();
+    match result {
+        CommandResult::VaultKeyRotated { key_version, recovery_keys, .. } => {
+            assert_eq!(key_version.0, 2);
+            assert!(recovery_keys.is_some());
+        }
+        other => panic!("unexpected result {other:?}"),
+    }
+    match restarted.query(Query::GetRecoveryStatus).await {
+        QueryReply::Ok(QueryResult::RecoveryStatus(status)) => {
+            assert_eq!(status.copies_present, 5);
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+    let database = unifs_db::Database::open(&path).unwrap();
+    let entry = database.journal_entry(request_id).unwrap().unwrap();
+    assert_eq!(entry.state, unifs_db::JournalState::Applied);
+}
+
+async fn three_account_setup(
+    harness: &common::Harness,
+    path: &std::path::Path,
+) -> (unifs_types::VaultId, Vec<unifs_types::AccountId>) {
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        let events = harness.submit_and_wait(connect_command()).await;
+        match common::completed(&events) {
+            CommandResult::AccountConnected { account } => ids.push(account.account_id),
+            other => panic!("unexpected result {other:?}"),
+        }
+    }
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let _ = path;
+    (vault_id, ids)
+}
+
+#[tokio::test]
+async fn removing_a_secondary_migrates_its_parts_and_deletes_the_old_objects() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 1);
+    let (vault_id, ids) = three_account_setup(&harness, &path).await;
+    let master_credentials =
+        harness.credstore.load(&CredentialSlot::oauth_account(vault_id, ids[0])).unwrap().unwrap();
+    let secondary_credentials =
+        harness.credstore.load(&CredentialSlot::oauth_account(vault_id, ids[1])).unwrap().unwrap();
+    harness
+        .factory
+        .set_quota(
+            master_credentials.as_bytes(),
+            QuotaState::Finite { total_bytes: 10_000, used_bytes: 0 },
+        )
+        .unwrap();
+    harness
+        .factory
+        .set_quota(
+            secondary_credentials.as_bytes(),
+            QuotaState::Finite { total_bytes: 50, used_bytes: 0 },
+        )
+        .unwrap();
+    harness.files.put("/in/migrate.txt", b"migrate this small file");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/migrate.txt")],
+            encryption: None,
+        })
+        .await;
+    let file = match common::completed(&upload) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    {
+        let database = unifs_db::Database::open(&path).unwrap();
+        let parts = database.parts(file).unwrap();
+        assert_eq!(parts[0].account_id, ids[1]);
+    }
+    let removed = harness.submit_and_wait(Command::RemoveAccount { account_id: ids[1] }).await;
+    assert!(matches!(common::completed(&removed), CommandResult::AccountRemoved { .. }));
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    assert_eq!(accounts.len(), 2);
+    let again = harness.submit_and_wait(Command::RemoveAccount { account_id: ids[1] }).await;
+    assert_eq!(common::failed(&again).code.as_str(), "app.account.not_found");
+    let download = harness
+        .submit_and_wait(Command::DownloadFile {
+            file_id: file,
+            destination: PathBuf::from("/out/migrate.txt"),
+        })
+        .await;
+    assert!(matches!(common::completed(&download), CommandResult::DownloadCompleted { .. }));
+    assert_eq!(
+        harness.files.get("/out/migrate.txt").as_deref(),
+        Some(b"migrate this small file".as_slice())
+    );
+    {
+        let database = unifs_db::Database::open(&path).unwrap();
+        let parts = database.parts(file).unwrap();
+        assert!(parts.iter().all(|part| part.account_id != ids[1]));
+    }
+}
+
+#[tokio::test]
+async fn removing_a_secondary_reports_insufficient_space_without_touching_it() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 1);
+    let (vault_id, ids) = three_account_setup(&harness, &path).await;
+    let secondary_credentials =
+        harness.credstore.load(&CredentialSlot::oauth_account(vault_id, ids[1])).unwrap().unwrap();
+    harness
+        .factory
+        .set_quota(
+            secondary_credentials.as_bytes(),
+            QuotaState::Finite { total_bytes: 50, used_bytes: 0 },
+        )
+        .unwrap();
+    harness.files.put("/in/stuck.txt", b"stuck on the secondary");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/stuck.txt")],
+            encryption: None,
+        })
+        .await;
+    assert!(matches!(common::completed(&upload), CommandResult::UploadCompleted { .. }));
+    for (index, total) in [(0usize, 1u64), (2usize, 1u64)] {
+        let credentials = harness
+            .credstore
+            .load(&CredentialSlot::oauth_account(vault_id, ids[index]))
+            .unwrap()
+            .unwrap();
+        harness
+            .factory
+            .set_quota(
+                credentials.as_bytes(),
+                QuotaState::Finite { total_bytes: total, used_bytes: 0 },
+            )
+            .unwrap();
+    }
+    let removed = harness.submit_and_wait(Command::RemoveAccount { account_id: ids[1] }).await;
+    let error = common::failed(&removed);
+    assert_eq!(error.code.as_str(), "storage.placement.insufficient_space");
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    assert_eq!(accounts.len(), 3);
+}
+
+#[tokio::test]
+async fn removing_the_master_moves_the_vault_and_roles_to_the_next_account() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 1);
+    let (vault_id, ids) = three_account_setup(&harness, &path).await;
+    let master_credentials =
+        harness.credstore.load(&CredentialSlot::oauth_account(vault_id, ids[0])).unwrap().unwrap();
+    let secondary_credentials =
+        harness.credstore.load(&CredentialSlot::oauth_account(vault_id, ids[1])).unwrap().unwrap();
+    harness
+        .factory
+        .set_quota(
+            master_credentials.as_bytes(),
+            QuotaState::Finite { total_bytes: 10_000, used_bytes: 0 },
+        )
+        .unwrap();
+    harness
+        .factory
+        .set_quota(
+            secondary_credentials.as_bytes(),
+            QuotaState::Finite { total_bytes: 50, used_bytes: 0 },
+        )
+        .unwrap();
+    harness.files.put("/in/master-move.txt", b"survives the master move");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/master-move.txt")],
+            encryption: None,
+        })
+        .await;
+    let file = match common::completed(&upload) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness
+        .factory
+        .set_quota(
+            secondary_credentials.as_bytes(),
+            QuotaState::Finite { total_bytes: 10_000_000_000, used_bytes: 0 },
+        )
+        .unwrap();
+    let removed = harness.submit_and_wait(Command::RemoveAccount { account_id: ids[0] }).await;
+    assert!(matches!(common::completed(&removed), CommandResult::AccountRemoved { .. }));
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    assert_eq!(accounts.len(), 2);
+    let master =
+        accounts.iter().find(|account| account.role == unifs_types::AccountRole::Master).unwrap();
+    assert_eq!(master.account_id, ids[1]);
+    let again = harness.submit_and_wait(Command::RemoveAccount { account_id: ids[0] }).await;
+    assert_eq!(common::failed(&again).code.as_str(), "app.account.not_found");
+    let unlocked = harness.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+    let download = harness
+        .submit_and_wait(Command::DownloadFile {
+            file_id: file,
+            destination: PathBuf::from("/out/master-move.txt"),
+        })
+        .await;
+    assert!(matches!(common::completed(&download), CommandResult::DownloadCompleted { .. }));
+    assert_eq!(
+        harness.files.get("/out/master-move.txt").as_deref(),
+        Some(b"survives the master move".as_slice())
+    );
+}
+
+#[tokio::test]
+async fn removing_the_only_master_reports_master_move_unavailable() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let _ = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    let removed = harness
+        .submit_and_wait(Command::RemoveAccount { account_id: accounts[0].account_id })
+        .await;
+    assert_eq!(common::failed(&removed).code.as_str(), "app.account.master_move_unavailable");
+}
+
+use unifs_support::{build_config, ConfigValue};
+
+#[tokio::test]
+async fn the_backup_account_receives_vault_and_recovery_objects() {
+    let harness = common::build_harness();
+    let first = harness.submit_and_wait(connect_command()).await;
+    let master = match common::completed(&first) {
+        CommandResult::AccountConnected { account } => account.account_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let second = harness.submit_and_wait(connect_command()).await;
+    let backup = match common::completed(&second) {
+        CommandResult::AccountConnected { account } => account.account_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    assert_eq!(
+        accounts.iter().find(|account| account.account_id == backup).unwrap().role,
+        unifs_types::AccountRole::Backup
+    );
+    let master_credentials =
+        harness.credstore.load(&CredentialSlot::oauth_account(vault_id, master)).unwrap().unwrap();
+    let backup_credentials =
+        harness.credstore.load(&CredentialSlot::oauth_account(vault_id, backup)).unwrap().unwrap();
+    let master_provider = harness.factory.restore(master_credentials.as_bytes()).unwrap();
+    let backup_provider = harness.factory.restore(backup_credentials.as_bytes()).unwrap();
+    let master_vault = master_provider.ensure_location(LocationKind::Vault).await.unwrap();
+    let backup_vault = backup_provider.ensure_location(LocationKind::Vault).await.unwrap();
+    let master_recovery = master_provider.ensure_location(LocationKind::Recovery).await.unwrap();
+    let backup_recovery = backup_provider.ensure_location(LocationKind::Recovery).await.unwrap();
+    let request = unifs_provider_api::PageRequest { page_size: 1000, page_token: None };
+    let cancel = CancelFlag::new();
+    let master_objects = master_provider.list_page(&master_vault, &request, &cancel).await.unwrap();
+    let backup_objects = backup_provider.list_page(&backup_vault, &request, &cancel).await.unwrap();
+    assert_eq!(master_objects.items.len(), backup_objects.items.len());
+    let master_copies =
+        master_provider.list_page(&master_recovery, &request, &cancel).await.unwrap();
+    let backup_copies =
+        backup_provider.list_page(&backup_recovery, &request, &cancel).await.unwrap();
+    assert_eq!(master_copies.items.len(), 5);
+    assert_eq!(backup_copies.items.len(), 5);
+}
+
+#[tokio::test]
+async fn compaction_folds_the_change_log_after_the_record_trigger() {
+    let config = build_config([
+        ("sync.poll_interval", ConfigValue::U64(20)),
+        ("transport.max_retries", ConfigValue::U32(1)),
+        ("transport.piece_size", ConfigValue::U32(1)),
+        ("placement.headroom", ConfigValue::U64(0)),
+        ("argon2.memory_kib", ConfigValue::U32(19_456)),
+        ("argon2.iterations", ConfigValue::U32(2)),
+        ("argon2.parallelism", ConfigValue::U32(1)),
+        ("compaction.max_records", ConfigValue::U32(1)),
+        ("compaction.max_age", ConfigValue::U64(86_400_000)),
+        ("compaction.keep_snapshots", ConfigValue::U32(3)),
+    ])
+    .unwrap();
+    let harness = common::build_harness_with_config(config);
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.files.put("/in/compaction.txt", b"compact me");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/compaction.txt")],
+            encryption: None,
+        })
+        .await;
+    assert!(matches!(common::completed(&upload), CommandResult::UploadCompleted { .. }));
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    let credentials = harness
+        .credstore
+        .load(&CredentialSlot::oauth_account(vault_id, accounts[0].account_id))
+        .unwrap()
+        .unwrap();
+    let provider = harness.factory.restore(credentials.as_bytes()).unwrap();
+    let vault = provider.ensure_location(LocationKind::Vault).await.unwrap();
+    let request = unifs_provider_api::PageRequest { page_size: 1000, page_token: None };
+    let objects = provider.list_page(&vault, &request, &CancelFlag::new()).await.unwrap();
+    let changes = objects
+        .items
+        .iter()
+        .filter(|object| {
+            std::str::from_utf8(&object.name)
+                .map(|name| name.starts_with("change-"))
+                .unwrap_or(false)
+        })
+        .count();
+    let snapshots = objects
+        .items
+        .iter()
+        .filter(|object| {
+            std::str::from_utf8(&object.name)
+                .map(|name| name.starts_with("snapshot-"))
+                .unwrap_or(false)
+        })
+        .count();
+    assert_eq!(changes, 0);
+    assert!(snapshots >= 1);
+}
+
+#[tokio::test]
+async fn a_failed_backup_mirror_sets_the_behind_status_without_failing_the_commit() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    let second = harness.submit_and_wait(connect_command()).await;
+    let backup = match common::completed(&second) {
+        CommandResult::AccountConnected { account } => account.account_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let credentials =
+        harness.credstore.load(&CredentialSlot::oauth_account(vault_id, backup)).unwrap().unwrap();
+    harness
+        .factory
+        .set_quota(credentials.as_bytes(), QuotaState::Finite { total_bytes: 1, used_bytes: 0 })
+        .unwrap();
+    harness.files.put("/in/backup-behind.txt", b"master keeps working");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/backup-behind.txt")],
+            encryption: None,
+        })
+        .await;
+    assert!(matches!(common::completed(&upload), CommandResult::UploadCompleted { .. }));
+    assert!(harness.app.backup_behind().await);
 }

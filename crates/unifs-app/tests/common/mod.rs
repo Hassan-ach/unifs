@@ -94,9 +94,13 @@ pub struct Harness {
 }
 
 pub fn test_config() -> AppConfig {
+    test_config_with_retries(1)
+}
+
+pub fn test_config_with_retries(retries: u32) -> AppConfig {
     build_config([
         ("sync.poll_interval", ConfigValue::U64(20)),
-        ("transport.max_retries", ConfigValue::U32(1)),
+        ("transport.max_retries", ConfigValue::U32(retries)),
         ("transport.piece_size", ConfigValue::U32(1)),
         ("placement.headroom", ConfigValue::U64(0)),
         ("argon2.memory_kib", ConfigValue::U32(19_456)),
@@ -118,8 +122,71 @@ pub fn build_harness_with_quota(quota: QuotaState) -> Harness {
     let credstore = Arc::new(MemoryCredStore::new());
     let files = Arc::new(MemoryFiles::new());
     let browser = Arc::new(RecordingBrowser::new());
+    build_harness_with_parts(None, 1, clock, factory, credstore, files, browser)
+}
+
+pub fn build_harness_with_config(config: AppConfig) -> Harness {
+    let clock: Arc<ManualClock> = Arc::new(build_manual_clock(START_MS).expect("clock"));
+    let factory = Arc::new(
+        build_factory(
+            Arc::clone(&clock) as Arc<dyn Clock>,
+            1,
+            true,
+            QuotaState::Finite { total_bytes: 10_000_000_000, used_bytes: 0 },
+        )
+        .expect("factory"),
+    );
+    let credstore = Arc::new(MemoryCredStore::new());
+    let files = Arc::new(MemoryFiles::new());
+    let browser = Arc::new(RecordingBrowser::new());
     let app = UnifsAppBuilder::new()
-        .with_config(test_config())
+        .with_config(config)
+        .with_provider_factory(factory.clone())
+        .with_clock(Arc::clone(&clock) as Arc<dyn Clock>)
+        .with_rng(Box::new(build_fixed_rng(42)))
+        .with_credstore(credstore.clone())
+        .with_files(files.clone())
+        .with_browser(browser.clone())
+        .with_bus_capacity(128, 128, 512)
+        .build()
+        .expect("app");
+    let handle = app.handle();
+    Harness { app, handle, clock, factory, credstore, files, browser }
+}
+
+pub fn build_harness_at(path: PathBuf, retries: u32) -> Harness {
+    let clock: Arc<ManualClock> = Arc::new(build_manual_clock(START_MS).expect("clock"));
+    let factory = Arc::new(
+        build_factory(
+            Arc::clone(&clock) as Arc<dyn Clock>,
+            1,
+            true,
+            QuotaState::Finite { total_bytes: 10_000_000_000, used_bytes: 0 },
+        )
+        .expect("factory"),
+    );
+    let credstore = Arc::new(MemoryCredStore::new());
+    let files = Arc::new(MemoryFiles::new());
+    let browser = Arc::new(RecordingBrowser::new());
+    build_harness_with_parts(Some(path), retries, clock, factory, credstore, files, browser)
+}
+
+pub fn temp_database_path() -> PathBuf {
+    std::env::temp_dir().join(format!("unifs-app-{}.sqlite", Uuid::new_v4()))
+}
+
+fn build_harness_with_parts(
+    path: Option<PathBuf>,
+    retries: u32,
+    clock: Arc<ManualClock>,
+    factory: Arc<MockFactory>,
+    credstore: Arc<MemoryCredStore>,
+    files: Arc<MemoryFiles>,
+    browser: Arc<RecordingBrowser>,
+) -> Harness {
+    let app = UnifsAppBuilder::new()
+        .with_config(test_config_with_retries(retries))
+        .with_database_path(path)
         .with_provider_factory(factory.clone())
         .with_clock(Arc::clone(&clock) as Arc<dyn Clock>)
         .with_rng(Box::new(build_fixed_rng(42)))
@@ -134,6 +201,18 @@ pub fn build_harness_with_quota(quota: QuotaState) -> Harness {
 }
 
 impl Harness {
+    pub fn restart(&self, path: PathBuf, retries: u32) -> Harness {
+        build_harness_with_parts(
+            Some(path),
+            retries,
+            Arc::clone(&self.clock),
+            Arc::clone(&self.factory),
+            Arc::clone(&self.credstore),
+            Arc::clone(&self.files),
+            Arc::clone(&self.browser),
+        )
+    }
+
     pub fn request_id(&self) -> RequestId {
         RequestId::from_uuid(Uuid::new_v4())
     }

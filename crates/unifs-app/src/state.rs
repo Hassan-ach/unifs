@@ -79,6 +79,7 @@ pub(crate) struct CoreState {
     pub rng: AppRng,
     pub files: Arc<dyn LocalFiles>,
     pub browser: Arc<dyn Browser>,
+    pub video_decoder: Option<Arc<dyn crate::ports::VideoFrameDecoder>>,
     pub global: Sender<GlobalEvent>,
     pub operations: Arc<OperationRegistry>,
     pub device_id: DeviceId,
@@ -92,6 +93,7 @@ pub(crate) struct CoreState {
     pub recovery_present: u8,
     pub applied: AppliedLog,
     pub sync_paused: bool,
+    pub backup_behind: bool,
     pub flag_reasons: BTreeMap<NodeId, FlagReason>,
 }
 
@@ -99,16 +101,18 @@ impl CoreState {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         settings: CoreSettings,
-        db: Database,
+        mut db: Database,
         factory: Arc<dyn ProviderFactory>,
         credstore: Arc<dyn CredStore>,
         clock: Arc<dyn Clock>,
         mut rng: AppRng,
         files: Arc<dyn LocalFiles>,
         browser: Arc<dyn Browser>,
+        video_decoder: Option<Arc<dyn crate::ports::VideoFrameDecoder>>,
         global: Sender<GlobalEvent>,
         operations: Arc<OperationRegistry>,
     ) -> Result<Self, AppError> {
+        db.release_orphaned_reservations()?;
         let device_id = match db.device_id()? {
             Some(device) => device,
             None => DeviceId::from_uuid(new_uuid(&mut rng)?),
@@ -142,6 +146,7 @@ impl CoreState {
             rng,
             files,
             browser,
+            video_decoder,
             global,
             operations,
             device_id,
@@ -155,6 +160,7 @@ impl CoreState {
             recovery_present: 0,
             applied: AppliedLog::empty(),
             sync_paused: false,
+            backup_behind: false,
             flag_reasons: BTreeMap::new(),
         })
     }
@@ -247,6 +253,64 @@ impl CoreState {
         }
         self.key_blob = Some(blob);
         Ok(())
+    }
+
+    pub(crate) fn persist_key_journal(
+        &mut self,
+        operation_id: unifs_types::RequestId,
+        kind: unifs_db::JournalKind,
+        state: &str,
+        lookup_ids: &[String],
+    ) -> Result<(), AppError> {
+        let payload = crate::journal_codec::encode_key_journal(state, lookup_ids)?;
+        let now = self.clock.now()?;
+        match self.db.journal_entry(operation_id)? {
+            Some(entry) => {
+                let at =
+                    if now.unix_ms < entry.updated_at.unix_ms { entry.updated_at } else { now };
+                self.db.update_journal_payload(operation_id, &payload, at)?;
+            }
+            None => self.db.append_journal(operation_id, kind, &payload, now)?,
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish_key_journal(
+        &mut self,
+        operation_id: unifs_types::RequestId,
+        kind: unifs_db::JournalKind,
+        state: &str,
+        lookup_ids: &[String],
+    ) -> Result<(), AppError> {
+        let payload = crate::journal_codec::encode_key_journal(state, lookup_ids)?;
+        let now = self.clock.now()?;
+        let at = match self.db.journal_entry(operation_id)? {
+            Some(entry) => {
+                let at =
+                    if now.unix_ms < entry.updated_at.unix_ms { entry.updated_at } else { now };
+                self.db.update_journal_payload(operation_id, &payload, at)?;
+                at
+            }
+            None => {
+                self.db.append_journal(operation_id, kind, &payload, now)?;
+                now
+            }
+        };
+        self.db.mark_journal_applied(operation_id, at)?;
+        Ok(())
+    }
+
+    pub(crate) fn pending_key_journal(
+        &self,
+        kind: unifs_db::JournalKind,
+    ) -> Result<Option<(unifs_types::RequestId, String, Vec<String>)>, AppError> {
+        for entry in self.db.journal_entries(Some(kind))? {
+            if entry.state == unifs_db::JournalState::Pending {
+                let (state, lookups) = crate::journal_codec::decode_key_journal(&entry.payload)?;
+                return Ok(Some((entry.operation_id, state, lookups)));
+            }
+        }
+        Ok(None)
     }
 
     pub(crate) fn load_keys(&self) -> Result<EnvelopeKeys, AppError> {

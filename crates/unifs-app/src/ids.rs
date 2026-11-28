@@ -12,6 +12,20 @@ pub(crate) fn new_uuid(rng: &mut impl Rng) -> Result<Uuid, AppError> {
     Ok(Uuid::from_bytes(bytes))
 }
 
+pub(crate) fn operation_id(
+    request_id: RequestId,
+    node_id: unifs_types::NodeId,
+    tag: u8,
+) -> unifs_storage::OperationId {
+    let mut bytes = node_id.wire_bytes();
+    let request = request_id.wire_bytes();
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte ^= request.get(index).copied().unwrap_or(0);
+    }
+    bytes[0] ^= tag;
+    unifs_storage::OperationId::from_bytes(bytes)
+}
+
 pub(crate) fn derived_request(revision: u64, index: u32) -> RequestId {
     let value = (0xA7u128 << 120) | (u128::from(revision) << 32) | u128::from(index);
     RequestId::from_uuid(Uuid::from_u128(value))
