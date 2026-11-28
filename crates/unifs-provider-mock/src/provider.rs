@@ -116,7 +116,13 @@ impl StorageProvider for MockProvider {
             if !account.is_folder(location_id.as_str()) {
                 return Err(Error::location_not_found());
             }
-            if let Some(arm) = account.armed.take_if(|arm| arm.operation == "begin_upload") {
+            if let Some(error) = account.take_staged_arm("begin_upload") {
+                return Err(error);
+            }
+            if let Some(arm) = account
+                .armed
+                .take_if(|arm| arm.operation == "begin_upload" && arm.staged_skip.is_none())
+            {
                 return Err(arm.error);
             }
 

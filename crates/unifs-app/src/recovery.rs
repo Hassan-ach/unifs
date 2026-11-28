@@ -49,8 +49,15 @@ async fn rollback_upload(
     let node_lookup = state.db.node(journal.file_id)?;
     if let Some(node) = node_lookup {
         if node.record.status == NodeStatus::Pending {
-            let _ =
-                commit_ops(state, vec![VaultOp::NodeDeleted { node_id: journal.file_id }]).await;
+            if let Err(cleanup) =
+                commit_ops(state, vec![VaultOp::NodeDeleted { node_id: journal.file_id }]).await
+            {
+                tracing::warn!(
+                    node_id = %journal.file_id,
+                    code = %cleanup.code(),
+                    "rollback cleanup failed"
+                );
+            }
         }
     }
     Ok(())

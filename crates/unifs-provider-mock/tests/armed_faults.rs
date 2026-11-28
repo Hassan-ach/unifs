@@ -33,6 +33,37 @@ fn one_shot_rate_limit_on_account_info_fires_once_with_the_armed_retry_after() {
 }
 
 #[test]
+fn a_staged_arm_skips_then_fails_persistently_on_begin_upload() {
+    let factory = common::default_factory(common::clock(0));
+    let host = common::TestHost::new(common::clock(0));
+    let account = common::block_on(factory.authorize(&host)).expect("account");
+    let credentials = account.credentials.bytes().to_vec();
+
+    factory
+        .arm_failure_after(&credentials, "begin_upload", "provider.quota_exceeded", Some(1500), 1)
+        .expect("arm");
+    let location =
+        common::block_on(account.provider.ensure_location(LocationKind::Data)).expect("location");
+    let name = ObjectName::from_bytes(b"first.bin").expect("name");
+    let mime = MimeType::from_bytes(b"application/octet-stream").expect("mime");
+
+    assert!(
+        common::block_on(account.provider.begin_upload(&location, &name, 4, &mime)).is_ok(),
+        "the skipped call succeeds"
+    );
+    let second = match common::block_on(account.provider.begin_upload(&location, &name, 4, &mime)) {
+        Err(error) => error,
+        Ok(_) => panic!("the arm fires after the skip"),
+    };
+    assert_eq!(second.code(), "provider.quota_exceeded");
+    let third = match common::block_on(account.provider.begin_upload(&location, &name, 4, &mime)) {
+        Err(error) => error,
+        Ok(_) => panic!("the arm persists"),
+    };
+    assert_eq!(third.code(), "provider.quota_exceeded");
+}
+
+#[test]
 fn arming_a_code_the_operation_does_not_allow_is_refused() {
     let factory = common::default_factory(common::clock(0));
     let host = common::TestHost::new(common::clock(0));

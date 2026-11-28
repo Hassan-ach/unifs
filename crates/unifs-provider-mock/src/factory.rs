@@ -114,6 +114,26 @@ impl MockFactory {
         Ok(())
     }
 
+    pub fn arm_failure_after(
+        &self,
+        credentials: &[u8],
+        operation: &str,
+        code: &str,
+        retry_after_ms: Option<u64>,
+        skip: u64,
+    ) -> Result<(), Error> {
+        validate_credentials(credentials)?;
+
+        let arm = Arm::build_after(operation, code, retry_after_ms, skip)?;
+        let mut state = self.lock()?;
+
+        let account = state
+            .account_mut_by_credentials(credentials)
+            .ok_or_else(Error::credentials_rejected)?;
+        account.armed = Some(arm);
+        Ok(())
+    }
+
     pub fn arm_fail_after_upload(&self, credentials: &[u8], limit: u64) -> Result<(), Error> {
         validate_credentials(credentials)?;
         let mut state = self.lock()?;

@@ -367,7 +367,11 @@ pub(crate) async fn upload_files(
         let mut outcome = match upload_result {
             Ok(outcome) => outcome,
             Err(error) => {
-                let _ = commit_ops(state, vec![VaultOp::NodeDeleted { node_id }]).await;
+                if let Err(cleanup) =
+                    commit_ops(state, vec![VaultOp::NodeDeleted { node_id }]).await
+                {
+                    tracing::warn!(node_id = %node_id, code = %cleanup.code(), "rollback cleanup failed");
+                }
                 return Err(AppError::Storage(error));
             }
         };
