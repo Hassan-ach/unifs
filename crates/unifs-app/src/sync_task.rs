@@ -34,7 +34,9 @@ pub(crate) async fn run(
             runtime.block_on(async move {
                 let mut guard = state.lock().await;
                 if guard.session.is_some() {
-                    let _ = crate::sync_flow::poll_once(&mut guard).await;
+                    if let Err(error) = crate::sync_flow::poll_once(&mut guard).await {
+                        tracing::warn!(code = %error.code(), kind = ?error.kind(), "poll failed");
+                    }
                 }
             });
         }));

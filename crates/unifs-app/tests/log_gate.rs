@@ -123,3 +123,44 @@ async fn a_failed_rollback_cleanup_is_logged_with_the_node_id() {
     assert!(text.contains("rollback cleanup failed"), "the swallowed cleanup must be logged");
     assert!(!text.contains("/in/blocked.txt"), "paths never appear in logs");
 }
+
+#[tokio::test]
+async fn a_failed_poll_is_logged_with_its_error_code() {
+    let buffer = Arc::new(Mutex::new(Vec::new()));
+    let _ = tracing_subscriber::fmt()
+        .with_writer(Capture(Arc::clone(&buffer)))
+        .with_ansi(false)
+        .with_max_level(tracing::Level::TRACE)
+        .try_init();
+    let harness = common::build_harness();
+    let connected = harness
+        .submit_and_wait(Command::ConnectAccount {
+            provider: unifs_types::ProviderId::Gdrive,
+            reconnect_account_id: None,
+        })
+        .await;
+    let account_id = match common::completed(&connected) {
+        CommandResult::AccountConnected { account } => account.account_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let created = harness
+        .submit_and_wait(Command::CreateVault {
+            password: SecretString::new(common::PASSWORD),
+            encryption_default: unifs_types::EncryptionMode::Plain,
+        })
+        .await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let slot = unifs_credstore::CredentialSlot::oauth_account(vault_id, account_id);
+    let credentials = harness.credstore.load(&slot).expect("credentials").expect("present");
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "list_page", "provider.transient", None)
+        .expect("arm");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let text = String::from_utf8_lossy(&buffer.lock().expect("buffer")).to_string();
+    assert!(text.contains("poll failed"), "a failed poll must be observable in the logs");
+    assert!(text.contains("provider.transient"), "the stable error code must appear");
+}
