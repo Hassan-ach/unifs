@@ -248,6 +248,9 @@ pub(crate) async fn remove_secondary(
             .await?;
             copied.push(part);
         }
+        if cancel.is_cancelled() {
+            return Err(AppError::OperationCancelled);
+        }
         Ok(())
     }
     .await;
