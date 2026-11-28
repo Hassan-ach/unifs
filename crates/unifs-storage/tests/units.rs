@@ -86,8 +86,35 @@ fn plain_transform_round_trips_and_rejects_a_wrong_length() {
         transform.decode(&plain(4), None, &stored),
         Err(Error::StoredSizeMismatch { .. })
     ));
-    assert_eq!(transform.decode_range(&plain(5), None, &stored, 1, 2).expect("range"), b"el");
-    assert!(transform.decode_range(&plain(5), None, &stored, 4, 2).is_err());
+    assert_eq!(
+        transform
+            .decode_range(
+                &plain(5),
+                None,
+                unifs_storage::StoredRange {
+                    header_prefix: &[],
+                    stored_start: 1,
+                    stored: &stored[1..3],
+                    start: 1,
+                    length: 2,
+                },
+            )
+            .expect("range"),
+        b"el"
+    );
+    assert!(transform
+        .decode_range(
+            &plain(5),
+            None,
+            unifs_storage::StoredRange {
+                header_prefix: &[],
+                stored_start: 4,
+                stored: &stored[4..],
+                start: 4,
+                length: 2,
+            },
+        )
+        .is_err());
     assert_eq!(transform.stored_range(&plain(5), 1, 2).expect("range"), (1, 2));
 }
 
@@ -104,7 +131,25 @@ fn encrypted_transform_round_trips_and_requires_a_key() {
         .expect("encode");
     assert_eq!(u64::try_from(stored.len()).expect("len"), size);
     assert_eq!(transform.decode(&profile, Some(&key), &stored).expect("decode"), b"hello");
-    assert_eq!(transform.decode_range(&profile, Some(&key), &stored, 1, 3).expect("range"), b"ell");
+    let (offset, length) = transform.stored_range(&profile, 1, 3).expect("range");
+    let offset = usize::try_from(offset).expect("offset");
+    let length = usize::try_from(length).expect("length");
+    assert_eq!(
+        transform
+            .decode_range(
+                &profile,
+                Some(&key),
+                unifs_storage::StoredRange {
+                    header_prefix: &stored[..57],
+                    stored_start: u64::try_from(offset).expect("offset"),
+                    stored: &stored[offset..offset + length],
+                    start: 1,
+                    length: 3,
+                },
+            )
+            .expect("range"),
+        b"ell"
+    );
     assert!(matches!(transform.decode(&profile, None, &stored), Err(Error::MissingKey)));
     let other = unifs_crypto::SecretKey::from_bytes([5u8; 32]);
     assert!(transform.decode(&profile, Some(&other), &stored).is_err());

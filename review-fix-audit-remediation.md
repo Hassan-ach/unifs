@@ -41,6 +41,8 @@ Informational only — findings were not acted on and no source files were modif
 
 **A — resolved:** forbidden delete now follows section 7 (`provider.delete.not_found`, warn-logged); only 401 maps to `provider.auth.expired`. Section 4.3 corrected; code, fixture and wiremock tests updated.
 
+**B — resolved:** storage section 6.7 wins. `read_plaintext_range_stored` decrypts only the covering segments from a partial stored slice; storage fetches the header and only the covering stored ranges through provider range reads. Full-object buffering removed. Specs for crypto and storage updated; regression test `an_encrypted_range_download_fetches_only_covering_bytes`.
+
 **A (closed). Forbidden-delete mapping is contradictory in `specs/unifs-provider-gdrive.md`.**
 - §4.3:131 (changed this branch): "A 403 with `insufficientPermissions` or `forbidden` is mapped to `provider.auth.expired` with a warn-level log; the object still occupies quota".
 - §7:344: "`403 | insufficientPermissions or forbidden | delete | provider.delete.not_found, warn-logged | NotFound`"; §7:417 and §14:467 repeat the old expectation.

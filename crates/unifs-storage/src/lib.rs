@@ -43,7 +43,7 @@ pub use reservation::{
 };
 pub use transform::{
     hash_bytes, Blake3HasherFactory, ContainerTransform, CryptoTransform, EncodeRequest,
-    HasherFactory, ObjectDecoder, ObjectEncoder, ObjectProfile, StoredHasher,
+    HasherFactory, ObjectDecoder, ObjectEncoder, ObjectProfile, StoredHasher, StoredRange,
 };
 pub use upload::{
     abort_upload, begin_vault_commit, finish_upload, flag_reason_for_error, remaining_upload_parts,

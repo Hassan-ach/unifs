@@ -158,7 +158,8 @@ The envelope has no unauthenticated use beyond the header view: the header view 
 | ContainerDecoder::new | Secret key | Decoder | — | Owns a copy of the key until dropped | none |
 | ContainerDecoder::push | Stored chunk | Authenticated plaintext chunk | Not finished | Decodes the header from the first bytes that complete it, authenticates every whole segment beyond the one last buffered segment, and buffers at most one segment | all container errors |
 | ContainerDecoder::finish | — | Final plaintext chunk | Not finished; header seen; at least one segment byte present | Authenticates the final segment with the last flag and rejects trailing bytes | crypto.integrity.truncated, crypto.integrity.segment_length, crypto.integrity.segment_order, crypto.integrity.aead, other container errors |
-| read_plaintext_range | Secret key, header, plaintext length, container object bytes, start, length | Secret plaintext range | Range inside the plaintext; object length equals the exact stored size; decoded header equals the supplied header | Decrypts only the covering segments; verifies the last flag when the final segment is covered; returns exactly the requested bytes | all container errors, crypto.integrity.binding, crypto.integrity.segment_order |
+| read_plaintext_range | Secret key, header, plaintext length, container object bytes, start, length | Secret plaintext range | Range inside the plaintext; object length equals the exact stored size; decoded header equals the supplied header | Convenience wrapper: validates the full object, then delegates to `read_plaintext_range_stored` with stored start zero | all container errors, crypto.integrity.binding, crypto.integrity.segment_order |
+| read_plaintext_range_stored | Secret key, decoded header, plaintext length, stored start, stored byte slice, start, length | Secret plaintext range | Range inside the plaintext; the supplied slice covers the computed covering-segment region | Decrypts only the covering segments; verifies the last flag when the final segment is covered; returns exactly the requested bytes; a missing byte fails as truncated | all container errors, crypto.integrity.segment_order, crypto.integrity.truncated |
 
 ### 4.6 Compression and hashing
 
@@ -323,7 +324,7 @@ No step logs, formats or echoes password, salt, nonce or key bytes.
 - Segment counter: u32; a plaintext needing more than 4294967295 segments is rejected.
 - Stored size and range arithmetic uses checked operations and fails with container-too-large on overflow.
 - Every decoder validates lengths before allocating output, and allocates at most the input length (plus fixed header) for container plaintext.
-- `read_plaintext_range` computes offsets with checked arithmetic and rejects any range outside the supplied plaintext length.
+- `read_plaintext_range` and `read_plaintext_range_stored` compute offsets with checked arithmetic and reject any range outside the supplied plaintext length. The stored variant also rejects a slice that does not cover the computed region, so a caller cannot decrypt from a gap.
 
 ### 6.4 Password change journal
 

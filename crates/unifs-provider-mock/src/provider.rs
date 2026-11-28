@@ -188,6 +188,7 @@ impl StorageProvider for MockProvider {
             let object_size = stored.info.size;
 
             let plan = download_plan(&capabilities, object_size, range)?;
+            account.download_opens.push((object_id.as_str().to_owned(), range));
 
             let limit = account.fail_after_download.take();
             Ok(Box::new(MockDownloadBody {

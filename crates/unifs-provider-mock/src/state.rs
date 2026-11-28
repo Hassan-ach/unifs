@@ -90,6 +90,8 @@ pub(crate) struct Account {
     pub(crate) revoked: bool,
 
     pub(crate) armed: Option<Arm>,
+
+    pub(crate) download_opens: Vec<(String, Option<unifs_provider_api::ByteRange>)>,
 }
 
 impl Account {

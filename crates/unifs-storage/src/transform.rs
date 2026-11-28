@@ -1,5 +1,5 @@
 use unifs_crypto::{
-    container_stored_size, decrypt_container, encrypt_container, read_plaintext_range,
+    container_stored_size, decrypt_container, encrypt_container, read_plaintext_range_stored,
     segments_covering, stored_range_for_segments, ContainerContentType, ContainerHeader, SecretKey,
     StoredBytesHasher,
 };
@@ -23,6 +23,14 @@ pub struct EncodeRequest<'a> {
     pub plaintext: &'a [u8],
 }
 
+pub struct StoredRange<'a> {
+    pub header_prefix: &'a [u8],
+    pub stored_start: u64,
+    pub stored: &'a [u8],
+    pub start: u64,
+    pub length: u64,
+}
+
 pub trait CryptoTransform: Send + Sync {
     fn stored_size(&self, profile: &ObjectProfile) -> Result<u64, Error>;
 
@@ -39,9 +47,7 @@ pub trait CryptoTransform: Send + Sync {
         &self,
         profile: &ObjectProfile,
         key: Option<&SecretKey>,
-        stored: &[u8],
-        start: u64,
-        length: u64,
+        range: StoredRange<'_>,
     ) -> Result<Vec<u8>, Error>;
 
     fn stored_range(
@@ -346,37 +352,36 @@ impl CryptoTransform for ContainerTransform {
         &self,
         profile: &ObjectProfile,
         key: Option<&SecretKey>,
-        stored: &[u8],
-        start: u64,
-        length: u64,
+        range: StoredRange<'_>,
     ) -> Result<Vec<u8>, Error> {
+        let StoredRange { header_prefix, stored_start, stored, start, length } = range;
         let end = start.checked_add(length).ok_or(Error::InvalidLayout)?;
         if end > profile.plaintext_size {
             return Err(Error::InvalidLayout);
         }
         match profile.encryption_mode {
             EncryptionMode::Plain => {
-                let region_start = usize::try_from(start).map_err(|_| Error::InvalidLayout)?;
-                let region_end = usize::try_from(end).map_err(|_| Error::InvalidLayout)?;
-                stored.get(region_start..region_end).map(<[u8]>::to_vec).ok_or(
-                    Error::DownloadShort {
-                        expected: profile.plaintext_size,
+                if u64::try_from(stored.len()).unwrap_or(u64::MAX) != length {
+                    return Err(Error::DownloadShort {
+                        expected: length,
                         actual: u64::try_from(stored.len()).unwrap_or(u64::MAX),
-                    },
-                )
+                    });
+                }
+                Ok(stored.to_vec())
             }
             EncryptionMode::Encrypted => {
                 let key = require_key(key)?;
-                let header = ContainerHeader::decode(stored)?;
+                let header = ContainerHeader::decode(header_prefix)?;
                 header.verify_binding(
                     ContainerContentType::File,
                     binding_for(&profile.file_id),
                     0,
                 )?;
-                Ok(read_plaintext_range(
+                Ok(read_plaintext_range_stored(
                     key,
                     &header,
                     profile.plaintext_size,
+                    stored_start,
                     stored,
                     start,
                     length,

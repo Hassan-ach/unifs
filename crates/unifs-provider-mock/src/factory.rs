@@ -235,6 +235,20 @@ impl MockFactory {
         Ok(())
     }
 
+    pub fn download_opens(
+        &self,
+        credentials: &[u8],
+    ) -> Result<Vec<(String, Option<unifs_provider_api::ByteRange>)>, Error> {
+        validate_credentials(credentials)?;
+        let state = self.lock()?;
+        let account = state
+            .accounts
+            .iter()
+            .find(|account| account.matches_credentials(credentials))
+            .ok_or_else(Error::credentials_rejected)?;
+        Ok(account.download_opens.clone())
+    }
+
     pub fn set_quota(&self, credentials: &[u8], quota: QuotaState) -> Result<(), Error> {
         validate_credentials(credentials)?;
         let mut state = self.lock()?;
@@ -318,6 +332,7 @@ impl MockFactory {
             issued_page_tokens: Vec::new(),
             revoked: false,
             armed: None,
+            download_opens: Vec::new(),
         });
         state.account_counter = number;
         Ok(ConnectedAccount {

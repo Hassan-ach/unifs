@@ -560,17 +560,30 @@ pub fn read_plaintext_range(
     if u64::try_from(object.len()).map_err(|_| Error::ContainerTooLarge)? != expected {
         return Err(Error::SegmentOrder);
     }
+    read_plaintext_range_stored(key, header, plaintext_len, 0, object, start, length)
+}
+
+pub fn read_plaintext_range_stored(
+    key: &SecretKey,
+    header: &ContainerHeader,
+    plaintext_len: u64,
+    stored_start: u64,
+    stored: &[u8],
+    start: u64,
+    length: u64,
+) -> Result<Vec<u8>, Error> {
     let covering = segments_covering(start, length, plaintext_len, header.segment_size)?;
     let Some((first, last)) = covering else {
         return Ok(Vec::new());
     };
     let (offset, region_len) =
         stored_range_for_segments(first, last, plaintext_len, header.segment_size)?;
-    let region_start = usize::try_from(offset).map_err(|_| Error::ContainerTooLarge)?;
+    let relative = offset.checked_sub(stored_start).ok_or(Error::Truncated)?;
+    let region_start = usize::try_from(relative).map_err(|_| Error::ContainerTooLarge)?;
     let region_end = region_start
         .checked_add(usize::try_from(region_len).map_err(|_| Error::ContainerTooLarge)?)
         .ok_or(Error::ContainerTooLarge)?;
-    let region = object.get(region_start..region_end).ok_or(Error::Truncated)?;
+    let region = stored.get(region_start..region_end).ok_or(Error::Truncated)?;
     let count = segment_count(plaintext_len, header.segment_size)?;
     let mut covering_plaintext = Vec::with_capacity(region.len());
     let mut position = 0usize;

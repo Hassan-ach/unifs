@@ -233,7 +233,7 @@ pub async fn download(
 pub async fn download_to(
     request: DownloadRequest<'_>,
     sink: &mut dyn PlaintextSink,
-    ports: DownloadPorts<'_>,
+    mut ports: DownloadPorts<'_>,
     providers: &crate::ports::Providers<'_>,
 ) -> Result<DownloadSummary, Error> {
     let stored_size = request
@@ -243,13 +243,18 @@ pub async fn download_to(
         .ok_or(Error::InvalidLayout)?;
     validate_part_records(request.parts, stored_size)?;
     validate_chunk_size(request.chunk_size)?;
-    if let Some(range) = request.range {
-        let end = range.start.checked_add(range.max_len).ok_or(Error::InvalidLayout)?;
-        if range.max_len == 0 || end > request.profile.plaintext_size {
-            return Err(Error::InvalidLayout);
+    let window = match request.range {
+        Some(range) => {
+            let end = range.start.checked_add(range.max_len).ok_or(Error::InvalidLayout)?;
+            if range.max_len == 0 || end > request.profile.plaintext_size {
+                return Err(Error::InvalidLayout);
+            }
+            let (stored_start, stored_length) =
+                ports.crypto.stored_range(&request.profile, range.start, range.max_len)?;
+            Some((range.start, range.max_len, stored_start, stored_length))
         }
-        let _ = plan_download_ranges(request.parts, range.start, range.max_len)?;
-    }
+        None => None,
+    };
     let started = now(ports.clock)?;
     let mut journal = DownloadJournal::start(
         request.operation_id,
@@ -272,6 +277,18 @@ pub async fn download_to(
 
     journal.apply(DownloadEvent::PartsChecked, now(ports.clock)?)?;
     save(ports.journal, &journal)?;
+    if let Some(window) = window {
+        return download_window(
+            &request,
+            &mut ports,
+            providers,
+            sink,
+            &mut journal,
+            stored_size,
+            window,
+        )
+        .await;
+    }
     journal.apply(DownloadEvent::StreamStarted, now(ports.clock)?)?;
     save(ports.journal, &journal)?;
     emit(ports.progress, request.operation_id, ProgressPhase::Downloading, 0, stored_size);
@@ -283,7 +300,6 @@ pub async fn download_to(
             return flag_outcome(&mut journal, &ports, &request, reason);
         }
     };
-    let mut stored: Vec<u8> = Vec::new();
     let mut written = 0u64;
     let mut completed = 0u64;
     for part in request.parts {
@@ -309,19 +325,15 @@ pub async fn download_to(
             part_completed =
                 part_completed.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
             completed = completed.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
-            if request.range.is_some() {
-                stored.extend_from_slice(&chunk);
-            } else {
-                let decoded = match decoder.as_mut().ok_or(Error::InvalidLayout)?.push(&chunk) {
-                    Ok(decoded) => decoded,
-                    Err(error) => {
-                        let reason = flag_for(&error);
-                        return flag_outcome(&mut journal, &ports, &request, reason);
-                    }
-                };
-                sink.write(&decoded)?;
-                written = written.saturating_add(u64::try_from(decoded.len()).unwrap_or(u64::MAX));
-            }
+            let decoded = match decoder.as_mut().ok_or(Error::InvalidLayout)?.push(&chunk) {
+                Ok(decoded) => decoded,
+                Err(error) => {
+                    let reason = flag_for(&error);
+                    return flag_outcome(&mut journal, &ports, &request, reason);
+                }
+            };
+            sink.write(&decoded)?;
+            written = written.saturating_add(u64::try_from(decoded.len()).unwrap_or(u64::MAX));
             emit(
                 ports.progress,
                 request.operation_id,
@@ -344,18 +356,9 @@ pub async fn download_to(
 
     emit(ports.progress, request.operation_id, ProgressPhase::Verifying, stored_size, stored_size);
 
-    let plaintext = match request.range {
-        Some(range) => ports.crypto.decode_range(
-            &request.profile,
-            request.key,
-            &stored,
-            range.start,
-            range.max_len,
-        ),
-        None => match decoder.take() {
-            Some(mut decoder) => decoder.finish(),
-            None => Err(Error::InvalidLayout),
-        },
+    let plaintext = match decoder.take() {
+        Some(mut decoder) => decoder.finish(),
+        None => Err(Error::InvalidLayout),
     };
     let plaintext = match plaintext {
         Ok(plaintext) => plaintext,
@@ -365,11 +368,7 @@ pub async fn download_to(
         }
     };
     sink.write(&plaintext)?;
-    if request.range.is_some() {
-        written = u64::try_from(plaintext.len()).unwrap_or(u64::MAX);
-    } else {
-        written = written.saturating_add(u64::try_from(plaintext.len()).unwrap_or(u64::MAX));
-    }
+    written = written.saturating_add(u64::try_from(plaintext.len()).unwrap_or(u64::MAX));
 
     journal.apply(DownloadEvent::Verified, now(ports.clock)?)?;
     save(ports.journal, &journal)?;
@@ -382,4 +381,118 @@ pub async fn download_to(
         parts: request.parts.to_vec(),
         flagged: None,
     })
+}
+
+async fn download_window(
+    request: &DownloadRequest<'_>,
+    ports: &mut DownloadPorts<'_>,
+    providers: &crate::ports::Providers<'_>,
+    sink: &mut dyn PlaintextSink,
+    journal: &mut DownloadJournal,
+    stored_size: u64,
+    window: (u64, u64, u64, u64),
+) -> Result<DownloadSummary, Error> {
+    let (start, length, stored_start, stored_length) = window;
+    journal.apply(DownloadEvent::StreamStarted, now(ports.clock)?)?;
+    save(ports.journal, journal)?;
+    emit(ports.progress, request.operation_id, ProgressPhase::Downloading, 0, stored_length);
+    let header_prefix = if request.profile.encryption_mode == unifs_types::EncryptionMode::Encrypted
+    {
+        let header_len =
+            u64::try_from(unifs_crypto::CONTAINER_HEADER_LEN).map_err(|_| Error::InvalidLayout)?;
+        fetch_stored_window(request, ports, providers, 0, header_len).await?
+    } else {
+        Vec::new()
+    };
+    let stored =
+        fetch_stored_window(request, ports, providers, stored_start, stored_length).await?;
+    emit(
+        ports.progress,
+        request.operation_id,
+        ProgressPhase::Downloading,
+        stored_length,
+        stored_length,
+    );
+    emit(ports.progress, request.operation_id, ProgressPhase::Verifying, stored_size, stored_size);
+    let plaintext = match ports.crypto.decode_range(
+        &request.profile,
+        request.key,
+        crate::transform::StoredRange {
+            header_prefix: &header_prefix,
+            stored_start,
+            stored: &stored,
+            start,
+            length,
+        },
+    ) {
+        Ok(plaintext) => plaintext,
+        Err(error) => {
+            let reason = flag_for(&error);
+            return flag_outcome(journal, ports, request, reason);
+        }
+    };
+    sink.write(&plaintext)?;
+    journal.apply(DownloadEvent::Verified, now(ports.clock)?)?;
+    save(ports.journal, journal)?;
+    journal.apply(DownloadEvent::Finish, now(ports.clock)?)?;
+    save(ports.journal, journal)?;
+    emit(ports.progress, request.operation_id, ProgressPhase::Done, stored_size, stored_size);
+    Ok(DownloadSummary {
+        file_id: request.file_id,
+        plaintext_len: u64::try_from(plaintext.len()).unwrap_or(u64::MAX),
+        parts: request.parts.to_vec(),
+        flagged: None,
+    })
+}
+
+async fn fetch_stored_window(
+    request: &DownloadRequest<'_>,
+    ports: &mut DownloadPorts<'_>,
+    providers: &crate::ports::Providers<'_>,
+    start: u64,
+    length: u64,
+) -> Result<Vec<u8>, Error> {
+    let plan = plan_download_ranges(request.parts, start, length)?;
+    let expected = usize::try_from(length).map_err(|_| Error::InvalidLayout)?;
+    let mut out = Vec::with_capacity(expected);
+    for range in plan {
+        let index = usize::try_from(range.part_index).map_err(|_| Error::InvalidLayout)?;
+        let part = request.parts.get(index).ok_or(Error::InvalidLayout)?;
+        let provider = providers.get(&part.account_id)?;
+        let mut body = open_with_retry(
+            provider,
+            part,
+            Some(range.range),
+            &request.retry_policy,
+            ports.rng,
+            ports.retry,
+        )
+        .await?;
+        let mut read = 0u64;
+        while read < range.range.max_len {
+            let Some(chunk) = next_chunk_with_retry(
+                body.as_mut(),
+                request.chunk_size,
+                &request.retry_policy,
+                ports.rng,
+                ports.retry,
+            )
+            .await?
+            else {
+                break;
+            };
+            read = read.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+            out.extend_from_slice(&chunk);
+        }
+        if read != range.range.max_len {
+            return Err(Error::DownloadShort { expected: range.range.max_len, actual: read });
+        }
+    }
+    if out.len() != expected {
+        return Err(Error::DownloadShort {
+            expected: length,
+            actual: u64::try_from(out.len()).unwrap_or(u64::MAX),
+        });
+    }
+    Ok(out)
 }

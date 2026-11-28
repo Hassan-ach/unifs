@@ -1,8 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 use unifs_crypto::{
-    decrypt_container, decrypt_segment, encrypt_container, read_plaintext_range, segment_count,
-    segment_plaintext_len, ContainerContentType, ContainerHeader, Error, SecretKey,
+    decrypt_container, decrypt_segment, encrypt_container, read_plaintext_range,
+    read_plaintext_range_stored, segment_count, segment_plaintext_len, segments_covering,
+    stored_range_for_segments, ContainerContentType, ContainerHeader, Error, SecretKey,
     CONTAINER_HEADER_LEN,
 };
 use unifs_support::test_util::FixedSeedRng;
@@ -169,6 +170,59 @@ fn partial_ranges_match_the_corresponding_plaintext_slice() {
         .unwrap();
         assert_eq!(read, &full[start..start + count], "range {start}+{count}");
     }
+}
+
+#[test]
+fn a_stored_range_slice_reads_the_same_plaintext() {
+    let length = 100;
+    let (header, object) = sealed(length);
+    for (start, count) in [(0, 1), (7, 2), (9, 30), (95, 5)] {
+        let (first, last) =
+            segments_covering(start, count, length as u64, SEGMENT).unwrap().unwrap();
+        let (offset, region_len) =
+            stored_range_for_segments(first, last, length as u64, SEGMENT).unwrap();
+        let offset = usize::try_from(offset).unwrap();
+        let region_len = usize::try_from(region_len).unwrap();
+        let slice = &object[offset..offset + region_len];
+        let read = read_plaintext_range_stored(
+            &key(),
+            &header,
+            length as u64,
+            u64::try_from(offset).unwrap(),
+            slice,
+            start,
+            count,
+        )
+        .unwrap();
+        let begin = usize::try_from(start).unwrap();
+        let finish = usize::try_from(start + count).unwrap();
+        assert_eq!(read, &plaintext(length)[begin..finish], "range {start}+{count}");
+    }
+}
+
+#[test]
+fn a_stored_range_slice_that_is_too_short_is_rejected() {
+    let length = 100;
+    let (header, object) = sealed(length);
+    let (first, last) = segments_covering(9, 30, length as u64, SEGMENT).unwrap().unwrap();
+    let (offset, region_len) =
+        stored_range_for_segments(first, last, length as u64, SEGMENT).unwrap();
+    let offset = usize::try_from(offset).unwrap();
+    let region_len = usize::try_from(region_len).unwrap();
+    let slice = &object[offset..offset + region_len - 1];
+    assert_eq!(
+        read_plaintext_range_stored(
+            &key(),
+            &header,
+            length as u64,
+            u64::try_from(offset).unwrap(),
+            slice,
+            9,
+            30,
+        )
+        .unwrap_err(),
+        Error::Truncated
+    );
 }
 
 #[test]
