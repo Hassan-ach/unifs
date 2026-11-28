@@ -16,3 +16,5 @@ compaction.keep_snapshots 3
 compression.zstd_level 3
 thumbnail.max_edge 160
 bus.progress_max_rate 10
+vault.decode_limit_bytes 134217728
+vault.object_limit_bytes 268435456

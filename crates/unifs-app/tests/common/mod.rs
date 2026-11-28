@@ -28,11 +28,20 @@ type ReadGate = Arc<(Mutex<bool>, Condvar)>;
 pub struct MemoryFiles {
     files: Arc<Mutex<BTreeMap<PathBuf, Vec<u8>>>>,
     reads_blocked: Mutex<Option<ReadGate>>,
+    failed_writes: Mutex<std::collections::BTreeSet<PathBuf>>,
 }
 
 impl MemoryFiles {
     pub fn new() -> Self {
-        Self { files: Arc::new(Mutex::new(BTreeMap::new())), reads_blocked: Mutex::new(None) }
+        Self {
+            files: Arc::new(Mutex::new(BTreeMap::new())),
+            reads_blocked: Mutex::new(None),
+            failed_writes: Mutex::new(std::collections::BTreeSet::new()),
+        }
+    }
+
+    pub fn fail_write(&self, path: &str) {
+        self.failed_writes.lock().expect("writes").insert(PathBuf::from(path));
     }
 
     pub fn block_reads(&self) -> ReadGate {
@@ -131,6 +140,9 @@ impl LocalFiles for MemoryFiles {
     }
 
     fn open_write(&self, path: &Path) -> Result<Box<dyn WriteHandle>, AppError> {
+        if self.failed_writes.lock().map_err(|_| AppError::FileWrite)?.contains(path) {
+            return Err(AppError::FileWrite);
+        }
         Ok(Box::new(MemoryWrite {
             files: Arc::clone(&self.files),
             path: path.to_path_buf(),

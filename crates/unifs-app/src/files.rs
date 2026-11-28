@@ -517,8 +517,22 @@ pub(crate) async fn upload_files(
                         if referenced.contains(&part.provider_object_id) {
                             continue;
                         }
-                        if let Ok(provider) = state.provider(part.account_id) {
-                            let _ = provider.delete_object(&part.provider_object_id).await;
+                        match state.provider(part.account_id) {
+                            Ok(provider) => {
+                                if let Err(cleanup) =
+                                    provider.delete_object(&part.provider_object_id).await
+                                {
+                                    tracing::warn!(
+                                        code = cleanup.code(),
+                                        account_id = %part.account_id,
+                                        "orphan part cleanup failed after an absent commit"
+                                    );
+                                }
+                            }
+                            Err(_) => tracing::warn!(
+                                account_id = %part.account_id,
+                                "orphan part cleanup skipped because the account is unavailable"
+                            ),
                         }
                     }
                     let mut journal = crate::recovery::load_upload_journal(state, operation)?
@@ -527,7 +541,14 @@ pub(crate) async fn upload_files(
                         let db_holder = Mutex::new(&mut state.db);
                         let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
                         let at = state.clock.now()?;
-                        let _ = unifs_storage::abort_upload(&mut journal, &storage, &storage, at);
+                        if let Err(cleanup) =
+                            unifs_storage::abort_upload(&mut journal, &storage, &storage, at)
+                        {
+                            tracing::warn!(
+                                code = cleanup.code(),
+                                "upload journal abort failed after an absent commit"
+                            );
+                        }
                     }
                     return Err(error);
                 }

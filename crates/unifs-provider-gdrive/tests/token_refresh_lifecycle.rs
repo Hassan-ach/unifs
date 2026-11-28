@@ -107,6 +107,26 @@ async fn a_rotated_refresh_token_is_reported_to_the_updater() {
 }
 
 #[tokio::test]
+async fn a_retry_after_header_reaches_the_provider_error() {
+    let server = MockServer::start().await;
+    mount_token_once(&server, "access-token-1").await;
+    Mock::given(method("GET"))
+        .and(path("/drive/v3/about"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "2").set_body_json(
+            json!({
+                "error": { "errors": [{ "reason": "rateLimitExceeded" }] }
+            }),
+        ))
+        .mount(&server)
+        .await;
+    let provider =
+        restored(&common::config(&server.uri()), Arc::new(common::TestClock::new(START_MS)));
+    let error = provider.account_info().await.expect_err("rate limited");
+    assert_eq!(error.code(), "provider.rate_limited");
+    assert_eq!(unifs_provider_api::retry_after_ms(&error), Some(2_000));
+}
+
+#[tokio::test]
 async fn a_failed_credential_persist_fails_the_refresh() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

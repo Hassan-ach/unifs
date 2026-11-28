@@ -2557,3 +2557,47 @@ async fn the_command_queue_backpressures_to_the_bus() {
     let events = harness.wait(upload).await;
     assert!(events.last().is_some_and(|event| event.is_terminal()));
 }
+
+#[tokio::test]
+async fn a_failed_download_sink_removes_the_temp_file() {
+    let harness = ready_harness().await;
+    harness.files.put("/in/report.txt", b"download me");
+    let events = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/report.txt")],
+            encryption: None,
+        })
+        .await;
+    let file = match common::completed(&events) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.files.fail_write("/out/report.txt.unifs-part");
+    let events = harness
+        .submit_and_wait(Command::DownloadFile {
+            file_id: file,
+            destination: PathBuf::from("/out/report.txt"),
+        })
+        .await;
+    assert_eq!(common::failed(&events).code.as_str(), "app.file.write");
+    assert!(harness.files.get("/out/report.txt").is_none());
+    assert!(harness.files.get("/out/report.txt.unifs-part").is_none());
+}
+
+#[tokio::test]
+async fn a_missing_upload_source_fails_without_creating_a_node() {
+    let harness = ready_harness().await;
+    let events = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/absent.txt")],
+            encryption: None,
+        })
+        .await;
+    assert_eq!(common::failed(&events).code.as_str(), "app.file.read");
+    match harness.query(Query::ListFolder { parent_id: root_id() }).await {
+        QueryReply::Ok(QueryResult::FolderListing(listing)) => assert!(listing.entries.is_empty()),
+        other => panic!("unexpected reply {other:?}"),
+    }
+}

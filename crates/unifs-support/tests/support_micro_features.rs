@@ -23,6 +23,8 @@ fn fixture_get(cfg: &AppConfig, key: &str) -> u64 {
         "compression.zstd_level" => i64::from(cfg.compression_zstd_level()) as u64,
         "thumbnail.max_edge" => u64::from(cfg.thumbnail_max_edge()),
         "bus.progress_max_rate" => u64::from(cfg.bus_progress_max_rate()),
+        "vault.decode_limit_bytes" => cfg.vault_decode_limit_bytes(),
+        "vault.object_limit_bytes" => cfg.vault_object_limit_bytes(),
         other => panic!("unknown fixture key {other}"),
     }
 }
@@ -221,7 +223,7 @@ fn config_defaults_match_fixture() {
         let got = fixture_get(&cfg, key);
         assert_eq!(got, *want, "key {key}");
     }
-    assert_eq!(parsed.len(), 18);
+    assert_eq!(parsed.len(), 20);
     let built = build_config(std::iter::empty::<(&str, ConfigValue)>()).unwrap();
     assert_eq!(built, cfg);
 }

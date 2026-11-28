@@ -91,6 +91,18 @@ fn cases() -> Vec<RangeCase> {
             above: ConfigValue::I32(23),
         },
         RangeCase {
+            key: "vault.decode_limit_bytes",
+            valid: ConfigValue::U64(134_217_728),
+            below: ConfigValue::U64(1_048_575),
+            above: ConfigValue::U64(17_179_869_185),
+        },
+        RangeCase {
+            key: "vault.object_limit_bytes",
+            valid: ConfigValue::U64(268_435_456),
+            below: ConfigValue::U64(1_048_575),
+            above: ConfigValue::U64(17_179_869_185),
+        },
+        RangeCase {
             key: "thumbnail.max_edge",
             valid: ConfigValue::U32(160),
             below: ConfigValue::U32(0),

@@ -102,6 +102,46 @@ fn future_meta_version_is_rejected() {
 }
 
 #[test]
+fn a_version_one_database_migrates_with_its_data() {
+    let path = temp_path("migrate-v1");
+    {
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        connection.execute_batch(crate::schema::SCHEMA_V1).unwrap();
+        connection.pragma_update(None, "user_version", 1).unwrap();
+        connection
+            .execute("INSERT INTO meta (key, value) VALUES ('schema_version', '1')", [])
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO nodes (node_id, parent_id, kind, name, created_at, modified_at, \
+                 mime_type, size_bytes, stored_size_bytes, encryption_mode, key_version, \
+                 provider_hash, app_hash, status, media_metadata, thumb_ref) \
+                 VALUES (?1, NULL, 'folder', 'Root', 1, 1, NULL, NULL, NULL, 'plain', 1, \
+                 NULL, NULL, 'complete', NULL, NULL)",
+                rusqlite::params![[1u8; 16].as_slice()],
+            )
+            .unwrap();
+    }
+    let database = Database::open(&path).unwrap();
+    assert_eq!(database.schema_version().unwrap(), 2);
+    let name: String = database
+        .connection()
+        .query_row(
+            "SELECT name FROM nodes WHERE node_id = ?1",
+            rusqlite::params![[1u8; 16].as_slice()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(name, "Root");
+    let command_results: i64 = database
+        .connection()
+        .query_row("SELECT COUNT(*) FROM command_results", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(command_results, 0);
+    remove_database(&path);
+}
+
+#[test]
 fn invalid_sync_state_value_is_rejected() {
     let database = Database::open_in_memory().unwrap();
     database

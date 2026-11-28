@@ -63,8 +63,11 @@ impl Database {
             }
             Some(value) => {
                 let parsed = value.parse::<i64>().map_err(|_| Error::schema_unsupported())?;
-                if parsed != SCHEMA_VERSION {
+                if parsed > SCHEMA_VERSION {
                     return Err(Error::schema_unsupported());
+                }
+                if parsed != SCHEMA_VERSION {
+                    put_text(conn, META_SCHEMA_VERSION, &SCHEMA_VERSION.to_string())?;
                 }
             }
         }
