@@ -89,8 +89,22 @@ impl OperationRegistry {
         );
         inner.order.push_back(request_id);
         while inner.order.len() > MAX_OPERATIONS {
-            if let Some(oldest) = inner.order.pop_front() {
-                inner.entries.remove(&oldest);
+            let terminal_position = inner.order.iter().position(|candidate| {
+                inner.entries.get(candidate).is_some_and(|entry| {
+                    entry.terminal.is_some()
+                        || matches!(
+                            entry.state,
+                            OperationState::Completed
+                                | OperationState::Failed
+                                | OperationState::Cancelled
+                        )
+                })
+            });
+            let Some(position) = terminal_position else {
+                break;
+            };
+            if let Some(finished) = inner.order.remove(position) {
+                inner.entries.remove(&finished);
             }
         }
         Registration::New(NewOperation { cancel })
@@ -342,6 +356,23 @@ mod tests {
             RequestEvent::Failed(AppError::InvalidErrorCode.to_dto(Some(rename), None)),
         );
         assert_eq!(registry.running_mutations(), 0);
+    }
+
+    #[test]
+    fn eviction_keeps_running_operations() {
+        let registry = OperationRegistry::new();
+        for index in 1..=MAX_OPERATIONS {
+            let request = id(u128::try_from(index).expect("request id"));
+            let _ = registry.register(request, CommandKind::UploadFiles);
+        }
+        let extra = id(10_000);
+        let _ = registry.register(extra, CommandKind::UploadFiles);
+        let list = registry.operations();
+        assert_eq!(list.len(), MAX_OPERATIONS + 1);
+        assert!(
+            list.iter().any(|operation| operation.request_id == id(1)),
+            "a running operation must not be evicted"
+        );
     }
 
     #[test]
