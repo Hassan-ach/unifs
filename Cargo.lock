@@ -8188,7 +8188,10 @@ dependencies = [
 name = "unifs-ui-gpui"
 version = "0.1.0"
 dependencies = [
+ "async-broadcast",
+ "async-channel",
  "gpui-kit",
+ "thiserror 2.0.21",
  "unifs-protocol",
  "unifs-types",
 ]

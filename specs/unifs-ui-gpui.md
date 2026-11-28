@@ -53,6 +53,7 @@ in that record is carried into sections 4 through 14.
 | Depends on | `unifs-types` | Identifiers, enums, `Timestamp`, `ErrorKind` |
 | Depends on (external) | `gpui-kit` | GPUI, base behavior, themed components, assets |
 | Depends on (external) | `thiserror` | The crate error enum |
+| Test support only | `async-channel`, `async-broadcast` | The in-crate `FakeCore` and its endpoints; dev-dependencies only |
 | Depended on by | `unifs-desktop` | The `run` entry, `UiPorts`, and the window view |
 
 No workspace dependency is added without approval (AGENTS.md). The exact
@@ -508,6 +509,7 @@ The UI reads no file, environment variable or core configuration source.
 | unifs-protocol | Bus contract | workspace |
 | unifs-types | Identifiers, enums, timestamp, error kind | workspace |
 | gpui-kit `test-support` | UI integration tests, dev only | user decision Q1' |
+| async-channel, async-broadcast | In-crate `FakeCore` over real bus endpoints, dev only | technical-spec.md 3.3 |
 
 No `tracing`, tokio, uuid, serde, image or filesystem crate is added. Fixtures
 live in-crate; the crate does not use `unifs-app` or `unifs-testkit` as a
