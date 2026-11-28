@@ -148,6 +148,11 @@ pub(crate) async fn commit_ops(
                     key_version: current_version,
                 } => match keys.key_for_version(KeyPurpose::Vault, current_version) {
                     Ok(current_key) => {
+                        let stale_object_id = unifs_types::ProviderObjectId::parse_bytes(
+                            &uploaded.provider_object_id,
+                        )
+                        .map_err(AppError::Types)?;
+                        store.provider.delete_object(&stale_object_id).await?;
                         let reencoded = encode_change_record(
                             &intent.name,
                             &intent.record,

@@ -200,7 +200,7 @@ async fn delete_object(provider: &dyn StorageProvider, object: &ObjectInfo) {
     provider.delete_object(&id).await.expect("object delete");
 }
 
-async fn complete_foreign_rotation(harness: &common::Harness, vault_id: VaultId) {
+async fn complete_foreign_rotation(harness: &common::Harness, vault_id: VaultId) -> EnvelopeKeys {
     let keys = load_vault_keys(harness, vault_id);
     let config = common::test_config();
     let mut rng = unifs_testkit::build_fixed_rng(77);
@@ -281,6 +281,7 @@ async fn complete_foreign_rotation(harness: &common::Harness, vault_id: VaultId)
     for object in &old_envelopes {
         delete_object(&*handle.provider, object).await;
     }
+    rotated
 }
 
 async fn publish_foreign_password_change(harness: &common::Harness, vault_id: VaultId) {
@@ -555,6 +556,35 @@ async fn rotation_keeps_a_foreign_commit_that_lands_after_the_rotation_started()
         }
         other => panic!("unexpected reply {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn a_reencrypted_commit_replaces_the_stale_key_record() {
+    let (harness, vault_id) = ready_harness().await;
+    let original = load_vault_keys(&harness, vault_id);
+    let rotated = complete_foreign_rotation(&harness, vault_id).await;
+    let mut versions = Vec::new();
+    for entry in original.vault_keys() {
+        versions.push(VersionedKey::new(entry.version(), entry.key().duplicate()));
+    }
+    for entry in rotated.vault_keys() {
+        versions.push(VersionedKey::new(entry.version(), entry.key().duplicate()));
+    }
+    let both =
+        EnvelopeKeys::new(versions, carried_file_keys(&original)).expect("combined key list");
+    replace_local_keyring(&harness, vault_id, &both);
+
+    let events = harness.submit_and_wait(create_folder_command("Pics")).await;
+    match common::terminal(&events) {
+        RequestEvent::Completed(CommandResult::FolderCreated { .. }) => {}
+        other => panic!("the re-encrypted commit must converge, got {other:?}"),
+    }
+
+    let handle = cloud_handle(&harness, vault_id).await;
+    assert_eq!(
+        change_record_key_versions(&*handle.provider, &handle.vault).await,
+        vec![KeyVersion(2)]
+    );
 }
 
 #[tokio::test]
