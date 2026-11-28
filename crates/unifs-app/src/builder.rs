@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU8;
 use std::sync::Arc;
 
 use async_broadcast::broadcast;
@@ -183,6 +184,16 @@ impl UnifsAppBuilder {
         let (mut event_sender, event_receiver) = broadcast::<GlobalEvent>(self.event_capacity);
         event_sender.set_overflow(true);
         let operations = Arc::new(OperationRegistry::new());
+        let recovery_shared = Arc::new(AtomicU8::new(0));
+        let query_context = match &self.database_path {
+            Some(path) => Some(Arc::new(crate::queries::QueryContext::new(
+                Database::open(path)?,
+                Arc::clone(&operations),
+                self.password_at_launch,
+                Arc::clone(&recovery_shared),
+            ))),
+            None => None,
+        };
         let settings = CoreSettings {
             config: self.config.clone(),
             cache_dir: self.cache_dir,
@@ -200,6 +211,7 @@ impl UnifsAppBuilder {
             self.video_decoder,
             event_sender,
             Arc::clone(&operations),
+            recovery_shared,
         )?;
         let state = Arc::new(tokio::sync::Mutex::new(state));
         let (shutdown_sender, shutdown_receiver) = watch::channel(false);
@@ -209,6 +221,7 @@ impl UnifsAppBuilder {
             query_receiver,
             Arc::clone(&state),
             Arc::clone(&operations),
+            query_context,
             runtime_handle.clone(),
             shutdown_receiver.clone(),
         ));

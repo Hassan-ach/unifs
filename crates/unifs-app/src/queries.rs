@@ -1,12 +1,123 @@
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
+
 use unifs_protocol::{
-    AccountList, AccountSummary, AccountUsage, FileDetail, FolderListing, MediaSummary,
+    AccountList, AccountSummary, AccountUsage, FileDetail, FlagReason, FolderListing, MediaSummary,
     NodeSummary, OperationList, Query, QueryResult, RecoveryStatusReport, SearchResults,
     SettingsSnapshot, StorageStatsReport,
 };
 use unifs_types::{AccountRecord, EncryptionMode, NodeId, NodeKind, StorageConfig};
 
 use crate::error::AppError;
+use crate::ops::OperationRegistry;
 use crate::state::CoreState;
+
+pub(crate) struct QueryContext {
+    pub(crate) db: Mutex<unifs_db::Database>,
+    pub(crate) operations: Arc<OperationRegistry>,
+    pub(crate) recovery_present: Arc<AtomicU8>,
+    pub(crate) password_at_launch: bool,
+    pub(crate) flag_reasons: Mutex<BTreeMap<NodeId, FlagReason>>,
+    pub(crate) vault_id: Mutex<Option<unifs_types::VaultId>>,
+}
+
+impl QueryContext {
+    pub(crate) fn new(
+        db: unifs_db::Database,
+        operations: Arc<OperationRegistry>,
+        password_at_launch: bool,
+        recovery_present: Arc<AtomicU8>,
+    ) -> Self {
+        Self {
+            db: Mutex::new(db),
+            operations,
+            recovery_present,
+            password_at_launch,
+            flag_reasons: Mutex::new(BTreeMap::new()),
+            vault_id: Mutex::new(None),
+        }
+    }
+
+    pub(crate) fn sync(&self, state: &CoreState) {
+        if let Ok(mut flags) = self.flag_reasons.lock() {
+            *flags = state.flag_reasons.clone();
+        }
+        if let Ok(mut vault_id) = self.vault_id.lock() {
+            *vault_id = state.context_vault_id();
+        }
+    }
+
+    pub(crate) fn vault_id(&self) -> Option<unifs_types::VaultId> {
+        self.vault_id.lock().ok().and_then(|vault_id| *vault_id)
+    }
+}
+
+pub(crate) trait QuerySource {
+    fn with_db<T>(
+        &self,
+        read: impl FnOnce(&unifs_db::Database) -> Result<T, AppError>,
+    ) -> Result<T, AppError>;
+
+    fn operations(&self) -> &OperationRegistry;
+
+    fn recovery_present(&self) -> u8;
+
+    fn password_at_launch(&self) -> bool;
+
+    fn flag_reason(&self, node_id: &NodeId) -> Option<FlagReason>;
+}
+
+impl QuerySource for CoreState {
+    fn with_db<T>(
+        &self,
+        read: impl FnOnce(&unifs_db::Database) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        read(&self.db)
+    }
+
+    fn operations(&self) -> &OperationRegistry {
+        &self.operations
+    }
+
+    fn recovery_present(&self) -> u8 {
+        self.recovery_present
+    }
+
+    fn password_at_launch(&self) -> bool {
+        self.settings.password_at_launch
+    }
+
+    fn flag_reason(&self, node_id: &NodeId) -> Option<FlagReason> {
+        self.flag_reasons.get(node_id).copied()
+    }
+}
+
+impl QuerySource for QueryContext {
+    fn with_db<T>(
+        &self,
+        read: impl FnOnce(&unifs_db::Database) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        let guard = self.db.lock().map_err(|_| AppError::InvalidErrorCode)?;
+        read(&guard)
+    }
+
+    fn operations(&self) -> &OperationRegistry {
+        &self.operations
+    }
+
+    fn recovery_present(&self) -> u8 {
+        self.recovery_present.load(Ordering::Relaxed)
+    }
+
+    fn password_at_launch(&self) -> bool {
+        self.password_at_launch
+    }
+
+    fn flag_reason(&self, node_id: &NodeId) -> Option<FlagReason> {
+        self.flag_reasons.lock().ok().and_then(|flags| flags.get(node_id).copied())
+    }
+}
 
 fn node_summary(row: &unifs_db::NodeRow, part_count: u32) -> NodeSummary {
     let record = &row.record;
@@ -24,16 +135,22 @@ fn node_summary(row: &unifs_db::NodeRow, part_count: u32) -> NodeSummary {
     }
 }
 
-fn part_count(state: &CoreState, record: &unifs_types::NodeRecord) -> Result<u32, AppError> {
+fn part_count<S: QuerySource>(
+    source: &S,
+    record: &unifs_types::NodeRecord,
+) -> Result<u32, AppError> {
     if record.kind != NodeKind::File {
         return Ok(0);
     }
-    let count = state.db.parts(record.node_id)?.len();
+    let count = source.with_db(|db| Ok(db.parts(record.node_id)?))?.len();
     u32::try_from(count).map_err(|_| AppError::InvalidErrorCode)
 }
 
-pub(crate) fn summary(state: &CoreState, row: &unifs_db::NodeRow) -> Result<NodeSummary, AppError> {
-    let count = part_count(state, &row.record)?;
+pub(crate) fn summary<S: QuerySource>(
+    source: &S,
+    row: &unifs_db::NodeRow,
+) -> Result<NodeSummary, AppError> {
+    let count = part_count(source, &row.record)?;
     Ok(node_summary(row, count))
 }
 
@@ -49,26 +166,26 @@ fn account_summary(record: &AccountRecord) -> AccountSummary {
     }
 }
 
-pub(crate) fn execute(state: &CoreState, query: &Query) -> Result<QueryResult, AppError> {
+pub(crate) fn execute<S: QuerySource>(source: &S, query: &Query) -> Result<QueryResult, AppError> {
     match query {
-        Query::ListFolder { parent_id } => list_folder(state, *parent_id),
-        Query::GetFile { file_id } => get_file(state, *file_id),
-        Query::Search { text, limit } => search(state, text, *limit),
-        Query::ListAccounts => list_accounts(state),
-        Query::GetStorageStats => storage_stats(state),
+        Query::ListFolder { parent_id } => list_folder(source, *parent_id),
+        Query::GetFile { file_id } => get_file(source, *file_id),
+        Query::Search { text, limit } => search(source, text, *limit),
+        Query::ListAccounts => list_accounts(source),
+        Query::GetStorageStats => storage_stats(source),
         Query::GetRecoveryStatus => Ok(QueryResult::RecoveryStatus(RecoveryStatusReport {
-            copies_present: state.recovery_present,
+            copies_present: source.recovery_present(),
             copies_total: 5,
         })),
-        Query::GetSettings => settings(state),
-        Query::GetOperations => {
-            Ok(QueryResult::Operations(OperationList { operations: state.operations.operations() }))
-        }
+        Query::GetSettings => settings(source),
+        Query::GetOperations => Ok(QueryResult::Operations(OperationList {
+            operations: source.operations().operations(),
+        })),
     }
 }
 
-fn list_folder(state: &CoreState, parent_id: NodeId) -> Result<QueryResult, AppError> {
-    let parent = state.db.node(parent_id)?.ok_or(AppError::NodeNotFound)?;
+fn list_folder<S: QuerySource>(source: &S, parent_id: NodeId) -> Result<QueryResult, AppError> {
+    let parent = source.with_db(|db| Ok(db.node(parent_id)?))?.ok_or(AppError::NodeNotFound)?;
     if parent.record.kind != NodeKind::Folder {
         return Err(AppError::Vfs(unifs_vfs::Error::ParentNotFolder));
     }
@@ -78,9 +195,8 @@ fn list_folder(state: &CoreState, parent_id: NodeId) -> Result<QueryResult, AppE
     ) {
         return Err(AppError::NodeNotFound);
     }
-    let rows = state
-        .db
-        .children_of(parent_id)?
+    let rows = source
+        .with_db(|db| Ok(db.children_of(parent_id)?))?
         .into_iter()
         .filter(|row| {
             !matches!(
@@ -89,12 +205,12 @@ fn list_folder(state: &CoreState, parent_id: NodeId) -> Result<QueryResult, AppE
             )
         })
         .collect::<Vec<_>>();
-    let entries = rows.iter().map(|row| summary(state, row)).collect::<Result<Vec<_>, _>>()?;
+    let entries = rows.iter().map(|row| summary(source, row)).collect::<Result<Vec<_>, _>>()?;
     Ok(QueryResult::FolderListing(FolderListing { parent_id, entries }))
 }
 
-fn get_file(state: &CoreState, file_id: NodeId) -> Result<QueryResult, AppError> {
-    let row = state.db.node(file_id)?.ok_or(AppError::FileNotFound)?;
+fn get_file<S: QuerySource>(source: &S, file_id: NodeId) -> Result<QueryResult, AppError> {
+    let row = source.with_db(|db| Ok(db.node(file_id)?))?.ok_or(AppError::FileNotFound)?;
     if row.record.kind != NodeKind::File {
         return Err(AppError::NodeNotFile);
     }
@@ -104,7 +220,7 @@ fn get_file(state: &CoreState, file_id: NodeId) -> Result<QueryResult, AppError>
     ) {
         return Err(AppError::FileNotFound);
     }
-    let count = part_count(state, &row.record)?;
+    let count = part_count(source, &row.record)?;
     let node = node_summary(&row, count);
     let media = row.record.media_metadata.as_ref().map(|media| MediaSummary {
         width_pixels: media.width_pixels,
@@ -117,39 +233,43 @@ fn get_file(state: &CoreState, file_id: NodeId) -> Result<QueryResult, AppError>
         key_version: Some(row.record.key_version),
         provider_hash: row.record.provider_hash.clone(),
         app_hash: row.record.app_hash.clone(),
-        flagged_reason: state.flag_reasons.get(&file_id).copied(),
+        flagged_reason: source.flag_reason(&file_id),
         media,
     }))
 }
 
-fn search(state: &CoreState, text: &str, limit: Option<u32>) -> Result<QueryResult, AppError> {
+fn search<S: QuerySource>(
+    source: &S,
+    text: &str,
+    limit: Option<u32>,
+) -> Result<QueryResult, AppError> {
     let limit = limit.unwrap_or(100);
     if limit == 0 || limit > 1000 {
         return Err(AppError::QueryLimit);
     }
-    let hits = state.db.search(text, limit)?;
+    let hits = source.with_db(|db| Ok(db.search(text, limit)?))?;
     let mut matches = Vec::with_capacity(hits.len());
     for hit in hits {
-        if let Some(row) = state.db.node(hit.node_id)? {
+        if let Some(row) = source.with_db(|db| Ok(db.node(hit.node_id)?))? {
             if !matches!(
                 row.record.status,
                 unifs_types::NodeStatus::Deleting | unifs_types::NodeStatus::Pending
             ) {
-                matches.push(summary(state, &row)?);
+                matches.push(summary(source, &row)?);
             }
         }
     }
     Ok(QueryResult::SearchResults(SearchResults { text: text.to_owned(), matches }))
 }
 
-fn list_accounts(state: &CoreState) -> Result<QueryResult, AppError> {
-    let accounts = state.db.accounts()?.iter().map(account_summary).collect();
+fn list_accounts<S: QuerySource>(source: &S) -> Result<QueryResult, AppError> {
+    let accounts = source.with_db(|db| Ok(db.accounts()?))?.iter().map(account_summary).collect();
     Ok(QueryResult::Accounts(AccountList { accounts }))
 }
 
-fn storage_stats(state: &CoreState) -> Result<QueryResult, AppError> {
-    let records = state.db.accounts()?;
-    let reservations = state.db.reservations()?;
+fn storage_stats<S: QuerySource>(source: &S) -> Result<QueryResult, AppError> {
+    let records = source.with_db(|db| Ok(db.accounts()?))?;
+    let reservations = source.with_db(|db| Ok(db.reservations()?))?;
     let mut total_capacity_bytes = 0u64;
     let mut used_capacity_bytes = 0u64;
     let mut accounts = Vec::with_capacity(records.len());
@@ -179,13 +299,12 @@ fn storage_stats(state: &CoreState) -> Result<QueryResult, AppError> {
     }))
 }
 
-fn settings(state: &CoreState) -> Result<QueryResult, AppError> {
-    let config = state
-        .db
-        .storage_config()?
+fn settings<S: QuerySource>(source: &S) -> Result<QueryResult, AppError> {
+    let config = source
+        .with_db(|db| Ok(db.storage_config()?))?
         .unwrap_or_else(|| StorageConfig::new_vault_default(EncryptionMode::Plain));
     Ok(QueryResult::Settings(SettingsSnapshot {
         encryption_default: config.encryption_default,
-        password_at_launch: state.settings.password_at_launch,
+        password_at_launch: source.password_at_launch(),
     }))
 }

@@ -106,7 +106,7 @@ async fn count_recovery(state: &mut CoreState, store: &VaultStore) -> Result<u8,
         }
     }
     let count = u8::try_from(lookups.len()).unwrap_or(u8::MAX);
-    state.recovery_present = count;
+    state.set_recovery_present(count);
     Ok(count)
 }
 
@@ -328,7 +328,7 @@ pub(crate) async fn create(
         envelope_revision: EnvelopeRevision(1),
     });
     state.applied = unifs_sync::AppliedLog::new(VaultRevision(0), BTreeMap::new())?;
-    state.recovery_present = 5;
+    state.set_recovery_present(5);
 
     for account_id in pending_ids {
         if let Some(pending) = state.pending.remove(&account_id) {
@@ -690,7 +690,7 @@ pub(crate) async fn unlock_with_recovery(
         rebuild_from_cloud(state, &store, keys, revision, UnlockMethod::RecoveryKey, Some(set))
             .await?;
     store.delete_envelopes_except(revision).await?;
-    state.recovery_present = 5;
+    state.set_recovery_present(5);
     emit_recovery(state, 5);
     Ok(result)
 }
@@ -1271,7 +1271,7 @@ async fn rotate_inner(
     }
     state.save_keys(&single)?;
     let _ = crate::backup::mirror(state).await;
-    state.recovery_present = 5;
+    state.set_recovery_present(5);
     emit_recovery(state, 5);
     let revision = state.session_state()?.revision();
     emit_sync(state, Some(revision));

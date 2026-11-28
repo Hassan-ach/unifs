@@ -503,7 +503,8 @@ One `thiserror` enum. Each variant owns a stable code and maps to one of the nin
 ## 15. Runtime ownership and concurrency
 
 - `UnifsApp` creates one multi-thread tokio runtime with all features enabled.
-- The service loop owns the command and query receivers. Each accepted command runs in its own task; queries run in their own tasks.
+- The service loop owns the command and query receivers. Every accepted command is registered in the operation registry at submission, then non-cancellation commands run on one ordered worker thread, so commands execute in submission order. `CancelOperation` is handled immediately by the service loop because it only touches the registry.
+- File-backed databases open a second SQLite connection for queries. The service loop answers queries from that connection without taking the core mutex, so listing, search and stats do not wait for an upload or rotation. In-memory databases answer from the shared state under the core mutex.
 - One `CoreState` mutex serializes vault-state mutation, database access and provider-backed vault operations. This trades throughput for a simple, auditable correctness story in the first headless release.
 - The operation registry, the provider map and the credential store are independently shareable so cancellation and replay do not wait on the core mutex.
 - The sync task and the command flows take the same core mutex, so a commit never observes a half-applied poll.
@@ -588,7 +589,7 @@ Coverage: 85.89% line coverage measured with `cargo llvm-cov -p unifs-app --all-
 | Crate role | Composition root and bus server only; no engine policy duplicated | technical-spec.md 3.1 |
 | Runtime | One tokio multi-thread runtime owned by the app | technical-spec.md 4.6 |
 | Bus service | One service loop, one task per command and query | technical-spec.md 5, 15 |
-| Concurrency | One core mutex serializes vault state and provider-backed vault operations | refined here for a simple, auditable first headless release |
+| Concurrency | One ordered command worker; queries use a second SQLite connection for file-backed databases; one core mutex still guards vault state across the sync task | refined here for a simple, auditable first headless release |
 | Replay | In-memory watch-channel registry keyed by request identifier; bounded history | technical-spec.md 5.2 |
 | Cancellation | Cooperative flag checked before work, between files and before retries; storage's internal per-piece flag is not injectable | storage public API; refined here |
 | Credentials | Stored only through `CredStore`; bootstrap slot before a vault identifier exists | technical-spec.md 7.7; refined here |

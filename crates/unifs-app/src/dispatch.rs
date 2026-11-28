@@ -12,18 +12,68 @@ use unifs_types::RequestId;
 
 use crate::commands;
 use crate::error::AppError;
-use crate::ops::{self, OperationRegistry, Registration};
+use crate::ops::{self, NewOperation, OperationRegistry, Registration};
 use crate::queries;
 use crate::state::CoreState;
+
+enum Prepared {
+    New(NewOperation),
+    Replay { terminal: Option<RequestEvent>, receiver: watch::Receiver<Option<RequestEvent>> },
+}
+
+fn prepare(request: &CommandRequest, operations: &OperationRegistry) -> Prepared {
+    let (request_id, kind) =
+        { (request.envelope().request_id(), request.envelope().command().kind()) };
+    match operations.register(request_id, kind) {
+        Registration::New(operation) => Prepared::New(operation),
+        Registration::Replay { terminal, receiver } => Prepared::Replay { terminal, receiver },
+    }
+}
 
 pub(crate) async fn serve(
     commands: Receiver<CommandRequest>,
     queries: Receiver<QueryEnvelope>,
     state: Arc<Mutex<CoreState>>,
     operations: Arc<OperationRegistry>,
+    query_context: Option<Arc<queries::QueryContext>>,
     runtime: Handle,
     mut shutdown: watch::Receiver<bool>,
 ) {
+    let (worker_sender, worker_receiver) =
+        async_channel::unbounded::<(CommandRequest, NewOperation)>();
+    let command_state = Arc::clone(&state);
+    let command_operations = Arc::clone(&operations);
+    let command_context = query_context.clone();
+    let mut command_shutdown = shutdown.clone();
+    let command_runtime = runtime.clone();
+    std::thread::spawn(move || {
+        command_runtime.block_on(async move {
+            loop {
+                tokio::select! {
+                    changed = command_shutdown.changed() => {
+                        if changed.is_err() || *command_shutdown.borrow() {
+                            break;
+                        }
+                    }
+                    request = worker_receiver.recv() => {
+                        match request {
+                            Ok((request, operation)) => {
+                                run_command(
+                                    request,
+                                    operation,
+                                    Arc::clone(&command_state),
+                                    Arc::clone(&command_operations),
+                                    command_context.clone(),
+                                )
+                                .await;
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                }
+            }
+        });
+    });
     loop {
         tokio::select! {
             changed = shutdown.changed() => {
@@ -34,12 +84,22 @@ pub(crate) async fn serve(
             request = commands.recv() => {
                 match request {
                     Ok(request) => {
-                        let state = Arc::clone(&state);
-                        let operations = Arc::clone(&operations);
-                        let runtime = runtime.clone();
-                        drop(tokio::task::spawn_blocking(move || {
-                            runtime.block_on(handle_command(request, state, operations));
-                        }));
+                        let prepared = prepare(&request, &operations);
+                        match prepared {
+                            Prepared::New(operation) => {
+                                if matches!(
+                                    request.envelope().command(),
+                                    Command::CancelOperation { .. }
+                                ) {
+                                    run_cancel(request, operation, &operations);
+                                } else if worker_sender.send((request, operation)).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Prepared::Replay { terminal, receiver } => {
+                                tokio::spawn(replay_command(request, terminal, receiver));
+                            }
+                        }
                     }
                     Err(_) => break,
                 }
@@ -48,9 +108,10 @@ pub(crate) async fn serve(
                 match envelope {
                     Ok(envelope) => {
                         let state = Arc::clone(&state);
+                        let query_context = query_context.clone();
                         let runtime = runtime.clone();
                         drop(tokio::task::spawn_blocking(move || {
-                            runtime.block_on(handle_query(envelope, state));
+                            runtime.block_on(handle_query(envelope, state, query_context));
                         }));
                     }
                     Err(_) => break,
@@ -60,10 +121,59 @@ pub(crate) async fn serve(
     }
 }
 
-async fn handle_command(
+fn run_cancel(
     request: CommandRequest,
+    new_operation: NewOperation,
+    operations: &OperationRegistry,
+) {
+    let (envelope, events) = request.into_parts();
+    let (request_id, command) = envelope.into_parts();
+    let _ = events.send(RequestEvent::Accepted);
+    let terminal = if new_operation.cancel.is_cancelled() {
+        RequestEvent::Failed(AppError::OperationCancelled.to_dto(Some(request_id), None))
+    } else {
+        match &command {
+            Command::CancelOperation { target_request_id } => {
+                match operations.cancel(*target_request_id) {
+                    Ok(()) => RequestEvent::Completed(CommandResult::OperationCancelled {
+                        target_request_id: *target_request_id,
+                    }),
+                    Err(error) => RequestEvent::Failed(error.to_dto(Some(request_id), None)),
+                }
+            }
+            _ => RequestEvent::Failed(AppError::InvalidErrorCode.to_dto(Some(request_id), None)),
+        }
+    };
+    let terminal = operations.finish(request_id, terminal);
+    let _ = events.send(terminal);
+}
+
+async fn replay_command(
+    request: CommandRequest,
+    terminal: Option<RequestEvent>,
+    receiver: watch::Receiver<Option<RequestEvent>>,
+) {
+    let (_, events) = request.into_parts();
+    let _ = events.send(RequestEvent::Accepted);
+    let event = match terminal {
+        Some(event) => Some(event),
+        None => ops::wait_terminal(receiver).await,
+    };
+    let event = event.unwrap_or_else(|| {
+        RequestEvent::Failed(
+            AppError::Protocol(unifs_protocol::ProtocolError::RequestStreamClosed)
+                .to_dto(None, None),
+        )
+    });
+    let _ = events.send(event);
+}
+
+async fn run_command(
+    request: CommandRequest,
+    new_operation: NewOperation,
     state: Arc<Mutex<CoreState>>,
     operations: Arc<OperationRegistry>,
+    query_context: Option<Arc<queries::QueryContext>>,
 ) {
     let (envelope, events) = request.into_parts();
     let (request_id, command) = envelope.into_parts();
@@ -71,56 +181,41 @@ async fn handle_command(
     let span = tracing::info_span!("command", request_id = %request_id, kind = ?kind);
     let _guard = span.enter();
     tracing::info!(command = ?kind, "command.started");
-    match operations.register(request_id, kind) {
-        Registration::New(new_operation) => {
-            let _ = events.send(RequestEvent::Accepted);
-            let mutates = ops::is_mutation(OperationKind::from(kind));
-            if new_operation.cancel.is_cancelled() {
-                let terminal = RequestEvent::Failed(
-                    AppError::OperationCancelled.to_dto(Some(request_id), None),
-                );
-                let _ = events.send(operations.finish(request_id, terminal));
-                if mutates {
-                    emit_sync_change(&state, &operations).await;
-                }
-                return;
-            }
-            operations.mark_running(request_id);
-            if mutates {
-                emit_sync_change(&state, &operations).await;
-            }
-            let terminal = if let Command::CancelOperation { target_request_id } = &command {
-                match operations.cancel(*target_request_id) {
-                    Ok(()) => RequestEvent::Completed(CommandResult::OperationCancelled {
-                        target_request_id: *target_request_id,
-                    }),
-                    Err(error) => RequestEvent::Failed(error.to_dto(Some(request_id), None)),
-                }
-            } else {
-                execute(&state, request_id, &command, &events, &new_operation.cancel).await
-            };
-            let terminal = operations.finish(request_id, terminal);
-            if mutates {
-                emit_sync_change(&state, &operations).await;
-            }
-            let _ = events.send(terminal);
-            tracing::info!(command = ?kind, "command.finished");
+    let _ = events.send(RequestEvent::Accepted);
+    let mutates = ops::is_mutation(OperationKind::from(kind));
+    if new_operation.cancel.is_cancelled() {
+        let terminal =
+            RequestEvent::Failed(AppError::OperationCancelled.to_dto(Some(request_id), None));
+        let _ = events.send(operations.finish(request_id, terminal));
+        if mutates {
+            emit_sync_change(&state, &operations).await;
         }
-        Registration::Replay { terminal, receiver } => {
-            let _ = events.send(RequestEvent::Accepted);
-            let event = match terminal {
-                Some(event) => Some(event),
-                None => ops::wait_terminal(receiver).await,
-            };
-            let event = event.unwrap_or_else(|| {
-                RequestEvent::Failed(
-                    AppError::Protocol(unifs_protocol::ProtocolError::RequestStreamClosed)
-                        .to_dto(Some(request_id), None),
-                )
-            });
-            let _ = events.send(event);
+        return;
+    }
+    operations.mark_running(request_id);
+    if mutates {
+        emit_sync_change(&state, &operations).await;
+    }
+    let terminal = if let Command::CancelOperation { target_request_id } = &command {
+        match operations.cancel(*target_request_id) {
+            Ok(()) => RequestEvent::Completed(CommandResult::OperationCancelled {
+                target_request_id: *target_request_id,
+            }),
+            Err(error) => RequestEvent::Failed(error.to_dto(Some(request_id), None)),
+        }
+    } else {
+        execute(&state, request_id, &command, &events, &new_operation.cancel).await
+    };
+    let terminal = operations.finish(request_id, terminal);
+    if mutates {
+        emit_sync_change(&state, &operations).await;
+        if let Some(context) = &query_context {
+            let guard = state.lock().await;
+            context.sync(&guard);
         }
     }
+    let _ = events.send(terminal);
+    tracing::info!(command = ?kind, "command.finished");
 }
 
 async fn emit_sync_change(state: &Arc<Mutex<CoreState>>, operations: &OperationRegistry) {
@@ -151,12 +246,19 @@ async fn execute(
     }
 }
 
-async fn handle_query(envelope: QueryEnvelope, state: Arc<Mutex<CoreState>>) {
+async fn handle_query(
+    envelope: QueryEnvelope,
+    state: Arc<Mutex<CoreState>>,
+    query_context: Option<Arc<queries::QueryContext>>,
+) {
     let (query, reply) = envelope.into_parts();
-    let guard = state.lock().await;
-    let vault_id = guard.context_vault_id();
-    let result = queries::execute(&guard, &query);
-    drop(guard);
+    let (result, vault_id) = match &query_context {
+        Some(context) => (queries::execute(context.as_ref(), &query), context.vault_id()),
+        None => {
+            let guard = state.lock().await;
+            (queries::execute(&*guard, &query), guard.context_vault_id())
+        }
+    };
     let response = match result {
         Ok(result) => QueryReply::Ok(result),
         Err(error) => QueryReply::Failed(error.to_dto(None, vault_id)),

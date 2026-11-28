@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
 use async_broadcast::Sender;
@@ -92,6 +93,7 @@ pub(crate) struct CoreState {
     pub key_blob: Option<SecretBytes>,
     pub credstore_available: bool,
     pub recovery_present: u8,
+    pub recovery_shared: Arc<AtomicU8>,
     pub applied: AppliedLog,
     pub sync_paused: bool,
     pub backup_behind: bool,
@@ -114,6 +116,7 @@ impl CoreState {
         video_decoder: Option<Arc<dyn crate::ports::VideoFrameDecoder>>,
         global: Sender<GlobalEvent>,
         operations: Arc<OperationRegistry>,
+        recovery_shared: Arc<AtomicU8>,
     ) -> Result<Self, AppError> {
         db.release_orphaned_reservations()?;
         let device_id = match db.device_id()? {
@@ -169,11 +172,17 @@ impl CoreState {
             key_blob: None,
             credstore_available,
             recovery_present: 0,
+            recovery_shared,
             applied: AppliedLog::empty(),
             sync_paused: false,
             backup_behind: false,
             flag_reasons: BTreeMap::new(),
         })
+    }
+
+    pub(crate) fn set_recovery_present(&mut self, count: u8) {
+        self.recovery_present = count;
+        self.recovery_shared.store(count, Ordering::Relaxed);
     }
 
     pub(crate) fn context_vault_id(&self) -> Option<VaultId> {
