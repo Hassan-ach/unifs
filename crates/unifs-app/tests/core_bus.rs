@@ -2494,3 +2494,40 @@ async fn an_unconfirmed_recovery_replacement_rolls_back_its_new_copies() {
     assert_eq!(entry.state, unifs_db::JournalState::Failed);
     let _ = vault_id;
 }
+
+#[tokio::test]
+async fn the_command_queue_backpressures_to_the_bus() {
+    let files = std::sync::Arc::new(common::MemoryFiles::new());
+    let harness = common::build_harness_with_files_and_capacity(std::sync::Arc::clone(&files), 1);
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    files.put("/in/slow.txt", b"slow");
+    let gate = files.block_reads();
+    let upload = harness.submit(Command::UploadFiles {
+        parent_id: root_id(),
+        paths: vec![PathBuf::from("/in/slow.txt")],
+        encryption: None,
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let mut rejected = None;
+    for _ in 0..10 {
+        let envelope = unifs_protocol::CommandEnvelope::new(
+            harness.request_id(),
+            Command::SetEncryptionDefault { mode: EncryptionMode::Plain },
+        );
+        match harness.handle.submit(envelope) {
+            Ok(_) => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
+            Err(error) => {
+                rejected = Some(error);
+                break;
+            }
+        }
+    }
+    common::MemoryFiles::release_reads(&gate);
+    assert!(
+        matches!(rejected, Some(unifs_protocol::ProtocolError::CommandBusFull)),
+        "the bus must reject work when the queue is full, got {rejected:?}"
+    );
+    let events = harness.wait(upload).await;
+    assert!(events.last().is_some_and(|event| event.is_terminal()));
+}

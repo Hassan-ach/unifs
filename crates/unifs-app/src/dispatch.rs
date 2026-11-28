@@ -34,6 +34,10 @@ fn prepare(request: &CommandRequest, operations: &OperationRegistry) -> Prepared
     }
 }
 
+fn worker_capacity<T>(ingress: &Receiver<T>) -> usize {
+    ingress.capacity().unwrap_or(1).max(1)
+}
+
 pub(crate) async fn serve(
     commands: Receiver<CommandRequest>,
     queries: Receiver<QueryEnvelope>,
@@ -44,7 +48,7 @@ pub(crate) async fn serve(
     mut shutdown: watch::Receiver<bool>,
 ) {
     let (worker_sender, worker_receiver) =
-        async_channel::unbounded::<(CommandRequest, NewOperation)>();
+        async_channel::bounded::<(CommandRequest, NewOperation)>(worker_capacity(&commands));
     let command_state = Arc::clone(&state);
     let command_operations = Arc::clone(&operations);
     let command_context = query_context.clone();
@@ -277,5 +281,20 @@ fn send_query_reply(
     match response {
         QueryReply::Ok(result) => reply.reply(result),
         QueryReply::Failed(error) => reply.fail(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_command_worker_is_bounded_by_the_ingress_capacity() {
+        let (_ingress_sender, ingress) = async_channel::bounded::<u8>(1);
+        let capacity = worker_capacity(&ingress);
+        assert_eq!(capacity, 1);
+        let (worker_sender, _worker) = async_channel::bounded::<u8>(capacity);
+        assert!(worker_sender.try_send(1).is_ok());
+        assert!(worker_sender.try_send(2).is_err());
     }
 }

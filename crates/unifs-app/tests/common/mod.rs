@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 use unifs_app::{
     AppError, Browser, LocalFiles, ReadHandle, UnifsApp, UnifsAppBuilder, WriteHandle,
@@ -23,13 +23,38 @@ pub const START_MS: i64 = 1_700_000_000_000;
 pub const PASSWORD: &str = "correct horse battery staple";
 pub const NEW_PASSWORD: &str = "a different long password";
 
+type ReadGate = Arc<(Mutex<bool>, Condvar)>;
+
 pub struct MemoryFiles {
     files: Arc<Mutex<BTreeMap<PathBuf, Vec<u8>>>>,
+    reads_blocked: Mutex<Option<ReadGate>>,
 }
 
 impl MemoryFiles {
     pub fn new() -> Self {
-        Self { files: Arc::new(Mutex::new(BTreeMap::new())) }
+        Self { files: Arc::new(Mutex::new(BTreeMap::new())), reads_blocked: Mutex::new(None) }
+    }
+
+    pub fn block_reads(&self) -> ReadGate {
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        *self.reads_blocked.lock().expect("gate") = Some(Arc::clone(&gate));
+        gate
+    }
+
+    pub fn wait_for_release(&self) {
+        let gate = self.reads_blocked.lock().expect("gate").clone();
+        if let Some(gate) = gate {
+            let (released, condition) = &*gate;
+            let mut released = released.lock().expect("gate state");
+            while !*released {
+                released = condition.wait(released).expect("gate wait");
+            }
+        }
+    }
+
+    pub fn release_reads(gate: &ReadGate) {
+        *gate.0.lock().expect("gate state") = true;
+        gate.1.notify_all();
     }
 
     pub fn put(&self, path: &str, bytes: &[u8]) {
@@ -78,6 +103,7 @@ impl WriteHandle for MemoryWrite {
 
 impl LocalFiles for MemoryFiles {
     fn read(&self, path: &Path) -> Result<Vec<u8>, AppError> {
+        self.wait_for_release();
         self.files
             .lock()
             .map_err(|_| AppError::FileRead)?
@@ -99,6 +125,7 @@ impl LocalFiles for MemoryFiles {
     }
 
     fn open_read(&self, path: &Path) -> Result<Box<dyn ReadHandle>, AppError> {
+        self.wait_for_release();
         let bytes = self.read(path)?;
         Ok(Box::new(MemoryRead { bytes, position: 0 }))
     }
@@ -259,6 +286,37 @@ pub fn build_harness_with_decoder(decoder: Arc<dyn unifs_app::VideoFrameDecoder>
         .with_browser(browser.clone())
         .with_video_decoder(decoder)
         .with_bus_capacity(128, 128, 512)
+        .build()
+        .expect("app");
+    let handle = app.handle();
+    Harness { app, handle, clock, factory, credstore, files, browser, password_at_launch: false }
+}
+
+pub fn build_harness_with_files_and_capacity(
+    files: Arc<MemoryFiles>,
+    command_capacity: usize,
+) -> Harness {
+    let clock: Arc<ManualClock> = Arc::new(build_manual_clock(START_MS).expect("clock"));
+    let factory = Arc::new(
+        build_factory(
+            Arc::clone(&clock) as Arc<dyn Clock>,
+            1,
+            true,
+            QuotaState::Finite { total_bytes: 10_000_000_000, used_bytes: 0 },
+        )
+        .expect("factory"),
+    );
+    let credstore = Arc::new(MemoryCredStore::new());
+    let browser = Arc::new(RecordingBrowser::new());
+    let app = UnifsAppBuilder::new()
+        .with_config(test_config())
+        .with_provider_factory(factory.clone())
+        .with_clock(Arc::clone(&clock) as Arc<dyn Clock>)
+        .with_rng(Box::new(build_fixed_rng(42)))
+        .with_credstore(credstore.clone())
+        .with_files(files.clone())
+        .with_browser(browser.clone())
+        .with_bus_capacity(command_capacity, 128, 512)
         .build()
         .expect("app");
     let handle = app.handle();
