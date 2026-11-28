@@ -159,6 +159,7 @@ pub struct Harness {
     pub credstore: Arc<MemoryCredStore>,
     pub files: Arc<MemoryFiles>,
     pub browser: Arc<RecordingBrowser>,
+    pub password_at_launch: bool,
 }
 
 pub fn test_config() -> AppConfig {
@@ -218,7 +219,7 @@ pub fn build_harness_with_quota(quota: QuotaState) -> Harness {
     let credstore = Arc::new(MemoryCredStore::new());
     let files = Arc::new(MemoryFiles::new());
     let browser = Arc::new(RecordingBrowser::new());
-    build_harness_with_parts(None, 1, clock, factory, credstore, files, browser)
+    build_harness_with_parts(None, 1, false, clock, factory, credstore, files, browser)
 }
 
 pub fn build_harness_with_decoder(decoder: Arc<dyn unifs_app::VideoFrameDecoder>) -> Harness {
@@ -248,7 +249,7 @@ pub fn build_harness_with_decoder(decoder: Arc<dyn unifs_app::VideoFrameDecoder>
         .build()
         .expect("app");
     let handle = app.handle();
-    Harness { app, handle, clock, factory, credstore, files, browser }
+    Harness { app, handle, clock, factory, credstore, files, browser, password_at_launch: false }
 }
 
 pub fn build_harness_quiet() -> Harness {
@@ -290,10 +291,18 @@ pub fn build_harness_with_policy(config: AppConfig, password_at_launch: bool) ->
         .build()
         .expect("app");
     let handle = app.handle();
-    Harness { app, handle, clock, factory, credstore, files, browser }
+    Harness { app, handle, clock, factory, credstore, files, browser, password_at_launch }
 }
 
 pub fn build_harness_at(path: PathBuf, retries: u32) -> Harness {
+    build_harness_at_with_policy(path, retries, false)
+}
+
+pub fn build_harness_at_with_policy(
+    path: PathBuf,
+    retries: u32,
+    password_at_launch: bool,
+) -> Harness {
     let clock: Arc<ManualClock> = Arc::new(build_manual_clock(START_MS).expect("clock"));
     let factory = Arc::new(
         build_factory(
@@ -307,16 +316,27 @@ pub fn build_harness_at(path: PathBuf, retries: u32) -> Harness {
     let credstore = Arc::new(MemoryCredStore::new());
     let files = Arc::new(MemoryFiles::new());
     let browser = Arc::new(RecordingBrowser::new());
-    build_harness_with_parts(Some(path), retries, clock, factory, credstore, files, browser)
+    build_harness_with_parts(
+        Some(path),
+        retries,
+        password_at_launch,
+        clock,
+        factory,
+        credstore,
+        files,
+        browser,
+    )
 }
 
 pub fn temp_database_path() -> PathBuf {
     std::env::temp_dir().join(format!("unifs-app-{}.sqlite", Uuid::new_v4()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_harness_with_parts(
     path: Option<PathBuf>,
     retries: u32,
+    password_at_launch: bool,
     clock: Arc<ManualClock>,
     factory: Arc<MockFactory>,
     credstore: Arc<MemoryCredStore>,
@@ -332,11 +352,12 @@ fn build_harness_with_parts(
         .with_credstore(credstore.clone())
         .with_files(files.clone())
         .with_browser(browser.clone())
+        .with_password_at_launch(password_at_launch)
         .with_bus_capacity(128, 128, 512)
         .build()
         .expect("app");
     let handle = app.handle();
-    Harness { app, handle, clock, factory, credstore, files, browser }
+    Harness { app, handle, clock, factory, credstore, files, browser, password_at_launch }
 }
 
 impl Harness {
@@ -344,6 +365,7 @@ impl Harness {
         build_harness_with_parts(
             Some(path),
             retries,
+            self.password_at_launch,
             Arc::clone(&self.clock),
             Arc::clone(&self.factory),
             Arc::clone(&self.credstore),

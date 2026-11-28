@@ -6,8 +6,8 @@ use common::{decoded, round_trip};
 use unifs_protocol::{
     AccountList, AccountSummary, AccountUsage, CommandKind, FileDetail, FlagReason, FolderListing,
     MediaSummary, NodeSummary, OperationKind, OperationList, OperationState, OperationSummary,
-    Progress, ProgressUnit, Query, QueryResult, RecoveryStatusReport, SearchResults,
-    SettingsSnapshot, StorageStatsReport,
+    Progress, ProgressUnit, Query, QueryResult, RecoveryStatusReport, SearchResults, SessionState,
+    SessionStateReport, SettingsSnapshot, StorageStatsReport,
 };
 use unifs_types::{
     AccountId, AccountRole, AccountStatus, AppHash, EncryptionMode, KeyVersion, NodeId, NodeKind,
@@ -90,6 +90,7 @@ fn query_samples() -> Vec<Query> {
         Query::GetRecoveryStatus,
         Query::GetSettings,
         Query::GetOperations,
+        Query::GetSessionState,
     ]
 }
 
@@ -126,6 +127,7 @@ fn result_samples() -> Vec<QueryResult> {
                 progress: progress(),
             }],
         }),
+        QueryResult::SessionState(SessionStateReport { state: SessionState::Unlocked }),
     ]
 }
 

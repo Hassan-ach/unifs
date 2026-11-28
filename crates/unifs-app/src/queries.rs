@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use unifs_protocol::{
     AccountList, AccountSummary, AccountUsage, FileDetail, FlagReason, FolderListing, MediaSummary,
     NodeSummary, OperationList, Query, QueryResult, RecoveryStatusReport, SearchResults,
-    SettingsSnapshot, StorageStatsReport,
+    SessionState, SessionStateReport, SettingsSnapshot, StorageStatsReport,
 };
 use unifs_types::{AccountRecord, EncryptionMode, NodeId, NodeKind, StorageConfig};
 
@@ -20,6 +20,7 @@ pub(crate) struct QueryContext {
     pub(crate) password_at_launch: bool,
     pub(crate) flag_reasons: Mutex<BTreeMap<NodeId, FlagReason>>,
     pub(crate) vault_id: Mutex<Option<unifs_types::VaultId>>,
+    pub(crate) session_state: Mutex<SessionState>,
 }
 
 impl QueryContext {
@@ -36,6 +37,7 @@ impl QueryContext {
             password_at_launch,
             flag_reasons: Mutex::new(BTreeMap::new()),
             vault_id: Mutex::new(None),
+            session_state: Mutex::new(SessionState::NoVault),
         }
     }
 
@@ -45,6 +47,9 @@ impl QueryContext {
         }
         if let Ok(mut vault_id) = self.vault_id.lock() {
             *vault_id = state.context_vault_id();
+        }
+        if let Ok(mut session_state) = self.session_state.lock() {
+            *session_state = state.bus_session_state();
         }
     }
 
@@ -66,6 +71,8 @@ pub(crate) trait QuerySource {
     fn password_at_launch(&self) -> bool;
 
     fn flag_reason(&self, node_id: &NodeId) -> Option<FlagReason>;
+
+    fn session_state(&self) -> SessionState;
 }
 
 impl QuerySource for CoreState {
@@ -90,6 +97,10 @@ impl QuerySource for CoreState {
 
     fn flag_reason(&self, node_id: &NodeId) -> Option<FlagReason> {
         self.flag_reasons.get(node_id).copied()
+    }
+
+    fn session_state(&self) -> SessionState {
+        CoreState::bus_session_state(self)
     }
 }
 
@@ -116,6 +127,10 @@ impl QuerySource for QueryContext {
 
     fn flag_reason(&self, node_id: &NodeId) -> Option<FlagReason> {
         self.flag_reasons.lock().ok().and_then(|flags| flags.get(node_id).copied())
+    }
+
+    fn session_state(&self) -> SessionState {
+        self.session_state.lock().map(|state| *state).unwrap_or(SessionState::NoVault)
     }
 }
 
@@ -181,6 +196,9 @@ pub(crate) fn execute<S: QuerySource>(source: &S, query: &Query) -> Result<Query
         Query::GetOperations => Ok(QueryResult::Operations(OperationList {
             operations: source.operations().operations(),
         })),
+        Query::GetSessionState => {
+            Ok(QueryResult::SessionState(SessionStateReport { state: source.session_state() }))
+        }
     }
 }
 

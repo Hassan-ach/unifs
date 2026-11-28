@@ -48,6 +48,18 @@ impl fmt::Debug for AccountSummary {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SessionState {
+    NoVault,
+    Locked,
+    Unlocked,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionStateReport {
+    pub state: SessionState,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaSummary {
     pub width_pixels: Option<u32>,

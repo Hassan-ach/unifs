@@ -217,6 +217,9 @@ impl UnifsAppBuilder {
             Arc::clone(&operations),
             recovery_shared,
         )?;
+        if let Some(context) = &query_context {
+            context.sync(&state);
+        }
         let state = Arc::new(tokio::sync::Mutex::new(state));
         let (shutdown_sender, shutdown_receiver) = watch::channel(false);
         let runtime_handle = runtime.handle().clone();

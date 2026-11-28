@@ -140,7 +140,7 @@ Every command that reaches `Completed` carries exactly one command result. `Unlo
 
 ### 4.6 Queries and query results
 
-The eight queries are exactly those in technical-spec.md 5.1 and return exactly one `QueryReply`. A reply is either one query result or one error DTO. Search text and folder listing are read-only projections of SQLite; the protocol does not paginate in the first release because the core applies its own bounded result set.
+The nine queries are exactly those in technical-spec.md 5.1 plus `GetSessionState`, and return exactly one `QueryReply`. A reply is either one query result or one error DTO. Search text and folder listing are read-only projections of SQLite; the protocol does not paginate in the first release because the core applies its own bounded result set.
 
 ### 4.7 Per-request events
 
@@ -295,6 +295,7 @@ Virtual names follow the `unifs-types` name rules; the protocol does not re-vali
 | `GetRecoveryStatus` | none |
 | `GetSettings` | none |
 | `GetOperations` | none |
+| `GetSessionState` | none |
 
 ### 5.6 Query result catalog
 
@@ -308,6 +309,7 @@ Virtual names follow the `unifs-types` name rules; the protocol does not re-vali
 | `RecoveryStatusReport` | copies present, copies total |
 | `SettingsSnapshot` | encryption default, password-at-launch setting |
 | `OperationList` | ordered operation summaries |
+| `SessionStateReport` | session state |
 
 ### 5.7 Shared DTOs
 
@@ -323,6 +325,7 @@ Virtual names follow the `unifs-types` name rules; the protocol does not re-vali
 | `SettingsSnapshot` | encryption default, password-at-launch flag |
 | `OperationSummary` | request identifier, operation kind, operation state, progress |
 | `OperationList` | ordered operation summaries |
+| `SessionState` | no vault, locked or unlocked |
 | `Progress` | completed units, optional total units, unit kind |
 | `OperationProgress` | request identifier, operation kind, progress |
 
@@ -541,7 +544,7 @@ Ordered micro-features for TDD. Each starts with a failing test, is made green m
 | 5 | command_catalog_and_envelope | 4.3, 4.4, 5.3, 5.1 | unit, known-answer | All eighteen commands round-trip; envelope stores and returns the request identifier; command kind one-to-one; secret-bearing classification exactly six |
 | 6 | command_idempotency | 4.3, 6.1 | unit, property | Equal identifiers replay regardless of command kind; different identifiers are first submissions; key wraps the identifier; property over arbitrary identifier pairs |
 | 7 | command_results | 4.5, 5.4, 5.7, 6.5 | unit, security | All seventeen results round-trip; recovery key result debug is redacted; unlock method distinction; node and account summaries round-trip |
-| 8 | query_catalog_and_results | 4.6, 5.5, 5.6, 5.7 | unit, known-answer | All eight queries and all eight results round-trip; account display identifier is redacted in debug; node split, encryption and integrity indicators survive |
+| 8 | query_catalog_and_results | 4.6, 5.5, 5.6, 5.7 | unit, known-answer | All nine queries and all nine results round-trip; account display identifier is redacted in debug; node split, encryption and integrity indicators survive |
 | 9 | request_events | 4.7, 5.8, 6.2 | unit | Four events round-trip; only completed and failed are terminal; progress payload survives |
 | 10 | global_events | 4.8, 5.9, 6.4, 9 | unit, security | Seven events round-trip; no debug output contains the secret fixture; sync states cover rotation pause, offline and conflict; vault lock and unlock |
 | 11 | core_handle_endpoints | 4.9, 6.3, 6.7, 7 | integration | Submit receives a command request and stream; event order; query reply exactly once; empty versus closed; full and closed endpoint errors; broadcast delivery, overflow and close |

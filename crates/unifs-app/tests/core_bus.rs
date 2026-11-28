@@ -3,7 +3,7 @@
 use unifs_credstore::CredStore;
 mod common;
 
-use unifs_protocol::{Query, QueryReply, QueryResult, PROTOCOL_VERSION};
+use unifs_protocol::{Query, QueryReply, QueryResult, SessionState, PROTOCOL_VERSION};
 
 #[test]
 fn builds_a_core_handle_with_the_frozen_protocol_version() {
@@ -18,6 +18,60 @@ async fn empty_operation_list_is_served_from_the_new_core() {
     let harness = common::build_harness();
     match harness.query(Query::GetOperations).await {
         QueryReply::Ok(QueryResult::Operations(list)) => assert!(list.operations.is_empty()),
+        other => panic!("unexpected reply {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn session_state_reports_no_vault_before_one_exists() {
+    let harness = common::build_harness();
+    match harness.query(Query::GetSessionState).await {
+        QueryReply::Ok(QueryResult::SessionState(report)) => {
+            assert_eq!(report.state, SessionState::NoVault)
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn session_state_reports_unlocked_after_vault_creation() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    match harness.query(Query::GetSessionState).await {
+        QueryReply::Ok(QueryResult::SessionState(report)) => {
+            assert_eq!(report.state, SessionState::Unlocked)
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn relaunch_restores_the_unlocked_session_without_a_password() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 1);
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let restarted = harness.restart(path, 1);
+    match restarted.query(Query::GetSessionState).await {
+        QueryReply::Ok(QueryResult::SessionState(report)) => {
+            assert_eq!(report.state, SessionState::Unlocked)
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn relaunch_with_password_at_launch_stays_locked() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at_with_policy(path.clone(), 1, true);
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let restarted = harness.restart(path, 1);
+    match restarted.query(Query::GetSessionState).await {
+        QueryReply::Ok(QueryResult::SessionState(report)) => {
+            assert_eq!(report.state, SessionState::Locked)
+        }
         other => panic!("unexpected reply {other:?}"),
     }
 }

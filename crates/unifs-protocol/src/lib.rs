@@ -23,7 +23,7 @@ pub use command::{
 pub use dto::{
     AccountSummary, AccountUsage, FileDetail, FlagReason, MediaSummary, NodeSummary, OperationKind,
     OperationList, OperationState, OperationSummary, Progress, ProgressUnit, RecoveryStatusReport,
-    SettingsSnapshot, StorageStatsReport, SyncState,
+    SessionState, SessionStateReport, SettingsSnapshot, StorageStatsReport, SyncState,
 };
 pub use error::{ContextToken, ErrorCode, ErrorContext, ErrorDto, ProtocolError};
 pub use event::{

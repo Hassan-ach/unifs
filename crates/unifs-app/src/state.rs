@@ -7,13 +7,16 @@ use async_broadcast::Sender;
 use unifs_credstore::{CredStore, CredentialSlot, SecretBytes as StoreSecret};
 use unifs_crypto::{decode_keys_blob, encode_keys_blob, EnvelopeKeys, SecretBytes};
 use unifs_db::Database;
-use unifs_protocol::{FlagReason, GlobalEvent};
+use unifs_protocol::{FlagReason, GlobalEvent, SessionState, VaultUnlockedEvent};
 use unifs_provider_api::{
     LocationKind, ProviderFactory, ProviderObjectId, QuotaState, StorageProvider,
 };
 use unifs_support::{AppConfig, Clock};
 use unifs_sync::AppliedLog;
-use unifs_types::{AccountId, AccountRecord, DeviceId, NodeId, VaultId};
+use unifs_types::{
+    AccountId, AccountRecord, DeviceId, EnvelopeRevision, KeyVersion, NodeId, SnapshotPayload,
+    VaultId,
+};
 use unifs_vault::VaultState;
 
 use crate::error::AppError;
@@ -163,7 +166,7 @@ impl CoreState {
                 }
             }
         }
-        Ok(Self {
+        let mut state = Self {
             config: settings.config.clone(),
             settings,
             db,
@@ -191,7 +194,69 @@ impl CoreState {
             sync_paused: false,
             backup_behind: false,
             flag_reasons: BTreeMap::new(),
-        })
+        };
+        state.restore_launch_session();
+        Ok(state)
+    }
+
+    pub(crate) fn bus_session_state(&self) -> SessionState {
+        if self.session.is_some() {
+            SessionState::Unlocked
+        } else if self.vault_id.is_some() {
+            SessionState::Locked
+        } else {
+            SessionState::NoVault
+        }
+    }
+
+    pub(crate) fn restore_launch_session(&mut self) {
+        if self.settings.password_at_launch {
+            return;
+        }
+        let Some(vault_id) = self.vault_id else {
+            return;
+        };
+        if let Err(error) = self.try_restore_launch_session(vault_id) {
+            tracing::warn!(code = error.code(), "launch session restore left the vault locked");
+            self.session = None;
+            self.key_blob = None;
+        }
+    }
+
+    fn try_restore_launch_session(&mut self, vault_id: VaultId) -> Result<(), AppError> {
+        let keys = self.load_keys()?;
+        let projection = self.db.projection()?;
+        let config = projection.storage_config.ok_or(AppError::VaultLocked)?;
+        let key_version = keys
+            .vault_keys()
+            .iter()
+            .map(|key| key.version().0)
+            .max()
+            .map(KeyVersion)
+            .ok_or(AppError::VaultLocked)?;
+        let revision = projection.local_revision;
+        let snapshot = SnapshotPayload {
+            vault_id,
+            format_version: config.vault_format_version,
+            revision,
+            vault_key_version: key_version,
+            created_at: self.clock.now()?,
+            accounts: projection.accounts,
+            nodes: projection.nodes.into_iter().map(|row| row.record).collect(),
+            parts: projection.parts,
+            storage_config: config,
+            pending_ops: projection.pending_ops,
+        };
+        let state = unifs_vault::VaultState::from_snapshot(snapshot)?;
+        let envelope_revision =
+            self.db.sync_state()?.envelope_revision.unwrap_or(EnvelopeRevision(1));
+        let recovery = u8::try_from(self.db.recovery_lookups()?.len()).unwrap_or(0);
+        self.session = Some(VaultSession { state, envelope_revision });
+        self.applied = AppliedLog::new(revision, BTreeMap::new())?;
+        self.set_recovery_present(recovery);
+        let _ =
+            self.global.try_broadcast(GlobalEvent::VaultUnlocked(VaultUnlockedEvent { vault_id }));
+        Ok(())
     }
 
     pub(crate) fn set_recovery_present(&mut self, count: u8) {

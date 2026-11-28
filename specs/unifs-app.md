@@ -231,6 +231,7 @@ No engine crate learns about these adapters. The app passes trait objects across
 | `GetRecoveryStatus` | Cached recovery count; refreshed by listing when unlocked | `RecoveryStatusReport` | none |
 | `GetSettings` | Storage configuration and local launch policy | `SettingsSnapshot` | database errors |
 | `GetOperations` | Operation registry | `OperationList`, newest last | none |
+| `GetSessionState` | In-memory vault identity and session | `SessionStateReport` | none |
 
 Queries never perform network access. A query on a locked vault still answers from the persisted projection. `GetRecoveryStatus` reports the last known count, zero before any unlock.
 
@@ -359,6 +360,14 @@ Queries never perform network access. A query on a locked vault still answers fr
 
 - Backup: the second connected account receives the `Backup` role. After every master commit, compaction and recovery/rotation step, the latest envelope, snapshots, change records and recovery copies are mirrored with the vault mirror plan. A mirror failure never fails the master commit; it sets the local `backup_behind` status for the desktop. An upload is mirrored only after its journal reaches `VaultCommitted`.
 - Compaction runs after every master commit (except while a rotation is open). It selects each revision's winner with the sync rule, uses the configured record and age triggers, writes the target snapshot when needed, deletes folded change records and excess snapshots, and is safe when two devices compact the same revision. An upload compaction runs only after its journal reaches `VaultCommitted`.
+
+### 10.8 Launch session restore
+
+1. At core build, when the database records a vault, the credential store holds the key blob, and password-at-launch is off, the core rebuilds the unlocked session from the persisted projection without a password and without network access.
+2. The projection supplies the vault identifier, revision, accounts, nodes, parts, storage configuration and pending operations; the key blob supplies the vault key version; the sync row supplies the envelope revision; the recovery lookups supply the cached recovery count.
+3. The launch flow broadcasts `VaultUnlocked` and refreshes the cached recovery count. The event may be broadcast before any bus subscriber exists, so consumers read `GetSessionState` at boot instead of inferring the state from events.
+4. The applied log restarts at the local revision without remembered winner names. The first poll reconciles with the cloud; a snapshot ahead triggers a rebuild, and a late winner below the local revision is detected only after that rebuild.
+5. A missing blob, an unavailable credential store or a failed rebuild leaves the session locked. The failure is logged with its stable code and never repaired silently.
 
 ---
 
@@ -553,6 +562,7 @@ Every test is headless and drives the core through the protocol bus, except pure
 | 14 | migration_and_master_move | 9.4, 12.2, 12.3 | integration | Copy, verify, commit and delete a secondary's parts; insufficient space fails before copying; master move copies the vault and recovery set and swaps roles |
 | 15 | backup_and_compaction | 10.7 | integration | The second account holds mirror copies; mirror failure sets the behind status without failing the commit; compaction folds the log at the record trigger |
 | 16 | video_frame_port | 11.1 | unit | An injected video frame decoder produces a thumbnail; absent decoder keeps metadata and skips the thumbnail |
+| 17 | launch_session_restore | 6, 10.8 | integration | `GetSessionState` reports no vault, locked and unlocked; a file-backed relaunch rebuilds the session without a password; password-at-launch keeps the relaunch locked |
 
 Coverage: 85.89% line coverage measured with `cargo llvm-cov -p unifs-app --all-targets`, with full line coverage on the error mapping, operation registry and secret-log gate.
 
@@ -603,6 +613,9 @@ Coverage: 85.89% line coverage measured with `cargo llvm-cov -p unifs-app --all-
 | Default credential store | The operating-system keyring is the default on supported platforms; tests inject the memory store and `credstore_available` reflects the probe | technical-spec.md 7.7 |
 | Root node identity | The root folder uses the nil UUID so the frozen protocol can address it without a new query | protocol 5.5; refined here |
 | Unlock | Always re-reads the envelope and rebuilds from the newest valid snapshot plus records | technical-spec.md 12.4 |
+| Launch session restore | At build the core rebuilds the session from the persisted projection and stored key blob when password-at-launch is off; no password and no network; failures leave the vault locked | blueprint.md 4.3; refined here |
+| Launch applied log | The applied log restarts at the local revision without remembered winners; the first poll reconciles, and a late winner below that revision is detected after a rebuild | refined here |
+| Session state query | `GetSessionState` answers from local state regardless of lock, because the launch unlock event may precede subscribers | protocol 5.5; refined here |
 | Snapshot fallback | Corrupt newest snapshot falls back to the next lower valid snapshot | blueprint.md 13.4 |
 | Corrupt change record | Stop at the last valid revision and report conflict; never repair silently | blueprint.md 13.4 |
 | Password change | Requires the current password even when unlocked; keys unchanged | blueprint.md 4.4 |

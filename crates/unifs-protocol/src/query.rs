@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use unifs_types::NodeId;
 
 use crate::dto::{
-    AccountSummary, FileDetail, NodeSummary, OperationList, RecoveryStatusReport, SettingsSnapshot,
-    StorageStatsReport,
+    AccountSummary, FileDetail, NodeSummary, OperationList, RecoveryStatusReport,
+    SessionStateReport, SettingsSnapshot, StorageStatsReport,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +17,7 @@ pub enum Query {
     GetRecoveryStatus,
     GetSettings,
     GetOperations,
+    GetSessionState,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,4 +48,5 @@ pub enum QueryResult {
     RecoveryStatus(RecoveryStatusReport),
     Settings(SettingsSnapshot),
     Operations(OperationList),
+    SessionState(SessionStateReport),
 }
