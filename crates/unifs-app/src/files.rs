@@ -250,7 +250,6 @@ pub(crate) async fn upload_files(
     let video_decoder = state.video_decoder.clone();
     let file_key_version = file_root.version();
     let provider_list = providers(state)?;
-    let spaces = account_spaces(state, &provider_list).await?;
     let provider_refs: Vec<(AccountId, &dyn StorageProvider)> =
         provider_list.iter().map(|(id, provider)| (*id, provider.as_ref())).collect();
     let provider_port = Providers::new(provider_refs);
@@ -337,6 +336,7 @@ pub(crate) async fn upload_files(
             state.config.bus_progress_max_rate(),
         )?;
         let retry = CancelRetry { cancel: cancel.clone() };
+        let spaces = account_spaces(state, &provider_list).await?;
         let request = UploadRequest {
             operation_id: crate::ids::operation_id(request_id, node_id, 1),
             file_id: node_id,
@@ -344,7 +344,7 @@ pub(crate) async fn upload_files(
             key: derived.as_ref(),
             plaintext: &bytes,
             mime: &mime,
-            accounts: spaces.clone(),
+            accounts: spaces,
             piece_size: state.config.transport_piece_size(),
             retry_policy: RetryPolicy::from(&state.config),
         };

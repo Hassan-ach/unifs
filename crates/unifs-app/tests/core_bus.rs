@@ -949,6 +949,59 @@ async fn vault_change_record_count(
 }
 
 #[tokio::test]
+async fn a_multi_file_upload_replans_with_fresh_quota_per_file() {
+    let harness = common::build_harness();
+    let first = harness.submit_and_wait(connect_command()).await;
+    let master = match common::completed(&first) {
+        CommandResult::AccountConnected { account } => account.account_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let second = harness.submit_and_wait(connect_command()).await;
+    let backup = match common::completed(&second) {
+        CommandResult::AccountConnected { account } => account.account_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let master_credentials =
+        harness.credstore.load(&CredentialSlot::oauth_account(vault_id, master)).unwrap().unwrap();
+    let backup_credentials =
+        harness.credstore.load(&CredentialSlot::oauth_account(vault_id, backup)).unwrap().unwrap();
+    harness
+        .factory
+        .set_quota(
+            master_credentials.as_bytes(),
+            QuotaState::Finite { total_bytes: 1_000_000, used_bytes: 0 },
+        )
+        .unwrap();
+    harness
+        .factory
+        .set_quota(
+            backup_credentials.as_bytes(),
+            QuotaState::Finite { total_bytes: 100, used_bytes: 0 },
+        )
+        .unwrap();
+    let first_bytes = vec![b'a'; 60];
+    let second_bytes = vec![b'b'; 60];
+    harness.files.put("/in/a.txt", &first_bytes);
+    harness.files.put("/in/b.txt", &second_bytes);
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/a.txt"), PathBuf::from("/in/b.txt")],
+            encryption: None,
+        })
+        .await;
+    match common::completed(&upload) {
+        CommandResult::UploadCompleted { files } => assert_eq!(files.len(), 2),
+        other => panic!("unexpected result {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn a_failed_compaction_verification_keeps_the_change_records() {
     let harness = common::build_harness_with_config(common::eager_compaction_config());
     harness.submit_and_wait(connect_command()).await;
