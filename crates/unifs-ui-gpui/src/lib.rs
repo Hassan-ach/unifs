@@ -8,6 +8,7 @@ pub mod ports;
 pub mod recovery_keys;
 pub mod shell;
 pub mod state;
+pub mod unlock;
 
 pub use error::Error;
 pub use ports::{Clock, FileDialogs, IdentifierSource, UiPorts};

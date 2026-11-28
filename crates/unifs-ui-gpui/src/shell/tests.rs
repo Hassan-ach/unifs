@@ -5,10 +5,14 @@ use gpui_kit::{
     point, px, size, AppContext as _, Bounds, TestAppContext, WindowBounds, WindowOptions,
 };
 use unifs_protocol::{
-    AccountList, AccountSummary, CommandResult, ErrorDto, ProtocolError, QueryReply, QueryResult,
-    RecoveryKeySet, RequestEvent, SecretString, SessionState, SessionStateReport,
+    AccountList, AccountSummary, CommandResult, ErrorCode, ErrorContext, ErrorDto, ProtocolError,
+    QueryReply, QueryResult, RecoveryKeySet, RequestEvent, SecretString, SessionState,
+    SessionStateReport, UnlockMethod,
 };
-use unifs_types::{AccountId, AccountRole, AccountStatus, EncryptionMode, ProviderId, VaultId};
+use unifs_types::{
+    AccountId, AccountRole, AccountStatus, EncryptionMode, EnvelopeRevision, ErrorKind, ProviderId,
+    VaultId,
+};
 
 use crate::ports::UiPorts;
 use crate::shell::Workspace;
@@ -155,6 +159,94 @@ fn an_unlocked_session_enters_the_workspace_with_no_unlock_event(cx: &mut TestAp
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("boot-workspace").value(), Some("Workspace"));
+    })
+    .expect("window");
+}
+
+fn invalid_password() -> ErrorDto {
+    ErrorDto::new(
+        ErrorCode::new("app.vault.invalid_password").expect("code"),
+        ErrorKind::UserActionRequired,
+        ErrorContext::new(),
+    )
+}
+
+fn vault_unlocked() -> CommandResult {
+    CommandResult::VaultUnlocked {
+        vault_id: VaultId::parse_str("33333333-3333-4333-8333-333333333333").expect("vault"),
+        envelope_revision: EnvelopeRevision(1),
+        method: UnlockMethod::Password,
+        recovery_keys: None,
+    }
+}
+
+#[gpui_kit::test]
+fn a_wrong_password_stays_beside_the_field(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Locked, vec![account()]);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-unlock");
+
+    core.script_command(vec![RequestEvent::Accepted, RequestEvent::Failed(invalid_password())]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("unlock-password", cx);
+        window.input("wrong password", cx);
+        window.click("unlock-submit", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("unlock-field-error").value(),
+            Some("That password is not correct.")
+        );
+        assert!(window.try_find("boot-unlock").is_some());
+        assert_ne!(window.find("unlock-submit").disabled(), Some(true));
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn entering_the_password_commits_the_unlock_and_reaches_the_workspace(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Locked, vec![account()]);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-unlock");
+
+    core.script_command(vec![RequestEvent::Accepted, RequestEvent::Completed(vault_unlocked())]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("unlock-password", cx);
+        window.input("correct horse", cx);
+        window.press("enter", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    wait_for_surface(cx, &core, handle, "boot-workspace");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("boot-unlock").is_none());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn unlocking_with_an_empty_password_submits_nothing(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Locked, vec![account()]);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-unlock");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("unlock-submit", cx);
+    })
+    .expect("window");
+    core.pump();
+    assert!(core.commands().is_empty());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("unlock-empty").value(), Some("Enter your password."));
     })
     .expect("window");
 }

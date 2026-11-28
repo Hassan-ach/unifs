@@ -5,15 +5,15 @@ use gpui_kit::component::{
     alert::Alert,
     button::{Button, ButtonVariants as _},
     clipboard::Clipboard,
-    input::{Input, InputContentType, InputState},
+    input::{Input, InputContentType, InputEvent, InputState},
     label::Label,
     spinner::Spinner,
     switch::Switch,
     v_flex, ActiveTheme as _, Disableable as _, WindowExt as _,
 };
 use gpui_kit::{
-    div, AppContext as _, Context, IntoElement, ParentElement, Render, SharedString, Styled, Task,
-    Window,
+    div, AppContext as _, Context, Focusable as _, IntoElement, ParentElement, Render,
+    SharedString, Styled, Subscription, Task, Window,
 };
 use unifs_protocol::{
     Command, CommandResult, CoreHandle, ProtocolError, RequestEvent, SecretString,
@@ -21,16 +21,19 @@ use unifs_protocol::{
 use unifs_types::{EncryptionMode, ProviderId, RequestId};
 
 use crate::boot::{self, BootModel, BootSurface};
+use crate::catalog;
 use crate::onboarding::{CreateVault, Onboarding};
 use crate::ports::UiPorts;
 use crate::recovery_keys::RecoveryKeys;
 use crate::state::{Bus, Failure};
+use crate::unlock::Unlock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Intent {
     ConnectAccount,
     CreateVault,
     ConfirmRecoveryKeys,
+    Unlock,
 }
 
 pub struct Workspace {
@@ -42,6 +45,10 @@ pub struct Workspace {
     recovery: Option<RecoveryKeys>,
     recovery_dialog_open: bool,
     recovery_close_requested: bool,
+    unlock: Unlock,
+    unlock_focus_pending: bool,
+    unlock_clear_pending: bool,
+    subscriptions: Vec<Subscription>,
     intents: HashMap<RequestId, Intent>,
     tasks: Vec<Task<()>>,
 }
@@ -50,9 +57,19 @@ impl Workspace {
     pub fn new(
         core: CoreHandle,
         ports: UiPorts,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let unlock_password = cx.new(|cx| InputState::new(window, cx).placeholder("Password"));
+        let unlock = Unlock::new(unlock_password);
+        let subscription = {
+            let password = unlock.password.clone();
+            cx.subscribe_in(&password, window, |this, _, event, _window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit_unlock(cx);
+                }
+            })
+        };
         let mut workspace = Self {
             bus: Bus::new(core, Arc::clone(ports.identifiers())),
             ports,
@@ -62,6 +79,10 @@ impl Workspace {
             recovery: None,
             recovery_dialog_open: false,
             recovery_close_requested: false,
+            unlock,
+            unlock_focus_pending: false,
+            unlock_clear_pending: false,
+            subscriptions: vec![subscription],
             intents: HashMap::new(),
             tasks: Vec::new(),
         };
@@ -102,6 +123,9 @@ impl Workspace {
             Ok(data) => {
                 self.boot.set_session(data.session);
                 self.boot.set_accounts(data.accounts);
+                if data.session == unifs_protocol::SessionState::Locked {
+                    self.unlock_focus_pending = true;
+                }
             }
             Err(failure) => self.boot.fail(failure),
         }
@@ -170,6 +194,29 @@ impl Workspace {
                 encryption_default: mode,
             },
             Intent::CreateVault,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn submit_unlock(&mut self, cx: &mut Context<Self>) {
+        if self.unlock.submitting {
+            return;
+        }
+        let password = self.unlock.password.read(cx).value().to_string();
+        if password.is_empty() {
+            self.unlock.empty = true;
+            self.unlock.field_error = None;
+            cx.notify();
+            return;
+        }
+        self.unlock.empty = false;
+        self.unlock.field_error = None;
+        self.unlock.failure = None;
+        self.unlock.submitting = true;
+        self.submit(
+            Command::UnlockVault { password: SecretString::new(password) },
+            Intent::Unlock,
             cx,
         );
         cx.notify();
@@ -268,6 +315,10 @@ impl Workspace {
                         recovery.fail(failure);
                     }
                 }
+                Intent::Unlock => {
+                    self.unlock.submitting = false;
+                    self.unlock.failure = Some(failure);
+                }
             },
         }
     }
@@ -324,23 +375,45 @@ impl Workspace {
                             recovery.fail(Failure::protocol(ProtocolError::RequestStreamClosed));
                         }
                     }
+                    (Some(Intent::Unlock), CommandResult::VaultUnlocked { .. }) => {
+                        self.unlock.submitting = false;
+                        self.unlock.empty = false;
+                        self.unlock.field_error = None;
+                        self.unlock.failure = None;
+                        self.unlock_clear_pending = true;
+                        self.boot.set_session(unifs_protocol::SessionState::Unlocked);
+                    }
+                    (Some(Intent::Unlock), _) => {
+                        self.unlock.submitting = false;
+                        self.unlock.failure =
+                            Some(Failure::protocol(ProtocolError::RequestStreamClosed));
+                    }
                     _ => {}
                 }
             }
             RequestEvent::Failed(error) => {
                 self.intents.remove(&request_id);
-                let failure = Failure::Bus(Box::new(error));
                 match intent {
-                    Some(Intent::ConnectAccount) => self.onboarding.fail(failure),
+                    Some(Intent::ConnectAccount) => {
+                        self.onboarding.fail(Failure::Bus(Box::new(error)))
+                    }
                     Some(Intent::CreateVault) => {
                         if let Some(form) = self.create.as_mut() {
                             form.submitting = false;
-                            form.failure = Some(failure);
+                            form.failure = Some(Failure::Bus(Box::new(error)));
                         }
                     }
                     Some(Intent::ConfirmRecoveryKeys) => {
                         if let Some(recovery) = self.recovery.as_mut() {
-                            recovery.fail(failure);
+                            recovery.fail(Failure::Bus(Box::new(error)));
+                        }
+                    }
+                    Some(Intent::Unlock) => {
+                        self.unlock.submitting = false;
+                        if error.code.as_str() == "app.vault.invalid_password" {
+                            self.unlock.field_error = Some(catalog::message_for(&error));
+                        } else {
+                            self.unlock.failure = Some(Failure::Bus(Box::new(error)));
                         }
                     }
                     None => {}
@@ -461,10 +534,36 @@ impl Workspace {
         view
     }
 
-    fn render_unlock(&self) -> impl IntoElement {
-        centered()
+    fn render_unlock(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let submitting = self.unlock.submitting;
+        let mut view = centered()
             .child(Label::new("Unlock your vault").id("boot-unlock"))
             .child(Label::new("Enter your password to continue.").id("boot-unlock-detail"))
+            .child(
+                Input::new(&self.unlock.password)
+                    .id("unlock-password")
+                    .content_type(InputContentType::Password)
+                    .mask_toggle(),
+            )
+            .child(
+                Button::new("unlock-submit")
+                    .primary()
+                    .label("Unlock")
+                    .loading(submitting)
+                    .disabled(submitting)
+                    .on_click(cx.listener(|this, _, _, cx| this.submit_unlock(cx))),
+            )
+            .child(Button::new("unlock-recovery").ghost().label("Use a recovery key"));
+        if self.unlock.empty {
+            view = view.child(Label::new("Enter your password.").id("unlock-empty"));
+        }
+        if let Some(message) = self.unlock.field_error {
+            view = view.child(Label::new(message).id("unlock-field-error"));
+        }
+        if let Some(failure) = self.unlock.failure.as_ref() {
+            view = view.child(Alert::error("unlock-error", SharedString::from(failure.message())));
+        }
+        view
     }
 
     fn render_workspace(&self) -> impl IntoElement {
@@ -487,6 +586,11 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.unlock_clear_pending {
+            self.unlock_clear_pending = false;
+            let password = self.unlock.password.clone();
+            let _ = password.update(cx, |state, cx| state.set_value("", window, cx));
+        }
         if self.recovery_close_requested {
             self.recovery_close_requested = false;
             if self.recovery_dialog_open {
@@ -499,6 +603,11 @@ impl Render for Workspace {
             self.open_recovery_dialog(window, cx);
         }
         let surface = self.boot.surface();
+        if matches!(surface, BootSurface::Unlock) && self.unlock_focus_pending {
+            self.unlock_focus_pending = false;
+            let handle = self.unlock.password.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
         let body: gpui_kit::AnyElement = match surface {
             BootSurface::Loading => self.render_loading().into_any_element(),
             BootSurface::FirstUse => self.render_first_use(cx).into_any_element(),
@@ -506,7 +615,7 @@ impl Render for Workspace {
                 Some(form) => self.render_create(form, cx).into_any_element(),
                 None => self.render_interrupted(cx).into_any_element(),
             },
-            BootSurface::Unlock => self.render_unlock().into_any_element(),
+            BootSurface::Unlock => self.render_unlock(cx).into_any_element(),
             BootSurface::Workspace => self.render_workspace().into_any_element(),
             BootSurface::Failed(failure) => self.render_failure(failure, cx).into_any_element(),
         };
