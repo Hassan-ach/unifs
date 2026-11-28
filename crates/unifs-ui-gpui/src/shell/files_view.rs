@@ -1,0 +1,203 @@
+use super::prelude::*;
+use super::Workspace;
+
+impl Workspace {
+    pub(crate) fn ensure_files(&mut self, cx: &mut Context<Self>) {
+        if !self.files_loaded {
+            self.files_loaded = true;
+            match root_id() {
+                Ok(root) => {
+                    self.files.folder = Some(root);
+                    self.load_folder(root, Vec::new(), cx);
+                }
+                Err(_) => {
+                    self.files.failure = Some(Failure::protocol(ProtocolError::QueryStreamClosed));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn load_folder(
+        &mut self,
+        folder: unifs_types::NodeId,
+        path: Vec<(unifs_types::NodeId, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.files.folder = Some(folder);
+        self.files.path = path;
+        self.files.query_text = None;
+        self.files.loading = true;
+        self.files.failure = None;
+        self.refresh_files_table(cx);
+        let bus = self.bus.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let reply = boot::query(&bus, Query::ListFolder { parent_id: folder }).await;
+            let thumbs = fetch_thumbnails(&bus, &reply).await;
+            let _ = this.update(cx, |this, cx| this.apply_entries(reply, thumbs, cx));
+        });
+        self.tasks.push(task);
+        cx.notify();
+    }
+
+    pub(crate) fn submit_search(&mut self, cx: &mut Context<Self>) {
+        let text = self.search.read(cx).value().trim().to_owned();
+        if text.is_empty() {
+            if let Some(folder) = self.files.folder {
+                let path = self.files.path.clone();
+                self.load_folder(folder, path, cx);
+            }
+            return;
+        }
+        self.files.loading = true;
+        self.files.failure = None;
+        self.files.query_text = Some(text.clone());
+        let bus = self.bus.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let reply = boot::query(&bus, Query::Search { text, limit: Some(200) }).await;
+            let thumbs = fetch_thumbnails(&bus, &reply).await;
+            let _ = this.update(cx, |this, cx| this.apply_entries(reply, thumbs, cx));
+        });
+        self.tasks.push(task);
+        cx.notify();
+    }
+
+    pub(crate) fn apply_entries(
+        &mut self,
+        reply: Result<QueryResult, Failure>,
+        thumbs: Vec<(unifs_types::NodeId, Vec<u8>)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.files.loading = false;
+        match reply {
+            Ok(QueryResult::FolderListing(listing)) => {
+                self.files.entries = listing.entries;
+                self.files.failure = None;
+            }
+            Ok(QueryResult::SearchResults(results)) => {
+                self.files.entries = results.matches;
+                self.files.failure = None;
+            }
+            Ok(_) => {
+                self.files.failure = Some(Failure::protocol(ProtocolError::QueryStreamClosed));
+            }
+            Err(failure) => self.files.failure = Some(failure),
+        }
+        for (node_id, bytes) in thumbs {
+            self.files.thumbs.insert(
+                node_id,
+                std::sync::Arc::new(gpui_kit::Image::from_bytes(
+                    gpui_kit::ImageFormat::Jpeg,
+                    bytes,
+                )),
+            );
+        }
+        self.refresh_files_table(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn refresh_files_table(&mut self, cx: &mut Context<Self>) {
+        let entries = self.files.entries.clone();
+        let thumbs = self.files.thumbs.clone();
+        let flags: std::collections::HashMap<_, _> =
+            self.dashboard.flagged.iter().cloned().collect();
+        self.files_table.update(cx, |state, cx| {
+            state.delegate_mut().set(entries, thumbs, flags);
+            state.refresh(cx);
+        });
+    }
+
+    pub(crate) fn on_table_event(&mut self, event: &TableEvent, cx: &mut Context<Self>) {
+        if let TableEvent::DoubleClickedRow(index) = event {
+            self.open_file_row(*index, cx);
+        }
+    }
+
+    pub(crate) fn open_file_row(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(entry) = self.files.entries.get(index).cloned() else {
+            return;
+        };
+        if entry.kind != unifs_types::NodeKind::Folder {
+            return;
+        }
+        let mut path = self.files.path.clone();
+        path.push((entry.node_id, entry.name));
+        self.load_folder(entry.node_id, path, cx);
+    }
+
+    pub(crate) fn render_files(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let trail = self.files.breadcrumbs();
+        let breadcrumb_text =
+            trail.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>().join(" / ");
+        let mut breadcrumb = Breadcrumb::new();
+        for (index, (node_id, name)) in trail.iter().enumerate() {
+            let prefix = trail.iter().skip(1).take(index).cloned().collect::<Vec<_>>();
+            let target = *node_id;
+            breadcrumb = breadcrumb.child(BreadcrumbItem::new(name.clone()).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.load_folder(target, prefix.clone(), cx);
+                },
+            )));
+        }
+        let mut view = v_flex().gap_3().p_4().size_full();
+        let mut toolbar = h_flex()
+            .gap_2()
+            .items_center()
+            .child(Input::new(&self.search).id("files-search").cleanable(true).w_56())
+            .child(
+                Button::new("files-search-submit")
+                    .label("Search")
+                    .on_click(cx.listener(|this, _, _, cx| this.submit_search(cx))),
+            );
+        if self.files.query_text.is_some() {
+            toolbar = toolbar.child(Button::new("files-clear").ghost().label("Clear").on_click(
+                cx.listener(|this, _, _, cx| {
+                    if let Some(folder) = this.files.folder {
+                        let path = this.files.path.clone();
+                        this.load_folder(folder, path, cx);
+                    }
+                }),
+            ));
+        }
+        view = view.child(toolbar).child(Label::new(breadcrumb_text).id("files-breadcrumb"));
+        if let Some(text) = self.files.query_text.as_ref() {
+            view = view.child(Label::new(format!("Results for {text}")).id("files-search-active"));
+        }
+        view = view.child(breadcrumb);
+        if self.files.loading {
+            view = view.child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(Spinner::new())
+                    .child(Label::new("Loading files")),
+            );
+        } else if let Some(failure) = self.files.failure.as_ref() {
+            view = view.child(Alert::error("files-error", SharedString::from(failure.message())));
+        } else {
+            view = view.child(DataTable::new(&self.files_table));
+        }
+        view.into_any_element()
+    }
+}
+
+async fn fetch_thumbnails(
+    bus: &Bus,
+    reply: &Result<QueryResult, Failure>,
+) -> Vec<(unifs_types::NodeId, Vec<u8>)> {
+    let entries = match reply {
+        Ok(QueryResult::FolderListing(listing)) => &listing.entries,
+        Ok(QueryResult::SearchResults(results)) => &results.matches,
+        _ => return Vec::new(),
+    };
+    let mut thumbs = Vec::new();
+    for entry in entries.iter().filter(|entry| entry.has_thumbnail) {
+        if let Ok(QueryResult::Thumbnail(thumbnail)) =
+            boot::query(bus, Query::GetThumbnail { node_id: entry.node_id }).await
+        {
+            if let Some(bytes) = thumbnail.image {
+                thumbs.push((entry.node_id, bytes));
+            }
+        }
+    }
+    thumbs
+}

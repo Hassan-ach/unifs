@@ -1,0 +1,201 @@
+use super::prelude::*;
+use super::{Intent, Workspace};
+
+impl Workspace {
+    pub(crate) fn submit(&mut self, command: Command, intent: Intent, cx: &mut Context<Self>) {
+        match self.bus.submit(command) {
+            Ok(submission) => {
+                let request_id = submission.request_id;
+                self.intents.insert(request_id, intent);
+                let events = submission.handle.event_receiver().clone();
+                let task = cx.spawn(async move |this, cx| {
+                    while let Ok(event) = events.recv().await {
+                        let terminal = event.is_terminal();
+                        let _ = this.update(cx, |this, cx| {
+                            this.apply_request_event(request_id, event, cx);
+                        });
+                        if terminal {
+                            break;
+                        }
+                    }
+                });
+                self.tasks.push(task);
+            }
+            Err(failure) => match intent {
+                Intent::ConnectAccount => self.onboarding.fail(failure),
+                Intent::CreateVault => {
+                    if let Some(form) = self.create.as_mut() {
+                        form.submitting = false;
+                        form.failure = Some(failure);
+                    }
+                }
+                Intent::ConfirmRecoveryKeys => {
+                    if let Some(recovery) = self.recovery.as_mut() {
+                        recovery.fail(failure);
+                    }
+                }
+                Intent::Unlock => {
+                    self.unlock.submitting = false;
+                    self.unlock.failure = Some(failure);
+                }
+                Intent::ConnectMoreAccount
+                | Intent::DisconnectAccount(_)
+                | Intent::RemoveAccount(_) => {
+                    self.accounts_failure = Some(failure);
+                }
+                Intent::SetEncryption(_) => {
+                    self.settings_failure = Some(failure);
+                }
+            },
+        }
+    }
+
+    pub(crate) fn apply_request_event(
+        &mut self,
+        request_id: RequestId,
+        event: RequestEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let intent = self.intents.get(&request_id).copied();
+        match event {
+            RequestEvent::Accepted | RequestEvent::Progress(_) => {}
+            RequestEvent::Completed(result) => {
+                self.intents.remove(&request_id);
+                match (intent, result) {
+                    (Some(Intent::ConnectAccount), CommandResult::AccountConnected { .. }) => {
+                        self.onboarding.finish();
+                        self.start_boot(cx);
+                    }
+                    (Some(Intent::ConnectAccount), _) => {
+                        self.onboarding.finish();
+                        self.onboarding.fail(Failure::protocol(ProtocolError::RequestStreamClosed));
+                    }
+                    (
+                        Some(Intent::CreateVault),
+                        CommandResult::VaultCreated { vault_id, recovery_keys, .. },
+                    ) => {
+                        self.session_vault = Some(vault_id);
+                        self.create = None;
+                        self.boot.set_session(unifs_protocol::SessionState::Unlocked);
+                        self.recovery = recovery_keys.map(RecoveryKeys::new);
+                        self.recovery_close_requested = false;
+                        if self.recovery.is_none() {
+                            self.recovery_dialog_open = false;
+                        }
+                    }
+                    (Some(Intent::CreateVault), _) => {
+                        if let Some(form) = self.create.as_mut() {
+                            form.submitting = false;
+                            form.failure =
+                                Some(Failure::protocol(ProtocolError::RequestStreamClosed));
+                        }
+                    }
+                    (Some(Intent::ConfirmRecoveryKeys), CommandResult::RecoveryKeysConfirmed) => {
+                        if let Some(recovery) = self.recovery.as_mut() {
+                            recovery.finish();
+                        }
+                        self.recovery = None;
+                        self.recovery_close_requested = true;
+                        self.boot.set_session(unifs_protocol::SessionState::Unlocked);
+                    }
+                    (Some(Intent::ConfirmRecoveryKeys), _) => {
+                        if let Some(recovery) = self.recovery.as_mut() {
+                            recovery.fail(Failure::protocol(ProtocolError::RequestStreamClosed));
+                        }
+                    }
+                    (
+                        Some(Intent::Unlock),
+                        CommandResult::VaultUnlocked {
+                            vault_id, envelope_revision, method, ..
+                        },
+                    ) => {
+                        self.session_vault = Some(vault_id);
+                        self.envelope_revision = Some(envelope_revision);
+                        self.session_method = Some(method);
+                        self.unlock.submitting = false;
+                        self.unlock.empty = false;
+                        self.unlock.field_error = None;
+                        self.unlock.failure = None;
+                        self.unlock_clear_pending = true;
+                        self.boot.set_session(unifs_protocol::SessionState::Unlocked);
+                    }
+                    (Some(Intent::Unlock), _) => {
+                        self.unlock.submitting = false;
+                        self.unlock.failure =
+                            Some(Failure::protocol(ProtocolError::RequestStreamClosed));
+                    }
+                    (Some(Intent::ConnectMoreAccount), CommandResult::AccountConnected { .. })
+                    | (
+                        Some(Intent::DisconnectAccount(_)),
+                        CommandResult::AccountDisconnected { .. },
+                    )
+                    | (Some(Intent::RemoveAccount(_)), CommandResult::AccountRemoved { .. }) => {
+                        self.start_boot(cx);
+                    }
+                    (
+                        Some(
+                            Intent::ConnectMoreAccount
+                            | Intent::DisconnectAccount(_)
+                            | Intent::RemoveAccount(_),
+                        ),
+                        _,
+                    ) => {
+                        self.accounts_failure =
+                            Some(Failure::protocol(ProtocolError::RequestStreamClosed));
+                    }
+                    (
+                        Some(Intent::SetEncryption(_)),
+                        CommandResult::EncryptionDefaultSet { mode },
+                    ) => {
+                        self.dashboard.encryption = Some(mode);
+                        self.settings_failure = None;
+                    }
+                    (Some(Intent::SetEncryption(_)), _) => {
+                        self.settings_failure =
+                            Some(Failure::protocol(ProtocolError::RequestStreamClosed));
+                    }
+                    _ => {}
+                }
+            }
+            RequestEvent::Failed(error) => {
+                self.intents.remove(&request_id);
+                match intent {
+                    Some(Intent::ConnectAccount) => {
+                        self.onboarding.fail(Failure::Bus(Box::new(error)))
+                    }
+                    Some(Intent::CreateVault) => {
+                        if let Some(form) = self.create.as_mut() {
+                            form.submitting = false;
+                            form.failure = Some(Failure::Bus(Box::new(error)));
+                        }
+                    }
+                    Some(Intent::ConfirmRecoveryKeys) => {
+                        if let Some(recovery) = self.recovery.as_mut() {
+                            recovery.fail(Failure::Bus(Box::new(error)));
+                        }
+                    }
+                    Some(Intent::Unlock) => {
+                        self.unlock.submitting = false;
+                        if error.code.as_str() == "app.vault.invalid_password" {
+                            self.unlock.field_error = Some(catalog::message_for(&error));
+                        } else {
+                            self.unlock.failure = Some(Failure::Bus(Box::new(error)));
+                        }
+                    }
+                    Some(
+                        Intent::ConnectMoreAccount
+                        | Intent::DisconnectAccount(_)
+                        | Intent::RemoveAccount(_),
+                    ) => {
+                        self.accounts_failure = Some(Failure::Bus(Box::new(error)));
+                    }
+                    Some(Intent::SetEncryption(_)) => {
+                        self.settings_failure = Some(Failure::Bus(Box::new(error)));
+                    }
+                    None => {}
+                }
+            }
+        }
+        cx.notify();
+    }
+}
