@@ -106,6 +106,7 @@ pub(crate) async fn poll_once(state: &mut CoreState) -> Result<(), AppError> {
                     keys,
                     envelope_revision,
                     unifs_protocol::UnlockMethod::Password,
+                    None,
                 )
                 .await?;
             }

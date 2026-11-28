@@ -253,17 +253,26 @@ pub(crate) async fn disconnect(
 
 pub(crate) async fn remove(
     state: &mut CoreState,
+    request_id: unifs_types::RequestId,
     account_id: AccountId,
+    cancel: CancelFlag,
 ) -> Result<CommandResult, AppError> {
     state.session_state()?;
     let record = state.db.account(account_id)?.ok_or(AppError::AccountNotFound)?;
     if record.role == AccountRole::Master {
-        return Err(AppError::MasterProtected);
+        return crate::master_move::remove_master(state, request_id, account_id, cancel).await;
     }
     let projection = state.db.projection()?;
     if projection.parts.iter().any(|part| part.account_id == account_id) {
-        return Err(AppError::AccountInUse);
+        return crate::migration::remove_secondary(state, request_id, account_id, &cancel).await;
     }
+    finish_removal(state, account_id).await
+}
+
+pub(crate) async fn finish_removal(
+    state: &mut CoreState,
+    account_id: AccountId,
+) -> Result<CommandResult, AppError> {
     let vault_id = state.vault_id.ok_or(AppError::VaultNotFound)?;
     commit_ops(state, vec![VaultOp::AccountRemoved { account_id }]).await?;
     let slot = CredentialSlot::oauth_account(vault_id, account_id);

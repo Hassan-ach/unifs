@@ -22,6 +22,16 @@ pub trait Browser: Send + Sync {
     fn open(&self, url: &str) -> Result<(), AppError>;
 }
 
+pub struct DecodedVideoFrame {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+pub trait VideoFrameDecoder: Send + Sync {
+    fn decode_frame(&self, bytes: &[u8]) -> Result<Option<DecodedVideoFrame>, AppError>;
+}
+
 pub struct SystemFiles;
 
 impl LocalFiles for SystemFiles {

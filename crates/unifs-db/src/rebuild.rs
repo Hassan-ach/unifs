@@ -133,9 +133,17 @@ pub(crate) fn rebuild_in(
     }
     validate_records(snapshot, records)?;
 
+    let reservations = {
+        let mut statement =
+            conn.prepare("SELECT transaction_id, account_id, reserved_bytes FROM reservations")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?, row.get::<_, i64>(2)?))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
     conn.execute("DELETE FROM reservations", [])?;
     conn.execute("DELETE FROM sync_state", [])?;
-    conn.execute("DELETE FROM journal", [])?;
+    conn.execute("DELETE FROM journal WHERE kind IN ('vault_apply', 'rebuild')", [])?;
     conn.execute("DELETE FROM nodes", [])?;
     conn.execute("DELETE FROM accounts", [])?;
     clear_projection_meta(conn)?;
@@ -148,6 +156,17 @@ pub(crate) fn rebuild_in(
 
     for account in &snapshot.accounts {
         crate::records::insert_account(conn, account)?;
+    }
+    for (transaction, account, bytes) in &reservations {
+        let account_id = unifs_types::AccountId::parse_str(&uuid_text(account)?)
+            .map_err(|_| Error::snapshot_invalid())?;
+        if crate::records::account_exists(conn, account_id)? {
+            conn.execute(
+                "INSERT OR IGNORE INTO reservations
+                 (transaction_id, account_id, reserved_bytes) VALUES (?1, ?2, ?3)",
+                rusqlite::params![transaction, account, bytes],
+            )?;
+        }
     }
 
     let mut thumbnail_bytes: HashMap<NodeId, Vec<u8>> = HashMap::new();

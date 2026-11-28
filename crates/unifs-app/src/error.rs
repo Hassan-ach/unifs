@@ -67,10 +67,10 @@ pub enum AppError {
     AccountExists,
     #[error("app.account.not_disconnected")]
     AccountNotDisconnected,
-    #[error("app.account.in_use")]
-    AccountInUse,
-    #[error("app.account.master_protected")]
-    MasterProtected,
+    #[error("app.account.master_move_unavailable")]
+    MasterMoveUnavailable,
+    #[error("app.operation.in_progress")]
+    OperationInProgress,
     #[error("app.provider.unsupported")]
     UnsupportedProvider,
     #[error("app.file.read")]
@@ -135,8 +135,8 @@ impl AppError {
             Self::AccountNotFound => "app.account.not_found",
             Self::AccountExists => "app.account.exists",
             Self::AccountNotDisconnected => "app.account.not_disconnected",
-            Self::AccountInUse => "app.account.in_use",
-            Self::MasterProtected => "app.account.master_protected",
+            Self::MasterMoveUnavailable => "app.account.master_move_unavailable",
+            Self::OperationInProgress => "app.operation.in_progress",
             Self::UnsupportedProvider => "app.provider.unsupported",
             Self::FileRead => "app.file.read",
             Self::FileWrite => "app.file.write",
@@ -177,7 +177,7 @@ impl AppError {
             | Self::RecoverySetIncomplete
             | Self::NoAccount
             | Self::MasterMissing
-            | Self::MasterProtected
+            | Self::MasterMoveUnavailable
             | Self::UnsupportedProvider
             | Self::OperationCancelled
             | Self::QueryLimit
@@ -187,8 +187,8 @@ impl AppError {
             | Self::EnvelopeConflict
             | Self::AccountExists
             | Self::AccountNotDisconnected
-            | Self::AccountInUse
             | Self::OperationFinished
+            | Self::OperationInProgress
             | Self::RebaseConflict => ErrorKind::Conflict,
             Self::VaultNotFound
             | Self::RecoveryCopyMissing
@@ -277,8 +277,12 @@ mod tests {
         check(AppError::AccountNotFound, "app.account.not_found", NotFound);
         check(AppError::AccountExists, "app.account.exists", Conflict);
         check(AppError::AccountNotDisconnected, "app.account.not_disconnected", Conflict);
-        check(AppError::AccountInUse, "app.account.in_use", Conflict);
-        check(AppError::MasterProtected, "app.account.master_protected", UserActionRequired);
+        check(
+            AppError::MasterMoveUnavailable,
+            "app.account.master_move_unavailable",
+            UserActionRequired,
+        );
+        check(AppError::OperationInProgress, "app.operation.in_progress", Conflict);
         check(AppError::UnsupportedProvider, "app.provider.unsupported", UserActionRequired);
         check(AppError::FileRead, "app.file.read", Transient);
         check(AppError::FileWrite, "app.file.write", Transient);

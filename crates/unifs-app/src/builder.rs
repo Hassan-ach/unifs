@@ -39,6 +39,7 @@ pub struct UnifsAppBuilder {
     rng: Option<Box<dyn Rng + Send>>,
     files: Option<Arc<dyn LocalFiles>>,
     browser: Option<Arc<dyn Browser>>,
+    video_decoder: Option<Arc<dyn crate::ports::VideoFrameDecoder>>,
     command_capacity: usize,
     query_capacity: usize,
     event_capacity: usize,
@@ -64,6 +65,7 @@ impl UnifsAppBuilder {
             rng: None,
             files: None,
             browser: None,
+            video_decoder: None,
             command_capacity: DEFAULT_COMMAND_CAPACITY,
             query_capacity: DEFAULT_QUERY_CAPACITY,
             event_capacity: DEFAULT_EVENT_CAPACITY,
@@ -125,6 +127,11 @@ impl UnifsAppBuilder {
         self
     }
 
+    pub fn with_video_decoder(mut self, decoder: Arc<dyn crate::ports::VideoFrameDecoder>) -> Self {
+        self.video_decoder = Some(decoder);
+        self
+    }
+
     pub fn with_bus_capacity(mut self, commands: usize, queries: usize, events: usize) -> Self {
         self.command_capacity = commands;
         self.query_capacity = queries;
@@ -180,6 +187,7 @@ impl UnifsAppBuilder {
             rng,
             files,
             browser,
+            self.video_decoder,
             event_sender,
             Arc::clone(&operations),
         )?;
@@ -197,13 +205,21 @@ impl UnifsAppBuilder {
         let sync =
             runtime.spawn(sync_task::run(Arc::clone(&state), runtime_handle, shutdown_receiver));
         let handle = CoreHandle::new(command_sender, query_sender, event_receiver);
-        Ok(UnifsApp { runtime: Some(runtime), handle, shutdown: shutdown_sender, service, sync })
+        Ok(UnifsApp {
+            runtime: Some(runtime),
+            handle,
+            state,
+            shutdown: shutdown_sender,
+            service,
+            sync,
+        })
     }
 }
 
 pub struct UnifsApp {
     runtime: Option<Runtime>,
     handle: CoreHandle,
+    state: Arc<tokio::sync::Mutex<CoreState>>,
     shutdown: watch::Sender<bool>,
     service: JoinHandle<()>,
     sync: JoinHandle<()>,
@@ -216,6 +232,31 @@ impl UnifsApp {
 
     pub fn protocol_version(&self) -> unifs_protocol::ProtocolVersion {
         self.handle.protocol_version()
+    }
+
+    pub async fn recover_interrupted(&self) -> Result<crate::RecoveryReport, AppError> {
+        let mut state = self.state.lock().await;
+        crate::recovery::recover_interrupted(&mut state).await
+    }
+
+    pub async fn backup_behind(&self) -> bool {
+        self.state.lock().await.backup_behind
+    }
+
+    pub async fn resume_rotation(
+        &self,
+        password: &unifs_protocol::SecretString,
+    ) -> Result<unifs_protocol::CommandResult, AppError> {
+        let mut state = self.state.lock().await;
+        let (request_id, _, _) = state
+            .pending_key_journal(unifs_db::JournalKind::VaultKeyRotation)?
+            .ok_or(AppError::OperationNotFound)?;
+        crate::vault_flow::rotate_resume(
+            &mut state,
+            request_id,
+            password.expose_secret().as_bytes(),
+        )
+        .await
     }
 
     pub fn shutdown(&mut self) {

@@ -170,6 +170,45 @@ impl Database {
         read_journal_entry(&self.conn, operation_id)
     }
 
+    pub fn update_journal_payload(
+        &mut self,
+        operation_id: RequestId,
+        payload: &[u8],
+        at: Timestamp,
+    ) -> Result<(), Error> {
+        let entry =
+            read_journal_entry(&self.conn, operation_id)?.ok_or_else(Error::journal_missing)?;
+        if entry.state != JournalState::Pending {
+            return Err(Error::journal_not_pending());
+        }
+        self.conn.execute(
+            "UPDATE journal SET payload = ?1, updated_at = ?2 WHERE operation_id = ?3",
+            rusqlite::params![payload, at.unix_ms, operation_id.wire_bytes().to_vec()],
+        )?;
+        Ok(())
+    }
+
+    pub fn mark_journal_applied(
+        &mut self,
+        operation_id: RequestId,
+        at: Timestamp,
+    ) -> Result<(), Error> {
+        let entry =
+            read_journal_entry(&self.conn, operation_id)?.ok_or_else(Error::journal_missing)?;
+        if entry.state != JournalState::Pending {
+            return Err(Error::journal_not_pending());
+        }
+        set_journal_state(&self.conn, operation_id, JournalState::Applied, at)
+    }
+
+    pub fn remove_journal_entry(&mut self, operation_id: RequestId) -> Result<(), Error> {
+        self.conn.execute(
+            "DELETE FROM journal WHERE operation_id = ?1",
+            [operation_id.wire_bytes().to_vec()],
+        )?;
+        Ok(())
+    }
+
     pub fn apply(
         &mut self,
         revision: VaultRevision,

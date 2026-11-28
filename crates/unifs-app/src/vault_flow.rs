@@ -142,15 +142,19 @@ pub(crate) async fn create(
     let envelope_name = EnvelopeObjectName::new(EnvelopeRevision(1)).to_string();
     store.upload_vault_object(&envelope_name, &envelope).await?;
 
-    let mut recovery = Vec::new();
-    for _ in 0..5 {
-        let key = RecoveryKey::generate(&mut state.rng)?;
-        let lookup = derive_recovery_lookup(&key)?;
-        let copy = seal_recovery_copy(&keys, &key, &mut state.rng)?;
+    let recovery = [
+        RecoveryKey::generate(&mut state.rng)?,
+        RecoveryKey::generate(&mut state.rng)?,
+        RecoveryKey::generate(&mut state.rng)?,
+        RecoveryKey::generate(&mut state.rng)?,
+        RecoveryKey::generate(&mut state.rng)?,
+    ];
+    for key in &recovery {
+        let lookup = derive_recovery_lookup(key)?;
+        let copy = seal_recovery_copy(&keys, key, &mut state.rng)?;
         store.upload_recovery_object(&lookup.to_lower_hex(), &copy).await?;
-        recovery.push(key);
     }
-    drop(recovery);
+    let recovery_secrets = recovery.each_ref().map(|key| SecretString::new(key.encode()));
 
     let root_id = NodeId::from_uuid(uuid::Uuid::nil());
     let root = NodeRecord {
@@ -174,10 +178,16 @@ pub(crate) async fn create(
 
     let mut records = Vec::new();
     let pending_ids: Vec<_> = state.pending.keys().copied().collect();
-    for account_id in &pending_ids {
+    for (index, account_id) in pending_ids.iter().enumerate() {
         let pending = state.pending.get(account_id).ok_or(AppError::AccountNotFound)?;
         let (total, used) = quota_fields(pending.quota);
-        let role = if *account_id == master { AccountRole::Master } else { AccountRole::Secondary };
+        let role = if *account_id == master {
+            AccountRole::Master
+        } else if index == 1 {
+            AccountRole::Backup
+        } else {
+            AccountRole::Secondary
+        };
         records.push(empty_account_record(
             *account_id,
             pending.display_identifier.clone(),
@@ -258,10 +268,15 @@ pub(crate) async fn create(
     }
     state.save_keys(&keys)?;
     update_sync_state(state, VaultRevision(0), created_at)?;
+    let _ = crate::backup::mirror(state).await;
     emit_unlocked(state, vault_id);
     emit_recovery(state, 5);
     emit_sync(state, Some(VaultRevision(0)));
-    Ok(CommandResult::VaultCreated { vault_id, encryption_default })
+    Ok(CommandResult::VaultCreated {
+        vault_id,
+        encryption_default,
+        recovery_keys: Some(RecoveryKeySet::new(recovery_secrets)),
+    })
 }
 
 async fn store_for(
@@ -325,6 +340,7 @@ pub(crate) async fn rebuild_from_cloud(
     keys: EnvelopeKeys,
     envelope_revision: EnvelopeRevision,
     method: UnlockMethod,
+    recovery_keys: Option<RecoveryKeySet>,
 ) -> Result<CommandResult, AppError> {
     let mut snapshot = None;
     for (name, object) in store.snapshots().await? {
@@ -430,6 +446,7 @@ pub(crate) async fn rebuild_from_cloud(
     }
     state.save_keys(&keys)?;
     update_sync_state(state, last_revision, at)?;
+    let _ = crate::backup::mirror(state).await;
     let count = count_recovery(state, store).await?;
     emit_unlocked(state, vault_id);
     emit_recovery(state, count);
@@ -441,7 +458,7 @@ pub(crate) async fn rebuild_from_cloud(
             pending_local_changes: 0,
         }));
     }
-    Ok(CommandResult::VaultUnlocked { vault_id, envelope_revision, method })
+    Ok(CommandResult::VaultUnlocked { vault_id, envelope_revision, method, recovery_keys })
 }
 
 pub(crate) async fn unlock(
@@ -449,11 +466,12 @@ pub(crate) async fn unlock(
     password: &[u8],
 ) -> Result<CommandResult, AppError> {
     let (_, store, keys, revision) = discover_envelope(state, password).await?;
-    rebuild_from_cloud(state, &store, keys, revision, UnlockMethod::Password).await
+    rebuild_from_cloud(state, &store, keys, revision, UnlockMethod::Password, None).await
 }
 
 pub(crate) async fn unlock_with_recovery(
     state: &mut CoreState,
+    request_id: unifs_types::RequestId,
     recovery_text: &str,
     new_password: &[u8],
 ) -> Result<CommandResult, AppError> {
@@ -494,28 +512,74 @@ pub(crate) async fn unlock_with_recovery(
     )?;
     store.publish_envelope(&EnvelopeObjectName::new(revision).to_string(), &envelope).await?;
     store.delete_envelopes_except(revision).await?;
+    let old_recovery = store.list_recovery().await?;
+    let recovery_keys = [
+        RecoveryKey::generate(&mut state.rng)?,
+        RecoveryKey::generate(&mut state.rng)?,
+        RecoveryKey::generate(&mut state.rng)?,
+        RecoveryKey::generate(&mut state.rng)?,
+        RecoveryKey::generate(&mut state.rng)?,
+    ];
+    let lookups = recovery_keys
+        .each_ref()
+        .map(derive_recovery_lookup)
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+    let lookup_texts: Vec<String> = lookups.iter().map(|lookup| lookup.to_lower_hex()).collect();
+    state.persist_key_journal(
+        request_id,
+        unifs_db::JournalKind::RecoverySetReplacement,
+        "generated",
+        &lookup_texts,
+    )?;
+    for (recovery_key, lookup) in recovery_keys.iter().zip(&lookups) {
+        let copy = seal_recovery_copy(&keys, recovery_key, &mut state.rng)?;
+        store.upload_recovery_object(&lookup.to_lower_hex(), &copy).await?;
+    }
+    state.persist_key_journal(
+        request_id,
+        unifs_db::JournalKind::RecoverySetReplacement,
+        "new_copies_uploaded",
+        &lookup_texts,
+    )?;
+    let secrets = recovery_keys.each_ref().map(|key| SecretString::new(key.encode()));
+    let set = RecoveryKeySet::new(secrets);
     let result =
-        rebuild_from_cloud(state, &store, keys, revision, UnlockMethod::RecoveryKey).await?;
-    let recovery_objects = store.list_recovery().await?;
-    for object in recovery_objects {
+        rebuild_from_cloud(state, &store, keys, revision, UnlockMethod::RecoveryKey, Some(set))
+            .await?;
+    for object in old_recovery {
         if let Ok(text) = std::str::from_utf8(&object.name) {
             if recovery_name(text).is_some() {
                 store.delete(&object).await?;
             }
         }
     }
-    state.recovery_present = 0;
-    emit_recovery(state, 0);
+    state.persist_key_journal(
+        request_id,
+        unifs_db::JournalKind::RecoverySetReplacement,
+        "old_copies_deleted",
+        &lookup_texts,
+    )?;
+    state.finish_key_journal(
+        request_id,
+        unifs_db::JournalKind::RecoverySetReplacement,
+        "done",
+        &lookup_texts,
+    )?;
+    state.recovery_present = 5;
+    emit_recovery(state, 5);
     Ok(result)
 }
 
 pub(crate) async fn change_password(
     state: &mut CoreState,
+    request_id: unifs_types::RequestId,
     current: &[u8],
     new: &[u8],
 ) -> Result<CommandResult, AppError> {
     state.session_state()?;
     let store = load_store(state).await?;
+    state.persist_key_journal(request_id, unifs_db::JournalKind::PasswordChange, "started", &[])?;
     let (mut journal, _effect) = PasswordChangeJournal::start();
     for _ in 0..3 {
         let envelopes = store.envelopes().await?;
@@ -542,6 +606,12 @@ pub(crate) async fn change_password(
         {
             Ok(_) => {
                 journal.apply(PasswordChangeEvent::EnvelopeUploaded)?;
+                state.persist_key_journal(
+                    request_id,
+                    unifs_db::JournalKind::PasswordChange,
+                    "new_envelope_uploaded",
+                    &[],
+                )?;
                 journal.apply(PasswordChangeEvent::Finish)?;
                 store.delete_envelopes_except(revision).await?;
                 if let Some(session) = state.session.as_mut() {
@@ -557,6 +627,12 @@ pub(crate) async fn change_password(
                         .unwrap_or(VaultRevision(0)),
                     now(state)?,
                 )?;
+                state.finish_key_journal(
+                    request_id,
+                    unifs_db::JournalKind::PasswordChange,
+                    "done",
+                    &[],
+                )?;
                 return Ok(CommandResult::PasswordChanged { envelope_revision: revision });
             }
             Err(AppError::EnvelopeConflict) => {
@@ -570,6 +646,7 @@ pub(crate) async fn change_password(
 
 pub(crate) async fn regenerate_recovery(
     state: &mut CoreState,
+    request_id: unifs_types::RequestId,
     password: &[u8],
 ) -> Result<CommandResult, AppError> {
     state.session_state()?;
@@ -595,6 +672,13 @@ pub(crate) async fn regenerate_recovery(
         .map(derive_recovery_lookup)
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
+    let lookup_texts: Vec<String> = lookups.iter().map(|lookup| lookup.to_lower_hex()).collect();
+    state.persist_key_journal(
+        request_id,
+        unifs_db::JournalKind::RecoverySetReplacement,
+        "generated",
+        &lookup_texts,
+    )?;
     let (mut journal, _effect) = RecoveryReplacementJournal::start(lookups.clone())?;
     let old_objects = store.list_recovery().await?;
     let mut new_lookups = Vec::new();
@@ -604,8 +688,20 @@ pub(crate) async fn regenerate_recovery(
         new_lookups.push(lookup.to_lower_hex());
     }
     journal.apply(RecoveryReplacementEvent::NewCopiesUploaded)?;
+    state.persist_key_journal(
+        request_id,
+        unifs_db::JournalKind::RecoverySetReplacement,
+        "new_copies_uploaded",
+        &lookup_texts,
+    )?;
     journal.apply(RecoveryReplacementEvent::EnvelopeUnchanged)?;
     journal.apply(RecoveryReplacementEvent::UserConfirmed)?;
+    state.persist_key_journal(
+        request_id,
+        unifs_db::JournalKind::RecoverySetReplacement,
+        "user_confirmed",
+        &lookup_texts,
+    )?;
     for object in old_objects {
         let Ok(text) = std::str::from_utf8(&object.name) else {
             continue;
@@ -618,19 +714,40 @@ pub(crate) async fn regenerate_recovery(
         }
     }
     journal.apply(RecoveryReplacementEvent::OldCopiesDeleted)?;
+    state.persist_key_journal(
+        request_id,
+        unifs_db::JournalKind::RecoverySetReplacement,
+        "old_copies_deleted",
+        &lookup_texts,
+    )?;
     journal.apply(RecoveryReplacementEvent::Finish)?;
+    state.finish_key_journal(
+        request_id,
+        unifs_db::JournalKind::RecoverySetReplacement,
+        "done",
+        &lookup_texts,
+    )?;
     state.recovery_present = 5;
     state.save_keys(&keys)?;
+    let _ = crate::backup::mirror(state).await;
     emit_recovery(state, 5);
     let secrets = recovery_keys.each_ref().map(|key| SecretString::new(key.encode()));
     Ok(CommandResult::RecoveryKeysRegenerated { keys: RecoveryKeySet::new(secrets) })
 }
 
-pub(crate) async fn rotate(
+async fn rotate_inner(
     state: &mut CoreState,
+    request_id: unifs_types::RequestId,
     password: &[u8],
+    resume: bool,
 ) -> Result<CommandResult, AppError> {
+    if resume && state.session.is_none() {
+        unlock(state, password).await?;
+    }
     state.session_state()?;
+    if resume && state.pending_key_journal(unifs_db::JournalKind::VaultKeyRotation)?.is_none() {
+        return Err(AppError::OperationNotFound);
+    }
     let store = load_store(state).await?;
     let envelopes = store.envelopes().await?;
     let selected = unifs_sync::select_envelope(&envelopes).ok_or(AppError::VaultNotFound)?;
@@ -643,15 +760,18 @@ pub(crate) async fn rotate(
     let current_revision = opened.revision();
     let keys = opened.into_keys();
     let device_id = state.device_id;
-    unifs_sync::rotation_guard(state.session_state()?, device_id, false)?;
-    let new_version = KeyVersion(
-        state
-            .session_state()?
-            .vault_key_version()
-            .0
-            .checked_add(1)
-            .ok_or(AppError::InvalidErrorCode)?,
-    );
+    let needs_start = !resume || state.session_state()?.open_rotation().is_none();
+    if needs_start {
+        unifs_sync::rotation_guard(state.session_state()?, device_id, false)?;
+    }
+    let current_version = keys
+        .vault_keys()
+        .iter()
+        .max_by_key(|entry| entry.version().0)
+        .map(|entry| entry.version())
+        .unwrap_or(KeyVersion(1));
+    let new_version =
+        KeyVersion(current_version.0.checked_add(1).ok_or(AppError::InvalidErrorCode)?);
     let new_key = SecretKey::generate(&mut state.rng)?;
     let (mut journal, _effect) = RotationJournal::start();
     let summary = PendingVaultOpSummary {
@@ -662,19 +782,27 @@ pub(crate) async fn rotate(
         subject_account_id: None,
         note: None,
     };
-    crate::commit::commit_ops(
-        state,
-        vec![
-            VaultOp::PendingOpSet { summary: summary.clone() },
-            VaultOp::RotationStarted { scope: RotationScope::VaultKey, device_id },
-        ],
-    )
-    .await?;
-    let mut dual = Vec::new();
-    for entry in keys.vault_keys() {
-        dual.push(VersionedKey::new(entry.version(), entry.key().duplicate()));
+    if needs_start {
+        crate::commit::commit_ops(
+            state,
+            vec![
+                VaultOp::PendingOpSet { summary: summary.clone() },
+                VaultOp::RotationStarted { scope: RotationScope::VaultKey, device_id },
+            ],
+        )
+        .await?;
+        state.persist_key_journal(
+            request_id,
+            unifs_db::JournalKind::VaultKeyRotation,
+            "started",
+            &[],
+        )?;
     }
-    dual.push(VersionedKey::new(new_version, new_key.duplicate()));
+    let current_key = keys.key_for_version(KeyPurpose::Vault, current_version)?.duplicate();
+    let dual = vec![
+        VersionedKey::new(current_version, current_key),
+        VersionedKey::new(new_version, new_key.duplicate()),
+    ];
     let dual_keys = EnvelopeKeys::new(
         dual,
         keys.file_keys()
@@ -695,6 +823,12 @@ pub(crate) async fn rotate(
         .publish_envelope(&EnvelopeObjectName::new(dual_revision).to_string(), &dual_envelope)
         .await?;
     journal.apply(RotationEvent::DualKeyUploaded)?;
+    state.persist_key_journal(
+        request_id,
+        unifs_db::JournalKind::VaultKeyRotation,
+        "dual_key_envelope_uploaded",
+        &[],
+    )?;
 
     let session = state.session.as_ref().ok_or(AppError::VaultLocked)?;
     let revision = session.state.revision();
@@ -711,6 +845,12 @@ pub(crate) async fn rotate(
     )?;
     store.upload_vault_object(&snapshot_name.to_string(), &snapshot_bytes).await?;
     journal.apply(RotationEvent::SnapshotWritten)?;
+    state.persist_key_journal(
+        request_id,
+        unifs_db::JournalKind::VaultKeyRotation,
+        "new_snapshot_written",
+        &[],
+    )?;
     for (name, object) in store.snapshots().await? {
         if name.revision() != revision {
             store.delete(&object).await?;
@@ -720,6 +860,12 @@ pub(crate) async fn rotate(
         store.delete(&candidate.object).await?;
     }
     journal.apply(RotationEvent::OldKeyObjectsRemoved)?;
+    state.persist_key_journal(
+        request_id,
+        unifs_db::JournalKind::VaultKeyRotation,
+        "old_key_objects_removed",
+        &[],
+    )?;
     let single = EnvelopeKeys::new(
         vec![VersionedKey::new(new_version, new_key.duplicate())],
         keys.file_keys()
@@ -740,33 +886,85 @@ pub(crate) async fn rotate(
         .publish_envelope(&EnvelopeObjectName::new(single_revision).to_string(), &single_envelope)
         .await?;
     journal.apply(RotationEvent::SingleKeyUploaded)?;
+    state.persist_key_journal(
+        request_id,
+        unifs_db::JournalKind::VaultKeyRotation,
+        "single_key_envelope_uploaded",
+        &[],
+    )?;
     for candidate in store.envelopes().await? {
         if candidate.name.revision() != single_revision {
             store.delete(&candidate.object).await?;
         }
     }
-    let recovery_objects = store.list_recovery().await?;
-    for object in recovery_objects {
+    let old_recovery = store.list_recovery().await?;
+    let recovery_keys = [
+        RecoveryKey::generate(&mut state.rng)?,
+        RecoveryKey::generate(&mut state.rng)?,
+        RecoveryKey::generate(&mut state.rng)?,
+        RecoveryKey::generate(&mut state.rng)?,
+        RecoveryKey::generate(&mut state.rng)?,
+    ];
+    let lookups = recovery_keys
+        .each_ref()
+        .map(derive_recovery_lookup)
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+    for (recovery, lookup) in recovery_keys.iter().zip(&lookups) {
+        let copy = seal_recovery_copy(&single, recovery, &mut state.rng)?;
+        store.upload_recovery_object(&lookup.to_lower_hex(), &copy).await?;
+    }
+    for object in old_recovery {
         if let Ok(text) = std::str::from_utf8(&object.name) {
             if recovery_name(text).is_some() {
                 store.delete(&object).await?;
             }
         }
     }
+    let lookup_texts: Vec<String> = lookups.iter().map(|lookup| lookup.to_lower_hex()).collect();
     journal.apply(RotationEvent::RecoverySetReplaced)?;
+    state.persist_key_journal(
+        request_id,
+        unifs_db::JournalKind::VaultKeyRotation,
+        "recovery_set_replaced",
+        &lookup_texts,
+    )?;
     journal.apply(RotationEvent::Finish)?;
-    state.recovery_present = 0;
+    state.finish_key_journal(
+        request_id,
+        unifs_db::JournalKind::VaultKeyRotation,
+        "done",
+        &lookup_texts,
+    )?;
+    let recovery_secrets = recovery_keys.each_ref().map(|key| SecretString::new(key.encode()));
     let new_state = unifs_vault::VaultState::from_snapshot(payload)?;
     if let Some(session) = state.session.as_mut() {
         session.state = new_state;
         session.envelope_revision = single_revision;
     }
     state.save_keys(&single)?;
-    state.recovery_present = 0;
-    emit_recovery(state, 0);
+    state.recovery_present = 5;
+    emit_recovery(state, 5);
     emit_sync(state, Some(revision));
     Ok(CommandResult::VaultKeyRotated {
         key_version: new_version,
         envelope_revision: single_revision,
+        recovery_keys: Some(RecoveryKeySet::new(recovery_secrets)),
     })
+}
+
+pub(crate) async fn rotate(
+    state: &mut CoreState,
+    request_id: unifs_types::RequestId,
+    password: &[u8],
+) -> Result<CommandResult, AppError> {
+    rotate_inner(state, request_id, password, false).await
+}
+
+pub(crate) async fn rotate_resume(
+    state: &mut CoreState,
+    request_id: unifs_types::RequestId,
+    password: &[u8],
+) -> Result<CommandResult, AppError> {
+    rotate_inner(state, request_id, password, true).await
 }

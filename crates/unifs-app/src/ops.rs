@@ -238,6 +238,7 @@ mod tests {
             RequestEvent::Completed(CommandResult::VaultKeyRotated {
                 key_version: unifs_types::KeyVersion(2),
                 envelope_revision: unifs_types::EnvelopeRevision(3),
+                recovery_keys: None,
             }),
         );
         assert_eq!(registry.cancel(request_id).unwrap_err().code(), "app.operation.finished");

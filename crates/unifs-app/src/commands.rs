@@ -23,7 +23,9 @@ pub(crate) async fn execute(
             accounts::connect(state, *provider, *reconnect_account_id, cancel.clone()).await
         }
         Command::DisconnectAccount { account_id } => accounts::disconnect(state, *account_id).await,
-        Command::RemoveAccount { account_id } => accounts::remove(state, *account_id).await,
+        Command::RemoveAccount { account_id } => {
+            accounts::remove(state, request_id, *account_id, cancel.clone()).await
+        }
         Command::CreateVault { password, encryption_default } => {
             vault_flow::create(state, password.expose_secret().as_bytes(), *encryption_default)
                 .await
@@ -34,6 +36,7 @@ pub(crate) async fn execute(
         Command::UnlockWithRecoveryKey { recovery_key, new_password } => {
             vault_flow::unlock_with_recovery(
                 state,
+                request_id,
                 recovery_key.expose_secret(),
                 new_password.expose_secret().as_bytes(),
             )
@@ -42,16 +45,18 @@ pub(crate) async fn execute(
         Command::ChangePassword { current_password, new_password } => {
             vault_flow::change_password(
                 state,
+                request_id,
                 current_password.expose_secret().as_bytes(),
                 new_password.expose_secret().as_bytes(),
             )
             .await
         }
         Command::RegenerateRecoveryKeys { password } => {
-            vault_flow::regenerate_recovery(state, password.expose_secret().as_bytes()).await
+            vault_flow::regenerate_recovery(state, request_id, password.expose_secret().as_bytes())
+                .await
         }
         Command::RotateVaultKey { password } => {
-            vault_flow::rotate(state, password.expose_secret().as_bytes()).await
+            vault_flow::rotate(state, request_id, password.expose_secret().as_bytes()).await
         }
         Command::UploadFiles { parent_id, paths, encryption } => {
             files::upload_files(
