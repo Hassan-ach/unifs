@@ -17,8 +17,9 @@ pub use compress::{compress_vault_object, decompress_vault_object};
 pub use container::{
     container_stored_size, decrypt_container, decrypt_segment, encrypt_container,
     read_plaintext_range, segment_count, segment_plaintext_len, segments_covering,
-    stored_range_for_segments, ContainerContentType, ContainerHeader, CONTAINER_HEADER_LEN,
-    CONTAINER_MAGIC, CONTAINER_NONCE_PREFIX_LEN, MAX_SEGMENT_SIZE_BYTES, MIN_SEGMENT_SIZE_BYTES,
+    stored_range_for_segments, ContainerContentType, ContainerDecoder, ContainerEncoder,
+    ContainerHeader, CONTAINER_HEADER_LEN, CONTAINER_MAGIC, CONTAINER_NONCE_PREFIX_LEN,
+    MAX_SEGMENT_SIZE_BYTES, MIN_SEGMENT_SIZE_BYTES,
 };
 pub use envelope::{
     open_envelope, open_envelope_header, seal_envelope, EnvelopeHeader, OpenedEnvelope,

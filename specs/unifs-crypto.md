@@ -152,6 +152,12 @@ The envelope has no unauthenticated use beyond the header view: the header view 
 | segments_covering | Start offset, length, plaintext length, segment size | First and last segment, or none for an empty request | Range inside the plaintext | First index is start divided by segment size rounded down; last covers the final requested byte | crypto.integrity.segment_order |
 | stored_range_for_segments | First and last segment, plaintext length, segment size | Stored offset and length | Range inside the plaintext | Offset is 57 plus index times (segment size plus 16); length covers full segments and the final partial segment including its tag | crypto.integrity.segment_order |
 | decrypt_segment | Secret key, header, segment index, last flag, ciphertext with tag | Secret plaintext | Ciphertext length matches the flag rule | Authenticates with the nonce of section 5.6; a flag mismatch fails | crypto.integrity.aead, crypto.integrity.segment_length |
+| ContainerEncoder::new | Secret key, header | Encoder | Segment size in bounds; key version non-zero | Owns a copy of the key until dropped; the header is emitted once | crypto.integrity.segment_size, crypto.integrity.key_version |
+| ContainerEncoder::push | Plaintext chunk | Stored chunk | Not finished | Emits the header on the first output; seals every whole segment except the one last buffered segment, each full and non-final | crypto.integrity.container_too_large, crypto.integrity.aead |
+| ContainerEncoder::finish | — | Final stored chunk | Not finished | Emits the header when it was not emitted yet and seals one final segment, possibly empty | crypto.integrity.container_too_large, crypto.integrity.segment_order, crypto.integrity.aead |
+| ContainerDecoder::new | Secret key | Decoder | — | Owns a copy of the key until dropped | none |
+| ContainerDecoder::push | Stored chunk | Authenticated plaintext chunk | Not finished | Decodes the header from the first bytes that complete it, authenticates every whole segment beyond the one last buffered segment, and buffers at most one segment | all container errors |
+| ContainerDecoder::finish | — | Final plaintext chunk | Not finished; header seen; at least one segment byte present | Authenticates the final segment with the last flag and rejects trailing bytes | crypto.integrity.truncated, crypto.integrity.segment_length, crypto.integrity.segment_order, crypto.integrity.aead, other container errors |
 | read_plaintext_range | Secret key, header, plaintext length, container object bytes, start, length | Secret plaintext range | Range inside the plaintext; object length equals the exact stored size; decoded header equals the supplied header | Decrypts only the covering segments; verifies the last flag when the final segment is covered; returns exactly the requested bytes | all container errors, crypto.integrity.binding, crypto.integrity.segment_order |
 
 ### 4.6 Compression and hashing
@@ -257,7 +263,7 @@ Stored size rules:
 - Stored size is 57 plus plaintext length plus 16 times the segment count, computed with checked arithmetic.
 - All segment ciphertexts except the last have exactly segment size plus 16 bytes; the last has its remaining plaintext bytes plus 16 tag bytes.
 - Segment start offset in the stored object is 57 plus index times (segment size plus 16).
-- Encrypt-then-split is a storage-engine concern: this crate produces the contiguous container; part boundaries need not align with segments.
+- Encrypt-then-split is a storage-engine concern: this crate produces the contiguous container, as one buffer or as an incrementally produced stream whose concatenation is identical; part boundaries need not align with segments.
 
 ### 5.6 STREAM segment nonce
 
@@ -306,7 +312,8 @@ No step logs, formats or echoes password, salt, nonce or key bytes.
 3. Remaining ciphertext length converted to a segment plan: while more than segment size plus 16 bytes remain, the next segment must be exactly full and non-final; the final length must be between 16 and segment size plus 16.
 4. Each segment authenticated with its counter and flag in order.
 5. Plaintext appended; allocation bounded by ciphertext length.
-6. Any failure stops at the failing segment; no partial plaintext is returned by `decrypt_container`.
+6. Any failure stops at the failing segment; `decrypt_container` returns no partial plaintext. The streaming decoder delivers only authenticated segments and buffers at most one segment, so a failure stops at the failing segment after earlier segments were already delivered.
+7. The concatenation of every chunk produced by an encoder equals the single buffer produced by `encrypt_container` for the same header and plaintext.
 
 ### 6.3 Bounds and overflow
 
