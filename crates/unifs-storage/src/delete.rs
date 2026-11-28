@@ -29,6 +29,7 @@ pub struct DeletePorts<'a> {
 pub struct DeleteOutcome {
     pub file_id: FileId,
     pub deleted_parts: usize,
+    pub journal: DeleteJournal,
 }
 
 fn now(clock: &dyn Clock) -> Result<Timestamp, Error> {
@@ -120,12 +121,24 @@ async fn drive_delete(
         let _ = journal.apply(DeleteEvent::NodeRemoved, now(ports.clock)?)?;
         save(ports.journal, journal)?;
     }
-    if matches!(journal.state, DeleteState::NodeRemoved) {
-        let _ = journal.apply(DeleteEvent::Finish, now(ports.clock)?)?;
-        save(ports.journal, journal)?;
-    }
     emit(ports.progress, request.operation_id, ProgressPhase::Done, 0, 0);
-    Ok(DeleteOutcome { file_id: request.file_id, deleted_parts: journal.parts.len() })
+    Ok(DeleteOutcome {
+        file_id: request.file_id,
+        deleted_parts: journal.parts.len(),
+        journal: journal.clone(),
+    })
+}
+
+pub fn finish_delete(
+    journal: &mut DeleteJournal,
+    store: &dyn JournalStore,
+    now: Timestamp,
+) -> Result<(), Error> {
+    if journal.state == DeleteState::NodeRemoved {
+        journal.apply(DeleteEvent::Finish, now)?;
+        save(store, journal)?;
+    }
+    Ok(())
 }
 
 pub async fn delete_objects(

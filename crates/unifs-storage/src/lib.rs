@@ -13,7 +13,9 @@ mod transform;
 mod upload;
 mod verify;
 
-pub use delete::{delete_objects, resume_delete, DeleteOutcome, DeletePorts, DeleteRequest};
+pub use delete::{
+    delete_objects, finish_delete, resume_delete, DeleteOutcome, DeletePorts, DeleteRequest,
+};
 pub use download::{download, DownloadOutcome, DownloadPorts, DownloadRequest};
 pub use error::Error;
 pub use event::{
@@ -41,8 +43,8 @@ pub use transform::{
     HasherFactory, ObjectProfile, StoredHasher,
 };
 pub use upload::{
-    flag_reason_for_error, remaining_upload_parts, resume_part, upload, FinishedPart,
-    UploadOutcome, UploadPorts, UploadRequest,
+    abort_upload, finish_upload, flag_reason_for_error, remaining_upload_parts, resume_part,
+    upload, FinishedPart, UploadOutcome, UploadPorts, UploadRequest,
 };
 pub use verify::{
     md5_hash, plan_download_ranges, validate_part_plans, validate_part_records,
