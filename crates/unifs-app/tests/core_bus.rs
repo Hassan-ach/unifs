@@ -1615,6 +1615,32 @@ async fn an_undecodable_journal_entry_fails_and_releases_its_reservation() {
         .all(|reservation| reservation.transaction_id != request_id));
 }
 
+#[tokio::test]
+async fn an_undecodable_applied_journal_fails_recovery() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let request_id = RequestId::from_uuid(Uuid::new_v4());
+    let now = Timestamp { unix_ms: common::START_MS + 13 };
+    {
+        let mut database = unifs_db::Database::open(&path).unwrap();
+        database
+            .append_journal(request_id, unifs_db::JournalKind::Upload, b"not a journal", now)
+            .unwrap();
+        database.mark_journal_applied(request_id, now).unwrap();
+    }
+    let restarted = harness.restart(path.clone(), 0);
+    drop(harness);
+    let error = restarted.app.recover_interrupted().await.expect_err("recovery fails");
+    assert_eq!(error.code(), "storage.journal.store");
+    let database = unifs_db::Database::open(&path).unwrap();
+    assert_eq!(
+        database.journal_entry(request_id).unwrap().unwrap().state,
+        unifs_db::JournalState::Applied
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 fn inject_upload_journal(
     path: &std::path::Path,

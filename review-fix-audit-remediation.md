@@ -55,6 +55,7 @@ Informational only — findings were not acted on and no source files were modif
 | Item | Status | Evidence |
 | --- | --- | --- |
 | Poisoned query locks read as empty state | fixed | `QuerySource` returns `Result`; poisoned locks fail with `app.database.unavailable`; `queries::tests::a_poisoned_query_lock_is_an_error_not_empty_state` |
+| Applied upload journal decode errors ignored | fixed | recovery decodes an applied upload journal with `?` and fails as `storage.journal.store`, leaving the entry applied; `core_bus::an_undecodable_applied_journal_fails_recovery` |
 
 ## Medium
 

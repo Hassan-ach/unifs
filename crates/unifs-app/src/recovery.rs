@@ -308,16 +308,16 @@ pub(crate) async fn recover_interrupted(state: &mut CoreState) -> Result<Recover
         if entry.state == unifs_db::JournalState::Applied
             && entry.kind == unifs_db::JournalKind::Upload
         {
-            if let Ok(unifs_storage::JournalRecord::Upload(journal)) =
-                journal_codec::decode(&entry.payload)
-            {
-                if matches!(
-                    journal.state,
-                    unifs_storage::UploadState::VaultCommitted
-                        | unifs_storage::UploadState::Complete
-                ) {
-                    roll_forward_upload(state, &journal).await?;
-                }
+            let unifs_storage::JournalRecord::Upload(journal) =
+                journal_codec::decode(&entry.payload)?
+            else {
+                return Err(AppError::Storage(unifs_storage::Error::JournalStore));
+            };
+            if matches!(
+                journal.state,
+                unifs_storage::UploadState::VaultCommitted | unifs_storage::UploadState::Complete
+            ) {
+                roll_forward_upload(state, &journal).await?;
             }
             continue;
         }
