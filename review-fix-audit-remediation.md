@@ -16,6 +16,12 @@ Informational only — findings were not acted on and no source files were modif
 | High 3 — quota errors carry Retry-After | fixed | `storageQuotaExceeded` maps to `provider.quota_exceeded` with no retry-after; `userRateLimitExceeded`/`rateLimitExceeded` and 429 stay `provider.rate_limited` and keep it; `dailyLimitExceeded`/`teamDriveFileLimitExceeded` keep the escalated one-hour retry-after; `storage_quota_ignores_retry_after_while_rate_limits_keep_it` |
 | High 4 — internal command queue unbounded | fixed | the worker queue is bounded to the ingress capacity (`with_bus_capacity`, default 64), so the ingress fills and `CoreHandle::submit` returns `protocol.bus.command.full`; `dispatch::tests::the_command_worker_is_bounded_by_the_ingress_capacity`, `core_bus::the_command_queue_backpressures_to_the_bus` |
 
+## Verification at HEAD
+
+- Tests: 1736/1736 pass; fmt, clippy `-D warnings`, dependency rules and `cargo deny check` pass.
+- Coverage (`cargo llvm-cov --workspace --all-targets`, CARGO_INCREMENTAL=0): 89.97% lines, 88.90% functions, 87.09% regions; no branch instrumentation.
+- `cargo audit`: 928 dependencies, 0 vulnerabilities, 9 unmaintained warnings (chrono, instant, paste, rustls-pemfile, rustybuzz, ttf-parser, zbus_names, zvariant, zvariant_derive); all transitive, no fixed upgrade, allowed by the advisory policy.
+
 ## Checks run (all green)
 
 | Check | Result |
