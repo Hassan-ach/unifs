@@ -265,11 +265,11 @@ Virtual names follow the `unifs-types` name rules; the protocol does not re-vali
 | `AccountConnected` | account summary |
 | `AccountDisconnected` | account identifier |
 | `AccountRemoved` | account identifier |
-| `VaultCreated` | vault identifier, default encryption mode |
-| `VaultUnlocked` | vault identifier, envelope revision, unlock method |
+| `VaultCreated` | vault identifier, default encryption mode, optional set of five recovery keys |
+| `VaultUnlocked` | vault identifier, envelope revision, unlock method, optional set of five recovery keys |
 | `PasswordChanged` | envelope revision |
 | `RecoveryKeysRegenerated` | set of five secret recovery keys |
-| `VaultKeyRotated` | new key version, envelope revision |
+| `VaultKeyRotated` | new key version, envelope revision, optional set of five recovery keys |
 | `UploadCompleted` | list of uploaded node summaries |
 | `DownloadCompleted` | file node identifier, bytes written |
 | `FolderCreated` | folder node summary |
@@ -279,7 +279,7 @@ Virtual names follow the `unifs-types` name rules; the protocol does not re-vali
 | `EncryptionDefaultSet` | encryption mode |
 | `OperationCancelled` | target request identifier |
 
-`UnlockMethod` is either password or recovery key. `VaultUnlocked` is produced by both unlock commands.
+`UnlockMethod` is either password or recovery key. `VaultUnlocked` is produced by both unlock commands. The optional recovery key set travels only on the per-request stream; it is absent from global events, error context and logs, and remains redacted in `Debug`.
 
 ### 5.5 Query catalog
 

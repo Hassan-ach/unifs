@@ -100,7 +100,7 @@ All write operations take `&mut self`; reads take `&self`. Time enters as `types
 | open | Filesystem path | Database | Parent directory exists; caller owns the path | Foreign keys on; WAL requested for file databases; migrations applied; schema version checked | db.open.failed, db.schema.unsupported, db.schema.migration, db.storage.failed |
 | open_in_memory | none | Database | — | Same schema and pragmas as open; no file is created | db.schema.unsupported, db.schema.migration, db.storage.failed |
 | initialize_vault | VaultId, DeviceId, StorageConfig | none | Database has no vault identifier | Meta carries vault, device, schema version, storage configuration, an empty pending list, no rotation marker, and local revision zero | db.meta.already_initialized, db.meta.device_mismatch, db.meta.invalid_value, db.projection.constraint |
-| rebuild | SnapshotPayload, ordered change records, DeviceId, Timestamp | RebuildOutcome | Snapshot and records pass shape validation; record revisions are contiguous above the snapshot | Projection equals live replay; journal and reservations reset; device identifier preserved or set; thumbnail payloads returned | section 13 rebuild and projection codes |
+| rebuild | SnapshotPayload, ordered change records, DeviceId, Timestamp | RebuildOutcome | Snapshot and records pass shape validation; record revisions are contiguous above the snapshot | Projection equals live replay; vault-apply and rebuild journal rows reset while foreign operation journals and reservations survive; device identifier preserved or set; thumbnail payloads returned | section 13 rebuild and projection codes |
 
 `open` never creates parent directories and never chooses a path. `open_in_memory` is intended for tests and for rebuild staging inside `unifs-app`.
 
@@ -618,6 +618,7 @@ No binary fixture exists. The database is disposable and no golden bytes belong 
 
 | Topic | Decision | Source |
 | --- | --- | --- |
+| Rebuild preservation | Rebuild replaces only vault-apply and rebuild journal rows; storage and key-operation journals and their reservations survive so a restart can resume | technical-spec.md 9.2, 10.5; app durability |
 | Crate responsibility | Schema, projection, journal, reservations, sync state, search, rebuild | technical-spec.md 3.1, 9 |
 | Local storage | SQLite with WAL, bundled FTS5, one writer | technical-spec.md 2, 9 |
 | Schema versioning | rusqlite_migration user version mirrored in meta | technical-spec.md 3.3, 9 |
