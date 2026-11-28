@@ -13,4 +13,11 @@ workspace = true
 name = "unifs_media"
 
 [dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
+infer = "0.22.0"
+kamadak-exif = "0.6.2"
+thiserror = "2.0.17"
 unifs-types = { path = "../unifs-types" }
+
+[dev-dependencies]
+proptest = "1.9.0"

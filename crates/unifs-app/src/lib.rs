@@ -1,1 +1,48 @@
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
+#![cfg_attr(
+    test,
+    allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)
+)]
+
+mod accounts;
+mod backup;
+mod builder;
+mod commands;
+mod commit;
+mod compaction;
+mod dispatch;
+mod error;
+mod files;
+mod ids;
+mod journal_codec;
+mod master_move;
+mod migration;
+mod objects;
+mod ops;
+mod ports;
+mod progress;
+mod queries;
+mod recovery;
+mod state;
+mod storage_adapters;
+mod sync_flow;
+mod sync_task;
+mod vault_flow;
+
+#[cfg(test)]
+mod unit_tests;
+
+pub use builder::{UnifsApp, UnifsAppBuilder};
+pub use error::AppError;
+pub use ports::{
+    AppRng, Browser, DecodedVideoFrame, LocalFiles, SystemBrowser, SystemClock, SystemFiles,
+    SystemRng, VideoFrameDecoder,
+};
+pub use recovery::RecoveryReport;
+
+pub fn encode_storage_journal(record: &unifs_storage::JournalRecord) -> Result<Vec<u8>, AppError> {
+    journal_codec::encode(record)
+}
+
+pub fn encode_key_journal_payload(state: &str, lookup_ids: &[String]) -> Result<Vec<u8>, AppError> {
+    journal_codec::encode_key_journal(state, lookup_ids)
+}

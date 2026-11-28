@@ -1,0 +1,50 @@
+[package]
+name = "unifs-fuzz"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+unifs-crypto = { path = "../crates/unifs-crypto" }
+unifs-support = { path = "../crates/unifs-support" }
+unifs-types = { path = "../crates/unifs-types" }
+unifs-vault = { path = "../crates/unifs-vault" }
+
+[[bin]]
+name = "envelope_header"
+path = "fuzz_targets/envelope_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "container_header"
+path = "fuzz_targets/container_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "recovery_key"
+path = "fuzz_targets/recovery_key.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "snapshot_container"
+path = "fuzz_targets/snapshot_container.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "change_record_container"
+path = "fuzz_targets/change_record_container.rs"
+test = false
+doc = false
+bench = false

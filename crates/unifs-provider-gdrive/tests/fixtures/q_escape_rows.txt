@@ -1,0 +1,5 @@
+# name | parent | escaped literal | encoded q value
+Unifs|root|'Unifs'|name%20%3D%20%27Unifs%27%20and%20%27root%27%20in%20parents%20and%20trashed%20%3D%20false
+O'Brien|parent-1|'O\'Brien'|name%20%3D%20%27O%5C%27Brien%27%20and%20%27parent-1%27%20in%20parents%20and%20trashed%20%3D%20false
+a\b|p-2|'a\\b'|name%20%3D%20%27a%5C%5Cb%27%20and%20%27p-2%27%20in%20parents%20and%20trashed%20%3D%20false
+Data|root|'Data'|name%20%3D%20%27Data%27%20and%20%27root%27%20in%20parents%20and%20trashed%20%3D%20false

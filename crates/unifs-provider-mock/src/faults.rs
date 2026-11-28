@@ -3,6 +3,7 @@ use unifs_provider_api::{Error, CREDENTIALS_MAX_LEN, PAGE_TOKEN_MAX_LEN, UPLOAD_
 pub(crate) struct Arm {
     pub(crate) operation: &'static str,
     pub(crate) error: Error,
+    pub(crate) staged_skip: Option<u64>,
 }
 
 const ALLOWED: &[(&str, &[&str])] = &[
@@ -194,7 +195,17 @@ impl Arm {
             "provider.rate_limited" | "provider.quota_exceeded" => retry_after_ms,
             _ => None,
         };
-        Ok(Arm { operation, error: build_error(code, retry_after)? })
+        Ok(Arm { operation, error: build_error(code, retry_after)?, staged_skip: None })
+    }
+
+    pub(crate) fn build_after(
+        operation: &str,
+        code: &str,
+        retry_after_ms: Option<u64>,
+        skip: u64,
+    ) -> Result<Arm, Error> {
+        let arm = Self::build(operation, code, retry_after_ms)?;
+        Ok(Arm { staged_skip: Some(skip), ..arm })
     }
 }
 

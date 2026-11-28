@@ -97,6 +97,19 @@ impl Account {
         self.credentials.as_slice() == bytes
     }
 
+    pub(crate) fn take_staged_arm(&mut self, operation: &str) -> Option<Error> {
+        let arm = self.armed.as_mut()?;
+        if arm.operation != operation {
+            return None;
+        }
+        let skip = arm.staged_skip?;
+        if skip > 0 {
+            arm.staged_skip = Some(skip - 1);
+            return None;
+        }
+        Some(arm.error.clone())
+    }
+
     pub(crate) fn object_sum(&self) -> u64 {
         self.objects.iter().map(|stored| stored.info.size).sum()
     }

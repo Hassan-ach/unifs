@@ -1,0 +1,5 @@
+fit 100 0 0 60 1 one
+best_fit 100 0 60 50 1 one
+split 30 0 50 100 3 three
+insufficient 60 0 30 100 0 insufficient
+zero 0 0 0 0 0 none

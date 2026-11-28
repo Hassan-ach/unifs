@@ -6,7 +6,7 @@ use crate::hash::{AppHash, ProviderHash};
 use crate::id::{
     AccountId, BindingId, CloudObjectName, FileId, LookupId, NodeId, ProviderObjectId,
 };
-use crate::records::{AccountRecord, AccountRecordPatch, NodeRecord, PartRecord};
+use crate::records::{AccountRecord, AccountRecordPatch, NodeRecord, NodeRecordPatch, PartRecord};
 use crate::time::ProviderTimestamp;
 use crate::{
     AccountRole, AccountStatus, EncryptionMode, EnvelopeRevision, KeyVersion, PartIndex,
@@ -380,4 +380,12 @@ fn affected_ids_keep_first_seen_order_and_skip_unrelated_ops() {
     let rotation = VaultOp::RotationFinished { scope: crate::RotationScope::VaultKey };
     assert!(rotation.affected_node_ids().is_empty());
     assert!(rotation.affected_account_ids().is_empty());
+}
+
+#[test]
+fn node_name_rejects_path_separators_nul_and_controls() {
+    for name in ["a/b", "a\\b", "a\0b", "a\nb", "a\tb"] {
+        let patch = NodeRecordPatch { name: Some(name.to_owned()), ..NodeRecordPatch::default() };
+        assert!(patch.validate_shape().is_err(), "accepted {name:?}");
+    }
 }

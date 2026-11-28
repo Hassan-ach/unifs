@@ -13,6 +13,17 @@ workspace = true
 name = "unifs_app"
 
 [dependencies]
+async-broadcast = "0.7.2"
+async-channel = "2.5.0"
+ciborium = "0.2.2"
+getrandom = "0.4.3"
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1.0.228", features = ["derive"] }
+thiserror = "2.0.17"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+tracing = "0.1.41"
+uuid = "1.29.3"
+
 unifs-types = { path = "../unifs-types" }
 unifs-support = { path = "../unifs-support" }
 unifs-protocol = { path = "../unifs-protocol" }
@@ -28,3 +39,7 @@ unifs-media = { path = "../unifs-media" }
 unifs-storage = { path = "../unifs-storage" }
 unifs-sync = { path = "../unifs-sync" }
 unifs-vfs = { path = "../unifs-vfs" }
+
+[dev-dependencies]
+tracing-subscriber = { version = "0.3.23", features = ["fmt"] }
+unifs-testkit = { path = "../unifs-testkit", features = ["test-util"] }

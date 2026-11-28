@@ -12,5 +12,24 @@ workspace = true
 [lib]
 name = "unifs_credstore"
 
+[features]
+default = ["os-keyring"]
+os-keyring = ["dep:keyring"]
+
 [dependencies]
+thiserror = "2.0.17"
 unifs-support = { path = "../unifs-support" }
+unifs-types = { path = "../unifs-types" }
+zeroize = "1.9.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", optional = true, features = ["sync-secret-service", "vendored"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", optional = true, features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6.3", optional = true, features = ["windows-native"] }
+
+[dev-dependencies]
+proptest = "1.9.0"

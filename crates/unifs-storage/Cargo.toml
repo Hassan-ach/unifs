@@ -13,7 +13,14 @@ workspace = true
 name = "unifs_storage"
 
 [dependencies]
+thiserror = "2.0.17"
+md-5 = "0.10.6"
 unifs-types = { path = "../unifs-types" }
 unifs-support = { path = "../unifs-support" }
 unifs-provider-api = { path = "../unifs-provider-api" }
 unifs-crypto = { path = "../unifs-crypto" }
+
+[dev-dependencies]
+proptest = "1.9.0"
+unifs-provider-mock = { path = "../unifs-provider-mock" }
+unifs-testkit = { path = "../unifs-testkit" }

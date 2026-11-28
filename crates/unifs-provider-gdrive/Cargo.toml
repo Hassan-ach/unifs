@@ -13,5 +13,23 @@ workspace = true
 name = "unifs_provider_gdrive"
 
 [dependencies]
-unifs-provider-api = { path = "../unifs-provider-api" }
+ciborium = "0.2.2"
+reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+tokio = { version = "1.49.0", features = ["sync"] }
+tracing = "0.1.41"
 unifs-oauth-kit = { path = "../unifs-oauth-kit" }
+unifs-provider-api = { path = "../unifs-provider-api" }
+unifs-support = { path = "../unifs-support" }
+url = "2.5.7"
+zeroize = "1.8.2"
+
+[dev-dependencies]
+proptest = "1.9.0"
+tokio = { version = "1.49.0", features = ["macros", "rt-multi-thread", "time"] }
+tracing = "0.1.41"
+tracing-subscriber = { version = "0.3.20", features = ["fmt", "registry"] }
+unifs-support = { path = "../unifs-support", features = ["test-util"] }
+unifs-types = { path = "../unifs-types" }
+wiremock = "0.6.5"
