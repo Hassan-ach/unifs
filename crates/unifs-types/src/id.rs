@@ -9,7 +9,6 @@ use crate::error::{Error, ErrorDetail};
 
 macro_rules! define_uuid_id {
     ($name:ident) => {
-        #[doc = concat!(stringify!($name), " identity.")]
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         pub struct $name(#[serde(with = "crate::serde_uuid")] Uuid);
 
@@ -85,7 +84,6 @@ pub type PendingOpId = Uuid;
 
 macro_rules! define_hex16_id {
     ($name:ident, $prefix:literal, $len_detail:ident, $hex_detail:ident) => {
-        #[doc = concat!(stringify!($name), " as 16 wire bytes.")]
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         pub struct $name(#[serde(with = "serde_bytes")] [u8; 16]);
 
