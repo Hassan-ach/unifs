@@ -494,7 +494,7 @@ The UI reads no file, environment variable or core configuration source.
 | Recovery keys | Shown once; dropped on confirmation or lock; never broadcast |
 | Thumbnails | Requested per node through `GetThumbnail`; bytes never enter global state |
 | Error context | Typed fields only; the UI displays the catalog message, never provider text |
-| Identifiers | Element identifiers derive from domain identifiers and stable intent, never list indexes or translated labels |
+| Identifiers | Element identifiers derive from domain identifiers and stable intent, never list indexes or translated labels; the kit sidebar's index identifiers are the single recorded exception (G10) |
 | Clipboard | Copying a recovery key is accepted; the surface states the exposure |
 | Locking | Drops keys, child view state and cached thumbnails |
 
@@ -600,7 +600,7 @@ No dev-dependency on `unifs-app` or `unifs-testkit` is allowed.
 | G7 | Envelope rollback is not detected; the UI does not claim otherwise | blueprint 22 |
 | G8 | Thumbnails inflate snapshots; the first release targets modest libraries | technical-spec.md 16 item 6 |
 | G9 | The launch applied log has no remembered winner names; a late winner below the local revision is detected after a snapshot-ahead rebuild | specs/unifs-app.md 10.8 |
-| G10 | The kit's `SidebarMenu` derives each item's element identifier from its position. The fixed five-destination order keeps this stable, but a reordering would change those identities; the UI does not use them for behavior | user decision A-k rule 4 |
+| G10 | Kit finding (A-k rule 4): sidebar item identifiers are positional because gpui-kit 0.11.0 exposes no per-item identifier. In `gpui-component` `src/sidebar/menu.rs`, `impl SidebarItem for SidebarMenu::render` enumerates `self.items` and builds the id as `format!("{}-{}", id, ix)`; in `src/sidebar/mod.rs`, `Sidebar::render` passes the list index to the item (`group.render(ix, window, cx)`) and wraps it in `div().id(ix)`; `SidebarMenuItem` has no id setter. The fixed five-destination order keeps the identifiers stable and the UI does not use them for behavior, but they are not domain-derived: this is the exception to section 9 and B19. Re-evaluate when the kit adds a per-item identifier | kit finding, user decision A-k rule 4 |
 | G11 | Configuration warnings (missing file, per-key fallback, cross-field fallback, unreadable file) are written to the process stderr by the desktop binary. No protocol message carries them, so the window cannot show them | technical-spec.md 4.5; user decision |
 
 ### 14.2 Decision log
@@ -627,7 +627,7 @@ No dev-dependency on `unifs-app` or `unifs-testkit` is allowed.
 | Password inputs | Masked kit inputs; presence only checked locally; everything semantic stays in the core | user decision B16 |
 | Fixtures | In-crate `FakeCore` and fake ports; no app or testkit dev-dependency | user decision B17; technical-spec.md 3.2 |
 | Theme | Kit defaults; light and dark verified; no appearance setting in v1 | user decision B18 |
-| Element identifiers | Domain-derived, never list indexes or translated labels; icon buttons carry names and tooltips | user decision B19 |
+| Element identifiers | Domain-derived, never list indexes or translated labels; icon buttons carry names and tooltips; the kit sidebar's positional identifiers are the exception in G10 | user decision B19; limitation G10 |
 | Password at launch | Hidden entirely in v1 | user decision B20; limitation G5 |
 | Sync line | State plus “Synced <duration> ago” from the clock and the last event arrival; state alone before any event | user decision B21 |
 | Vault export | Rejected for v1 | decision Q2 #1; limitation G3 |
