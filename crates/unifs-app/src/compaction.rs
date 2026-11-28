@@ -1,8 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use unifs_crypto::KeyPurpose;
+use unifs_provider_api::ObjectInfo;
 use unifs_types::VaultRevision;
-use unifs_vault::{plan_compaction, ChangeRecordName, CompactionPolicy, SnapshotRef};
+use unifs_vault::{
+    plan_compaction, ChangeRecordName, CompactionPolicy, SnapshotObjectName, SnapshotRef,
+};
 
 use crate::commit::{encode_options, load_store, now};
 use crate::error::AppError;
@@ -17,13 +20,12 @@ pub(crate) async fn maybe_compact(state: &mut CoreState) -> Result<(), AppError>
     };
     let keys = state.load_keys()?;
     let store = load_store(state).await?;
-    let snapshots = store
-        .snapshots()
-        .await?
-        .into_iter()
+    let snapshot_list = store.snapshots().await?;
+    let snapshots = snapshot_list
+        .iter()
         .map(|(name, object)| {
             SnapshotRef::new(
-                name,
+                *name,
                 unifs_types::Timestamp { unix_ms: object.created_at.parsed_unix_ms.unwrap_or(0) },
             )
         })
@@ -79,18 +81,18 @@ pub(crate) async fn maybe_compact(state: &mut CoreState) -> Result<(), AppError>
         )
         .map_err(|_| AppError::VaultCorrupt)?;
     }
+    let record_objects: BTreeMap<ChangeRecordName, ObjectInfo> =
+        candidates.iter().map(|candidate| (candidate.name, candidate.object.clone())).collect();
     for name in plan.change_records_to_delete() {
-        if let Some(object) =
-            store.change_records().await?.into_iter().find(|candidate| candidate.name == *name)
-        {
-            store.delete(&object.object).await?;
+        if let Some(object) = record_objects.get(name) {
+            store.delete(object).await?;
         }
     }
+    let snapshot_objects: BTreeMap<SnapshotObjectName, ObjectInfo> =
+        snapshot_list.into_iter().collect();
     for name in plan.snapshots_to_delete() {
-        if let Some((_, object)) =
-            store.snapshots().await?.into_iter().find(|(snapshot, _)| snapshot == name)
-        {
-            store.delete(&object).await?;
+        if let Some(object) = snapshot_objects.get(name) {
+            store.delete(object).await?;
         }
     }
     Ok(())
