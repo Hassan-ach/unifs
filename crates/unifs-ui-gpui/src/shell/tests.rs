@@ -13,8 +13,8 @@ use unifs_protocol::{
     SyncState, SyncStateChanged, UnlockMethod,
 };
 use unifs_types::{
-    AccountId, AccountRole, AccountStatus, EncryptionMode, EnvelopeRevision, ErrorKind, NodeId,
-    NodeKind, NodeStatus, ProviderId, VaultId, VaultRevision,
+    AccountId, AccountRole, AccountStatus, EncryptionMode, EnvelopeRevision, ErrorKind, KeyVersion,
+    NodeId, NodeKind, NodeStatus, ProviderId, VaultId, VaultRevision,
 };
 
 use crate::ports::UiPorts;
@@ -1322,6 +1322,223 @@ fn an_integrity_failure_flags_the_downloaded_row_and_shows_the_error(cx: &mut Te
         assert!(window.try_find("files-notice").is_some());
     })
     .expect("window");
+}
+
+fn open_security(
+    cx: &mut TestAppContext,
+    core: &FakeCore,
+) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<Workspace>) {
+    script_boot(core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(core);
+    let (handle, view) = open(cx, core);
+    wait_for_surface(cx, core, handle, "dashboard-stat-accounts");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-3", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, core, handle, "security-title");
+    (handle, view)
+}
+
+#[gpui_kit::test]
+fn changing_the_password_submits_both_secrets_and_reports_success(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let (handle, _view) = open_security(cx, &core);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("security-change-password", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::PasswordChanged {
+            envelope_revision: EnvelopeRevision(2),
+        }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("security-current-password", cx);
+        window.input("old horse", cx);
+        window.click("security-new-password", cx);
+        window.input("new horse", cx);
+        window.click("security-confirm-password", cx);
+        window.input("new horse", cx);
+        window.click("security-change-submit", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    match &core.commands().first().expect("command").1 {
+        unifs_protocol::Command::ChangePassword { current_password, new_password } => {
+            assert_eq!(current_password.expose_secret(), "old horse");
+            assert_eq!(new_password.expose_secret(), "new horse");
+        }
+        other => panic!("unexpected command {other:?}"),
+    }
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("security-notice").value(), Some("Password changed."));
+        assert!(window.try_find("security-current-password").is_none());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn a_password_change_requires_the_new_pair_to_match(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let (handle, _view) = open_security(cx, &core);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("security-change-password", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("security-current-password", cx);
+        window.input("old horse", cx);
+        window.click("security-new-password", cx);
+        window.input("new horse", cx);
+        window.click("security-confirm-password", cx);
+        window.input("other horse", cx);
+        window.click("security-change-submit", cx);
+    })
+    .expect("window");
+    core.pump();
+    assert!(core.commands().is_empty());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("security-mismatch").value(),
+            Some("The new passwords do not match.")
+        );
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn a_wrong_current_password_stays_beside_the_field(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let (handle, _view) = open_security(cx, &core);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("security-change-password", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.script_command(vec![RequestEvent::Accepted, RequestEvent::Failed(invalid_password())]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("security-current-password", cx);
+        window.input("wrong horse", cx);
+        window.click("security-new-password", cx);
+        window.input("new horse", cx);
+        window.click("security-confirm-password", cx);
+        window.input("new horse", cx);
+        window.click("security-change-submit", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("security-field-error").value(),
+            Some("That password is not correct.")
+        );
+        assert!(window.try_find("security-current-password").is_some());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn regenerating_recovery_keys_opens_the_new_keys_for_confirmation(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let (handle, view) = open_security(cx, &core);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("security-regenerate", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::RecoveryKeysRegenerated { keys: recovery_keys() }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("security-regenerate-password", cx);
+        window.input("correct horse", cx);
+        window.click("security-regenerate-submit", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    match &core.commands().first().expect("command").1 {
+        unifs_protocol::Command::RegenerateRecoveryKeys { password } => {
+            assert_eq!(password.expose_secret(), "correct horse");
+        }
+        other => panic!("unexpected command {other:?}"),
+    }
+    wait_for_surface(cx, &core, handle, "recovery-confirm");
+    assert!(cx.update(|cx| view.read(cx).recovery.is_some()));
+
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::RecoveryKeysConfirmed),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("recovery-confirm", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| view.read(cx).recovery.is_none()));
+}
+
+#[gpui_kit::test]
+fn rotating_the_vault_key_warns_then_opens_the_new_keys(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let (handle, _view) = open_security(cx, &core);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("security-rotate", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("security-rotate-warning").value(),
+            Some("Old-key snapshots and copies are deleted. Save the new keys that appear next.")
+        );
+    })
+    .expect("window");
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::VaultKeyRotated {
+            key_version: KeyVersion(2),
+            envelope_revision: EnvelopeRevision(3),
+            recovery_keys: Some(recovery_keys()),
+        }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("security-rotate-password", cx);
+        window.input("correct horse", cx);
+        window.click("security-rotate-submit", cx);
+    })
+    .expect("window");
+    core.pump();
+    cx.run_until_parked();
+    match &core.commands().first().expect("command").1 {
+        unifs_protocol::Command::RotateVaultKey { password } => {
+            assert_eq!(password.expose_secret(), "correct horse");
+        }
+        other => panic!("unexpected command {other:?}"),
+    }
+    wait_for_surface(cx, &core, handle, "recovery-confirm");
 }
 
 #[gpui_kit::test]

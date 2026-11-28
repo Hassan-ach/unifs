@@ -30,16 +30,6 @@ impl Destination {
             Self::Settings => IconName::Settings,
         }
     }
-
-    pub(crate) fn element_id(self) -> &'static str {
-        match self {
-            Self::Dashboard => "destination-dashboard",
-            Self::Files => "destination-files",
-            Self::Accounts => "destination-accounts",
-            Self::Security => "destination-security",
-            Self::Settings => "destination-settings",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,4 +50,7 @@ pub(crate) enum Intent {
     Upload,
     Download(unifs_types::NodeId),
     CancelOperation(RequestId),
+    ChangePassword,
+    RegenerateRecoveryKeys,
+    RotateVaultKey,
 }

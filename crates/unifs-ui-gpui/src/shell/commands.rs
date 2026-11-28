@@ -75,6 +75,12 @@ impl Workspace {
                         self.show_notice(true, failure.message(), cx);
                     }
                     Intent::CancelOperation(_) => {}
+                    Intent::ChangePassword
+                    | Intent::RegenerateRecoveryKeys
+                    | Intent::RotateVaultKey => {
+                        self.security.submitting = false;
+                        self.security.failure = Some(failure);
+                    }
                 }
                 None
             }
@@ -272,6 +278,46 @@ impl Workspace {
                         let failure = Failure::protocol(ProtocolError::RequestStreamClosed);
                         self.show_notice(true, failure.message(), cx);
                     }
+                    (
+                        Some(Intent::ChangePassword),
+                        CommandResult::PasswordChanged { envelope_revision },
+                    ) => {
+                        self.envelope_revision = Some(envelope_revision);
+                        self.finish_security("Password changed.");
+                    }
+                    (
+                        Some(Intent::RegenerateRecoveryKeys),
+                        CommandResult::RecoveryKeysRegenerated { keys },
+                    ) => {
+                        self.finish_security("Recovery keys regenerated.");
+                        self.recovery = Some(RecoveryKeys::new(keys));
+                        self.recovery_close_requested = false;
+                        self.recovery_dialog_open = false;
+                    }
+                    (
+                        Some(Intent::RotateVaultKey),
+                        CommandResult::VaultKeyRotated { envelope_revision, recovery_keys, .. },
+                    ) => {
+                        self.envelope_revision = Some(envelope_revision);
+                        self.finish_security("Vault key rotated.");
+                        if let Some(keys) = recovery_keys {
+                            self.recovery = Some(RecoveryKeys::new(keys));
+                            self.recovery_close_requested = false;
+                            self.recovery_dialog_open = false;
+                        }
+                    }
+                    (
+                        Some(
+                            Intent::ChangePassword
+                            | Intent::RegenerateRecoveryKeys
+                            | Intent::RotateVaultKey,
+                        ),
+                        _,
+                    ) => {
+                        self.security.submitting = false;
+                        self.security.failure =
+                            Some(Failure::protocol(ProtocolError::RequestStreamClosed));
+                    }
                     _ => {}
                 }
             }
@@ -352,6 +398,18 @@ impl Workspace {
                         }
                     }
                     Some(Intent::CancelOperation(_)) => {}
+                    Some(
+                        Intent::ChangePassword
+                        | Intent::RegenerateRecoveryKeys
+                        | Intent::RotateVaultKey,
+                    ) => {
+                        self.security.submitting = false;
+                        if error.code.as_str() == "app.vault.invalid_password" {
+                            self.security.field_error = Some(catalog::message_for(&error));
+                        } else {
+                            self.security.failure = Some(Failure::Bus(Box::new(error)));
+                        }
+                    }
                     None => {}
                 }
             }

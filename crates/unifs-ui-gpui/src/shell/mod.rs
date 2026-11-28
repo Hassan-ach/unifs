@@ -10,6 +10,7 @@ mod destination;
 mod events;
 mod files_view;
 mod mutations;
+mod security_view;
 mod settings_view;
 mod transfers;
 
@@ -55,6 +56,7 @@ mod prelude {
 
     pub(crate) use super::actions::*;
     pub(crate) use super::mutations::{MovePicker, Mutation};
+    pub(crate) use super::security_view::Security;
     pub(crate) use super::transfers::UiOperation;
 }
 
@@ -89,6 +91,7 @@ pub struct Workspace {
     mutation: Option<Mutation>,
     move_picker: Option<MovePicker>,
     operations: Vec<UiOperation>,
+    security: Security,
     files_loaded: bool,
     search: gpui_kit::Entity<InputState>,
     focus_handle: gpui_kit::FocusHandle,
@@ -158,6 +161,7 @@ impl Workspace {
             mutation: None,
             move_picker: None,
             operations: Vec::new(),
+            security: Security::default(),
             files_table,
             files_loaded: false,
             search,
@@ -251,10 +255,8 @@ impl Workspace {
             Destination::Dashboard => self.render_dashboard(cx).into_any_element(),
             Destination::Files => self.render_files(cx),
             Destination::Accounts => self.render_accounts(cx),
+            Destination::Security => self.render_security(cx),
             Destination::Settings => self.render_settings(cx),
-            other => centered()
-                .child(Label::new(other.title()).id(other.element_id()))
-                .into_any_element(),
         }
     }
 }
