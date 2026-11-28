@@ -154,6 +154,9 @@ fn parse_config(path: &Path, text: &str) -> LoadedConfig {
         probe.push(((*key).to_owned(), typed));
         match build_config(probe) {
             Ok(_) => accepted.push(((*key).to_owned(), typed)),
+            Err(error) if error.code() == "support.config.relation_violation" => {
+                accepted.push(((*key).to_owned(), typed));
+            }
             Err(error) => warnings.push(ConfigWarning {
                 path: path.to_path_buf(),
                 key: error.context().map(|context| context.key_path()),
@@ -161,6 +164,7 @@ fn parse_config(path: &Path, text: &str) -> LoadedConfig {
             }),
         }
     }
+    let accepted = apply_cross_key_rules(path, accepted, &mut warnings);
     let config = match build_config(accepted) {
         Ok(config) => config,
         Err(error) => {
@@ -174,6 +178,36 @@ fn parse_config(path: &Path, text: &str) -> LoadedConfig {
     };
     let gdrive = drive_identity(path, &supplied, &mut warnings);
     LoadedConfig { config, gdrive, warnings }
+}
+
+fn apply_cross_key_rules(
+    path: &Path,
+    mut accepted: Vec<(String, ConfigValue)>,
+    warnings: &mut Vec<ConfigWarning>,
+) -> Vec<(String, ConfigValue)> {
+    let defaults = AppConfig::defaults();
+    let base = supplied_u64(&accepted, "transport.backoff_base")
+        .unwrap_or(defaults.transport_backoff_base());
+    let cap = supplied_u64(&accepted, "transport.backoff_cap")
+        .unwrap_or(defaults.transport_backoff_cap());
+    if base > cap {
+        accepted
+            .retain(|(key, _)| key != "transport.backoff_base" && key != "transport.backoff_cap");
+        warnings.push(ConfigWarning {
+            path: path.to_path_buf(),
+            key: None,
+            code: "support.config.relation_violation",
+        });
+    }
+    accepted
+}
+
+fn supplied_u64(supplied: &[(String, ConfigValue)], key: &str) -> Option<u64> {
+    supplied.iter().find(|(path, _)| path == key).and_then(|(_, value)| match value {
+        ConfigValue::U32(value) => Some(u64::from(*value)),
+        ConfigValue::U64(value) => Some(*value),
+        ConfigValue::I32(_) => None,
+    })
 }
 
 fn flatten(prefix: &str, table: &toml::Table, out: &mut BTreeMap<String, toml::Value>) {
@@ -302,6 +336,55 @@ mod tests {
         assert_eq!(loaded.warnings.len(), 1);
         assert_eq!(loaded.warnings[0].code, "support.config.out_of_range");
         assert_eq!(loaded.warnings[0].key, Some("sync.poll_interval"));
+    }
+
+    #[test]
+    fn a_backoff_base_above_the_cap_falls_back_both_keys() {
+        let path = temp_path("[transport]\nbackoff_base = 90000\nbackoff_cap = 80000\n");
+        let loaded = load_config_from(&path);
+        assert_eq!(
+            loaded.config.transport_backoff_base(),
+            AppConfig::defaults().transport_backoff_base()
+        );
+        assert_eq!(
+            loaded.config.transport_backoff_cap(),
+            AppConfig::defaults().transport_backoff_cap()
+        );
+        assert_eq!(loaded.warnings.len(), 1);
+        assert_eq!(loaded.warnings[0].code, "support.config.relation_violation");
+    }
+
+    #[test]
+    fn a_backoff_base_above_the_default_cap_falls_back_both_keys() {
+        let path = temp_path("[transport]\nbackoff_base = 70000\n");
+        let loaded = load_config_from(&path);
+        assert_eq!(
+            loaded.config.transport_backoff_base(),
+            AppConfig::defaults().transport_backoff_base()
+        );
+        assert_eq!(
+            loaded.config.transport_backoff_cap(),
+            AppConfig::defaults().transport_backoff_cap()
+        );
+        assert_eq!(loaded.warnings[0].code, "support.config.relation_violation");
+    }
+
+    #[test]
+    fn equal_backoff_bounds_are_accepted() {
+        let path = temp_path("[transport]\nbackoff_base = 70000\nbackoff_cap = 70000\n");
+        let loaded = load_config_from(&path);
+        assert_eq!(loaded.config.transport_backoff_base(), 70_000);
+        assert_eq!(loaded.config.transport_backoff_cap(), 70_000);
+        assert!(loaded.warnings.is_empty());
+    }
+
+    #[test]
+    fn a_cap_at_least_the_base_is_accepted() {
+        let path = temp_path("[transport]\nbackoff_base = 70000\nbackoff_cap = 90000\n");
+        let loaded = load_config_from(&path);
+        assert_eq!(loaded.config.transport_backoff_base(), 70_000);
+        assert_eq!(loaded.config.transport_backoff_cap(), 90_000);
+        assert!(loaded.warnings.is_empty());
     }
 
     #[test]

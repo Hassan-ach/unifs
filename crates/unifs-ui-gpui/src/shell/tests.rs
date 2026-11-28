@@ -2043,6 +2043,97 @@ fn a_failed_keys_confirmation_keeps_the_surface_and_retry(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn a_failed_file_pick_shows_the_dialog_error_and_returns_to_idle(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let dialogs = Arc::new(FakeDialogs::new());
+    let root = crate::files::root_id().expect("root");
+    let (handle, view) = open_files_view(
+        cx,
+        &core,
+        dialogs.clone(),
+        QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+            parent_id: root,
+            entries: Vec::new(),
+        })),
+    );
+    wait_for_files(cx, &core, handle, &view, 0);
+    dialogs.fail_next();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-upload", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    assert!(core.commands().is_empty());
+    assert_eq!(cx.update(|cx| view.read(cx).active_operation_count()), 0);
+    assert_eq!(
+        cx.update(|cx| view.read(cx).files.notice.clone()),
+        Some("The file chooser could not be opened. Try again.".to_owned())
+    );
+    assert!(cx.update(|cx| view.read(cx).files.notice_error));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("files-notice").is_some());
+        assert_ne!(window.find("files-upload").disabled(), Some(true));
+    })
+    .expect("window");
+
+    dialogs.set_pick_files(Some(vec![PathBuf::from("/tmp/one.pdf")]));
+    core.script_command_partial(vec![RequestEvent::Accepted]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("files-upload", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    assert_eq!(core.commands().len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_failed_save_pick_shows_the_dialog_error_and_returns_to_idle(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let dialogs = Arc::new(FakeDialogs::new());
+    let root = crate::files::root_id().expect("root");
+    let file_id = NodeId::parse_str("22222222-2222-4222-8222-222222222222").expect("file");
+    let (handle, view) = open_files_view(
+        cx,
+        &core,
+        dialogs.clone(),
+        QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+            parent_id: root,
+            entries: vec![node(file_id, "Report.txt", NodeKind::File)],
+        })),
+    );
+    wait_for_files(cx, &core, handle, &view, 1);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(format!("file-row-{file_id}"), cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    dialogs.fail_next();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-download", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    assert!(core.commands().is_empty());
+    assert_eq!(cx.update(|cx| view.read(cx).active_operation_count()), 0);
+    assert_eq!(
+        cx.update(|cx| view.read(cx).files.notice.clone()),
+        Some("The file chooser could not be opened. Try again.".to_owned())
+    );
+    assert!(cx.update(|cx| view.read(cx).files.notice_error));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("files-notice").is_some());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
 fn the_settings_screen_shows_session_info_and_sets_encryption(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::Unlocked, vec![account()]);
