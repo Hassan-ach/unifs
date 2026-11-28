@@ -59,7 +59,7 @@ pub(crate) async fn maybe_compact(state: &mut CoreState) -> Result<(), AppError>
             &encode_options(state),
             &mut state.rng,
         )?;
-        check_vault_object_size(&bytes)?;
+        check_vault_object_size(state, &bytes)?;
         let uploaded = store.upload_vault_object(&name.to_string(), &bytes).await?;
         let object_id =
             unifs_provider_api::ProviderObjectId::parse_bytes(&uploaded.provider_object_id)
@@ -80,7 +80,7 @@ pub(crate) async fn maybe_compact(state: &mut CoreState) -> Result<(), AppError>
             key,
             vault_id,
             &stored,
-            &crate::commit::decode_limits(),
+            &crate::commit::decode_limits(state),
         )
         .map_err(|_| AppError::VaultCorrupt)?;
     } else if !plan.change_records_to_delete().is_empty() {
@@ -100,7 +100,7 @@ pub(crate) async fn maybe_compact(state: &mut CoreState) -> Result<(), AppError>
             key,
             vault_id,
             &bytes,
-            &crate::commit::decode_limits(),
+            &crate::commit::decode_limits(state),
         )
         .map_err(|_| AppError::VaultCorrupt)?;
     }

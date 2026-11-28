@@ -598,6 +598,7 @@ Coverage: 85.89% line coverage measured with `cargo llvm-cov -p unifs-app --all-
 | Initial account role | The first connected account becomes master; the second becomes backup; the rest become secondary | refined here |
 | Commit verification | Observed key version read from the newest snapshot container header through a bounded ranged download; a stale session refuses with app.sync.stale_key and deletes its upload; the rotation marker window between the dual and single envelope publishes is usually shorter than a poll interval, so this refusal is the practical stale-device backstop | specs/unifs-sync.md 4.2; section 12.1 |
 | Post-commit maintenance | Mirror failures stay best-effort behind the documented backup_behind status; compaction failures log a warning with their stable code and kind | section 12.1 |
+| Vault object limits | The decode and object limits come from `vault.decode_limit_bytes` and `vault.object_limit_bytes`; the encode path refuses an object above the decode limit before upload | section 8; technical-spec.md 4.1 |
 | Folder key version | A new folder records the current vault key version | refined here |
 | Default credential store | The operating-system keyring is the default on supported platforms; tests inject the memory store and `credstore_available` reflects the probe | technical-spec.md 7.7 |
 | Root node identity | The root folder uses the nil UUID so the frozen protocol can address it without a new query | protocol 5.5; refined here |

@@ -148,6 +148,8 @@ Order is the validation and fixture order. All values are local; units are exact
 | 16 | compression.zstd_level | 32-bit signed, level | 3 | 1 to 22 inclusive | Vault objects only, never file contents (technical-spec.md 7.5) |
 | 17 | thumbnail.max_edge | 32-bit unsigned, pixels | 160 | 1 to 4096 inclusive | 8192-byte cap per thumbnail from specs/unifs-types.md 5.6 |
 | 18 | bus.progress_max_rate | 32-bit unsigned, events per second | 10 | 1 to 1000 inclusive | Coalescing limit (technical-spec.md 5.2) |
+| 19 | vault.decode_limit_bytes | 64-bit unsigned, bytes | 134217728 | 1048576 to 17179869184 inclusive | Maximum decoded vault-object size; also enforced before encoding |
+| 20 | vault.object_limit_bytes | 64-bit unsigned, bytes | 268435456 | 1048576 to 17179869184 inclusive | Maximum downloaded vault-object size |
 
 Key paths are the dotted names above. Grouping in config.toml is by prefix (for example a `transport` table holding `piece_size`); parsing the file is the job of `unifs-app` (Q1-A).
 

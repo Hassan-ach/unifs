@@ -84,7 +84,12 @@ pub(crate) async fn mirror(state: &mut CoreState) -> Result<(), AppError> {
         state.ensure_location(backup_id, unifs_provider_api::LocationKind::Vault).await?;
     let recovery_location =
         state.ensure_location(backup_id, unifs_provider_api::LocationKind::Recovery).await?;
-    let backup = VaultStore { provider, vault_location, recovery_location };
+    let backup = VaultStore {
+        provider,
+        vault_location,
+        recovery_location,
+        max_object_bytes: crate::commit::object_limit(state),
+    };
     let result = async {
         mirror_location(&master, &backup, false).await?;
         mirror_location(&master, &backup, true).await?;

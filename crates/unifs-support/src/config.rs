@@ -48,6 +48,8 @@ pub struct AppConfig {
     placement_headroom: u64,
     sync_poll_interval: u64,
     orphan_safety_window: u64,
+    vault_decode_limit_bytes: u64,
+    vault_object_limit_bytes: u64,
     compaction_max_records: u32,
     compaction_max_age: u64,
     compaction_keep_snapshots: u32,
@@ -69,6 +71,7 @@ struct AppConfigWire {
     compression: CompressionWire,
     thumbnail: ThumbnailWire,
     bus: BusWire,
+    vault: VaultWire,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -135,6 +138,13 @@ struct ThumbnailWire {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
+struct VaultWire {
+    decode_limit_bytes: Option<u64>,
+    object_limit_bytes: Option<u64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 struct BusWire {
     progress_max_rate: Option<u32>,
 }
@@ -160,6 +170,8 @@ impl TryFrom<AppConfigWire> for AppConfig {
         push_u64(&mut supplied, "placement.headroom", wire.placement.headroom);
         push_u64(&mut supplied, "sync.poll_interval", wire.sync.poll_interval);
         push_u64(&mut supplied, "orphan.safety_window", wire.orphan.safety_window);
+        push_u64(&mut supplied, "vault.decode_limit_bytes", wire.vault.decode_limit_bytes);
+        push_u64(&mut supplied, "vault.object_limit_bytes", wire.vault.object_limit_bytes);
         push_u32(&mut supplied, "compaction.max_records", wire.compaction.max_records);
         push_u64(&mut supplied, "compaction.max_age", wire.compaction.max_age);
         push_u32(&mut supplied, "compaction.keep_snapshots", wire.compaction.keep_snapshots);
@@ -244,6 +256,8 @@ setter!(set_transport_backoff_cap, transport_backoff_cap, U64, "transport.backof
 setter!(set_placement_headroom, placement_headroom, U64, "placement.headroom");
 setter!(set_sync_poll_interval, sync_poll_interval, U64, "sync.poll_interval");
 setter!(set_orphan_safety_window, orphan_safety_window, U64, "orphan.safety_window");
+setter!(set_vault_decode_limit_bytes, vault_decode_limit_bytes, U64, "vault.decode_limit_bytes");
+setter!(set_vault_object_limit_bytes, vault_object_limit_bytes, U64, "vault.object_limit_bytes");
 setter!(set_compaction_max_records, compaction_max_records, U32, "compaction.max_records");
 setter!(set_compaction_max_age, compaction_max_age, U64, "compaction.max_age");
 setter!(set_compaction_keep_snapshots, compaction_keep_snapshots, U32, "compaction.keep_snapshots");
@@ -421,6 +435,34 @@ const FIELDS: &[FieldSpec] = &[
         setter: set_orphan_safety_window,
     },
     FieldSpec {
+        key_path: "vault.decode_limit_bytes",
+        kind: FieldKind::U64,
+        default_u32: 0,
+        default_u64: 134_217_728,
+        default_i32: 0,
+        min_u32: 0,
+        max_u32: 0,
+        min_u64: 1_048_576,
+        max_u64: 17_179_869_184,
+        min_i32: 0,
+        max_i32: 0,
+        setter: set_vault_decode_limit_bytes,
+    },
+    FieldSpec {
+        key_path: "vault.object_limit_bytes",
+        kind: FieldKind::U64,
+        default_u32: 0,
+        default_u64: 268_435_456,
+        default_i32: 0,
+        min_u32: 0,
+        max_u32: 0,
+        min_u64: 1_048_576,
+        max_u64: 17_179_869_184,
+        min_i32: 0,
+        max_i32: 0,
+        setter: set_vault_object_limit_bytes,
+    },
+    FieldSpec {
         key_path: "compaction.max_records",
         kind: FieldKind::U32,
         default_u32: 100,
@@ -522,6 +564,8 @@ impl AppConfig {
             placement_headroom: 104_857_600,
             sync_poll_interval: 60_000,
             orphan_safety_window: 86_400_000,
+            vault_decode_limit_bytes: 134_217_728,
+            vault_object_limit_bytes: 268_435_456,
             compaction_max_records: 100,
             compaction_max_age: 604_800_000,
             compaction_keep_snapshots: 3,
@@ -589,6 +633,16 @@ impl AppConfig {
     #[must_use]
     pub fn orphan_safety_window(&self) -> u64 {
         self.orphan_safety_window
+    }
+
+    #[must_use]
+    pub fn vault_decode_limit_bytes(&self) -> u64 {
+        self.vault_decode_limit_bytes
+    }
+
+    #[must_use]
+    pub fn vault_object_limit_bytes(&self) -> u64 {
+        self.vault_object_limit_bytes
     }
 
     #[must_use]

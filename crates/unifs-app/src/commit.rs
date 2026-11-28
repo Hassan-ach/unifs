@@ -11,8 +11,6 @@ use crate::ids::derived_request;
 use crate::objects::VaultStore;
 use crate::state::CoreState;
 
-const DECODE_LIMIT_BYTES: usize = 128 * 1024 * 1024;
-
 pub(crate) async fn load_store(state: &mut CoreState) -> Result<VaultStore, AppError> {
     let master = state.master_account_id()?;
     let provider = state.provider(master)?;
@@ -20,15 +18,26 @@ pub(crate) async fn load_store(state: &mut CoreState) -> Result<VaultStore, AppE
         state.ensure_location(master, unifs_provider_api::LocationKind::Vault).await?;
     let recovery_location =
         state.ensure_location(master, unifs_provider_api::LocationKind::Recovery).await?;
-    Ok(VaultStore { provider, vault_location, recovery_location })
+    Ok(VaultStore {
+        provider,
+        vault_location,
+        recovery_location,
+        max_object_bytes: object_limit(state),
+    })
 }
 
 pub(crate) fn encode_options(state: &CoreState) -> EncodeOptions {
     EncodeOptions::new(state.config.container_segment_size(), state.config.compression_zstd_level())
 }
 
-pub(crate) fn decode_limits() -> DecodeLimits {
-    DecodeLimits::new(DECODE_LIMIT_BYTES)
+pub(crate) fn decode_limits(state: &CoreState) -> DecodeLimits {
+    DecodeLimits::new(
+        usize::try_from(state.config.vault_decode_limit_bytes()).unwrap_or(usize::MAX),
+    )
+}
+
+pub(crate) fn object_limit(state: &CoreState) -> usize {
+    usize::try_from(state.config.vault_object_limit_bytes()).unwrap_or(usize::MAX)
 }
 
 pub(crate) fn ensure_within_decode_limit(bytes: &[u8], limit: usize) -> Result<(), AppError> {
@@ -38,8 +47,11 @@ pub(crate) fn ensure_within_decode_limit(bytes: &[u8], limit: usize) -> Result<(
     Ok(())
 }
 
-pub(crate) fn check_vault_object_size(bytes: &[u8]) -> Result<(), AppError> {
-    ensure_within_decode_limit(bytes, DECODE_LIMIT_BYTES)
+pub(crate) fn check_vault_object_size(state: &CoreState, bytes: &[u8]) -> Result<(), AppError> {
+    ensure_within_decode_limit(
+        bytes,
+        usize::try_from(state.config.vault_decode_limit_bytes()).unwrap_or(usize::MAX),
+    )
 }
 
 pub(crate) fn now(state: &CoreState) -> Result<Timestamp, AppError> {
@@ -118,7 +130,7 @@ async fn apply_contiguous_winners(
             key_version,
             vault_id,
             &bytes,
-            &decode_limits(),
+            &decode_limits(state),
         )?;
         apply_record(state, &record)?;
         state.applied.record(record.revision, winner.name)?;
@@ -218,7 +230,7 @@ async fn commit_ops_inner(
             &encode_options(state),
             &mut state.rng,
         )?;
-        check_vault_object_size(&bytes)?;
+        check_vault_object_size(state, &bytes)?;
         if let Some(operation) = upload {
             mark_vault_commit_in_flight(state, operation, &intent.name.to_string())?;
         }
@@ -262,7 +274,7 @@ async fn commit_ops_inner(
                             &encode_options(state),
                             &mut state.rng,
                         )?;
-                        check_vault_object_size(&reencoded)?;
+                        check_vault_object_size(state, &reencoded)?;
                         uploaded =
                             store.upload_vault_object(&intent.name.to_string(), &reencoded).await?;
                     }
@@ -301,7 +313,7 @@ async fn commit_ops_inner(
                     winner_key_version,
                     vault_id,
                     &bytes,
-                    &decode_limits(),
+                    &decode_limits(state),
                 )?;
                 apply_record(state, &record)?;
                 state.applied.record(record.revision, lost.winner.name)?;

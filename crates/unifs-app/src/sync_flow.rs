@@ -88,7 +88,7 @@ pub(crate) async fn poll_once(state: &mut CoreState) -> Result<(), AppError> {
                     key_version,
                     vault_id,
                     &bytes,
-                    &decode_limits(),
+                    &decode_limits(state),
                 )?;
                 apply_record(state, &record)?;
                 state.applied.record(revision, name)?;

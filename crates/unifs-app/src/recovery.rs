@@ -68,7 +68,7 @@ pub(crate) async fn resolve_upload_commit(
         key_version,
         vault_id,
         &bytes,
-        &decode_limits(),
+        &decode_limits(state),
     )?;
     apply_record(state, &record)?;
     state.applied.record(record.revision, candidate.name)?;

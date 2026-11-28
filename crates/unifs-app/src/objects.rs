@@ -15,13 +15,13 @@ use crate::error::AppError;
 
 const PAGE_SIZE: u64 = 1000;
 const READ_CHUNK: u64 = 8 * 1024 * 1024;
-const MAX_VAULT_OBJECT_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Clone)]
 pub(crate) struct VaultStore {
     pub provider: Arc<dyn StorageProvider>,
     pub vault_location: ProviderObjectId,
     pub recovery_location: ProviderObjectId,
+    pub max_object_bytes: usize,
 }
 
 impl VaultStore {
@@ -44,7 +44,7 @@ impl VaultStore {
     pub(crate) async fn download(&self, object: &ObjectInfo) -> Result<Vec<u8>, AppError> {
         let id =
             ProviderObjectId::parse_bytes(&object.provider_object_id).map_err(AppError::Types)?;
-        download_object(&*self.provider, &id).await
+        download_object(&*self.provider, &id, self.max_object_bytes).await
     }
 
     pub(crate) async fn list_vault(&self) -> Result<Vec<ObjectInfo>, AppError> {
@@ -194,6 +194,7 @@ pub(crate) async fn upload_object(
 pub(crate) async fn download_object(
     provider: &dyn StorageProvider,
     id: &ProviderObjectId,
+    max_bytes: usize,
 ) -> Result<Vec<u8>, AppError> {
     let cancel = CancelFlag::new();
     let mut body = provider.open_download(id, None).await?;
@@ -204,7 +205,7 @@ pub(crate) async fn download_object(
             return Ok(bytes);
         }
         bytes.extend_from_slice(&chunk);
-        if bytes.len() > MAX_VAULT_OBJECT_BYTES {
+        if bytes.len() > max_bytes {
             return Err(AppError::VaultCorrupt);
         }
     }

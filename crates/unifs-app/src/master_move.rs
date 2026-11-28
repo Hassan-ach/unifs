@@ -108,6 +108,7 @@ pub(crate) async fn remove_master(
         provider: target_provider,
         vault_location: target_vault,
         recovery_location: target_recovery,
+        max_object_bytes: crate::commit::object_limit(state),
     };
     state.persist_key_journal(
         request_id,

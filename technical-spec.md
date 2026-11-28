@@ -152,6 +152,8 @@ All values below are defaults loaded from a `config.toml` with in-code fallbacks
 | `compression.zstd_level` | 3 | Vault objects only, never file contents |
 | `thumbnail.max_edge` | 160 px | Budget of at most 8 KiB per thumbnail (see 16, item 6) |
 | `bus.progress_max_rate` | 10 events/s per request | Coalesced |
+| `vault.decode_limit_bytes` | 128 MiB | Maximum decoded vault-object size; the same limit is enforced before encoding |
+| `vault.object_limit_bytes` | 256 MiB | Maximum downloaded vault-object size |
 
 ### 4.6 Async runtime
 

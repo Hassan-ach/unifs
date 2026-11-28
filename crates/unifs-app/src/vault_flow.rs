@@ -200,7 +200,12 @@ pub(crate) async fn create(
             state.ensure_location(master, unifs_provider_api::LocationKind::Vault).await?;
         let recovery_location =
             state.ensure_location(master, unifs_provider_api::LocationKind::Recovery).await?;
-        VaultStore { provider, vault_location, recovery_location }
+        VaultStore {
+            provider,
+            vault_location,
+            recovery_location,
+            max_object_bytes: crate::commit::object_limit(state),
+        }
     };
     ensure_empty_vault_location(&store).await?;
     let vault_id = VaultId::from_uuid(new_uuid(&mut state.rng)?);
@@ -305,7 +310,7 @@ pub(crate) async fn create(
         &encode_options(state),
         &mut state.rng,
     )?;
-    check_vault_object_size(&snapshot_bytes)?;
+    check_vault_object_size(state, &snapshot_bytes)?;
     let initial_lookups = upload_fresh_vault(
         &store,
         &envelope_name,
@@ -382,7 +387,12 @@ async fn store_for(
         state.ensure_location(account_id, unifs_provider_api::LocationKind::Vault).await?;
     let recovery_location =
         state.ensure_location(account_id, unifs_provider_api::LocationKind::Recovery).await?;
-    Ok(VaultStore { provider, vault_location, recovery_location })
+    Ok(VaultStore {
+        provider,
+        vault_location,
+        recovery_location,
+        max_object_bytes: crate::commit::object_limit(state),
+    })
 }
 
 async fn verify_recovery_keys_current(
@@ -401,7 +411,7 @@ async fn verify_recovery_keys_current(
         let Ok(key) = keys.key_for_version(KeyPurpose::Vault, key_version) else {
             return Err(AppError::RecoveryCopyStale);
         };
-        match unifs_vault::decode_snapshot(&name, key, vault_id, &bytes, &decode_limits()) {
+        match unifs_vault::decode_snapshot(&name, key, vault_id, &bytes, &decode_limits(state)) {
             Ok(_) => return Ok(()),
             Err(_) => continue,
         }
@@ -485,7 +495,7 @@ pub(crate) async fn rebuild_from_cloud(
         let Ok(key) = keys.key_for_version(KeyPurpose::Vault, key_version) else {
             continue;
         };
-        match unifs_vault::decode_snapshot(&name, key, vault_id, &bytes, &decode_limits()) {
+        match unifs_vault::decode_snapshot(&name, key, vault_id, &bytes, &decode_limits(state)) {
             Ok(payload) => {
                 snapshot = Some(payload);
                 break;
@@ -524,7 +534,7 @@ pub(crate) async fn rebuild_from_cloud(
             key_version,
             vault_id,
             &bytes,
-            &decode_limits(),
+            &decode_limits(state),
         ) {
             Ok(record) => {
                 winners.insert(revision, winner.name);
@@ -896,7 +906,7 @@ async fn write_rotation_snapshot(
         &encode_options(state),
         &mut state.rng,
     )?;
-    check_vault_object_size(&snapshot_bytes)?;
+    check_vault_object_size(state, &snapshot_bytes)?;
     let uploaded = store.upload_vault_object(&snapshot_name.to_string(), &snapshot_bytes).await?;
     let new_state = unifs_vault::VaultState::from_snapshot(payload)?;
     if let Some(session) = state.session.as_mut() {
@@ -940,7 +950,7 @@ async fn apply_newer_rotation_records(
             key_version,
             vault_id,
             &bytes,
-            &decode_limits(),
+            &decode_limits(state),
         )?;
         apply_record(state, &record)?;
         state.applied.record(record.revision, winner.name)?;
@@ -1407,6 +1417,7 @@ mod tests {
             provider: Arc::new(StaticListing { vault: vault.clone(), vault_items: items }),
             vault_location: vault,
             recovery_location: recovery,
+            max_object_bytes: 256 * 1024 * 1024,
         }
     }
 
