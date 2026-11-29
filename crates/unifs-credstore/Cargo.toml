@@ -15,6 +15,7 @@ name = "unifs_credstore"
 [features]
 default = ["os-keyring"]
 os-keyring = ["dep:keyring"]
+test-util = []
 
 [dependencies]
 thiserror = "2.0.17"

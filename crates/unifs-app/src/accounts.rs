@@ -97,6 +97,57 @@ async fn authorize(
     Ok((display, credentials, provider, info))
 }
 
+fn rollback_new_credential(state: &CoreState, slot: &CredentialSlot) {
+    if let Err(error) = state.credstore.delete(slot) {
+        tracing::warn!(
+            slot = ?slot,
+            code = %error.code(),
+            kind = ?error.kind(),
+            "could not remove an OAuth credential left by a failed connect"
+        );
+    }
+}
+
+fn rollback_reconnect_credential(
+    state: &CoreState,
+    slot: &CredentialSlot,
+    previous: Option<unifs_credstore::SecretBytes>,
+) {
+    let restored = match previous {
+        Some(secret) => state.credstore.store(slot, &secret),
+        None => state.credstore.delete(slot),
+    };
+    if let Err(error) = restored {
+        tracing::warn!(
+            slot = ?slot,
+            code = %error.code(),
+            kind = ?error.kind(),
+            "could not restore the OAuth credential after a failed reconnect"
+        );
+    }
+}
+
+type RuntimeSnapshot = (Option<Arc<dyn StorageProvider>>, LocationIds);
+
+fn snapshot_runtime(state: &CoreState, account_id: AccountId) -> Option<RuntimeSnapshot> {
+    state
+        .accounts
+        .get(&account_id)
+        .map(|runtime| (runtime.provider.clone(), runtime.locations.clone()))
+}
+
+fn rollback_reconnect_runtime(
+    state: &mut CoreState,
+    account_id: AccountId,
+    previous: Option<RuntimeSnapshot>,
+) {
+    if let Some(runtime) = state.accounts.get_mut(&account_id) {
+        let (provider, locations) = previous.unwrap_or((None, LocationIds::default()));
+        runtime.provider = provider;
+        runtime.locations = locations;
+    }
+}
+
 pub(crate) async fn connect(
     state: &mut CoreState,
     provider: ProviderId,
@@ -133,59 +184,70 @@ async fn connect_new(state: &mut CoreState, cancel: CancelFlag) -> Result<Comman
     };
     let secret = unifs_credstore::SecretBytes::new(credentials.bytes().to_vec());
     state.credstore.store(&slot, &secret)?;
-    let factory = state.factory.as_ref().ok_or(AppError::GdriveNotConfigured)?;
-    let provider = factory.restore_with_credential_update(
-        credentials.bytes(),
-        Some(state.credential_updater(slot)),
-    )?;
-    let provider: Arc<dyn StorageProvider> = Arc::from(provider);
-    let (total, used) = quota_fields(info.quota);
-    let record = match state.vault_id {
-        Some(_vault_id) => {
-            let record = AccountRecord {
-                account_id,
-                provider: ProviderId::Gdrive,
-                display_identifier: display.clone(),
-                status: AccountStatus::Active,
-                role: AccountRole::Secondary,
-                total_capacity_bytes: total,
-                used_capacity_bytes: used,
-                provider_references: std::collections::HashMap::new(),
-            };
-            commit_ops(state, vec![VaultOp::AccountAdded { record: record.clone() }]).await?;
-            crate::commit::after_commit(state).await;
-            state.accounts.insert(
-                account_id,
-                AccountRuntime {
-                    record: record.clone(),
-                    provider: Some(provider),
-                    locations: LocationIds::default(),
-                },
-            );
-            emit_status(state, &record);
-            record
-        }
-        None => {
-            state.pending_order.push(account_id);
-            state.pending.insert(
-                account_id,
-                PendingAccount {
+    let outcome = async {
+        let factory = state.factory.as_ref().ok_or(AppError::GdriveNotConfigured)?;
+        let provider = factory.restore_with_credential_update(
+            credentials.bytes(),
+            Some(state.credential_updater(slot)),
+        )?;
+        let provider: Arc<dyn StorageProvider> = Arc::from(provider);
+        let (total, used) = quota_fields(info.quota);
+        let record = match state.vault_id {
+            Some(_vault_id) => {
+                let record = AccountRecord {
+                    account_id,
+                    provider: ProviderId::Gdrive,
                     display_identifier: display.clone(),
-                    provider,
-                    quota: info.quota,
-                    locations: LocationIds::default(),
-                },
-            );
-            AccountRecord {
-                account_id,
-                provider: ProviderId::Gdrive,
-                display_identifier: display,
-                status: AccountStatus::Active,
-                role: AccountRole::Secondary,
-                total_capacity_bytes: total,
-                used_capacity_bytes: used,
-                provider_references: std::collections::HashMap::new(),
+                    status: AccountStatus::Active,
+                    role: AccountRole::Secondary,
+                    total_capacity_bytes: total,
+                    used_capacity_bytes: used,
+                    provider_references: std::collections::HashMap::new(),
+                };
+                commit_ops(state, vec![VaultOp::AccountAdded { record: record.clone() }]).await?;
+                crate::commit::after_commit(state).await;
+                state.accounts.insert(
+                    account_id,
+                    AccountRuntime {
+                        record: record.clone(),
+                        provider: Some(provider),
+                        locations: LocationIds::default(),
+                    },
+                );
+                emit_status(state, &record);
+                record
             }
+            None => {
+                state.pending_order.push(account_id);
+                state.pending.insert(
+                    account_id,
+                    PendingAccount {
+                        display_identifier: display.clone(),
+                        provider,
+                        quota: info.quota,
+                        locations: LocationIds::default(),
+                    },
+                );
+                AccountRecord {
+                    account_id,
+                    provider: ProviderId::Gdrive,
+                    display_identifier: display,
+                    status: AccountStatus::Active,
+                    role: AccountRole::Secondary,
+                    total_capacity_bytes: total,
+                    used_capacity_bytes: used,
+                    provider_references: std::collections::HashMap::new(),
+                }
+            }
+        };
+        Ok::<AccountRecord, AppError>(record)
+    }
+    .await;
+    let record = match outcome {
+        Ok(record) => record,
+        Err(error) => {
+            rollback_new_credential(state, &slot);
+            return Err(error);
         }
     };
     Ok(CommandResult::AccountConnected { account: account_summary(&record) })
@@ -203,41 +265,57 @@ async fn reconnect(
     let vault_id = state.vault_id.ok_or(AppError::VaultNotFound)?;
     let (display, credentials, _, info) = authorize(state, cancel).await?;
     let slot = CredentialSlot::oauth_account(vault_id, account_id);
+    let previous = state.credstore.load(&slot)?;
+    let previous_runtime = snapshot_runtime(state, account_id);
     let secret = unifs_credstore::SecretBytes::new(credentials.bytes().to_vec());
     state.credstore.store(&slot, &secret)?;
-    let factory = state.factory.as_ref().ok_or(AppError::GdriveNotConfigured)?;
-    let provider: Arc<dyn StorageProvider> = Arc::from(factory.restore_with_credential_update(
-        credentials.bytes(),
-        Some(state.credential_updater(slot)),
-    )?);
-    if let Some(runtime) = state.accounts.get_mut(&account_id) {
-        runtime.provider = Some(Arc::clone(&provider));
-        runtime.locations = LocationIds::default();
+    let outcome = async {
+        let factory = state.factory.as_ref().ok_or(AppError::GdriveNotConfigured)?;
+        let provider: Arc<dyn StorageProvider> =
+            Arc::from(factory.restore_with_credential_update(
+                credentials.bytes(),
+                Some(state.credential_updater(slot)),
+            )?);
+        if let Some(runtime) = state.accounts.get_mut(&account_id) {
+            runtime.provider = Some(Arc::clone(&provider));
+            runtime.locations = LocationIds::default();
+        }
+        let (total, used) = quota_fields(info.quota);
+        let patch = AccountRecordPatch {
+            display_identifier: Some(display.clone()),
+            status: Some(AccountStatus::Active),
+            total_capacity_bytes: Some(total),
+            used_capacity_bytes: Some(used),
+            ..AccountRecordPatch::default()
+        };
+        commit_ops(state, vec![VaultOp::AccountUpdated { account_id, patch: patch.clone() }])
+            .await?;
+        crate::commit::after_commit(state).await;
+        let mut record = existing;
+        record.display_identifier = display;
+        record.status = AccountStatus::Active;
+        record.total_capacity_bytes = total;
+        record.used_capacity_bytes = used;
+        state.accounts.insert(
+            account_id,
+            AccountRuntime {
+                record: record.clone(),
+                provider: Some(provider),
+                locations: LocationIds::default(),
+            },
+        );
+        emit_status(state, &record);
+        Ok::<AccountRecord, AppError>(record)
     }
-    let (total, used) = quota_fields(info.quota);
-    let patch = AccountRecordPatch {
-        display_identifier: Some(display.clone()),
-        status: Some(AccountStatus::Active),
-        total_capacity_bytes: Some(total),
-        used_capacity_bytes: Some(used),
-        ..AccountRecordPatch::default()
+    .await;
+    let record = match outcome {
+        Ok(record) => record,
+        Err(error) => {
+            rollback_reconnect_credential(state, &slot, previous);
+            rollback_reconnect_runtime(state, account_id, previous_runtime);
+            return Err(error);
+        }
     };
-    commit_ops(state, vec![VaultOp::AccountUpdated { account_id, patch: patch.clone() }]).await?;
-    crate::commit::after_commit(state).await;
-    let mut record = existing;
-    record.display_identifier = display;
-    record.status = AccountStatus::Active;
-    record.total_capacity_bytes = total;
-    record.used_capacity_bytes = used;
-    state.accounts.insert(
-        account_id,
-        AccountRuntime {
-            record: record.clone(),
-            provider: Some(provider),
-            locations: LocationIds::default(),
-        },
-    );
-    emit_status(state, &record);
     Ok(CommandResult::AccountConnected { account: account_summary(&record) })
 }
 

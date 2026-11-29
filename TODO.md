@@ -1,1 +1,2 @@
 - Run the offline development build with `RUST_LOG=info cargo run -p unifs-desktop --features dev-mock-provider`.
+- Harden post-apply commit failures so a persisted account cannot be left without its OAuth credential.

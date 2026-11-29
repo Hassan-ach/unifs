@@ -43,4 +43,5 @@ unifs-vfs = { path = "../unifs-vfs" }
 
 [dev-dependencies]
 tracing-subscriber = { version = "0.3.23", features = ["fmt"] }
+unifs-credstore = { path = "../unifs-credstore", features = ["test-util"] }
 unifs-testkit = { path = "../unifs-testkit", features = ["test-util"] }
