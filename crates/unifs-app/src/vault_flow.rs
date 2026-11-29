@@ -23,28 +23,22 @@ use crate::commit::{
 use crate::error::AppError;
 use crate::ids::new_uuid;
 use crate::objects::VaultStore;
-use crate::state::{CoreState, VaultSession};
+use crate::state::CoreState;
 use crate::vault_common::{
     argon2_limits, argon2_policy, emit_recovery, emit_sync, emit_unlocked, store_for,
 };
 #[cfg(test)]
 use crate::vault_create::ensure_empty_vault_location;
 use crate::vault_create::prepare_fresh_vault;
-use crate::vault_rebind::{ordered_pending_ids, store_account_id, PreparedRebind, RebindSession};
+use crate::vault_rebind::{ordered_pending_ids, store_account_id, RebindSession};
 #[cfg(test)]
 use crate::vault_rebind::{restore_skipped_secondary, restore_target_credentials};
+use crate::vault_rebuild::{
+    discover_envelope, find_bootstrap_snapshot, prepare_rebuild, PreparedRebuild,
+};
 use crate::vault_recovery::{count_recovery, prune_stale_recovery, verify_recovery_keys_current};
 
 const MAX_ROTATION_CONVERGENCE: u32 = 8;
-
-struct PreparedRebuild {
-    count: u8,
-    truncated: bool,
-    last_revision: unifs_types::VaultRevision,
-    prepared: Vec<PreparedRebind>,
-    session: VaultSession,
-    applied: unifs_sync::AppliedLog,
-}
 
 pub(crate) async fn create(
     state: &mut CoreState,
@@ -130,62 +124,6 @@ pub(crate) async fn create(
     })
 }
 
-async fn discover_envelope(
-    state: &mut CoreState,
-    password: &[u8],
-) -> Result<(unifs_types::AccountId, VaultStore, EnvelopeKeys, EnvelopeRevision), AppError> {
-    let candidates: Vec<unifs_types::AccountId> = if state.vault_id.is_some() {
-        vec![state.master_account_id()?]
-    } else {
-        let mut ids: Vec<_> = state.pending.keys().copied().collect();
-        ids.extend(state.accounts.keys().copied());
-        ids.sort();
-        ids.dedup();
-        ids
-    };
-    let mut last_error = None;
-    let mut saw_envelope = false;
-    for account_id in candidates {
-        let store = match store_for(state, account_id).await {
-            Ok(store) => store,
-            Err(error) => {
-                last_error = Some(error);
-                continue;
-            }
-        };
-        let mut envelopes = store.envelopes().await?;
-        envelopes.sort_by(|left, right| {
-            right
-                .name
-                .revision()
-                .cmp(&left.name.revision())
-                .then_with(|| left.object.created_at.cmp(&right.object.created_at))
-                .then_with(|| left.object.provider_object_id.cmp(&right.object.provider_object_id))
-        });
-        if !envelopes.is_empty() {
-            saw_envelope = true;
-        }
-        for selected in envelopes {
-            let bytes = store.download(&selected.object).await?;
-            match open_envelope(password, &bytes, &argon2_limits(state)) {
-                Ok(opened) => {
-                    let revision = opened.revision();
-                    return Ok((account_id, store, opened.into_keys(), revision));
-                }
-                Err(unifs_crypto::Error::Aead) => continue,
-                Err(error) => return Err(AppError::Crypto(error)),
-            }
-        }
-    }
-    if saw_envelope {
-        Err(AppError::InvalidPassword)
-    } else if let Some(error) = last_error {
-        Err(error)
-    } else {
-        Err(AppError::VaultNotFound)
-    }
-}
-
 pub(crate) async fn rebuild_from_cloud(
     state: &mut CoreState,
     store: &VaultStore,
@@ -200,27 +138,7 @@ pub(crate) async fn rebuild_from_cloud(
             "deferred accounts could not be restored before the vault was rebuilt"
         );
     }
-    let mut snapshot = None;
-    for (name, object) in store.snapshots().await? {
-        let bytes = store.download(&object).await?;
-        let header = unifs_crypto::ContainerHeader::decode(&bytes)?;
-        let vault_id = match state.vault_id {
-            Some(vault_id) => vault_id,
-            None => VaultId::from_uuid(uuid::Uuid::from_bytes(*header.binding_id().as_bytes())),
-        };
-        let key_version = header.key_version();
-        let Ok(key) = keys.key_for_version(KeyPurpose::Vault, key_version) else {
-            continue;
-        };
-        match unifs_vault::decode_snapshot(&name, key, vault_id, &bytes, &decode_limits(state)) {
-            Ok(payload) => {
-                snapshot = Some(payload);
-                break;
-            }
-            Err(_) => continue,
-        }
-    }
-    let snapshot = snapshot.ok_or(AppError::VaultCorrupt)?;
+    let snapshot = find_bootstrap_snapshot(state, store, &keys).await?;
     let vault_id = snapshot.vault_id;
     let master = store_account_id(state, store)?;
     let snapshot_accounts: BTreeMap<_, _> =
@@ -231,87 +149,16 @@ pub(crate) async fn rebuild_from_cloud(
     rebinds.snapshot_finalizations();
     rebinds.capture_key_state(state);
     state.vault_id = Some(vault_id);
-    let rebuilt: Result<PreparedRebuild, AppError> = async {
-        let candidates = store.change_records().await?;
-        let max_revision = candidates
-            .iter()
-            .map(|candidate| candidate.name.revision().0)
-            .max()
-            .unwrap_or(snapshot.revision.0);
-        let mut records = Vec::new();
-        let mut winners = BTreeMap::new();
-        let mut truncated = false;
-        let mut revision = snapshot.revision.0.saturating_add(1);
-        while revision <= max_revision {
-            let Some(winner) =
-                unifs_sync::select_revision_winner(&candidates, VaultRevision(revision))
-            else {
-                truncated = true;
-                break;
-            };
-            let bytes = store.download(&winner.object).await?;
-            let header = unifs_crypto::ContainerHeader::decode(&bytes)?;
-            let key_version = header.key_version();
-            let Ok(key) = keys.key_for_version(KeyPurpose::Vault, key_version) else {
-                truncated = true;
-                break;
-            };
-            match unifs_vault::decode_change_record(
-                &winner.name,
-                key,
-                key_version,
-                vault_id,
-                &bytes,
-                &decode_limits(state),
-            ) {
-                Ok(record) => {
-                    winners.insert(revision, winner.name);
-                    records.push(record);
-                    revision = revision.saturating_add(1);
-                }
-                Err(_) => {
-                    truncated = true;
-                    break;
-                }
-            }
-        }
-        let replay = unifs_vault::replay(&snapshot, &records)?;
-        let last_revision = replay.revision();
-        let at = now(state)?;
-        let count = count_recovery(state, store).await?;
-        let session = VaultSession { state: replay, envelope_revision };
-        let applied = unifs_sync::AppliedLog::new(last_revision, winners)?;
-        let mut prepared = Vec::new();
-        for account_id in rebinds.account_ids() {
-            let record = snapshot_accounts.get(&account_id).ok_or(AppError::AccountNotFound)?;
-            prepared.push(rebinds.prepare_finished(
-                state,
-                account_id,
-                record.role,
-                Some(record),
-            )?);
-        }
-        state.save_keys(&keys)?;
-        let mut sync = state.db.sync_state()?;
-        sync.remote_revision = Some(last_revision);
-        sync.last_poll = Some(at);
-        sync.envelope_revision = Some(envelope_revision);
-        let outcome = state.db.rebuild_with_sync_state(
-            &snapshot,
-            &records,
-            state.device_id,
-            at,
-            Some(&sync),
-        )?;
-        for asset in &outcome.thumbnails {
-            let path = state.settings.cache_dir.join(&asset.thumb_ref);
-            if let Some(parent) = path.parent() {
-                state.files.ensure_dir(parent)?;
-            }
-            state.files.write(&path, &asset.bytes)?;
-        }
-        Ok(PreparedRebuild { count, truncated, last_revision, prepared, session, applied })
-    }
+    let rebuilt = prepare_rebuild(
+        state,
+        store,
+        &keys,
+        envelope_revision,
+        vault_id,
+        &snapshot,
+        &snapshot_accounts,
+        &mut rebinds,
+    )
     .await;
     let prepared_rebuild = match rebuilt {
         Ok(rebuilt) => rebuilt,

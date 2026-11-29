@@ -32,6 +32,7 @@ mod vault_common;
 mod vault_create;
 mod vault_flow;
 mod vault_rebind;
+mod vault_rebuild;
 mod vault_recovery;
 
 #[cfg(test)]
