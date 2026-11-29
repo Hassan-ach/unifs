@@ -6,11 +6,11 @@ use gpui_kit::{
     point, px, size, AppContext as _, Bounds, TestAppContext, WindowBounds, WindowOptions,
 };
 use unifs_protocol::{
-    AccountList, AccountSummary, AccountUsage, CommandResult, ErrorCode, ErrorContext, ErrorDto,
-    FileDetail, FlagReason, FolderListing, GlobalEvent, NodeSummary, Progress, ProgressUnit,
-    ProtocolError, QueryReply, QueryResult, RecoveryKeySet, RecoveryStatusReport, RequestEvent,
-    SecretString, SessionState, SessionStateReport, SettingsSnapshot, StorageStatsReport,
-    SyncState, SyncStateChanged, UnlockMethod, VaultUnlockedEvent,
+    AccountList, AccountSummary, AccountUsage, Command, CommandResult, ErrorCode, ErrorContext,
+    ErrorDto, FileDetail, FlagReason, FolderListing, GlobalEvent, NodeSummary, Progress,
+    ProgressUnit, ProtocolError, QueryReply, QueryResult, RecoveryKeySet, RecoveryStatusReport,
+    RequestEvent, SecretString, SessionState, SessionStateReport, SettingsSnapshot,
+    StorageStatsReport, SyncState, SyncStateChanged, UnlockMethod, VaultUnlockedEvent,
 };
 use unifs_types::{
     AccountId, AccountRole, AccountStatus, EncryptionMode, EnvelopeRevision, ErrorKind, KeyVersion,
@@ -249,7 +249,90 @@ fn connected_accounts_without_a_vault_report_interrupted_onboarding(cx: &mut Tes
 }
 
 #[gpui_kit::test]
-fn a_locked_vault_shows_the_unlock_gate(cx: &mut TestAppContext) {
+fn interrupted_onboarding_offers_reconnect_and_removal(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::NoVault, vec![account()]);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-interrupted");
+    let account_id = account().account_id;
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(format!("boot-reconnect-{account_id}")).is_some());
+        assert!(window.try_find(format!("boot-remove-{account_id}")).is_some());
+        window.click(format!("boot-reconnect-{account_id}"), cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    match &core.commands().first().expect("reconnect command").1 {
+        Command::ConnectAccount { provider, reconnect_account_id } => {
+            assert_eq!(*provider, ProviderId::Gdrive);
+            assert_eq!(*reconnect_account_id, Some(account_id));
+        }
+        other => panic!("unexpected command {other:?}"),
+    }
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click(format!("boot-remove-{account_id}"), cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    assert_eq!(core.commands().len(), 1, "removal waits for confirmation");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("ok", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    match &core.commands().last().expect("remove command").1 {
+        Command::RemoveAccount { account_id: removed } => assert_eq!(*removed, account_id),
+        other => panic!("unexpected command {other:?}"),
+    }
+}
+
+#[gpui_kit::test]
+fn a_successful_boot_reconnect_clears_the_account_error(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::NoVault, vec![account()]);
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-interrupted");
+    let account_id = account().account_id;
+
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Failed(ErrorDto::from_protocol_error(ProtocolError::CommandBusClosed)),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click(format!("boot-reconnect-{account_id}"), cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    assert_eq!(core.commands().len(), 1, "reconnect command was submitted");
+    assert!(cx.update(|cx| view.read(cx).accounts_failure.is_some()));
+
+    script_boot(&core, SessionState::NoVault, vec![account()]);
+    cx.update(|cx| view.update(cx, |view, cx| view.start_boot(cx)));
+    for _ in 0..4 {
+        cx.run_until_parked();
+        core.pump();
+        cx.run_until_parked();
+    }
+    assert!(cx.update(|cx| view.read(cx).accounts_failure.is_none()));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("boot-interrupted").is_some());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn a_locked_vault_shows_the_unlock_gate_with_reconnect(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::Locked, vec![account()]);
     let (handle, _view) = open(cx, &core);
@@ -257,6 +340,25 @@ fn a_locked_vault_shows_the_unlock_gate(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("boot-unlock").value(), Some("Unlock your vault"));
+        assert!(window.try_find(format!("boot-reconnect-{}", account().account_id)).is_some());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn a_locked_vault_hides_actions_the_core_cannot_serve(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let mut disconnected = account();
+    disconnected.status = AccountStatus::Disconnected;
+    let account_id = disconnected.account_id;
+    script_boot(&core, SessionState::Locked, vec![disconnected]);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-unlock");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(format!("boot-reconnect-{account_id}")).is_none());
+        assert!(window.try_find(format!("boot-remove-{account_id}")).is_none());
     })
     .expect("window");
 }

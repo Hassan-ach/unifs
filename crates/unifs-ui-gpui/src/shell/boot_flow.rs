@@ -23,6 +23,7 @@ impl Workspace {
             Ok(data) => {
                 self.boot.set_session(data.session);
                 self.boot.set_accounts(data.accounts);
+                self.accounts_failure = None;
                 if data.session == unifs_protocol::SessionState::Locked {
                     self.unlock_focus_pending = true;
                 }
@@ -96,6 +97,59 @@ impl Workspace {
             cx,
         );
         cx.notify();
+    }
+
+    pub(crate) fn boot_reconnect(
+        &mut self,
+        account: &unifs_protocol::AccountSummary,
+        cx: &mut Context<Self>,
+    ) {
+        self.accounts_failure = None;
+        self.submit(
+            Command::ConnectAccount {
+                provider: account.provider,
+                reconnect_account_id: Some(account.account_id),
+            },
+            Intent::ConnectMoreAccount,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn render_boot_accounts(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let mut view = v_flex().gap_2();
+        let locked = self.boot.session() == Some(unifs_protocol::SessionState::Locked);
+        for account in self.boot.accounts().unwrap_or(&[]) {
+            let account_id = account.account_id;
+            let label = account.display_identifier.clone();
+            let can_reconnect = !locked || account.status == unifs_types::AccountStatus::Active;
+            let mut row =
+                h_flex().gap_2().child(Label::new(label).id(format!("boot-account-{account_id}")));
+            if can_reconnect {
+                let reconnecting = account.clone();
+                row = row.child(
+                    Button::new(format!("boot-reconnect-{account_id}"))
+                        .outline()
+                        .label("Reconnect")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.boot_reconnect(&reconnecting, cx);
+                        })),
+                );
+            }
+            if !locked {
+                let removing = account.clone();
+                row = row.child(
+                    Button::new(format!("boot-remove-{account_id}"))
+                        .danger()
+                        .label("Remove")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.remove_account(removing.clone(), window, cx);
+                        })),
+                );
+            }
+            view = view.child(row);
+        }
+        view.into_any_element()
     }
 
     pub(crate) fn begin_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -335,10 +389,15 @@ impl Workspace {
                         ),
                     )
                     .child(Button::new("boot-restore").outline().label("Restore existing data")),
-            );
+            )
+            .child(self.render_boot_accounts(cx));
         if let Some(failure) = self.onboarding.failure() {
             view =
                 view.child(Alert::error("onboarding-error", SharedString::from(failure.message())));
+        }
+        if let Some(failure) = self.accounts_failure.as_ref() {
+            view = view
+                .child(Alert::error("boot-account-error", SharedString::from(failure.message())));
         }
         view
     }
@@ -430,7 +489,8 @@ impl Workspace {
                 cx.listener(|this, _, window, cx| {
                     this.begin_recovery_unlock(window, cx);
                 }),
-            ));
+            ))
+            .child(self.render_boot_accounts(cx));
         if self.unlock.empty {
             view = view.child(Label::new("Enter your password.").id("unlock-empty"));
         }
@@ -439,6 +499,10 @@ impl Workspace {
         }
         if let Some(failure) = self.unlock.failure.as_ref() {
             view = view.child(Alert::error("unlock-error", SharedString::from(failure.message())));
+        }
+        if let Some(failure) = self.accounts_failure.as_ref() {
+            view = view
+                .child(Alert::error("boot-account-error", SharedString::from(failure.message())));
         }
         view.into_any_element()
     }
