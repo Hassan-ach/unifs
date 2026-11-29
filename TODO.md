@@ -1,0 +1,10 @@
+- [HIGH] `crates/unifs-app/src/vault_flow.rs` is 2,134 lines and `create()`/`rebuild_from_cloud()` remain oversized; extract the credential-rebind orchestration into a dedicated module and reduce those functions to phase calls.
+- [HIGH] Commit `d906a7a` bundled several credential-recovery behaviors into one 1,317-line change; split future work in that area into separately testable work units with one failing test each.
+- [MEDIUM] `crates/unifs-app/src/vault_flow.rs:613-620,864-870` discards vault/recovery object cleanup failures with `let _ = ...`; log the error so orphaned provider objects can be diagnosed.
+- [MEDIUM] `crates/unifs-provider-mock/src/persist.rs:201-221` accepts trailing bytes after the decoded accounts; validate full buffer consumption for consistency with the other format checks (persisted-format change needs approval and a migration test).
+- [MEDIUM] `crates/unifs-provider-mock/src/state.rs:311-338` marks state dirty on every mutable borrow and runs encoding plus `fs::rename` while holding the mutex; consider explicit dirty flags or snapshot comparison.
+- [MEDIUM] `crates/unifs-provider-mock/src/factory.rs:88,104` and `crates/unifs-provider-mock/src/persist.rs:30` use direct filesystem I/O instead of an injected port; acceptable while dev-only, revisit if the mock is promoted beyond debug builds.
+- [LOW] `crates/unifs-app/src/accounts.rs:52` normalizes NFC twice and uses lowercase instead of full Unicode case folding when comparing display identifiers.
+- [LOW] `config.toml.example:60` says `[mock]` is ignored in normal builds, but its values are still parsed and validated; reword to "unused but validated".
+- [LOW] `crates/unifs-desktop/src/main.rs:460-465` asserts after account removal, so a failed assertion skips temporary-directory cleanup; assert before the removal command.
+- [LOW] `crates/unifs-app/tests/bootstrap_onboarding.rs`, `bootstrap_removal.rs`, `bootstrap_restart_reconnect.rs`, and `connect_rollback.rs` use crate-level `allow(dead_code, unused_imports)`; review shared helpers and narrow those allowances where possible.
