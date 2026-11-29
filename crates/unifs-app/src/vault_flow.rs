@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use unifs_credstore::{CredentialSlot, SecretBytes};
 use unifs_crypto::{
@@ -28,13 +27,11 @@ use crate::commit::{
 use crate::error::AppError;
 use crate::ids::new_uuid;
 use crate::objects::VaultStore;
-use crate::state::{
-    credential_update_sink, switching_credential_sink, AccountRuntime, CoreState, LocationIds,
-    VaultSession,
-};
+use crate::state::{credential_update_sink, AccountRuntime, CoreState, LocationIds, VaultSession};
 use crate::vault_rebind::{
-    clone_credential_secret, empty_account_record, locking_guard, ordered_pending_ids,
-    quota_fields, restore_target_credentials, store_account_id,
+    clone_credential_secret, commit_pending_rebind, empty_account_record, finalization_entries,
+    finalize_pending_rebind, ordered_pending_ids, prepare_pending_rebind, quota_fields,
+    restore_target_credentials, rollback_pending_rebind, store_account_id, ReboundCredential,
 };
 
 const MAX_ROTATION_CONVERGENCE: u32 = 8;
@@ -45,17 +42,6 @@ pub(crate) fn argon2_limits(state: &CoreState) -> Argon2Limits {
 
 pub(crate) fn argon2_policy(state: &CoreState) -> Argon2Policy {
     Argon2Policy::from_config(&state.config)
-}
-
-struct ReboundCredential {
-    source: unifs_credstore::CredentialSlot,
-    target: unifs_credstore::CredentialSlot,
-    previous_target: Option<SecretBytes>,
-    migrate: bool,
-    lock: Arc<Mutex<()>>,
-    active: Arc<AtomicBool>,
-    provider: Arc<dyn StorageProvider>,
-    record: AccountRecord,
 }
 
 struct PreparedRebind {
@@ -138,154 +124,6 @@ fn restore_key_state(
     }
     state.key_blob = previous.blob;
     state.credstore_available = previous.available;
-}
-
-fn prepare_pending_rebind(
-    state: &CoreState,
-    vault_id: VaultId,
-    master: unifs_types::AccountId,
-) -> Result<BTreeMap<unifs_types::AccountId, ReboundCredential>, AppError> {
-    let mut rebound = BTreeMap::new();
-    if state.pending.is_empty() {
-        return Ok(rebound);
-    }
-    let factory = state.factory.as_ref().ok_or(AppError::GdriveNotConfigured)?;
-    for account_id in ordered_pending_ids(state) {
-        let bootstrap =
-            unifs_credstore::CredentialSlot::oauth_account(state.bootstrap_vault_id, account_id);
-        let actual = unifs_credstore::CredentialSlot::oauth_account(vault_id, account_id);
-        let Some(bytes) = state.credstore.load(&bootstrap)? else {
-            if account_id == master {
-                return Err(AppError::CredentialMissing);
-            }
-            tracing::warn!(%account_id, "a secondary bootstrap credential is missing and was skipped");
-            continue;
-        };
-        let active = Arc::new(AtomicBool::new(false));
-        let lock = Arc::new(Mutex::new(()));
-        let migrate = bootstrap != actual;
-        let previous_target = if migrate { state.credstore.load(&actual)? } else { None };
-        let update = if migrate {
-            switching_credential_sink(
-                Arc::clone(&state.credstore),
-                bootstrap,
-                actual,
-                Arc::clone(&active),
-                Arc::clone(&lock),
-            )
-        } else {
-            credential_update_sink(Arc::clone(&state.credstore), actual)
-        };
-        let provider = match factory.restore_with_credential_update(bytes.as_bytes(), Some(update))
-        {
-            Ok(provider) => provider,
-            Err(error) => {
-                if account_id == master {
-                    return Err(AppError::Provider(error));
-                }
-                tracing::warn!(
-                    code = error.code(),
-                    %account_id,
-                    "a secondary bootstrap credential could not be restored and was skipped"
-                );
-                continue;
-            }
-        };
-        let display_identifier = state
-            .pending
-            .get(&account_id)
-            .map_or_else(String::new, |pending| pending.display_identifier.clone());
-        let record = state.db.account(account_id)?.unwrap_or_else(|| {
-            empty_account_record(account_id, display_identifier, AccountRole::Secondary, None, None)
-        });
-        rebound.insert(
-            account_id,
-            ReboundCredential {
-                source: bootstrap,
-                target: actual,
-                previous_target,
-                migrate,
-                lock,
-                active,
-                provider: Arc::<dyn StorageProvider>::from(provider),
-                record,
-            },
-        );
-    }
-    Ok(rebound)
-}
-
-fn commit_pending_rebind(
-    state: &CoreState,
-    rebound: &mut BTreeMap<unifs_types::AccountId, ReboundCredential>,
-) -> Result<(), AppError> {
-    let mut committed = Vec::new();
-    for (account_id, rebind) in rebound.iter() {
-        let result = (|| -> Result<(), AppError> {
-            if !rebind.migrate {
-                return Ok(());
-            }
-            let _guard = locking_guard(&rebind.lock);
-            let current =
-                state.credstore.load(&rebind.source)?.ok_or(AppError::CredentialMissing)?;
-            state.credstore.store(&rebind.target, &current)?;
-            rebind.active.store(true, Ordering::SeqCst);
-            Ok(())
-        })();
-        if let Err(error) = result {
-            rollback_pending_rebind(state, rebound, &committed);
-            return Err(error);
-        }
-        committed.push(*account_id);
-    }
-    Ok(())
-}
-
-fn rollback_pending_rebind(
-    state: &CoreState,
-    rebound: &mut BTreeMap<unifs_types::AccountId, ReboundCredential>,
-    committed: &[unifs_types::AccountId],
-) {
-    let mut entries = Vec::new();
-    for account_id in committed {
-        if let Some(rebind) = rebound.get_mut(account_id) {
-            let _guard = locking_guard(&rebind.lock);
-            rebind.active.store(false, Ordering::SeqCst);
-            if rebind.migrate {
-                entries.push((
-                    rebind.target,
-                    rebind.previous_target.as_ref().map(clone_credential_secret),
-                ));
-            }
-        }
-    }
-    restore_target_credentials(state.credstore.as_ref(), &entries);
-}
-
-fn finalization_entries(
-    rebound: &BTreeMap<unifs_types::AccountId, ReboundCredential>,
-) -> Vec<(unifs_credstore::CredentialSlot, Arc<Mutex<()>>)> {
-    rebound
-        .values()
-        .filter(|rebind| rebind.migrate)
-        .map(|rebind| (rebind.source, Arc::clone(&rebind.lock)))
-        .collect()
-}
-
-fn finalize_pending_rebind(
-    state: &CoreState,
-    entries: &[(unifs_credstore::CredentialSlot, Arc<Mutex<()>>)],
-) {
-    for (slot, lock) in entries {
-        let _guard = locking_guard(lock);
-        if let Err(error) = state.credstore.delete(slot) {
-            tracing::warn!(
-                slot = ?slot,
-                code = error.code(),
-                "a bootstrap credential could not be removed after vault creation"
-            );
-        }
-    }
 }
 
 pub(crate) fn clear_bootstrap_metadata(state: &mut CoreState) {
