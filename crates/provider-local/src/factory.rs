@@ -20,7 +20,8 @@ use crate::state::{
     StoredKind, ROOT_NAME,
 };
 
-pub const STATE_FILE_NAME: &str = "mock-state";
+pub const STATE_FILE_NAME: &str = "local-state";
+const LEGACY_STATE_FILE_NAME: &str = "mock-state";
 
 #[derive(Clone)]
 pub struct MockFactory {
@@ -96,6 +97,10 @@ pub fn build_dev_factory_with_reporter(
         validate_capabilities(piece_alignment, ProviderChecksumAlg::Md5, range_reads)?;
     std::fs::create_dir_all(&root).map_err(|_| Error::internal())?;
     let state_path = root.join(STATE_FILE_NAME);
+    let legacy_state = root.join(LEGACY_STATE_FILE_NAME);
+    if !state_path.exists() && legacy_state.exists() {
+        std::fs::rename(&legacy_state, &state_path).map_err(|_| Error::internal())?;
+    }
     let store = crate::object_store::ObjectStore::open(&root, rng)?;
     let (restored, read_failure) = match std::fs::read(&state_path) {
         Ok(bytes) => match crate::persist::decode_metadata(&bytes, &store) {

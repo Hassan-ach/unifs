@@ -85,6 +85,51 @@ fn file_bytes_are_stored_in_one_encrypted_blob_and_not_in_the_state() {
 }
 
 #[test]
+fn a_legacy_state_filename_is_migrated_on_open() {
+    let root = common::temp_root("state-filename");
+    let factory = dev_factory(&root);
+    let (credentials, id) = upload(&factory);
+    drop(factory);
+
+    let current = root.join(STATE_FILE_NAME);
+    let legacy = root.join("mock-state");
+    std::fs::rename(&current, &legacy).expect("rename to legacy filename");
+    assert!(!current.exists());
+
+    let rebuilt = dev_factory(&root);
+    assert!(current.exists());
+    let provider = rebuilt.restore(&credentials).expect("restored after migration");
+    let info = common::block_on(provider.stat(&id)).expect("object survives migration");
+    assert_eq!(info.name.as_slice(), b"secret.txt");
+    let mut body = common::block_on(provider.open_download(&id, None)).expect("download");
+    assert_eq!(
+        common::block_on(body.read_chunk(PLAINTEXT.len() as u64 + 1, &CancelFlag::new()))
+            .expect("bytes survive migration"),
+        PLAINTEXT
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_new_state_file_wins_over_a_legacy_one() {
+    let root = common::temp_root("state-filename-both");
+    let factory = dev_factory(&root);
+    let (credentials, _id) = upload(&factory);
+    drop(factory);
+
+    let current = root.join(STATE_FILE_NAME);
+    let legacy = root.join("mock-state");
+    std::fs::rename(&current, &legacy).expect("rename to legacy filename");
+    std::fs::write(&current, b"newer state").expect("new state file");
+
+    let rebuilt = dev_factory(&root);
+    assert!(rebuilt.restore(&credentials).is_err(), "the newer state file is authoritative");
+    assert_eq!(std::fs::read(&current).expect("new state"), b"newer state");
+    assert!(legacy.exists(), "the legacy file is left untouched");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn an_old_format_state_is_discarded_with_a_diagnostic() {
     let root = common::temp_root("old-state");
     let mut legacy = b"UMCK\x01".to_vec();
