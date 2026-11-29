@@ -12,6 +12,7 @@ use gpui_kit::{
     Window, WindowBounds, WindowOptions,
 };
 use ports::{DesktopClock, DesktopDialogs, DesktopIdentifiers};
+use tracing_subscriber::EnvFilter;
 use unifs_ui_gpui::UiPorts;
 
 #[derive(Debug)]
@@ -95,8 +96,17 @@ fn window_options() -> WindowOptions {
     }
 }
 
+fn init_logging() {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .try_init();
+}
+
 fn show_startup_failure(failure: StartupFailure) -> ! {
-    eprintln!("unifs: {}", failure.detail);
+    tracing::error!(detail = %failure.detail, "startup failed");
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         let detail = failure.detail.clone();
@@ -109,16 +119,22 @@ fn show_startup_failure(failure: StartupFailure) -> ! {
 }
 
 fn main() {
+    init_logging();
     let loaded = unifs_app::load_config();
     for warning in &loaded.warnings {
-        eprintln!("unifs: {}", warning.message());
+        tracing::warn!(
+            path = %warning.path.display(),
+            code = warning.code,
+            key = warning.key.unwrap_or("-"),
+            "configuration warning"
+        );
     }
     let mut builder = unifs_app::UnifsAppBuilder::new().with_config(loaded.config);
     match loaded.gdrive {
         Some(drive) => builder = builder.with_gdrive(drive),
-        None => eprintln!(
-            "unifs: Google Drive is not configured; set gdrive.client_id and gdrive.client_secret in {}",
-            unifs_app::config_path().display()
+        None => tracing::warn!(
+            path = %unifs_app::config_path().display(),
+            "Google Drive is not configured; set gdrive.client_id and gdrive.client_secret"
         ),
     }
     let data = data_dir();
@@ -153,6 +169,12 @@ mod tests {
         let base = std::env::temp_dir().join(format!("unifs-desktop-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&base).expect("base");
         base
+    }
+
+    #[test]
+    fn logging_initialization_is_idempotent() {
+        init_logging();
+        init_logging();
     }
 
     #[test]

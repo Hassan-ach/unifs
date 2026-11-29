@@ -84,7 +84,7 @@ Companion to the *Project Specification & Architecture Blueprint v2.1*. The blue
 | Async runtime, HTTP | `tokio`, `reqwest` (rustls) |
 | Channels | `async-channel`, `async-broadcast`, `futures-channel` (runtime-agnostic) |
 | Serialization | `serde`, `ciborium` (CBOR), `zstd` |
-| Errors, logging | `thiserror`, `tracing`, `tracing-appender` |
+| Errors, logging | `thiserror`, `tracing`, `tracing-appender`, `tracing-subscriber` |
 | SQLite | `rusqlite` (bundled, FTS5), `rusqlite_migration` |
 | Credential store | `keyring` |
 | Secrets in memory | `secrecy`, `zeroize` |
