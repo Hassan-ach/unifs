@@ -341,7 +341,8 @@ Every Drive HTTP response is mapped to a code in the closed catalog of specs/uni
 | 403 | `userRateLimitExceeded` | any | `provider.rate_limited` (short-term rate limit, or daily-cap escalation per 7.2) | RateLimited |
 | 403 | `rateLimitExceeded` | any | `provider.rate_limited` | RateLimited |
 | 403 | `storageQuotaExceeded` | any | `provider.quota_exceeded` (no retry-after; account full) | QuotaExceeded |
-| 403 | `dailyLimitExceeded` or `teamDriveFileLimitExceeded` | any | `provider.daily_limit` (temporarily unavailable; one-hour retry-after unless the server supplies one) | QuotaExceeded |
+| 403 | `dailyLimitExceeded` | any | `provider.daily_limit` (temporarily unavailable; one-hour retry-after unless the server supplies one) | QuotaExceeded |
+| 403 | `teamDriveFileLimitExceeded` | any | `provider.quota_exceeded` (no retry-after; the shared-drive file limit is reached) | QuotaExceeded |
 | 403 | `insufficientPermissions` or `forbidden` | delete | `provider.delete.not_found`, warn-logged | NotFound |
 | 403 | `insufficientPermissions` or `forbidden` | object read or session ops | Contextual `provider.*.not_found` | NotFound |
 | 403 | other | any | `provider.internal` | Bug |
@@ -452,7 +453,7 @@ Behavioural provider-contract cases (upload, resume, download, stat, list, delet
 
 | # | Name | Spec section | Layer | Key cases including edges and failures |
 | --- | --- | --- | --- | --- |
-| 1 | error_kind_mapping | 7.1, 9 | unit | Every row of section 7.1: 401 with single-flight refresh then retry once; 403 with `userRateLimitExceeded` and `rateLimitExceeded` → rate_limited; 403 `storageQuotaExceeded` → quota_exceeded (no retry-after); 403 `dailyLimitExceeded`/`teamDriveFileLimitExceeded` → daily_limit with the escalated retry-after; 403 `insufficientPermissions`/`forbidden` on delete → delete.not_found with warn log; 403 `insufficientPermissions`/`forbidden` on object read → contextual not_found; 403 other → internal; 404 contextual not_found; 404 on session URI → session_missing; 408 → transient; 429 → rate_limited; 5xx → transient; other 4xx → internal; network error → transient; `invalid_grant` → auth.expired; rendered text of every variant contains no sample secret, token, URL, or session URI |
+| 1 | error_kind_mapping | 7.1, 9 | unit | Every row of section 7.1: 401 with single-flight refresh then retry once; 403 with `userRateLimitExceeded` and `rateLimitExceeded` → rate_limited; 403 `storageQuotaExceeded` → quota_exceeded (no retry-after); 403 `dailyLimitExceeded` → daily_limit with the escalated retry-after; 403 `teamDriveFileLimitExceeded` → quota_exceeded without a retry-after; 403 `insufficientPermissions`/`forbidden` on delete → delete.not_found with warn log; 403 `insufficientPermissions`/`forbidden` on object read → contextual not_found; 403 other → internal; 404 contextual not_found; 404 on session URI → session_missing; 408 → transient; 429 → rate_limited; 5xx → transient; other 4xx → internal; network error → transient; `invalid_grant` → auth.expired; rendered text of every variant contains no sample secret, token, URL, or session URI |
 | 2 | credential_format | 5.1, 9 | unit, known-answer | Version-prefixed CBOR round-trip with refresh token only; wipe on drop; `Debug` is `[redacted]`; no `Display`; length 0/1/2/4096/4097; after wipe the byte view is all zeroes |
 | 3 | session_token_format | 5.2, 9 | unit, known-answer | Version-prefixed CBOR round-trip with session URI; wipe on drop; `Debug` is `[redacted]`; length 0/1/2/8192/8193 |
 | 4 | factory_identify_restore_capabilities | 4.1, 4.3, 4.4 | unit | `identify` returns `gdrive`; `restore` with valid blob yields a provider; with empty blob → credentials.empty; with too-long blob → credentials.too_long; with unreadable blob → credentials.rejected; `capabilities` returns alignment 262144, `md5`, range reads supported |
@@ -541,7 +542,7 @@ The following Google behaviours cannot be fully proven with `wiremock`. Each mus
 | Display identifier | Fallback chain: emailAddress → displayName → permissionId; all three absent → provider.internal | default, not overruled |
 | Quota mapping | `limit` absent → Unlimited; `storageQuota` missing → Unknown; pooled org storage reports org-wide figures | technical-spec.md 6.3 |
 | Error mapping | Section 7.1 table; 403 on delete mapped to delete.not_found with warn log | technical-spec.md 6.3; default, not overruled |
-| Daily-cap escalation | Per-account counter ≥ 3 AND streak ≥ 30 minutes → daily_limit with 1-hour retry-after; re-escalates if cap still hit; resets on successful upload | default, not overruled |
+| Daily-cap escalation | Per-account counter ≥ 3 AND streak ≥ 30 minutes → daily_limit with 1-hour retry-after; re-escalates if cap still hit; resets on successful upload. The shared-drive file limit is a non-retryable `provider.quota_exceeded` | default, not overruled |
 | Managed folder | Default name `Unifs` with subfolders Data, Vault, Recovery; configurable; earliest-wins for duplicates; losers left in place | technical-spec.md 6.3, 16 item 15 |
 | Trashed encounters | Folders and objects alike are untrashed on encounter with a warn log; stat, find_by_name and list_page never return or omit them as not_found; untrash failure → provider.transient | default, not overruled |
 | q-string escaping | Backslash and single quote are backslash-escaped inside single-quoted literals; the entire q value is URL-encoded | default, not overruled |
