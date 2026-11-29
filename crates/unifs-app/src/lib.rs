@@ -29,6 +29,7 @@ mod storage_adapters;
 mod sync_flow;
 mod sync_task;
 mod vault_common;
+mod vault_create;
 mod vault_flow;
 mod vault_rebind;
 mod vault_recovery;
