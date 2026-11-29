@@ -144,7 +144,75 @@ async fn account_connection_uses_the_auth_host_and_credential_store() {
         QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
         other => panic!("unexpected reply {other:?}"),
     };
-    assert_eq!(accounts.len(), 0);
+    assert_eq!(accounts.len(), 1);
+    assert_eq!(accounts[0].status, unifs_types::AccountStatus::Active);
+    assert_eq!(accounts[0].role, unifs_types::AccountRole::Secondary);
+}
+
+#[tokio::test]
+async fn a_connected_account_is_pending_again_after_restart() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 1);
+    let connected = harness.submit_and_wait(connect_command()).await;
+    let account_id = match common::completed(&connected) {
+        unifs_protocol::CommandResult::AccountConnected { account } => account.account_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let before = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    assert_eq!(before.len(), 1);
+
+    let restarted = harness.restart(path, 1);
+    let after = match restarted.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].account_id, account_id);
+    match restarted.query(Query::GetSessionState).await {
+        QueryReply::Ok(QueryResult::SessionState(report)) => {
+            assert_eq!(report.state, SessionState::NoVault);
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+    let created = restarted.submit_and_wait(create_command()).await;
+    assert!(matches!(
+        common::completed(&created),
+        unifs_protocol::CommandResult::VaultCreated { .. }
+    ));
+}
+
+#[tokio::test]
+async fn restarting_before_vault_creation_keeps_master_selection_deterministic() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 1);
+    for _ in 0..2 {
+        let connected = harness.submit_and_wait(connect_command()).await;
+        assert!(matches!(
+            common::completed(&connected),
+            unifs_protocol::CommandResult::AccountConnected { .. }
+        ));
+    }
+
+    let restarted = harness.restart(path.clone(), 1);
+    let created = restarted.submit_and_wait(create_command()).await;
+    assert!(matches!(
+        common::completed(&created),
+        unifs_protocol::CommandResult::VaultCreated { .. }
+    ));
+
+    let accounts = match restarted.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    let master = accounts
+        .iter()
+        .find(|account| account.role == unifs_types::AccountRole::Master)
+        .expect("master account");
+    let stored = unifs_db::Database::open(&path).unwrap().accounts().unwrap();
+    assert_eq!(master.account_id, stored[0].account_id);
 }
 
 #[tokio::test]
