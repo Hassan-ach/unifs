@@ -451,7 +451,7 @@ async fn reconnect(
     let record = match outcome {
         Ok(record) => {
             state.deferred.remove(&account_id);
-            crate::vault_flow::clear_bootstrap_metadata(state);
+            crate::vault_rebind::clear_bootstrap_metadata(state);
             record
         }
         Err(error) => {

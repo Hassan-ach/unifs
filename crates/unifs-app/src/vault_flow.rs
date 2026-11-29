@@ -32,8 +32,8 @@ use crate::state::{AccountRuntime, CoreState, LocationIds, VaultSession};
 #[cfg(test)]
 use crate::vault_rebind::restore_skipped_secondary;
 use crate::vault_rebind::{
-    capture_key_state, commit_pending_rebind, empty_account_record, finalization_entries,
-    finalize_pending_rebind, install_finished_rebinds, ordered_pending_ids,
+    capture_key_state, clear_bootstrap_metadata, commit_pending_rebind, empty_account_record,
+    finalization_entries, finalize_pending_rebind, install_finished_rebinds, ordered_pending_ids,
     prepare_finished_rebind, prepare_pending_rebind, quota_fields, restore_key_state,
     restore_target_credentials, rollback_pending_rebind, store_account_id, CredentialRollback,
     PreparedRebind,
@@ -67,37 +67,6 @@ struct PreparedRebuild {
 }
 
 type FreshVaultUpload = (Vec<String>, Vec<ObjectInfo>, Vec<ObjectInfo>);
-
-pub(crate) fn clear_bootstrap_metadata(state: &mut CoreState) {
-    if !state.pending.is_empty() || !state.deferred.is_empty() {
-        return;
-    }
-    let Ok(Some(bootstrap)) = state.db.bootstrap_vault_id() else {
-        return;
-    };
-    if Some(bootstrap) != state.vault_id {
-        let Ok(accounts) = state.db.accounts() else {
-            return;
-        };
-        for record in accounts {
-            let slot = unifs_credstore::CredentialSlot::oauth_account(bootstrap, record.account_id);
-            match state.credstore.load(&slot) {
-                Ok(Some(_)) => return,
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!(
-                        code = error.code(),
-                        "bootstrap credentials could not be checked before clearing metadata"
-                    );
-                    return;
-                }
-            }
-        }
-    }
-    if let Err(error) = state.db.clear_bootstrap_vault_id() {
-        tracing::warn!(code = error.code(), "the bootstrap vault id could not be cleared");
-    }
-}
 
 fn emit_unlocked(state: &CoreState, vault_id: VaultId) {
     let _ = state.global.try_broadcast(GlobalEvent::VaultUnlocked(VaultUnlockedEvent { vault_id }));

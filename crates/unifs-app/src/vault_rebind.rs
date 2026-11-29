@@ -431,3 +431,34 @@ pub(crate) fn install_finished_rebinds(state: &mut CoreState, prepared: Vec<Prep
         );
     }
 }
+
+pub(crate) fn clear_bootstrap_metadata(state: &mut CoreState) {
+    if !state.pending.is_empty() || !state.deferred.is_empty() {
+        return;
+    }
+    let Ok(Some(bootstrap)) = state.db.bootstrap_vault_id() else {
+        return;
+    };
+    if Some(bootstrap) != state.vault_id {
+        let Ok(accounts) = state.db.accounts() else {
+            return;
+        };
+        for record in accounts {
+            let slot = unifs_credstore::CredentialSlot::oauth_account(bootstrap, record.account_id);
+            match state.credstore.load(&slot) {
+                Ok(Some(_)) => return,
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        code = error.code(),
+                        "bootstrap credentials could not be checked before clearing metadata"
+                    );
+                    return;
+                }
+            }
+        }
+    }
+    if let Err(error) = state.db.clear_bootstrap_vault_id() {
+        tracing::warn!(code = error.code(), "the bootstrap vault id could not be cleared");
+    }
+}
