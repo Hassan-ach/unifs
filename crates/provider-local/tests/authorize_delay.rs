@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::task::{Context, Waker};
 
 use provider_api::{Clock, ProviderFactory, QuotaState};
-use provider_mock::{build_dev_factory, MockFactory, AUTHORIZE_CANCEL_POLL_MS};
+use provider_local::{build_dev_factory, MockFactory, AUTHORIZE_CANCEL_POLL_MS};
 
 fn dev_factory(
     clock: Arc<dyn Clock>,

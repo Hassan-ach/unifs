@@ -6,7 +6,7 @@ use provider_api::{
     CancelFlag, LocationKind, MimeType, ObjectName, ProviderFactory, ProviderObjectId,
 };
 
-fn uploaded() -> (provider_mock::MockFactory, Vec<u8>, provider_api::ProviderObjectId) {
+fn uploaded() -> (provider_local::MockFactory, Vec<u8>, provider_api::ProviderObjectId) {
     let factory = common::default_factory(common::clock(0));
     let host = common::TestHost::new(common::clock(0));
     let account = common::block_on(factory.authorize(&host)).expect("account");

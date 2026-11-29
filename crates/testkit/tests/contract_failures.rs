@@ -306,7 +306,7 @@ impl DownloadBody for WrapperBody {
 }
 
 struct WrapperFactory {
-    inner: Arc<provider_mock::MockFactory>,
+    inner: Arc<provider_local::MockFactory>,
     quirk: Quirk,
 }
 
@@ -614,7 +614,7 @@ fn run_failing(op: Op, from: u64) -> testkit::ContractReport {
 }
 
 struct OpFactory {
-    inner: Arc<provider_mock::MockFactory>,
+    inner: Arc<provider_local::MockFactory>,
     cfg: OpConfig,
     counters: Arc<OpCounters>,
 }

@@ -8,7 +8,7 @@ use provider_api::{
 };
 
 struct Setup {
-    factory: provider_mock::MockFactory,
+    factory: provider_local::MockFactory,
     credentials: Vec<u8>,
     id: ProviderObjectId,
 }

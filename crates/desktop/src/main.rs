@@ -166,13 +166,13 @@ mod tests {
     }
 
     struct StableIdentityFactory {
-        inner: Arc<provider_mock::MockFactory>,
+        inner: Arc<provider_local::MockFactory>,
         stable:
             std::sync::Mutex<Option<(provider_api::DisplayIdentifier, provider_api::Credentials)>>,
     }
 
     impl StableIdentityFactory {
-        fn new(inner: Arc<provider_mock::MockFactory>) -> Self {
+        fn new(inner: Arc<provider_local::MockFactory>) -> Self {
             Self { inner, stable: std::sync::Mutex::new(None) }
         }
     }

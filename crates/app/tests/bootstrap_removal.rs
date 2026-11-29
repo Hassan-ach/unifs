@@ -9,7 +9,7 @@ include!("support/bootstrap.rs");
 async fn an_interrupted_account_can_be_removed_before_the_vault_exists() {
     let path = common::temp_database_path();
     let factory = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -49,7 +49,7 @@ async fn an_interrupted_account_can_be_removed_before_the_vault_exists() {
 async fn a_failed_pre_vault_credential_cleanup_keeps_the_account_retryable() {
     let path = common::temp_database_path();
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -100,7 +100,7 @@ async fn a_failed_pre_vault_credential_cleanup_keeps_the_account_retryable() {
 async fn a_failed_source_cleanup_keeps_bootstrap_metadata_for_recovery() {
     let path = common::temp_database_path();
     let factory = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -156,7 +156,7 @@ async fn a_failed_source_cleanup_keeps_bootstrap_metadata_for_recovery() {
 async fn an_unrestorable_vault_credential_keeps_the_bootstrap_fallback() {
     let path = common::temp_database_path();
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -210,7 +210,7 @@ async fn an_unrestorable_vault_credential_keeps_the_bootstrap_fallback() {
 async fn a_stale_bootstrap_credential_is_removed_when_its_account_is_removed() {
     let path = common::temp_database_path();
     let factory = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             2,
             true,
@@ -263,7 +263,7 @@ async fn a_stale_bootstrap_credential_is_removed_when_its_account_is_removed() {
 async fn a_late_failure_after_migration_restores_completed_account_credentials() {
     let path = common::temp_database_path();
     let factory = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             2,
             true,
@@ -313,7 +313,7 @@ async fn a_late_failure_after_migration_restores_completed_account_credentials()
 async fn a_late_failure_leaves_no_partial_vault_or_credential_move() {
     let path = common::temp_database_path();
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             3,
             true,
@@ -377,7 +377,7 @@ async fn a_failed_skipped_secondary_restore_keeps_its_bootstrap_credential() {
     credentials.extend_from_slice(&2_u64.to_be_bytes());
     let factory = Arc::new(FailingAccountRestoreFactory {
         inner: Arc::new(
-            provider_mock::build_factory(
+            provider_local::build_factory(
                 Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
                 2,
                 true,
@@ -433,7 +433,7 @@ async fn a_failed_skipped_secondary_restore_keeps_its_bootstrap_credential() {
 async fn a_failed_removal_tries_both_credential_slots_and_keeps_the_account_retryable() {
     let path = common::temp_database_path();
     let factory = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             2,
             true,

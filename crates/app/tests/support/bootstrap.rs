@@ -16,7 +16,7 @@ use provider_api::{
     ListPage, LocationKind, MimeType, ObjectInfo, ObjectName, PageRequest, ProviderFactory,
     ProviderFuture, ProviderObjectId, QuotaState, StorageProvider, UploadSession, UploadToken,
 };
-use provider_mock::MockFactory;
+use provider_local::MockFactory;
 use support::Clock;
 use testkit::{build_fixed_rng, build_manual_clock};
 use types::{AccountId, EncryptionMode, ProviderId, RequestId, VaultId};

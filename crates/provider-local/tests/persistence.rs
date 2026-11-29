@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use provider_api::{
     LocationKind, MimeType, ObjectName, ProviderFactory, ProviderObjectId, QuotaState, UploadToken,
 };
-use provider_mock::{
+use provider_local::{
     build_dev_factory, build_dev_factory_with_reporter, MockFactory, PersistReporter,
     STATE_FILE_NAME,
 };

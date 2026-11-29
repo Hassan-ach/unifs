@@ -9,7 +9,7 @@ include!("support/bootstrap.rs");
 async fn a_rotated_credential_still_updates_the_vault_slot_after_creation() {
     let path = common::temp_database_path();
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -59,7 +59,7 @@ async fn a_transient_pending_restore_fault_keeps_the_account() {
     let path = common::temp_database_path();
     let clock = Arc::new(build_manual_clock(common::START_MS).expect("clock"));
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::clone(&clock) as Arc<dyn Clock>,
             1,
             true,
@@ -100,7 +100,7 @@ async fn a_transient_pending_restore_fault_keeps_the_account() {
 async fn a_credential_read_fault_can_be_repaired_by_reconnecting() {
     let path = common::temp_database_path();
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -148,7 +148,7 @@ async fn a_credential_read_fault_can_be_repaired_by_reconnecting() {
 async fn a_missing_credential_reports_a_reconnectable_code() {
     let path = common::temp_database_path();
     let factory = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -178,7 +178,7 @@ async fn a_missing_credential_reports_a_reconnectable_code() {
 async fn a_failed_secondary_rebind_does_not_block_vault_creation() {
     let path = common::temp_database_path();
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -215,7 +215,7 @@ async fn a_failed_secondary_rebind_does_not_block_vault_creation() {
 async fn a_failed_credential_commit_leaves_no_partial_vault() {
     let path = common::temp_database_path();
     let factory = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -256,7 +256,7 @@ async fn a_failed_credential_commit_leaves_no_partial_vault() {
 async fn a_bootstrap_account_restored_from_the_vault_slot_uses_the_vault_credential_updater() {
     let path = common::temp_database_path();
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -317,7 +317,7 @@ async fn a_bootstrap_account_restored_from_the_vault_slot_uses_the_vault_credent
 async fn a_credential_rotated_during_bootstrap_restore_reaches_the_vault_slot() {
     let path = common::temp_database_path();
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -370,7 +370,7 @@ async fn a_credential_rotated_during_bootstrap_restore_reaches_the_vault_slot() 
 async fn a_pending_account_survives_a_missing_provider_factory() {
     let path = common::temp_database_path();
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -426,7 +426,7 @@ async fn a_pending_account_survives_a_credential_read_fault() {
     let path = common::temp_database_path();
     let clock = Arc::new(build_manual_clock(common::START_MS).expect("clock"));
     let factory = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::clone(&clock) as Arc<dyn Clock>,
             1,
             true,
@@ -483,7 +483,7 @@ async fn a_credential_read_fault_does_not_orphan_vault_creation() {
     let path = common::temp_database_path();
     let clock = Arc::new(build_manual_clock(common::START_MS).expect("clock"));
     let factory = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::clone(&clock) as Arc<dyn Clock>,
             1,
             true,
@@ -527,7 +527,7 @@ async fn a_failed_credential_rebind_keeps_the_bootstrap_credential() {
     let path = common::temp_database_path();
     let clock = Arc::new(build_manual_clock(common::START_MS).expect("clock"));
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::clone(&clock) as Arc<dyn Clock>,
             1,
             true,
@@ -585,7 +585,7 @@ async fn a_credential_rotated_during_upload_reaches_the_vault_slot() {
     let path = common::temp_database_path();
     let clock = Arc::new(build_manual_clock(common::START_MS).expect("clock"));
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::clone(&clock) as Arc<dyn Clock>,
             1,
             true,
@@ -624,7 +624,7 @@ async fn a_credential_rotated_during_upload_reaches_the_vault_slot() {
 async fn a_failed_second_credential_commit_keeps_both_bootstrap_credentials() {
     let path = common::temp_database_path();
     let factory = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -671,7 +671,7 @@ async fn a_failed_second_credential_commit_keeps_both_bootstrap_credentials() {
 async fn a_failure_after_credential_migration_keeps_the_bootstrap_credential() {
     let path = common::temp_database_path();
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,

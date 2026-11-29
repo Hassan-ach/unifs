@@ -14,7 +14,7 @@ use provider_api::{
     AuthHost, ConnectedAccount, CredentialUpdate, Error as ProviderError, ProviderFactory,
     ProviderFuture, QuotaState, StorageProvider,
 };
-use provider_mock::{build_factory, MockFactory};
+use provider_local::{build_factory, MockFactory};
 use support::Clock;
 use testkit::{build_fixed_rng, build_manual_clock};
 use types::{EncryptionMode, ProviderId, RequestId};

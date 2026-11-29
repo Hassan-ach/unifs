@@ -230,7 +230,7 @@ dependencies = [
  "protocol",
  "provider-api",
  "provider-gdrive",
- "provider-mock",
+ "provider-local",
  "reqwest",
  "serde",
  "storage",
@@ -1608,7 +1608,7 @@ dependencies = [
  "gpui-kit",
  "protocol",
  "provider-api",
- "provider-mock",
+ "provider-local",
  "tracing",
  "tracing-subscriber",
  "types",
@@ -6037,7 +6037,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "provider-mock"
+name = "provider-local"
 version = "0.1.0"
 dependencies = [
  "md-5",
@@ -7340,7 +7340,7 @@ dependencies = [
  "md-5",
  "proptest",
  "provider-api",
- "provider-mock",
+ "provider-local",
  "support",
  "testkit",
  "thiserror 2.0.21",
@@ -7491,7 +7491,7 @@ version = "0.1.0"
 dependencies = [
  "proptest",
  "provider-api",
- "provider-mock",
+ "provider-local",
  "support",
  "testkit",
  "thiserror 2.0.21",
@@ -7642,7 +7642,7 @@ version = "0.1.0"
 dependencies = [
  "md-5",
  "provider-api",
- "provider-mock",
+ "provider-local",
  "support",
  "thiserror 2.0.21",
  "types",

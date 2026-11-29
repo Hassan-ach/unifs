@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
 use provider_api::{AuthHost, CancelFlag, Clock, ProviderFactory, QuotaState, StorageProvider};
-use provider_mock::{build_factory, MockFactory};
+use provider_local::{build_factory, MockFactory};
 use storage::{
     AccountCapacity, AccountSpace, CommitSink, Error, FlagReason, FlagSink, JournalRecord,
     JournalStore, OperationId, ProgressEvent, ProgressSink, Reservation, ReservationStore,

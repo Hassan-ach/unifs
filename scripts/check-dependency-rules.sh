@@ -88,7 +88,7 @@ direct_workspace_deps() {
 }
 
 UI_CRATES=(ui-gpui)
-PROVIDER_IMPL=(provider-gdrive provider-mock)
+PROVIDER_IMPL=(provider-gdrive provider-local)
 ENGINE=(
   types
   support

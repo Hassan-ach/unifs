@@ -9,7 +9,7 @@ include!("support/bootstrap.rs");
 async fn a_transient_vault_restore_fault_does_not_clobber_the_vault_credential() {
     let path = common::temp_database_path();
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -61,7 +61,7 @@ async fn a_transient_vault_restore_fault_does_not_clobber_the_vault_credential()
 async fn a_missing_credential_after_restart_keeps_the_account_reconnectable() {
     let path = common::temp_database_path();
     let factory = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -108,7 +108,7 @@ async fn a_missing_credential_after_restart_keeps_the_account_reconnectable() {
 async fn a_healthy_active_account_can_be_reconnected_while_the_vault_is_locked() {
     let path = common::temp_database_path();
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -157,7 +157,7 @@ async fn a_healthy_active_account_can_be_reconnected_while_the_vault_is_locked()
 async fn a_locked_vault_repair_does_not_rewrite_account_metadata() {
     let path = common::temp_database_path();
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -230,7 +230,7 @@ async fn a_locked_vault_repair_does_not_rewrite_account_metadata() {
 async fn a_locked_vault_repair_rejects_a_different_account_identity() {
     let path = common::temp_database_path();
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -286,7 +286,7 @@ async fn a_locked_vault_repair_rejects_a_different_account_identity() {
 async fn a_vaulted_reconnect_cannot_resurrect_a_stale_bootstrap_credential() {
     let path = common::temp_database_path();
     let factory = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -382,7 +382,7 @@ async fn a_vaulted_reconnect_cannot_resurrect_a_stale_bootstrap_credential() {
 async fn a_disconnected_account_cannot_be_reconnected_while_the_vault_is_locked() {
     let path = common::temp_database_path();
     let factory = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -436,7 +436,7 @@ async fn a_disconnected_account_cannot_be_reconnected_while_the_vault_is_locked(
 async fn a_reconnect_cannot_take_another_accounts_display_identifier() {
     let path = common::temp_database_path();
     let factory = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -498,7 +498,7 @@ async fn a_reconnect_cannot_take_another_accounts_display_identifier() {
 async fn one_bad_deferred_account_does_not_block_vault_creation_for_the_good_account() {
     let path = common::temp_database_path();
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,
@@ -545,7 +545,7 @@ async fn one_bad_deferred_account_does_not_block_vault_creation_for_the_good_acc
 async fn a_deferred_account_can_be_reconnected_after_another_account_creates_the_vault() {
     let path = common::temp_database_path();
     let factory = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::new(build_manual_clock(common::START_MS).expect("clock")) as Arc<dyn Clock>,
             1,
             true,

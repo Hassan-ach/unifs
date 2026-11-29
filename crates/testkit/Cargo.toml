@@ -20,7 +20,7 @@ support = { path = "../support" }
 types = { path = "../types" }
 
 [dev-dependencies]
-provider-mock = { path = "../provider-mock" }
+provider-local = { path = "../provider-local" }
 
 [features]
 test-util = ["support/test-util"]

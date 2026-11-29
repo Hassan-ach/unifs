@@ -8,7 +8,7 @@ use provider_api::{
     validate_object_name, AuthHost, CancelFlag, Clock, ConnectedAccount, LocationKind, MimeType,
     ObjectName, ProviderFactory, ProviderFuture, ProviderObjectId, QuotaState,
 };
-use provider_mock::build_factory;
+use provider_local::build_factory;
 use sync::{change_record_candidate, select_revision_winner, upload_object};
 use testkit::{build_manual_clock, poll_once};
 use types::ProviderTimestamp;
@@ -38,7 +38,7 @@ fn run<T>(future: ProviderFuture<'_, T>) -> Result<T, provider_api::Error> {
     poll_once(future).unwrap()
 }
 
-fn account() -> (provider_mock::MockFactory, ConnectedAccount) {
+fn account() -> (provider_local::MockFactory, ConnectedAccount) {
     let clock = Arc::new(build_manual_clock(1_700_000_000_000).unwrap());
     let factory = build_factory(
         clock.clone(),

@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 
 use provider_api::{AuthHost, CancelFlag, Clock, QuotaState};
-use provider_mock::{build_factory, MockFactory};
+use provider_local::{build_factory, MockFactory};
 use types::Timestamp;
 
 pub const DEFAULT_ALIGNMENT: u64 = 262_144;
@@ -142,7 +142,7 @@ static ROOT_COUNTER: AtomicUsize = AtomicUsize::new(0);
 pub fn temp_root(label: &str) -> std::path::PathBuf {
     let id = ROOT_COUNTER.fetch_add(1, Ordering::SeqCst);
     let path = std::env::temp_dir()
-        .join(format!("unifs-provider-mock-{}-{label}-{id}", std::process::id()));
+        .join(format!("unifs-provider-local-{}-{label}-{id}", std::process::id()));
     std::fs::create_dir_all(&path).expect("test root");
     path
 }
@@ -199,7 +199,7 @@ impl Future for SleepFuture {
     }
 }
 
-impl provider_mock::Sleeper for StepSleeper {
+impl provider_local::Sleeper for StepSleeper {
     fn sleep(&self, millis: u64) -> provider_api::ProviderFuture<'static, ()> {
         {
             let mut state = self.state.lock().expect("sleeper");
@@ -212,7 +212,7 @@ impl provider_mock::Sleeper for StepSleeper {
 
 pub struct ImmediateSleeper;
 
-impl provider_mock::Sleeper for ImmediateSleeper {
+impl provider_local::Sleeper for ImmediateSleeper {
     fn sleep(&self, _millis: u64) -> provider_api::ProviderFuture<'static, ()> {
         Box::pin(std::future::ready(Ok(())))
     }

@@ -17,7 +17,7 @@ use provider_api::{
     PageRequest, ProviderFactory, ProviderFuture, ProviderId, ProviderObjectId, QuotaState,
     StorageProvider, UploadSession, UploadToken,
 };
-use provider_mock::{build_factory, MockFactory};
+use provider_local::{build_factory, MockFactory};
 use testkit::{build_manual_clock, poll_once, ContractInput, ContractReport, Error};
 
 pub const DEFAULT_ALIGNMENT: u64 = 262_144;

@@ -12,7 +12,7 @@ fn finite(total: u64) -> QuotaState {
     QuotaState::Finite { total_bytes: common::DEFAULT_TOTAL, used_bytes: total }
 }
 
-fn factory_with(alignment: u64) -> provider_mock::MockFactory {
+fn factory_with(alignment: u64) -> provider_local::MockFactory {
     common::factory_with(common::clock(0), alignment, true, finite(0))
 }
 

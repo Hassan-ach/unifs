@@ -17,7 +17,7 @@ fn clock_fixture() -> Vec<(i64, &'static str)> {
 
 fn upload_zero_byte(
     millis: i64,
-) -> (provider_mock::MockFactory, provider_api::ObjectInfo, Vec<u8>, provider_api::ProviderObjectId)
+) -> (provider_local::MockFactory, provider_api::ObjectInfo, Vec<u8>, provider_api::ProviderObjectId)
 {
     let factory = common::default_factory(common::clock(millis));
     let host = common::TestHost::new(common::clock(millis));

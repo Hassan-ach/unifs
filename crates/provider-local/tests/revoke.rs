@@ -8,7 +8,7 @@ use provider_api::{
 };
 
 fn uploaded(
-) -> (provider_mock::MockFactory, Vec<u8>, provider_api::ProviderObjectId, Box<dyn StorageProvider>)
+) -> (provider_local::MockFactory, Vec<u8>, provider_api::ProviderObjectId, Box<dyn StorageProvider>)
 {
     let factory = common::default_factory(common::clock(0));
     let host = common::TestHost::new(common::clock(0));

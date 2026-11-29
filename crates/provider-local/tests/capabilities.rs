@@ -3,7 +3,7 @@
 mod common;
 
 use provider_api::{ProviderChecksumAlg, ProviderFactory};
-use provider_mock::MockFactory;
+use provider_local::MockFactory;
 
 fn capabilities(factory: &MockFactory) -> provider_api::Capabilities {
     let host = common::TestHost::new(common::clock(0));
@@ -36,7 +36,7 @@ fn configured_alignment_and_range_flag_are_copied() {
 
 #[test]
 fn zero_alignment_is_rejected_at_construction() {
-    let result = provider_mock::build_factory(
+    let result = provider_local::build_factory(
         common::clock(0),
         0,
         true,

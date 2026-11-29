@@ -1,5 +1,5 @@
 [package]
-name = "provider-mock"
+name = "provider-local"
 description = "In-memory provider with fault injection."
 version.workspace = true
 edition.workspace = true
@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [lib]
-name = "provider_mock"
+name = "provider_local"
 
 [dependencies]
 md-5 = "0.10.6"

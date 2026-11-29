@@ -6,7 +6,7 @@ use provider_api::{ByteRange, CancelFlag, LocationKind, MimeType, ObjectName, Pr
 
 fn uploaded_abc(
     range_reads: bool,
-) -> (provider_mock::MockFactory, Vec<u8>, provider_api::ProviderObjectId) {
+) -> (provider_local::MockFactory, Vec<u8>, provider_api::ProviderObjectId) {
     let factory = common::factory_with(
         common::clock(0),
         common::DEFAULT_ALIGNMENT,

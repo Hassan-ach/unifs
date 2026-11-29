@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use app::{sleep_ms, SystemClock, UnifsAppBuilder};
 use provider_api::{Clock, ProviderFuture, QuotaState};
-use provider_mock::{build_dev_factory_with_reporter, MockFactory, PersistReporter, Sleeper};
+use provider_local::{build_dev_factory_with_reporter, MockFactory, PersistReporter, Sleeper};
 
 use crate::StartupFailure;
 
