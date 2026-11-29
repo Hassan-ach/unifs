@@ -34,6 +34,7 @@ mod vault_flow;
 mod vault_rebind;
 mod vault_rebuild;
 mod vault_recovery;
+mod vault_rotation;
 
 #[cfg(test)]
 mod unit_tests;
