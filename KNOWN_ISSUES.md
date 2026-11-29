@@ -71,7 +71,7 @@ These describe deliberate product behavior or externally observable properties a
 - The OAuth client ID is fixed for the life of the account/build, but it is configurable rather than hard-coded: `config.toml.example:56-58` and the parsing in `crates/app/src/config_file.rs`.
 - Encrypted partial reads cannot detect damage in segments that were not fetched; those are checked on later accesses. Consistent with the decoder at `crates/crypto/src/container.rs:454-479`, which processes only pushed segments.
 - The dev mock uses direct filesystem I/O (`crates/provider-mock/src/persist.rs:30-33`). It is accepted while dev-only, and release builds refuse to enable the `dev-mock-provider` feature (`crates/desktop/src/main.rs:3-7`).
-- UI gaps: no file timestamps, flagged-files list is session-only, no vault export/import, no password-at-every-launch control in the UI, no device identifier in session info, no CLI options, single window with no tray/background mode, and configuration warnings go to stderr (`crates/desktop/src/main.rs:104-110,129-135`). `password_at_launch` exists in the protocol DTO (`crates/protocol/src/dto.rs:115`) and query (`crates/app/src/queries.rs:138-140`) but is not surfaced as a UI setting.
+- UI gaps: no file timestamps, flagged-files list is session-only, no vault export/import, no password-at-every-launch control in the UI, no device identifier in session info, no CLI options, single window with no tray/background mode, and configuration warnings go to stderr (`crates/desktop/src/main.rs:75-82,101-107,132-135`). `password_at_launch` exists in the protocol DTO (`crates/protocol/src/dto.rs:115`) and query (`crates/app/src/queries.rs:138-140`) but is not surfaced as a UI setting.
 
 ---
 
@@ -88,3 +88,4 @@ Checked in the current source; these no longer reproduce as stated.
 - Applied upload journal decode errors ignored — `crates/app/src/commit.rs:147` propagates `journal_codec::decode` with `?`.
 - Upload cleanup failures swallowed in local file handling — `crates/app/src/files.rs:519-548` warn-logs both orphan-part deletion and journal abort failures. Vault-object cleanup is still open as issue 2 above.
 - Credential rotation fire-and-forget — `crates/app/src/vault_rotation.rs:411` now awaits `backup::mirror`; it no longer detaches the task, though the mirror `Result` is still discarded with `let _ =`.
+- Development and normal profiles shared config and database paths — `crates/desktop/src/profile.rs:13-58` now selects profile-specific directories and `crates/desktop/src/main.rs:99-110` loads config and data from the selected profile.

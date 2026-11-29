@@ -6,6 +6,7 @@ compile_error!("dev-mock-provider must never be enabled in a release build");
 #[cfg(any(feature = "dev-mock-provider", test))]
 mod dev_mock;
 mod ports;
+mod profile;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -49,36 +50,6 @@ impl Render for StartupErrorView {
                     .on_click(|_, _, cx| cx.quit()),
             )
     }
-}
-
-fn data_dir() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            return PathBuf::from(local).join("Unifs");
-        }
-        if let Some(appdata) = std::env::var_os("APPDATA") {
-            return PathBuf::from(appdata).join("Unifs");
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join("Library/Application Support/Unifs");
-        }
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
-            if !xdg.is_empty() {
-                return PathBuf::from(xdg).join("unifs");
-            }
-        }
-        if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join(".local/share/unifs");
-        }
-    }
-    std::env::temp_dir().join("unifs")
 }
 
 fn prepare_data_dir(dir: &Path) -> Result<DataPaths, StartupFailure> {
@@ -125,7 +96,8 @@ fn show_startup_failure(failure: StartupFailure) -> ! {
 
 fn main() {
     init_logging();
-    let loaded = app::load_config();
+    let profile = profile::RuntimeProfile::current();
+    let loaded = app::load_config_from(&profile.config_path());
     for warning in &loaded.warnings {
         tracing::warn!(
             path = %warning.path.display(),
@@ -134,7 +106,7 @@ fn main() {
             "configuration warning"
         );
     }
-    let data = data_dir();
+    let data = profile.data_dir();
     let paths = match prepare_data_dir(&data) {
         Ok(paths) => paths,
         Err(failure) => show_startup_failure(failure),
@@ -158,7 +130,7 @@ fn main() {
     match loaded.gdrive {
         Some(drive) => builder = builder.with_gdrive(drive),
         None => tracing::warn!(
-            path = %app::config_path().display(),
+            path = %profile.config_path().display(),
             "Google Drive is not configured; set gdrive.client_id and gdrive.client_secret"
         ),
     }
