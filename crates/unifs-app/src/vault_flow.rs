@@ -29,9 +29,10 @@ use crate::ids::new_uuid;
 use crate::objects::VaultStore;
 use crate::state::{credential_update_sink, AccountRuntime, CoreState, LocationIds, VaultSession};
 use crate::vault_rebind::{
-    clone_credential_secret, commit_pending_rebind, empty_account_record, finalization_entries,
-    finalize_pending_rebind, ordered_pending_ids, prepare_pending_rebind, quota_fields,
-    restore_target_credentials, rollback_pending_rebind, store_account_id, ReboundCredential,
+    capture_key_state, clone_credential_secret, commit_pending_rebind, empty_account_record,
+    finalization_entries, finalize_pending_rebind, ordered_pending_ids, prepare_pending_rebind,
+    quota_fields, restore_key_state, restore_target_credentials, rollback_pending_rebind,
+    store_account_id, ReboundCredential,
 };
 
 const MAX_ROTATION_CONVERGENCE: u32 = 8;
@@ -71,60 +72,6 @@ struct PreparedRebuild {
 type CredentialRollback = Vec<(CredentialSlot, Option<SecretBytes>)>;
 type SkippedRestore = (Option<Arc<dyn StorageProvider>>, CredentialRollback);
 type FreshVaultUpload = (Vec<String>, Vec<ObjectInfo>, Vec<ObjectInfo>);
-
-fn clone_key_blob(blob: &unifs_crypto::SecretBytes) -> unifs_crypto::SecretBytes {
-    unifs_crypto::SecretBytes::from_vec(blob.expose().to_vec())
-}
-
-struct PreviousKeyState {
-    vault_id: Option<VaultId>,
-    slot: CredentialSlot,
-    blob: Option<unifs_crypto::SecretBytes>,
-    blob_for_store: Option<SecretBytes>,
-    available: bool,
-}
-
-fn capture_key_state(state: &CoreState) -> PreviousKeyState {
-    PreviousKeyState {
-        vault_id: state.vault_id,
-        slot: state.key_slot(),
-        blob: state.key_blob.as_ref().map(clone_key_blob),
-        blob_for_store: state
-            .key_blob
-            .as_ref()
-            .map(|blob| SecretBytes::new(blob.expose().to_vec())),
-        available: state.credstore_available,
-    }
-}
-
-fn restore_key_state(
-    state: &mut CoreState,
-    previous: PreviousKeyState,
-    attempted_vault_id: VaultId,
-) {
-    state.vault_id = previous.vault_id;
-    if !state.settings.password_at_launch {
-        let attempted_slot = CredentialSlot::vault_keys(attempted_vault_id);
-        if let Err(error) = state.credstore.delete(&attempted_slot) {
-            tracing::warn!(
-                slot = ?attempted_slot,
-                code = error.code(),
-                "a key blob from a failed vault initialization could not be removed"
-            );
-        }
-        if let Some(blob) = previous.blob_for_store {
-            if let Err(error) = state.credstore.store(&previous.slot, &blob) {
-                tracing::warn!(
-                    slot = ?previous.slot,
-                    code = error.code(),
-                    "the previous key blob could not be restored"
-                );
-            }
-        }
-    }
-    state.key_blob = previous.blob;
-    state.credstore_available = previous.available;
-}
 
 pub(crate) fn clear_bootstrap_metadata(state: &mut CoreState) {
     if !state.pending.is_empty() || !state.deferred.is_empty() {
