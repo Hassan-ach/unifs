@@ -34,10 +34,15 @@ fn account() -> AccountSummary {
 }
 
 fn ports() -> UiPorts {
+    ports_with_provider(ProviderId::Gdrive)
+}
+
+fn ports_with_provider(provider: ProviderId) -> UiPorts {
     UiPorts::new(
         Arc::new(FakeIdentifiers::sequence()),
         Arc::new(FakeDialogs::new()),
         Arc::new(FakeClock::new(1_000)),
+        provider,
     )
 }
 
@@ -680,6 +685,57 @@ fn connecting_an_account_disables_the_action_and_routes_to_the_choice(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn a_local_profile_connect_submits_the_local_provider(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::NoVault, Vec::new());
+    let (handle, _view) = open_with_ports(cx, &core, ports_with_provider(ProviderId::Local));
+    wait_for_surface(cx, &core, handle, "boot-first-use");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("boot-connect", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+
+    match &core.commands().first().expect("connect command").1 {
+        Command::ConnectAccount { provider, reconnect_account_id } => {
+            assert_eq!(*provider, ProviderId::Local);
+            assert_eq!(*reconnect_account_id, None);
+        }
+        other => panic!("unexpected command {other:?}"),
+    }
+}
+
+#[gpui_kit::test]
+fn a_local_profile_connect_more_submits_the_local_provider(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    let (handle, _view) = open_with_ports(cx, &core, ports_with_provider(ProviderId::Local));
+    wait_for_surface(cx, &core, handle, "destination-title");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-2", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "accounts-title");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("accounts-connect", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+
+    match &core.commands().last().expect("connect command").1 {
+        Command::ConnectAccount { provider, reconnect_account_id } => {
+            assert_eq!(*provider, ProviderId::Local);
+            assert_eq!(*reconnect_account_id, None);
+        }
+        other => panic!("unexpected command {other:?}"),
+    }
+}
+
+#[gpui_kit::test]
 fn a_failed_connect_shows_the_catalog_message_and_re_enables_the_action(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::NoVault, Vec::new());
@@ -1181,7 +1237,12 @@ fn moving_the_selected_row_uses_a_lazy_folder_picker(cx: &mut TestAppContext) {
 }
 
 fn ports_with_dialogs(dialogs: Arc<FakeDialogs>) -> UiPorts {
-    UiPorts::new(Arc::new(FakeIdentifiers::sequence()), dialogs, Arc::new(FakeClock::new(1_000)))
+    UiPorts::new(
+        Arc::new(FakeIdentifiers::sequence()),
+        dialogs,
+        Arc::new(FakeClock::new(1_000)),
+        ProviderId::Gdrive,
+    )
 }
 
 fn open_files_view(
@@ -2371,6 +2432,7 @@ fn the_status_bar_shows_time_since_the_last_sync(cx: &mut TestAppContext) {
         Arc::new(FakeIdentifiers::sequence()),
         Arc::new(FakeDialogs::new()),
         clock.clone(),
+        ProviderId::Gdrive,
     );
     let core = FakeCore::new();
     script_boot(&core, SessionState::Unlocked, vec![account()]);

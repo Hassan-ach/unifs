@@ -42,7 +42,7 @@ mod prelude {
         Command, CommandKind, CommandResult, CoreHandle, FlagReason, GlobalEvent, Progress,
         ProtocolError, Query, QueryResult, RequestEvent, SecretString,
     };
-    pub(crate) use types::{EncryptionMode, ProviderId, RequestId, Timestamp};
+    pub(crate) use types::{EncryptionMode, RequestId, Timestamp};
 
     pub(crate) use crate::boot::{self, BootModel, BootSurface};
     pub(crate) use crate::catalog;

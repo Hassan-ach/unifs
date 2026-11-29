@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui_kit::App;
 
-use types::{RequestId, Timestamp};
+use types::{ProviderId, RequestId, Timestamp};
 
 use crate::error::Error;
 
@@ -30,6 +30,7 @@ pub struct UiPorts {
     identifiers: Arc<dyn IdentifierSource>,
     dialogs: Arc<dyn FileDialogs>,
     clock: Arc<dyn Clock>,
+    provider: ProviderId,
 }
 
 impl UiPorts {
@@ -37,8 +38,13 @@ impl UiPorts {
         identifiers: Arc<dyn IdentifierSource>,
         dialogs: Arc<dyn FileDialogs>,
         clock: Arc<dyn Clock>,
+        provider: ProviderId,
     ) -> Self {
-        Self { identifiers, dialogs, clock }
+        Self { identifiers, dialogs, clock, provider }
+    }
+
+    pub fn provider(&self) -> ProviderId {
+        self.provider
     }
 
     pub fn identifiers(&self) -> &Arc<dyn IdentifierSource> {

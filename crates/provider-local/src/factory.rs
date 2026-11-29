@@ -23,6 +23,7 @@ pub const STATE_FILE_NAME: &str = "mock-state";
 #[derive(Clone)]
 pub struct MockFactory {
     pub(crate) state: Arc<Mutex<FactoryState>>,
+    identity: ProviderId,
 }
 
 pub fn build_factory(
@@ -48,6 +49,7 @@ pub fn build_factory(
             persist_failure: None,
             persist_reporter: Arc::new(QuietReporter),
         })),
+        identity: ProviderId::Gdrive,
     })
 }
 
@@ -116,7 +118,7 @@ pub fn build_dev_factory_with_reporter(
         state.account_counter = restored.account_counter;
         state.accounts = restored.accounts;
     }
-    Ok(MockFactory { state: Arc::new(Mutex::new(state)) })
+    Ok(MockFactory { state: Arc::new(Mutex::new(state)), identity: ProviderId::Local })
 }
 
 impl MockFactory {
@@ -362,7 +364,7 @@ impl MockFactory {
 
 impl ProviderFactory for MockFactory {
     fn identify(&self) -> ProviderId {
-        ProviderId::Gdrive
+        self.identity
     }
 
     fn authorize<'a>(&'a self, host: &'a dyn AuthHost) -> ProviderFuture<'a, ConnectedAccount> {

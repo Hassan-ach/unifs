@@ -51,6 +51,7 @@ pub(crate) fn install(
     let shared = Arc::new(factory);
     Ok((
         builder
+            .with_local_database(true)
             .with_provider_factory(Arc::clone(&shared) as Arc<dyn provider_api::ProviderFactory>),
         shared,
     ))

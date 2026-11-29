@@ -72,6 +72,11 @@ fn window_options() -> WindowOptions {
     }
 }
 
+#[cfg(any(feature = "dev-mock-provider", test))]
+const UI_PROVIDER: types::ProviderId = types::ProviderId::Local;
+#[cfg(not(any(feature = "dev-mock-provider", test)))]
+const UI_PROVIDER: types::ProviderId = types::ProviderId::Gdrive;
+
 fn init_logging() {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn"));
     let _ = tracing_subscriber::fmt()
@@ -149,6 +154,7 @@ fn main() {
         Arc::new(DesktopIdentifiers::new()),
         Arc::new(DesktopDialogs),
         Arc::new(DesktopClock),
+        UI_PROVIDER,
     );
     ui_gpui::run(app.handle(), ports);
 }
@@ -268,7 +274,7 @@ mod tests {
             RequestEvent::Completed(CommandResult::AccountConnected { account }) => account,
             other => panic!("unexpected terminal event: {other:?}"),
         };
-        assert_eq!(connected.provider, ProviderId::Gdrive);
+        assert_eq!(connected.provider, ProviderId::Local);
         assert_eq!(factory.account_count(), 1);
 
         let removed =
@@ -319,7 +325,7 @@ mod tests {
 
         submit_command(
             handle,
-            Command::ConnectAccount { provider: types::ProviderId::Gdrive, reconnect_account_id },
+            Command::ConnectAccount { provider: types::ProviderId::Local, reconnect_account_id },
         )
     }
 

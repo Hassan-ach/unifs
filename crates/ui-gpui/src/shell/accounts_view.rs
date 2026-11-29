@@ -5,7 +5,7 @@ impl Workspace {
     pub(crate) fn connect_more(&mut self, cx: &mut Context<Self>) {
         self.accounts_failure = None;
         self.submit(
-            Command::ConnectAccount { provider: ProviderId::Gdrive, reconnect_account_id: None },
+            Command::ConnectAccount { provider: self.ports.provider(), reconnect_account_id: None },
             Intent::ConnectMoreAccount,
             cx,
         );

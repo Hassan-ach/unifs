@@ -92,7 +92,7 @@ impl Workspace {
         }
         self.onboarding.begin_connect();
         self.submit(
-            Command::ConnectAccount { provider: ProviderId::Gdrive, reconnect_account_id: None },
+            Command::ConnectAccount { provider: self.ports.provider(), reconnect_account_id: None },
             Intent::ConnectAccount,
             cx,
         );
