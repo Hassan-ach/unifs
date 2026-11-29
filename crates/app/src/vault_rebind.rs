@@ -14,7 +14,12 @@ use crate::state::{
     credential_update_sink, switching_credential_sink, AccountRuntime, CoreState, LocationIds,
 };
 
+pub(crate) fn active_provider(state: &CoreState) -> Result<ProviderId, AppError> {
+    state.factory.as_ref().map(|factory| factory.identify()).ok_or(AppError::GdriveNotConfigured)
+}
+
 pub(crate) fn empty_account_record(
+    provider: ProviderId,
     account_id: AccountId,
     display: String,
     role: AccountRole,
@@ -23,7 +28,7 @@ pub(crate) fn empty_account_record(
 ) -> AccountRecord {
     AccountRecord {
         account_id,
-        provider: ProviderId::Gdrive,
+        provider,
         display_identifier: display,
         status: AccountStatus::Active,
         role,
@@ -164,9 +169,17 @@ pub(crate) fn prepare_pending_rebind(
             .pending
             .get(&account_id)
             .map_or_else(String::new, |pending| pending.display_identifier.clone());
-        let record = state.db.account(account_id)?.unwrap_or_else(|| {
-            empty_account_record(account_id, display_identifier, AccountRole::Secondary, None, None)
-        });
+        let record = match state.db.account(account_id)? {
+            Some(record) => record,
+            None => empty_account_record(
+                active_provider(state)?,
+                account_id,
+                display_identifier,
+                AccountRole::Secondary,
+                None,
+                None,
+            ),
+        };
         rebound.insert(
             account_id,
             ReboundCredential {
@@ -401,16 +414,20 @@ pub(crate) fn prepare_finished_rebind(
             let (provider, rollback) = restore_skipped_secondary(state, account_id)?;
             skipped_rollbacks.extend(rollback);
             let record = record.cloned().or_else(|| state.db.account(account_id).ok().flatten());
-            let record = record.unwrap_or_else(|| {
-                let (total, used) = quota_fields(pending.quota);
-                empty_account_record(
-                    account_id,
-                    pending.display_identifier.clone(),
-                    role,
-                    total,
-                    used,
-                )
-            });
+            let record = match record {
+                Some(record) => record,
+                None => {
+                    let (total, used) = quota_fields(pending.quota);
+                    empty_account_record(
+                        active_provider(state)?,
+                        account_id,
+                        pending.display_identifier.clone(),
+                        role,
+                        total,
+                        used,
+                    )
+                }
+            };
             (record, provider)
         }
     };

@@ -21,7 +21,9 @@ use crate::objects::VaultStore;
 use crate::ports::AppRng;
 use crate::state::{AccountRuntime, CoreState, LocationIds, VaultSession};
 use crate::vault_common::{argon2_limits, argon2_policy, emit_recovery, emit_sync, emit_unlocked};
-use crate::vault_rebind::{empty_account_record, quota_fields, PreparedRebind, RebindSession};
+use crate::vault_rebind::{
+    active_provider, empty_account_record, quota_fields, PreparedRebind, RebindSession,
+};
 
 pub(crate) type FreshVaultUpload = (Vec<String>, Vec<ObjectInfo>, Vec<ObjectInfo>);
 
@@ -158,6 +160,7 @@ pub(crate) async fn prepare_fresh_vault(
             AccountRole::Secondary
         };
         records.push(empty_account_record(
+            active_provider(state)?,
             *account_id,
             pending.display_identifier.clone(),
             role,

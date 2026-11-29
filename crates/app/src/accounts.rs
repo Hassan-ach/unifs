@@ -201,7 +201,7 @@ pub(crate) async fn connect(
     let Some(factory) = state.factory.as_ref() else {
         return Err(AppError::GdriveNotConfigured);
     };
-    if provider != ProviderId::Gdrive || factory.identify() != ProviderId::Gdrive {
+    if provider != factory.identify() {
         return Err(AppError::UnsupportedProvider);
     }
     if state.vault_id.is_some() && state.session.is_none() {
@@ -251,6 +251,7 @@ async fn connect_new(state: &mut CoreState, cancel: CancelFlag) -> Result<Comman
     state.credstore.store(&slot, &secret)?;
     let outcome = async {
         let factory = state.factory.as_ref().ok_or(AppError::GdriveNotConfigured)?;
+        let provider_id = factory.identify();
         let provider = factory.restore_with_credential_update(
             credentials.bytes(),
             Some(state.credential_updater(slot)),
@@ -261,7 +262,7 @@ async fn connect_new(state: &mut CoreState, cancel: CancelFlag) -> Result<Comman
             Some(_vault_id) => {
                 let record = AccountRecord {
                     account_id,
-                    provider: ProviderId::Gdrive,
+                    provider: provider_id,
                     display_identifier: display.clone(),
                     status: AccountStatus::Active,
                     role: AccountRole::Secondary,
@@ -285,7 +286,7 @@ async fn connect_new(state: &mut CoreState, cancel: CancelFlag) -> Result<Comman
             None => {
                 let record = AccountRecord {
                     account_id,
-                    provider: ProviderId::Gdrive,
+                    provider: provider_id,
                     display_identifier: display.clone(),
                     status: AccountStatus::Active,
                     role: AccountRole::Secondary,
@@ -326,6 +327,10 @@ async fn reconnect(
     cancel: CancelFlag,
 ) -> Result<CommandResult, AppError> {
     let existing = state.db.account(account_id)?.ok_or(AppError::AccountNotFound)?;
+    let active = state.factory.as_ref().ok_or(AppError::GdriveNotConfigured)?.identify();
+    if existing.provider != active {
+        return Err(AppError::UnsupportedProvider);
+    }
     let locked_repair = state.vault_id.is_some() && state.session.is_none();
     let (slot, bootstrap) = match state.vault_id {
         Some(vault_id) => {

@@ -4,7 +4,7 @@ Every entry below was checked against the source in this tree at `HEAD 630536f`,
 
 Accepted-by-design limitations are listed separately and are **not** counted as issues.
 
-**Count: 14 open issues** (1 medium maintainability, 13 low).
+**Count: 15 open issues** (1 medium maintainability, 14 low).
 
 ---
 
@@ -49,6 +49,8 @@ Impact: these phase implementations are hard to review and reason about; the fil
 **13. Container `split_off` copies the remaining buffer for every complete segment** — `crates/crypto/src/container.rs:399-400` (encoder `push`) and `:473-474` (decoder `push`) call `split_off` on each iteration, copying all remaining bytes each time. Work within one push/fill is quadratic in the number of segments. The header `split_off` at `:464` is one-time and unrelated.
 
 **14. Poisoned DB lock in query path reports the wrong error code** — `crates/app/src/queries.rs:126` (`QueryContext::with_db`) maps a poisoned lock to `AppError::InvalidErrorCode`, which renders as `app.error.code_invalid` (`crates/app/src/error.rs:171`), while the unavailable-database code is `app.database.unavailable` (`:134`). Other query locks already map correctly at `crates/app/src/queries.rs:143,148`; the existing test at `:373-392` covers only `session_state`, not `with_db`. Related: the registry lock at `crates/app/src/ops.rs:75` still maps to `InvalidErrorCode`, while the DB lock at `crates/app/src/ops.rs:84` is correct.
+
+**15. The dev profile still runs against the cloud database and the mock still advertises Google Drive** — `crates/app/src/builder.rs:108` adds `with_local_database`, and `crates/app/tests/local_provider.rs` exercises it, but no production caller enables it: `crates/desktop/src/main.rs:114-137` builds with the cloud database. `crates/provider-mock/src/factory.rs:365` returns `ProviderId::Gdrive`, so a dev build still creates Gdrive-labelled accounts and cannot be used to exercise the local profile end to end. Local accounts are currently reachable only through test wrapper factories. The builder also does not check that `with_local_database` agrees with the installed factory identity; a fresh local DB paired with a Gdrive factory fails later as a generic DB constraint error rather than `app.provider.unsupported`. The crate/feature/config rename and the local object-store rewrite are the remaining steps.
 
 ---
 
