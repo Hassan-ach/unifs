@@ -23,6 +23,7 @@ mod ports;
 mod progress;
 mod queries;
 mod recovery;
+mod sleep;
 mod state;
 mod storage_adapters;
 mod sync_flow;
@@ -40,6 +41,7 @@ pub use ports::{
     SystemFiles, SystemRng, VideoFrameDecoder, WriteHandle,
 };
 pub use recovery::RecoveryReport;
+pub use sleep::sleep_ms;
 
 pub fn encode_storage_journal(record: &unifs_storage::JournalRecord) -> Result<Vec<u8>, AppError> {
     journal_codec::encode(record)

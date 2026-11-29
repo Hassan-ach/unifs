@@ -1,5 +1,10 @@
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
+#[cfg(all(feature = "dev-mock-provider", not(debug_assertions)))]
+compile_error!("dev-mock-provider must never be enabled in a release build");
+
+#[cfg(any(feature = "dev-mock-provider", test))]
+mod dev_mock;
 mod ports;
 
 use std::path::{Path, PathBuf};
@@ -129,7 +134,27 @@ fn main() {
             "configuration warning"
         );
     }
+    let data = data_dir();
+    let paths = match prepare_data_dir(&data) {
+        Ok(paths) => paths,
+        Err(failure) => show_startup_failure(failure),
+    };
     let mut builder = unifs_app::UnifsAppBuilder::new().with_config(loaded.config);
+    #[cfg(feature = "dev-mock-provider")]
+    {
+        let (installed, factory) =
+            match dev_mock::install(builder, &data, loaded.mock_authorize_delay_ms) {
+                Ok(installed) => installed,
+                Err(failure) => show_startup_failure(failure),
+            };
+        tracing::warn!(
+            accounts = factory.account_count(),
+            delay_ms = loaded.mock_authorize_delay_ms,
+            "dev mock provider is active; this build is not for release"
+        );
+        builder = installed;
+    }
+    #[cfg(not(feature = "dev-mock-provider"))]
     match loaded.gdrive {
         Some(drive) => builder = builder.with_gdrive(drive),
         None => tracing::warn!(
@@ -137,11 +162,6 @@ fn main() {
             "Google Drive is not configured; set gdrive.client_id and gdrive.client_secret"
         ),
     }
-    let data = data_dir();
-    let paths = match prepare_data_dir(&data) {
-        Ok(paths) => paths,
-        Err(failure) => show_startup_failure(failure),
-    };
     builder = builder.with_database_path(Some(paths.database)).with_cache_dir(paths.cache);
     let app = match builder.build() {
         Ok(app) => app,
@@ -195,6 +215,44 @@ mod tests {
         let error = prepare_data_dir(&blocker.join("data")).expect_err("must fail");
         assert!(error.detail.contains(&blocker.join("data").display().to_string()));
         assert!(error.detail.contains("could not be created or opened"));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn the_desktop_build_connects_a_mock_account_through_the_real_core() {
+        use unifs_protocol::{Command, CommandEnvelope, CommandResult, RequestEvent};
+        use unifs_types::ProviderId;
+
+        let base = temp_base();
+        let data = base.join("data");
+        let paths = prepare_data_dir(&data).expect("directory");
+        let builder = unifs_app::UnifsAppBuilder::new()
+            .with_database_path(Some(paths.database))
+            .with_cache_dir(paths.cache);
+        let (builder, factory) = dev_mock::install(builder, &data, 0).expect("mock provider");
+        let app = builder.build().expect("app");
+        let handle = app.handle();
+        let request_id = unifs_types::RequestId::from_uuid(uuid::Uuid::new_v4());
+        let command = handle
+            .submit(CommandEnvelope::new(
+                request_id,
+                Command::ConnectAccount {
+                    provider: ProviderId::Gdrive,
+                    reconnect_account_id: None,
+                },
+            ))
+            .expect("submit");
+        let events = command.event_receiver();
+        assert!(matches!(events.recv_blocking(), Ok(RequestEvent::Accepted)));
+        let terminal = events.recv_blocking().expect("terminal event");
+        let connected = match terminal {
+            RequestEvent::Completed(CommandResult::AccountConnected { account }) => account,
+            other => panic!("unexpected terminal event: {other:?}"),
+        };
+        assert_eq!(connected.provider, ProviderId::Gdrive);
+        assert_eq!(factory.account_count(), 1);
+        drop(app);
+        drop(factory);
         let _ = std::fs::remove_dir_all(base);
     }
 }

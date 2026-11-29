@@ -1,4 +1,6 @@
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::io::ErrorKind;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use unifs_provider_api::{
     earliest_objects, validate_capabilities, validate_credentials, validate_display_identifier,
@@ -8,12 +10,15 @@ use unifs_provider_api::{
 };
 
 use crate::clock::stamp_from_clock;
+use crate::diagnostics::{PersistReporter, QuietReporter};
 use crate::faults::Arm;
 use crate::provider::MockProvider;
+use crate::sleeper::{Sleeper, AUTHORIZE_CANCEL_POLL_MS};
 use crate::state::{
-    credential_bytes, md5_checksum, parse_credential, Account, FactoryState, ROOT_NAME,
+    credential_bytes, md5_checksum, parse_credential, Account, FactoryState, StateGuard, ROOT_NAME,
 };
-use crate::support::ready;
+
+pub const STATE_FILE_NAME: &str = "mock-state";
 
 #[derive(Clone)]
 pub struct MockFactory {
@@ -37,13 +42,93 @@ pub fn build_factory(
             account_counter: 0,
             accounts: Vec::new(),
             authorize_arm: None,
+            authorize_delay_ms: 0,
+            sleeper: None,
+            persist: None,
+            persist_failure: None,
+            persist_reporter: Arc::new(QuietReporter),
         })),
     })
 }
 
+pub fn build_dev_factory(
+    clock: Arc<dyn Clock>,
+    piece_alignment: u64,
+    range_reads: bool,
+    initial_quota: QuotaState,
+    root: PathBuf,
+    authorize_delay_ms: u64,
+    sleeper: Arc<dyn Sleeper>,
+) -> Result<MockFactory, Error> {
+    build_dev_factory_with_reporter(
+        clock,
+        piece_alignment,
+        range_reads,
+        initial_quota,
+        root,
+        authorize_delay_ms,
+        sleeper,
+        Arc::new(QuietReporter),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_dev_factory_with_reporter(
+    clock: Arc<dyn Clock>,
+    piece_alignment: u64,
+    range_reads: bool,
+    initial_quota: QuotaState,
+    root: PathBuf,
+    authorize_delay_ms: u64,
+    sleeper: Arc<dyn Sleeper>,
+    persist_reporter: Arc<dyn PersistReporter>,
+) -> Result<MockFactory, Error> {
+    let capabilities =
+        validate_capabilities(piece_alignment, ProviderChecksumAlg::Md5, range_reads)?;
+    std::fs::create_dir_all(&root).map_err(|_| Error::internal())?;
+    let state_path = root.join(STATE_FILE_NAME);
+    let mut state = FactoryState {
+        clock,
+        alignment: capabilities.piece_alignment,
+        range_reads: capabilities.range_reads,
+        initial_quota,
+        account_counter: 0,
+        accounts: Vec::new(),
+        authorize_arm: None,
+        authorize_delay_ms,
+        sleeper: Some(sleeper),
+        persist: Some(state_path.clone()),
+        persist_failure: None,
+        persist_reporter,
+    };
+    let restored = match std::fs::read(&state_path) {
+        Ok(bytes) => crate::persist::decode(&bytes),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => {
+            let message =
+                format!("mock state could not be read from {}: {error}", state_path.display());
+            state.persist_reporter.report(&message);
+            state.persist_failure = Some(message);
+            None
+        }
+    };
+    if let Some(restored) = restored {
+        state.account_counter = restored.account_counter;
+        state.accounts = restored.accounts;
+    }
+    Ok(MockFactory { state: Arc::new(Mutex::new(state)) })
+}
+
 impl MockFactory {
-    pub(crate) fn lock(&self) -> Result<MutexGuard<'_, FactoryState>, Error> {
-        self.state.lock().map_err(|_| Error::internal())
+    pub(crate) fn lock(&self) -> Result<StateGuard<'_>, Error> {
+        self.state.lock().map(StateGuard::new).map_err(|_| Error::internal())
+    }
+    pub fn account_count(&self) -> usize {
+        self.lock().map_or(0, |state| state.accounts.len())
+    }
+
+    pub fn persist_error(&self) -> Option<String> {
+        self.lock().ok().and_then(|state| state.persist_failure.clone())
     }
 
     pub fn insert_folder(
@@ -281,7 +366,7 @@ impl ProviderFactory for MockFactory {
     }
 
     fn authorize<'a>(&'a self, host: &'a dyn AuthHost) -> ProviderFuture<'a, ConnectedAccount> {
-        ready(self.authorize_impl(host))
+        Box::pin(self.authorize_impl(host))
     }
 
     fn restore(&self, credentials: &[u8]) -> Result<Box<dyn StorageProvider>, Error> {
@@ -297,7 +382,8 @@ impl ProviderFactory for MockFactory {
 }
 
 impl MockFactory {
-    fn authorize_impl(&self, host: &dyn AuthHost) -> Result<ConnectedAccount, Error> {
+    async fn authorize_impl(&self, host: &dyn AuthHost) -> Result<ConnectedAccount, Error> {
+        self.await_authorize_delay(host).await?;
         let mut state = self.lock()?;
         if host.cancel_flag().is_cancelled() {
             return Err(Error::cancelled());
@@ -340,5 +426,33 @@ impl MockFactory {
             credentials,
             provider: Box::new(MockProvider::new(self.clone(), number)),
         })
+    }
+
+    async fn await_authorize_delay(&self, host: &dyn AuthHost) -> Result<(), Error> {
+        let start = host.clock().now().map_err(|_| Error::internal())?;
+        let (delay_ms, sleeper) = {
+            let state = self.lock()?;
+            (state.authorize_delay_ms, state.sleeper.clone())
+        };
+        if delay_ms == 0 {
+            return Ok(());
+        }
+        let sleeper = sleeper.ok_or_else(Error::internal)?;
+        let delay = i64::try_from(delay_ms).map_err(|_| Error::internal())?;
+        let deadline = start.unix_ms.saturating_add(delay);
+        loop {
+            if host.cancel_flag().is_cancelled() {
+                return Err(Error::cancelled());
+            }
+            let now = host.clock().now().map_err(|_| Error::internal())?;
+            if now.unix_ms >= deadline {
+                return Ok(());
+            }
+            let remaining = (deadline - now.unix_ms).max(1);
+            let chunk = u64::try_from(remaining)
+                .map_err(|_| Error::internal())?
+                .min(AUTHORIZE_CANCEL_POLL_MS);
+            sleeper.sleep(chunk).await?;
+        }
     }
 }

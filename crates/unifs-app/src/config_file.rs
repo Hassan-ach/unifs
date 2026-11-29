@@ -25,8 +25,12 @@ impl ConfigWarning {
 pub struct LoadedConfig {
     pub config: AppConfig,
     pub gdrive: Option<GDriveConfig>,
+    pub mock_authorize_delay_ms: u64,
     pub warnings: Vec<ConfigWarning>,
 }
+
+const MOCK_AUTHORIZE_DELAY_DEFAULT_MS: u64 = 3_000;
+const MOCK_AUTHORIZE_DELAY_MAX_MS: u64 = 3_600_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ValueKind {
@@ -100,6 +104,7 @@ pub fn load_config_from(path: &Path) -> LoadedConfig {
             return LoadedConfig {
                 config: AppConfig::defaults(),
                 gdrive: None,
+                mock_authorize_delay_ms: MOCK_AUTHORIZE_DELAY_DEFAULT_MS,
                 warnings: Vec::new(),
             };
         }
@@ -107,6 +112,7 @@ pub fn load_config_from(path: &Path) -> LoadedConfig {
             return LoadedConfig {
                 config: AppConfig::defaults(),
                 gdrive: None,
+                mock_authorize_delay_ms: MOCK_AUTHORIZE_DELAY_DEFAULT_MS,
                 warnings: vec![ConfigWarning {
                     path: path.to_path_buf(),
                     key: None,
@@ -125,6 +131,7 @@ fn parse_config(path: &Path, text: &str) -> LoadedConfig {
             return LoadedConfig {
                 config: AppConfig::defaults(),
                 gdrive: None,
+                mock_authorize_delay_ms: MOCK_AUTHORIZE_DELAY_DEFAULT_MS,
                 warnings: vec![ConfigWarning {
                     path: path.to_path_buf(),
                     key: None,
@@ -177,7 +184,42 @@ fn parse_config(path: &Path, text: &str) -> LoadedConfig {
         }
     };
     let gdrive = drive_identity(path, &supplied, &mut warnings);
-    LoadedConfig { config, gdrive, warnings }
+    let mock_authorize_delay_ms = mock_authorize_delay(path, &supplied, &mut warnings);
+    LoadedConfig { config, gdrive, mock_authorize_delay_ms, warnings }
+}
+
+fn mock_authorize_delay(
+    path: &Path,
+    supplied: &BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<ConfigWarning>,
+) -> u64 {
+    let Some(value) = supplied.get("mock.authorize_delay_ms") else {
+        return MOCK_AUTHORIZE_DELAY_DEFAULT_MS;
+    };
+    let out_of_range = |warnings: &mut Vec<ConfigWarning>| {
+        warnings.push(ConfigWarning {
+            path: path.to_path_buf(),
+            key: Some("mock.authorize_delay_ms"),
+            code: "support.config.out_of_range",
+        });
+    };
+    let toml::Value::Integer(number) = value else {
+        warnings.push(ConfigWarning {
+            path: path.to_path_buf(),
+            key: Some("mock.authorize_delay_ms"),
+            code: "support.config.invalid_type",
+        });
+        return MOCK_AUTHORIZE_DELAY_DEFAULT_MS;
+    };
+    let Ok(millis) = u64::try_from(*number) else {
+        out_of_range(warnings);
+        return MOCK_AUTHORIZE_DELAY_DEFAULT_MS;
+    };
+    if millis > MOCK_AUTHORIZE_DELAY_MAX_MS {
+        out_of_range(warnings);
+        return MOCK_AUTHORIZE_DELAY_DEFAULT_MS;
+    }
+    millis
 }
 
 fn apply_cross_key_rules(
@@ -399,5 +441,46 @@ mod tests {
     #[test]
     fn the_config_path_is_the_os_config_directory() {
         assert_eq!(config_path().file_name().and_then(|name| name.to_str()), Some("config.toml"));
+    }
+
+    #[test]
+    fn the_mock_authorize_delay_defaults_to_a_few_seconds() {
+        let path = std::env::temp_dir().join("unifs-config-absent/config.toml");
+        let loaded = load_config_from(&path);
+        assert_eq!(loaded.mock_authorize_delay_ms, 3_000);
+        assert!(loaded.warnings.is_empty());
+    }
+
+    #[test]
+    fn a_configured_mock_authorize_delay_is_loaded() {
+        let path = temp_path("[mock]\nauthorize_delay_ms = 150000\n");
+        let loaded = load_config_from(&path);
+        assert_eq!(loaded.mock_authorize_delay_ms, 150_000);
+        assert!(loaded.warnings.is_empty());
+    }
+
+    #[test]
+    fn an_out_of_range_mock_authorize_delay_falls_back_with_a_warning() {
+        let path = temp_path("[mock]\nauthorize_delay_ms = 7200000\n");
+        let loaded = load_config_from(&path);
+        assert_eq!(loaded.mock_authorize_delay_ms, 3_000);
+        assert_eq!(loaded.warnings.len(), 1);
+        assert_eq!(loaded.warnings[0].code, "support.config.out_of_range");
+        assert_eq!(loaded.warnings[0].key, Some("mock.authorize_delay_ms"));
+
+        let negative = temp_path("[mock]\nauthorize_delay_ms = -1\n");
+        let loaded = load_config_from(&negative);
+        assert_eq!(loaded.mock_authorize_delay_ms, 3_000);
+        assert_eq!(loaded.warnings[0].code, "support.config.out_of_range");
+    }
+
+    #[test]
+    fn a_wrong_type_mock_authorize_delay_falls_back_with_a_warning() {
+        let path = temp_path("[mock]\nauthorize_delay_ms = \"soon\"\n");
+        let loaded = load_config_from(&path);
+        assert_eq!(loaded.mock_authorize_delay_ms, 3_000);
+        assert_eq!(loaded.warnings.len(), 1);
+        assert_eq!(loaded.warnings[0].code, "support.config.invalid_type");
+        assert_eq!(loaded.warnings[0].key, Some("mock.authorize_delay_ms"));
     }
 }

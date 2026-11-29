@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use std::ops::{Deref, DerefMut};
+use std::path::PathBuf;
+use std::sync::{Arc, MutexGuard};
 
 use unifs_provider_api::{
     validate_upload_token, Clock, DisplayIdentifier, Error, LocationKind, ObjectInfo,
@@ -43,7 +45,7 @@ pub(crate) fn location_name(kind: LocationKind) -> &'static [u8] {
 
 pub(crate) const ROOT_NAME: &[u8] = b"unifs";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StoredKind {
     Folder,
     File,
@@ -278,6 +280,66 @@ pub(crate) struct FactoryState {
     pub(crate) accounts: Vec<Account>,
 
     pub(crate) authorize_arm: Option<Arm>,
+
+    pub(crate) authorize_delay_ms: u64,
+    pub(crate) sleeper: Option<Arc<dyn crate::sleeper::Sleeper>>,
+    pub(crate) persist: Option<PathBuf>,
+    pub(crate) persist_failure: Option<String>,
+    pub(crate) persist_reporter: Arc<dyn crate::diagnostics::PersistReporter>,
+}
+
+pub(crate) struct StateGuard<'a> {
+    guard: MutexGuard<'a, FactoryState>,
+    dirty: bool,
+}
+
+impl<'a> StateGuard<'a> {
+    pub(crate) fn new(guard: MutexGuard<'a, FactoryState>) -> Self {
+        Self { guard, dirty: false }
+    }
+}
+
+impl Deref for StateGuard<'_> {
+    type Target = FactoryState;
+
+    fn deref(&self) -> &Self::Target {
+        &self.guard
+    }
+}
+
+impl DerefMut for StateGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.dirty = true;
+        &mut self.guard
+    }
+}
+
+impl Drop for StateGuard<'_> {
+    fn drop(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        let Some(path) = self.guard.persist.clone() else {
+            return;
+        };
+        let failure = match crate::persist::encode(&self.guard) {
+            Err(error) => Some(format!("mock state could not be encoded: {}", error.code())),
+            Ok(bytes) => match crate::persist::write_atomic(&path, &bytes) {
+                Ok(()) => None,
+                Err(error) => Some(format!(
+                    "mock state could not be persisted to {}: {error}",
+                    path.display()
+                )),
+            },
+        };
+        match failure {
+            Some(message) => {
+                self.guard.persist_reporter.report(&message);
+                self.guard.persist_failure = Some(message);
+            }
+            None => self.guard.persist_failure = None,
+        }
+    }
 }
 
 impl FactoryState {

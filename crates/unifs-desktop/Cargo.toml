@@ -13,11 +13,21 @@ workspace = true
 name = "unifs-desktop"
 path = "src/main.rs"
 
+[features]
+dev-mock-provider = ["dep:unifs-provider-api", "dep:unifs-provider-mock"]
+
 [dependencies]
 gpui-kit = "=0.11.0"
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt"] }
 uuid = { version = "1.29.3", features = ["v4"] }
 unifs-app = { path = "../unifs-app" }
+unifs-provider-api = { path = "../unifs-provider-api", optional = true }
+unifs-provider-mock = { path = "../unifs-provider-mock", optional = true }
 unifs-types = { path = "../unifs-types" }
 unifs-ui-gpui = { path = "../unifs-ui-gpui" }
+
+[dev-dependencies]
+unifs-provider-api = { path = "../unifs-provider-api" }
+unifs-provider-mock = { path = "../unifs-provider-mock" }
+unifs-protocol = { path = "../unifs-protocol" }

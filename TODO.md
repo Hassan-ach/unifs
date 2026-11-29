@@ -1,0 +1,1 @@
+- Run the offline development build with `RUST_LOG=info cargo run -p unifs-desktop --features dev-mock-provider`.

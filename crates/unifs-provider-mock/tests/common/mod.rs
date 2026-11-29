@@ -7,6 +7,7 @@
 )]
 
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
@@ -128,4 +129,109 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
         Poll::Ready(output) => output,
         Poll::Pending => panic!("provider future was not immediately ready"),
     }
+}
+
+impl TestClock {
+    pub fn millis(&self) -> i64 {
+        self.millis.load(Ordering::SeqCst)
+    }
+}
+
+static ROOT_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+pub fn temp_root(label: &str) -> std::path::PathBuf {
+    let id = ROOT_COUNTER.fetch_add(1, Ordering::SeqCst);
+    let path = std::env::temp_dir()
+        .join(format!("unifs-provider-mock-{}-{label}-{id}", std::process::id()));
+    std::fs::create_dir_all(&path).expect("test root");
+    path
+}
+
+struct SleepState {
+    last_request: Option<u64>,
+    released: bool,
+    requests: Vec<u64>,
+}
+
+pub struct StepSleeper {
+    state: std::sync::Arc<std::sync::Mutex<SleepState>>,
+}
+
+impl StepSleeper {
+    pub fn new() -> Self {
+        Self {
+            state: std::sync::Arc::new(std::sync::Mutex::new(SleepState {
+                last_request: None,
+                released: false,
+                requests: Vec::new(),
+            })),
+        }
+    }
+
+    pub fn release(&self) {
+        self.state.lock().expect("sleeper").released = true;
+    }
+
+    pub fn requested(&self) -> Vec<u64> {
+        self.state.lock().expect("sleeper").requests.clone()
+    }
+
+    fn last_request(&self) -> u64 {
+        self.state.lock().expect("sleeper").last_request.unwrap_or_default()
+    }
+}
+
+struct SleepFuture {
+    millis: u64,
+    state: std::sync::Arc<std::sync::Mutex<SleepState>>,
+}
+
+impl Future for SleepFuture {
+    type Output = Result<(), unifs_provider_api::Error>;
+
+    fn poll(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<Self::Output> {
+        let mut state = self.state.lock().expect("sleeper");
+        if state.released {
+            state.released = false;
+            return Poll::Ready(Ok(()));
+        }
+        Poll::Pending
+    }
+}
+
+impl unifs_provider_mock::Sleeper for StepSleeper {
+    fn sleep(&self, millis: u64) -> unifs_provider_api::ProviderFuture<'static, ()> {
+        {
+            let mut state = self.state.lock().expect("sleeper");
+            state.last_request = Some(millis);
+            state.requests.push(millis);
+        }
+        Box::pin(SleepFuture { millis, state: std::sync::Arc::clone(&self.state) })
+    }
+}
+
+pub struct ImmediateSleeper;
+
+impl unifs_provider_mock::Sleeper for ImmediateSleeper {
+    fn sleep(&self, _millis: u64) -> unifs_provider_api::ProviderFuture<'static, ()> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+}
+
+pub fn drive_delayed<F: Future>(future: F, sleeper: &StepSleeper, clock: &TestClock) -> F::Output {
+    let waker = Waker::noop();
+    let mut context = Context::from_waker(waker);
+    let mut future = Box::pin(future);
+    for _ in 0..100_000 {
+        match future.as_mut().poll(&mut context) {
+            Poll::Ready(output) => return output,
+            Poll::Pending => {
+                let requested = sleeper.last_request().max(1);
+                let advance = i64::try_from(requested).expect("sleep chunk fits an i64");
+                clock.set_millis(clock.millis() + advance);
+                sleeper.release();
+            }
+        }
+    }
+    panic!("delayed future never resolved");
 }
