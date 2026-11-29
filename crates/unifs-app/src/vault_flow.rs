@@ -15,9 +15,9 @@ use unifs_protocol::{
 };
 use unifs_provider_api::{ObjectInfo, StorageProvider};
 use unifs_types::{
-    AccountRecord, AccountRole, AccountStatus, EncryptionMode, EnvelopeRevision, KeyVersion,
-    NodeId, NodeKind, NodeRecord, NodeStatus, PendingVaultOpKind, PendingVaultOpSummary,
-    RotationScope, SnapshotPayload, StorageConfig, VaultId, VaultOp, VaultRevision,
+    AccountRecord, AccountRole, EncryptionMode, EnvelopeRevision, KeyVersion, NodeId, NodeKind,
+    NodeRecord, NodeStatus, PendingVaultOpKind, PendingVaultOpSummary, RotationScope,
+    SnapshotPayload, StorageConfig, VaultId, VaultOp, VaultRevision,
 };
 use unifs_vault::{EnvelopeObjectName, SnapshotObjectName, VaultObjectName};
 
@@ -32,6 +32,10 @@ use crate::state::{
     credential_update_sink, switching_credential_sink, AccountRuntime, CoreState, LocationIds,
     VaultSession,
 };
+use crate::vault_rebind::{
+    clone_credential_secret, empty_account_record, locking_guard, ordered_pending_ids,
+    quota_fields, restore_target_credentials, store_account_id,
+};
 
 const MAX_ROTATION_CONVERGENCE: u32 = 8;
 
@@ -41,25 +45,6 @@ pub(crate) fn argon2_limits(state: &CoreState) -> Argon2Limits {
 
 pub(crate) fn argon2_policy(state: &CoreState) -> Argon2Policy {
     Argon2Policy::from_config(&state.config)
-}
-
-fn empty_account_record(
-    account_id: unifs_types::AccountId,
-    display: String,
-    role: AccountRole,
-    total: Option<u64>,
-    used: Option<u64>,
-) -> AccountRecord {
-    AccountRecord {
-        account_id,
-        provider: unifs_types::ProviderId::Gdrive,
-        display_identifier: display,
-        status: AccountStatus::Active,
-        role,
-        total_capacity_bytes: total,
-        used_capacity_bytes: used,
-        provider_references: std::collections::HashMap::new(),
-    }
 }
 
 struct ReboundCredential {
@@ -100,10 +85,6 @@ struct PreparedRebuild {
 type CredentialRollback = Vec<(CredentialSlot, Option<SecretBytes>)>;
 type SkippedRestore = (Option<Arc<dyn StorageProvider>>, CredentialRollback);
 type FreshVaultUpload = (Vec<String>, Vec<ObjectInfo>, Vec<ObjectInfo>);
-
-fn clone_credential_secret(secret: &SecretBytes) -> SecretBytes {
-    SecretBytes::new(secret.as_bytes().to_vec())
-}
 
 fn clone_key_blob(blob: &unifs_crypto::SecretBytes) -> unifs_crypto::SecretBytes {
     unifs_crypto::SecretBytes::from_vec(blob.expose().to_vec())
@@ -157,41 +138,6 @@ fn restore_key_state(
     }
     state.key_blob = previous.blob;
     state.credstore_available = previous.available;
-}
-
-fn locking_guard(lock: &Arc<Mutex<()>>) -> std::sync::MutexGuard<'_, ()> {
-    match lock.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
-}
-
-fn ordered_pending_ids(state: &CoreState) -> Vec<unifs_types::AccountId> {
-    let mut ids: Vec<_> = state
-        .pending_order
-        .iter()
-        .copied()
-        .filter(|account_id| state.pending.contains_key(account_id))
-        .collect();
-    for account_id in state.pending.keys().copied() {
-        if !ids.contains(&account_id) {
-            ids.push(account_id);
-        }
-    }
-    ids
-}
-
-fn store_account_id(
-    state: &CoreState,
-    store: &VaultStore,
-) -> Result<unifs_types::AccountId, AppError> {
-    for (account_id, runtime) in &state.accounts {
-        if runtime.provider.as_ref().is_some_and(|provider| Arc::ptr_eq(provider, &store.provider))
-        {
-            return Ok(*account_id);
-        }
-    }
-    state.master_account_id()
 }
 
 fn prepare_pending_rebind(
@@ -293,25 +239,6 @@ fn commit_pending_rebind(
         committed.push(*account_id);
     }
     Ok(())
-}
-
-fn restore_target_credentials(
-    credstore: &dyn unifs_credstore::CredStore,
-    entries: &[(unifs_credstore::CredentialSlot, Option<SecretBytes>)],
-) {
-    for (slot, previous) in entries {
-        let restored = match previous {
-            Some(secret) => credstore.store(slot, secret),
-            None => credstore.delete(slot),
-        };
-        if let Err(error) = restored {
-            tracing::warn!(
-                slot = ?slot,
-                code = error.code(),
-                "a migrated credential could not be rolled back"
-            );
-        }
-    }
 }
 
 fn rollback_pending_rebind(
@@ -500,16 +427,6 @@ fn install_finished_rebinds(state: &mut CoreState, prepared: Vec<PreparedRebind>
                 locations: entry.locations,
             },
         );
-    }
-}
-
-fn quota_fields(quota: unifs_provider_api::QuotaState) -> (Option<u64>, Option<u64>) {
-    match quota {
-        unifs_provider_api::QuotaState::Finite { total_bytes, used_bytes } => {
-            (Some(total_bytes), Some(used_bytes))
-        }
-        unifs_provider_api::QuotaState::Unlimited { used_bytes } => (None, Some(used_bytes)),
-        unifs_provider_api::QuotaState::Unknown { used_bytes } => (None, used_bytes),
     }
 }
 

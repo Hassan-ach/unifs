@@ -29,6 +29,7 @@ mod storage_adapters;
 mod sync_flow;
 mod sync_task;
 mod vault_flow;
+mod vault_rebind;
 
 #[cfg(test)]
 mod unit_tests;
