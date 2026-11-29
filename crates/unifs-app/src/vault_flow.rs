@@ -1,81 +1,34 @@
-use std::collections::BTreeMap;
-
 use crate::error::AppError;
-use crate::ids::new_uuid;
 use crate::objects::VaultStore;
 use crate::state::CoreState;
-use crate::vault_common::{
-    argon2_limits, argon2_policy, emit_recovery, emit_sync, emit_unlocked, store_for,
-};
+use crate::vault_common::emit_recovery;
 #[cfg(test)]
 use crate::vault_create::ensure_empty_vault_location;
-use crate::vault_create::prepare_fresh_vault;
-use crate::vault_rebind::{ordered_pending_ids, store_account_id, RebindSession};
+use crate::vault_create::{prepare_create_context, prepare_fresh_vault, publish_created};
+use crate::vault_rebind::RebindSession;
 #[cfg(test)]
 use crate::vault_rebind::{restore_skipped_secondary, restore_target_credentials};
-use crate::vault_rebuild::{
-    discover_envelope, find_bootstrap_snapshot, prepare_rebuild, PreparedRebuild,
-};
-use crate::vault_recovery::verify_recovery_keys_current;
+use crate::vault_rebuild::{begin_rebuild, discover_envelope, prepare_rebuild, publish_rebuilt};
+use crate::vault_recovery::prepare_recovery_unlock;
 #[cfg(test)]
 use unifs_credstore::CredentialSlot;
-use unifs_crypto::{
-    derive_recovery_lookup, open_recovery_copy, seal_envelope, seal_recovery_copy, EnvelopeKeys,
-    RecoveryKey,
-};
-use unifs_protocol::{
-    CommandResult, GlobalEvent, RecoveryKeySet, SecretString, SyncStateChanged, UnlockMethod,
-};
-use unifs_types::{AccountRole, EncryptionMode, EnvelopeRevision, VaultId, VaultRevision};
-use unifs_vault::EnvelopeObjectName;
+use unifs_crypto::EnvelopeKeys;
+use unifs_protocol::{CommandResult, RecoveryKeySet, UnlockMethod};
+#[cfg(test)]
+use unifs_types::VaultId;
+use unifs_types::{EncryptionMode, EnvelopeRevision};
 
 pub(crate) async fn create(
     state: &mut CoreState,
     password: &[u8],
     encryption_default: EncryptionMode,
 ) -> Result<CommandResult, AppError> {
-    if state.session.is_some() || state.db.vault_id()?.is_some() {
-        return Err(AppError::VaultExists);
-    }
-    let restore_error = state.restore_deferred().err();
-    if let Some(error) = &restore_error {
-        tracing::warn!(
-            code = error.code(),
-            "deferred accounts could not be restored before vault creation"
-        );
-    }
-    if state.pending.is_empty() && state.accounts.is_empty() {
-        return Err(restore_error.unwrap_or(AppError::NoAccount));
-    }
-    let master = state
-        .pending_order
-        .iter()
-        .find(|account_id| state.pending.contains_key(account_id))
-        .copied()
-        .or_else(|| state.pending.keys().next().copied())
-        .or_else(|| state.accounts.keys().next().copied())
-        .ok_or(AppError::NoAccount)?;
-    let ordered_pending = ordered_pending_ids(state);
-    let vault_id = VaultId::from_uuid(new_uuid(&mut state.rng)?);
-    let mut rebinds = RebindSession::begin(state, vault_id, master)?;
+    let context = prepare_create_context(state)?;
+    let vault_id = context.vault_id;
+    let mut rebinds = RebindSession::begin(state, vault_id, context.master)?;
     rebinds.commit(state)?;
     rebinds.update_pending_providers(state);
     rebinds.snapshot_finalizations();
-    let roles: BTreeMap<_, _> = ordered_pending
-        .iter()
-        .copied()
-        .enumerate()
-        .map(|(index, account_id)| {
-            let role = if account_id == master {
-                AccountRole::Master
-            } else if index == 1 {
-                AccountRole::Backup
-            } else {
-                AccountRole::Secondary
-            };
-            (account_id, role)
-        })
-        .collect();
     rebinds.capture_key_state(state);
     state.vault_id = Some(vault_id);
     let outcome = prepare_fresh_vault(
@@ -83,9 +36,9 @@ pub(crate) async fn create(
         password,
         encryption_default,
         vault_id,
-        master,
-        &ordered_pending,
-        &roles,
+        context.master,
+        &context.ordered_pending,
+        &context.roles,
         &mut rebinds,
     )
     .await;
@@ -96,21 +49,7 @@ pub(crate) async fn create(
             return Err(error);
         }
     };
-    state.session = Some(prepared_create.session);
-    state.applied = prepared_create.applied;
-    for (account_id, runtime) in prepared_create.deferred {
-        state.accounts.entry(account_id).or_insert(runtime);
-    }
-    rebinds.finish(state, prepared_create.prepared);
-    let _ = crate::backup::mirror(state).await;
-    emit_unlocked(state, vault_id);
-    emit_recovery(state, 5);
-    emit_sync(state, Some(VaultRevision(0)));
-    Ok(CommandResult::VaultCreated {
-        vault_id,
-        encryption_default,
-        recovery_keys: Some(prepared_create.recovery_keys),
-    })
+    publish_created(state, vault_id, encryption_default, prepared_create, &mut rebinds).await
 }
 
 pub(crate) async fn rebuild_from_cloud(
@@ -121,23 +60,8 @@ pub(crate) async fn rebuild_from_cloud(
     method: UnlockMethod,
     recovery_keys: Option<RecoveryKeySet>,
 ) -> Result<CommandResult, AppError> {
-    if let Err(error) = state.restore_deferred() {
-        tracing::warn!(
-            code = error.code(),
-            "deferred accounts could not be restored before the vault was rebuilt"
-        );
-    }
-    let snapshot = find_bootstrap_snapshot(state, store, &keys).await?;
-    let vault_id = snapshot.vault_id;
-    let master = store_account_id(state, store)?;
-    let snapshot_accounts: BTreeMap<_, _> =
-        snapshot.accounts.iter().map(|record| (record.account_id, record.clone())).collect();
-    let mut rebinds = RebindSession::begin(state, vault_id, master)?;
-    rebinds.restrict_to_snapshot(&snapshot_accounts);
-    rebinds.commit(state)?;
-    rebinds.snapshot_finalizations();
-    rebinds.capture_key_state(state);
-    state.vault_id = Some(vault_id);
+    let (vault_id, snapshot, snapshot_accounts, mut rebinds) =
+        begin_rebuild(state, store, &keys).await?;
     let rebuilt = prepare_rebuild(
         state,
         store,
@@ -156,24 +80,16 @@ pub(crate) async fn rebuild_from_cloud(
             return Err(error);
         }
     };
-    let PreparedRebuild { count, truncated, last_revision, prepared, session, applied, .. } =
-        prepared_rebuild;
-    state.session = Some(session);
-    state.applied = applied;
-    state.set_recovery_present(count);
-    rebinds.finish(state, prepared);
-    let _ = crate::backup::mirror(state).await;
-    emit_unlocked(state, vault_id);
-    emit_recovery(state, count);
-    emit_sync(state, Some(last_revision));
-    if truncated {
-        let _ = state.global.try_broadcast(GlobalEvent::SyncStateChanged(SyncStateChanged {
-            state: unifs_protocol::SyncState::Conflict,
-            last_synced_revision: Some(last_revision),
-            pending_local_changes: state.operations.running_mutations(),
-        }));
-    }
-    Ok(CommandResult::VaultUnlocked { vault_id, envelope_revision, method, recovery_keys })
+    publish_rebuilt(
+        state,
+        vault_id,
+        envelope_revision,
+        method,
+        recovery_keys,
+        prepared_rebuild,
+        &mut rebinds,
+    )
+    .await
 }
 
 pub(crate) async fn unlock(
@@ -190,85 +106,8 @@ pub(crate) async fn unlock_with_recovery(
     recovery_text: &str,
     new_password: &[u8],
 ) -> Result<CommandResult, AppError> {
-    let recovery = RecoveryKey::parse(recovery_text).map_err(|_| AppError::RecoveryInvalidKey)?;
-    let lookup = derive_recovery_lookup(&recovery)?;
-    let candidates: Vec<unifs_types::AccountId> = if state.vault_id.is_some() {
-        vec![state.master_account_id()?]
-    } else {
-        let mut ids: Vec<_> = state.pending.keys().copied().collect();
-        ids.extend(state.accounts.keys().copied());
-        ids.sort();
-        ids.dedup();
-        ids
-    };
-    let mut store = None;
-    let mut objects = Vec::new();
-    for account_id in candidates {
-        let candidate = store_for(state, account_id).await?;
-        let matches = candidate.find_recovery_all(&lookup.to_lower_hex()).await?;
-        if !matches.is_empty() {
-            store = Some(candidate);
-            objects = matches;
-            break;
-        }
-    }
-    let store = store.ok_or(AppError::RecoveryCopyMissing)?;
-    let previous_lookups = state.db.recovery_lookups()?;
-    let mut keys = None;
-    for object in &objects {
-        let bytes = store.download(object).await?;
-        if let Ok(opened) = open_recovery_copy(&bytes, &recovery) {
-            keys = Some(opened);
-            break;
-        }
-    }
-    let keys = keys.ok_or(AppError::RecoveryInvalidKey)?;
-    verify_recovery_keys_current(state, &store, &keys).await?;
-    let envelopes = store.envelopes().await?;
-    let current = unifs_sync::select_envelope(&envelopes).ok_or(AppError::VaultNotFound)?;
-    let revision = EnvelopeRevision(current.name.revision().0.saturating_add(1));
-    let envelope = seal_envelope(
-        new_password,
-        revision,
-        &keys,
-        &argon2_policy(state),
-        &argon2_limits(state),
-        &mut state.rng,
-    )?;
-    store.publish_envelope(&EnvelopeObjectName::new(revision).to_string(), &envelope).await?;
-    let recovery_keys = [
-        RecoveryKey::generate(&mut state.rng)?,
-        RecoveryKey::generate(&mut state.rng)?,
-        RecoveryKey::generate(&mut state.rng)?,
-        RecoveryKey::generate(&mut state.rng)?,
-        RecoveryKey::generate(&mut state.rng)?,
-    ];
-    let lookups = recovery_keys
-        .each_ref()
-        .map(derive_recovery_lookup)
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()?;
-    let lookup_texts: Vec<String> = lookups.iter().map(|lookup| lookup.to_lower_hex()).collect();
-    state.persist_key_journal_with_previous(
-        request_id,
-        unifs_db::JournalKind::RecoverySetReplacement,
-        "generated",
-        &lookup_texts,
-        &previous_lookups,
-    )?;
-    for (recovery_key, lookup) in recovery_keys.iter().zip(&lookups) {
-        let copy = seal_recovery_copy(&keys, recovery_key, &mut state.rng)?;
-        store.upload_recovery_object(&lookup.to_lower_hex(), &copy).await?;
-    }
-    state.persist_key_journal_with_previous(
-        request_id,
-        unifs_db::JournalKind::RecoverySetReplacement,
-        "new_copies_uploaded",
-        &lookup_texts,
-        &previous_lookups,
-    )?;
-    let secrets = recovery_keys.each_ref().map(|key| SecretString::new(key.encode()));
-    let set = RecoveryKeySet::new(secrets);
+    let (store, keys, revision, set) =
+        prepare_recovery_unlock(state, request_id, recovery_text, new_password).await?;
     let result =
         rebuild_from_cloud(state, &store, keys, revision, UnlockMethod::RecoveryKey, Some(set))
             .await?;

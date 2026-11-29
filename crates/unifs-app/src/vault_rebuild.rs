@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use unifs_crypto::{open_envelope, ContainerHeader, EnvelopeKeys, KeyPurpose};
+use unifs_protocol::{CommandResult, GlobalEvent, RecoveryKeySet, SyncStateChanged, UnlockMethod};
 use unifs_types::{
     AccountId, AccountRecord, EnvelopeRevision, SnapshotPayload, VaultId, VaultRevision,
 };
@@ -11,8 +12,8 @@ use crate::commit::{decode_limits, now};
 use crate::error::AppError;
 use crate::objects::VaultStore;
 use crate::state::{CoreState, VaultSession};
-use crate::vault_common::{argon2_limits, store_for};
-use crate::vault_rebind::{PreparedRebind, RebindSession};
+use crate::vault_common::{argon2_limits, emit_recovery, emit_sync, emit_unlocked, store_for};
+use crate::vault_rebind::{store_account_id, PreparedRebind, RebindSession};
 use crate::vault_recovery::count_recovery;
 
 pub(crate) async fn discover_envelope(
@@ -97,6 +98,33 @@ pub(crate) async fn find_bootstrap_snapshot(
         }
     }
     snapshot.ok_or(AppError::VaultCorrupt)
+}
+
+#[allow(clippy::type_complexity)]
+pub(crate) async fn begin_rebuild(
+    state: &mut CoreState,
+    store: &VaultStore,
+    keys: &EnvelopeKeys,
+) -> Result<(VaultId, SnapshotPayload, BTreeMap<AccountId, AccountRecord>, RebindSession), AppError>
+{
+    if let Err(error) = state.restore_deferred() {
+        tracing::warn!(
+            code = error.code(),
+            "deferred accounts could not be restored before the vault was rebuilt"
+        );
+    }
+    let snapshot = find_bootstrap_snapshot(state, store, keys).await?;
+    let vault_id = snapshot.vault_id;
+    let master = store_account_id(state, store)?;
+    let snapshot_accounts: BTreeMap<_, _> =
+        snapshot.accounts.iter().map(|record| (record.account_id, record.clone())).collect();
+    let mut rebinds = RebindSession::begin(state, vault_id, master)?;
+    rebinds.restrict_to_snapshot(&snapshot_accounts);
+    rebinds.commit(state)?;
+    rebinds.snapshot_finalizations();
+    rebinds.capture_key_state(state);
+    state.vault_id = Some(vault_id);
+    Ok((vault_id, snapshot, snapshot_accounts, rebinds))
 }
 
 pub(crate) struct PreparedRebuild {
@@ -187,4 +215,34 @@ pub(crate) async fn prepare_rebuild(
         state.files.write(&path, &asset.bytes)?;
     }
     Ok(PreparedRebuild { count, truncated, last_revision, prepared, session, applied })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn publish_rebuilt(
+    state: &mut CoreState,
+    vault_id: VaultId,
+    envelope_revision: EnvelopeRevision,
+    method: UnlockMethod,
+    recovery_keys: Option<RecoveryKeySet>,
+    prepared: PreparedRebuild,
+    rebinds: &mut RebindSession,
+) -> Result<CommandResult, AppError> {
+    let PreparedRebuild { count, truncated, last_revision, prepared, session, applied, .. } =
+        prepared;
+    state.session = Some(session);
+    state.applied = applied;
+    state.set_recovery_present(count);
+    rebinds.finish(state, prepared);
+    let _ = crate::backup::mirror(state).await;
+    emit_unlocked(state, vault_id);
+    emit_recovery(state, count);
+    emit_sync(state, Some(last_revision));
+    if truncated {
+        let _ = state.global.try_broadcast(GlobalEvent::SyncStateChanged(SyncStateChanged {
+            state: unifs_protocol::SyncState::Conflict,
+            last_synced_revision: Some(last_revision),
+            pending_local_changes: state.operations.running_mutations(),
+        }));
+    }
+    Ok(CommandResult::VaultUnlocked { vault_id, envelope_revision, method, recovery_keys })
 }
