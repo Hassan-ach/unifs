@@ -102,7 +102,8 @@ Test written first and now passing (for a bug, the regression test failed before
 - Never `git push`. Never merge into `main` without approval.
 - Never commit secrets or a real `config.toml`.
 - Never commit without user approval.
-- Do not create new Markdown documentation (architecture, guides, specs) unless asked; that comes after the first working release. Open work and known limitations go in `TODO.md`, one line per item, removed when fixed.
+- Do not create new Markdown documentation (architecture, guides, specs) unless asked; that comes after the first working release.
+- Any known issue or limitation discovered in the code must be recorded in `KNOWN_ISSUES.md`, one entry per issue, with current `file:line` locations verified against the source. Remove the entry or move it to the resolved section when it is fixed.
 
 ## Tools
 
