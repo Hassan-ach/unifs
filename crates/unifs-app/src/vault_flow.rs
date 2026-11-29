@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 #[cfg(test)]
 use unifs_credstore::CredentialSlot;
@@ -29,15 +28,12 @@ use crate::error::AppError;
 use crate::ids::new_uuid;
 use crate::objects::VaultStore;
 use crate::state::{AccountRuntime, CoreState, LocationIds, VaultSession};
-#[cfg(test)]
-use crate::vault_rebind::restore_skipped_secondary;
 use crate::vault_rebind::{
-    capture_key_state, clear_bootstrap_metadata, commit_pending_rebind, empty_account_record,
-    finalization_entries, finalize_pending_rebind, install_finished_rebinds, ordered_pending_ids,
-    prepare_finished_rebind, prepare_pending_rebind, quota_fields, restore_key_state,
-    restore_target_credentials, rollback_pending_rebind, store_account_id, CredentialRollback,
-    PreparedRebind,
+    empty_account_record, ordered_pending_ids, quota_fields, store_account_id, PreparedRebind,
+    RebindSession,
 };
+#[cfg(test)]
+use crate::vault_rebind::{restore_skipped_secondary, restore_target_credentials};
 
 const MAX_ROTATION_CONVERGENCE: u32 = 8;
 
@@ -206,15 +202,10 @@ pub(crate) async fn create(
         .ok_or(AppError::NoAccount)?;
     let ordered_pending = ordered_pending_ids(state);
     let vault_id = VaultId::from_uuid(new_uuid(&mut state.rng)?);
-    let mut rebound = prepare_pending_rebind(state, vault_id, master)?;
-    commit_pending_rebind(state, &mut rebound)?;
-    for (account_id, rebind) in &rebound {
-        if let Some(pending) = state.pending.get_mut(account_id) {
-            pending.provider = Arc::clone(&rebind.provider);
-        }
-    }
-    let committed: Vec<_> = rebound.keys().copied().collect();
-    let finalizations = finalization_entries(&rebound);
+    let mut rebinds = RebindSession::begin(state, vault_id, master)?;
+    rebinds.commit(state)?;
+    rebinds.update_pending_providers(state);
+    rebinds.snapshot_finalizations();
     let roles: BTreeMap<_, _> = ordered_pending
         .iter()
         .copied()
@@ -230,8 +221,7 @@ pub(crate) async fn create(
             (account_id, role)
         })
         .collect();
-    let mut skipped_rollbacks: CredentialRollback = Vec::new();
-    let previous_key_state = capture_key_state(state);
+    rebinds.capture_key_state(state);
     state.vault_id = Some(vault_id);
     let outcome: Result<PreparedCreate, AppError> = async {
         let store = {
@@ -381,13 +371,11 @@ pub(crate) async fn create(
             let mut prepared = Vec::new();
             for account_id in &ordered_pending {
                 let role = roles.get(account_id).copied().ok_or(AppError::AccountNotFound)?;
-                prepared.push(prepare_finished_rebind(
+                prepared.push(rebinds.prepare_finished(
                     state,
-                    &rebound,
                     *account_id,
                     role,
                     snapshot_accounts.get(account_id),
-                    &mut skipped_rollbacks,
                 )?);
             }
             state.save_keys(&keys)?;
@@ -430,9 +418,7 @@ pub(crate) async fn create(
     let prepared_create = match outcome {
         Ok(outcome) => outcome,
         Err(error) => {
-            rollback_pending_rebind(state, &mut rebound, &committed);
-            restore_target_credentials(state.credstore.as_ref(), &skipped_rollbacks);
-            restore_key_state(state, previous_key_state, vault_id);
+            rebinds.rollback(state, vault_id);
             return Err(error);
         }
     };
@@ -441,9 +427,7 @@ pub(crate) async fn create(
     for (account_id, runtime) in prepared_create.deferred {
         state.accounts.entry(account_id).or_insert(runtime);
     }
-    install_finished_rebinds(state, prepared_create.prepared);
-    finalize_pending_rebind(state, &finalizations);
-    clear_bootstrap_metadata(state);
+    rebinds.finish(state, prepared_create.prepared);
     let _ = crate::backup::mirror(state).await;
     emit_unlocked(state, vault_id);
     emit_recovery(state, 5);
@@ -591,13 +575,11 @@ pub(crate) async fn rebuild_from_cloud(
     let master = store_account_id(state, store)?;
     let snapshot_accounts: BTreeMap<_, _> =
         snapshot.accounts.iter().map(|record| (record.account_id, record.clone())).collect();
-    let mut rebound = prepare_pending_rebind(state, vault_id, master)?;
-    rebound.retain(|account_id, _| snapshot_accounts.contains_key(account_id));
-    commit_pending_rebind(state, &mut rebound)?;
-    let committed: Vec<_> = rebound.keys().copied().collect();
-    let finalizations = finalization_entries(&rebound);
-    let mut skipped_rollbacks: CredentialRollback = Vec::new();
-    let previous_key_state = capture_key_state(state);
+    let mut rebinds = RebindSession::begin(state, vault_id, master)?;
+    rebinds.restrict_to_snapshot(&snapshot_accounts);
+    rebinds.commit(state)?;
+    rebinds.snapshot_finalizations();
+    rebinds.capture_key_state(state);
     state.vault_id = Some(vault_id);
     let rebuilt: Result<PreparedRebuild, AppError> = async {
         let candidates = store.change_records().await?;
@@ -650,15 +632,13 @@ pub(crate) async fn rebuild_from_cloud(
         let session = VaultSession { state: replay, envelope_revision };
         let applied = unifs_sync::AppliedLog::new(last_revision, winners)?;
         let mut prepared = Vec::new();
-        for account_id in rebound.keys().copied().collect::<Vec<_>>() {
+        for account_id in rebinds.account_ids() {
             let record = snapshot_accounts.get(&account_id).ok_or(AppError::AccountNotFound)?;
-            prepared.push(prepare_finished_rebind(
+            prepared.push(rebinds.prepare_finished(
                 state,
-                &rebound,
                 account_id,
                 record.role,
                 Some(record),
-                &mut skipped_rollbacks,
             )?);
         }
         state.save_keys(&keys)?;
@@ -686,9 +666,7 @@ pub(crate) async fn rebuild_from_cloud(
     let prepared_rebuild = match rebuilt {
         Ok(rebuilt) => rebuilt,
         Err(error) => {
-            rollback_pending_rebind(state, &mut rebound, &committed);
-            restore_target_credentials(state.credstore.as_ref(), &skipped_rollbacks);
-            restore_key_state(state, previous_key_state, vault_id);
+            rebinds.rollback(state, vault_id);
             return Err(error);
         }
     };
@@ -697,9 +675,7 @@ pub(crate) async fn rebuild_from_cloud(
     state.session = Some(session);
     state.applied = applied;
     state.set_recovery_present(count);
-    install_finished_rebinds(state, prepared);
-    finalize_pending_rebind(state, &finalizations);
-    clear_bootstrap_metadata(state);
+    rebinds.finish(state, prepared);
     let _ = crate::backup::mirror(state).await;
     emit_unlocked(state, vault_id);
     emit_recovery(state, count);
