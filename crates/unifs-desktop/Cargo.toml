@@ -28,6 +28,7 @@ unifs-types = { path = "../unifs-types" }
 unifs-ui-gpui = { path = "../unifs-ui-gpui" }
 
 [dev-dependencies]
+unifs-credstore = { path = "../unifs-credstore" }
 unifs-provider-api = { path = "../unifs-provider-api" }
 unifs-provider-mock = { path = "../unifs-provider-mock" }
 unifs-protocol = { path = "../unifs-protocol" }

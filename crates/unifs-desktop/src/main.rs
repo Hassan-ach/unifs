@@ -183,12 +183,71 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     fn temp_base() -> PathBuf {
         let base = std::env::temp_dir().join(format!("unifs-desktop-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&base).expect("base");
         base
+    }
+
+    struct StableIdentityFactory {
+        inner: Arc<unifs_provider_mock::MockFactory>,
+        stable: std::sync::Mutex<
+            Option<(unifs_provider_api::DisplayIdentifier, unifs_provider_api::Credentials)>,
+        >,
+    }
+
+    impl StableIdentityFactory {
+        fn new(inner: Arc<unifs_provider_mock::MockFactory>) -> Self {
+            Self { inner, stable: std::sync::Mutex::new(None) }
+        }
+    }
+
+    impl unifs_provider_api::ProviderFactory for StableIdentityFactory {
+        fn identify(&self) -> unifs_types::ProviderId {
+            self.inner.identify()
+        }
+
+        fn authorize<'a>(
+            &'a self,
+            host: &'a dyn unifs_provider_api::AuthHost,
+        ) -> unifs_provider_api::ProviderFuture<'a, unifs_provider_api::ConnectedAccount> {
+            use unifs_provider_api::ConnectedAccount;
+
+            Box::pin(async move {
+                if let Some((display_identifier, credentials)) =
+                    self.stable.lock().expect("stable identity lock").clone()
+                {
+                    let provider =
+                        self.inner.restore_with_credential_update(credentials.bytes(), None)?;
+                    return Ok(ConnectedAccount { display_identifier, credentials, provider });
+                }
+                let connected = self.inner.authorize(host).await?;
+                *self.stable.lock().expect("stable identity lock") =
+                    Some((connected.display_identifier.clone(), connected.credentials.clone()));
+                Ok(connected)
+            })
+        }
+
+        fn restore(
+            &self,
+            credentials: &[u8],
+        ) -> Result<Box<dyn unifs_provider_api::StorageProvider>, unifs_provider_api::Error>
+        {
+            self.inner.restore(credentials)
+        }
+
+        fn restore_with_credential_update(
+            &self,
+            credentials: &[u8],
+            update: Option<Arc<dyn unifs_provider_api::CredentialUpdate>>,
+        ) -> Result<Box<dyn unifs_provider_api::StorageProvider>, unifs_provider_api::Error>
+        {
+            self.inner.restore_with_credential_update(credentials, update)
+        }
     }
 
     #[test]
@@ -220,39 +279,189 @@ mod tests {
 
     #[test]
     fn the_desktop_build_connects_a_mock_account_through_the_real_core() {
-        use unifs_protocol::{Command, CommandEnvelope, CommandResult, RequestEvent};
+        use unifs_protocol::{Command, CommandResult, RequestEvent};
         use unifs_types::ProviderId;
 
         let base = temp_base();
         let data = base.join("data");
         let paths = prepare_data_dir(&data).expect("directory");
+        let credstore: Arc<dyn unifs_credstore::CredStore> =
+            Arc::new(unifs_credstore::MemoryCredStore::new());
         let builder = unifs_app::UnifsAppBuilder::new()
             .with_database_path(Some(paths.database))
-            .with_cache_dir(paths.cache);
+            .with_cache_dir(paths.cache)
+            .with_credstore(credstore);
         let (builder, factory) = dev_mock::install(builder, &data, 0).expect("mock provider");
         let app = builder.build().expect("app");
         let handle = app.handle();
-        let request_id = unifs_types::RequestId::from_uuid(uuid::Uuid::new_v4());
-        let command = handle
-            .submit(CommandEnvelope::new(
-                request_id,
-                Command::ConnectAccount {
-                    provider: ProviderId::Gdrive,
-                    reconnect_account_id: None,
-                },
-            ))
-            .expect("submit");
-        let events = command.event_receiver();
-        assert!(matches!(events.recv_blocking(), Ok(RequestEvent::Accepted)));
-        let terminal = events.recv_blocking().expect("terminal event");
-        let connected = match terminal {
+        let events = submit_connect(&handle, None);
+        assert!(matches!(events.first(), Some(RequestEvent::Accepted)));
+        let connected = match events.last().expect("terminal event") {
             RequestEvent::Completed(CommandResult::AccountConnected { account }) => account,
             other => panic!("unexpected terminal event: {other:?}"),
         };
         assert_eq!(connected.provider, ProviderId::Gdrive);
         assert_eq!(factory.account_count(), 1);
+
+        let removed =
+            submit_command(&handle, Command::RemoveAccount { account_id: connected.account_id });
+        assert!(matches!(
+            removed.last(),
+            Some(RequestEvent::Completed(CommandResult::AccountRemoved { .. }))
+        ));
         drop(app);
         drop(factory);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    fn submit_command(
+        handle: &unifs_protocol::CoreHandle,
+        command: unifs_protocol::Command,
+    ) -> Vec<unifs_protocol::RequestEvent> {
+        use unifs_protocol::CommandEnvelope;
+
+        let request_id = unifs_types::RequestId::from_uuid(uuid::Uuid::new_v4());
+        let submitted = handle.submit(CommandEnvelope::new(request_id, command)).expect("submit");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut collected = Vec::new();
+        loop {
+            match submitted.try_next_event() {
+                Ok(Some(event)) => {
+                    let terminal = event.is_terminal();
+                    collected.push(event);
+                    if terminal {
+                        return collected;
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => panic!("command stream closed: {error:?}"),
+            }
+            if Instant::now() >= deadline {
+                panic!("command did not reach a terminal event");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn submit_connect(
+        handle: &unifs_protocol::CoreHandle,
+        reconnect_account_id: Option<unifs_types::AccountId>,
+    ) -> Vec<unifs_protocol::RequestEvent> {
+        use unifs_protocol::Command;
+
+        submit_command(
+            handle,
+            Command::ConnectAccount {
+                provider: unifs_types::ProviderId::Gdrive,
+                reconnect_account_id,
+            },
+        )
+    }
+
+    fn query_result(
+        handle: &unifs_protocol::CoreHandle,
+        query: unifs_protocol::Query,
+    ) -> unifs_protocol::QueryResult {
+        use unifs_protocol::QueryReply;
+
+        let query_handle = handle.query(query).expect("query");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match query_handle.try_receive() {
+                Ok(Some(reply)) => {
+                    return match reply {
+                        QueryReply::Ok(result) => result,
+                        QueryReply::Failed(error) => panic!("query failed: {error:?}"),
+                    };
+                }
+                Ok(None) => {}
+                Err(error) => panic!("query stream closed: {error:?}"),
+            }
+            if Instant::now() >= deadline {
+                panic!("query did not receive a reply");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn boot_surface(handle: &unifs_protocol::CoreHandle) -> unifs_ui_gpui::boot::BootSurface {
+        use unifs_protocol::{Query, QueryResult};
+
+        let session = match query_result(handle, Query::GetSessionState) {
+            QueryResult::SessionState(report) => report.state,
+            other => panic!("unexpected session reply: {other:?}"),
+        };
+        let accounts = match query_result(handle, Query::ListAccounts) {
+            QueryResult::Accounts(list) => list.accounts,
+            other => panic!("unexpected account reply: {other:?}"),
+        };
+        unifs_ui_gpui::boot::decide(Some(session), Some(&accounts))
+    }
+
+    #[test]
+    fn a_relaunched_mock_connect_keeps_the_interrupted_onboarding_surface() {
+        use unifs_protocol::{Command, CommandResult, RequestEvent};
+        use unifs_ui_gpui::boot::BootSurface;
+
+        let base = temp_base();
+        let data = base.join("data");
+        let paths = prepare_data_dir(&data).expect("directory");
+        let credstore: Arc<dyn unifs_credstore::CredStore> =
+            Arc::new(unifs_credstore::MemoryCredStore::new());
+        let builder = unifs_app::UnifsAppBuilder::new()
+            .with_database_path(Some(paths.database.clone()))
+            .with_cache_dir(paths.cache.clone())
+            .with_credstore(Arc::clone(&credstore));
+        let (builder, factory) = dev_mock::install(builder, &data, 0).expect("mock provider");
+        let stable = Arc::new(StableIdentityFactory::new(Arc::clone(&factory)));
+        let builder =
+            builder.with_provider_factory(stable as Arc<dyn unifs_provider_api::ProviderFactory>);
+        let app = builder.build().expect("app");
+        let handle = app.handle();
+
+        let connected = submit_connect(&handle, None);
+        let connected_account = match connected.last().expect("terminal") {
+            RequestEvent::Completed(CommandResult::AccountConnected { account }) => account.clone(),
+            other => panic!("unexpected terminal event: {other:?}"),
+        };
+        let after_connect = boot_surface(&handle);
+
+        let duplicate = submit_connect(&handle, None);
+        let duplicate_code = match duplicate.last().expect("terminal") {
+            RequestEvent::Failed(error) => error.code.as_str().to_owned(),
+            other => panic!("expected duplicate failure, got {other:?}"),
+        };
+
+        drop(app);
+        drop(factory);
+        let builder = unifs_app::UnifsAppBuilder::new()
+            .with_database_path(Some(paths.database))
+            .with_cache_dir(paths.cache)
+            .with_credstore(credstore);
+        let (builder, _relaunch_factory) =
+            dev_mock::install(builder, &data, 0).expect("mock provider");
+        let relaunched = builder.build().expect("relaunched app");
+        let after_relaunch = boot_surface(&relaunched.handle());
+
+        let actual = (after_connect, duplicate_code, after_relaunch);
+        let expected = (
+            BootSurface::InterruptedOnboarding,
+            "app.account.exists".to_owned(),
+            BootSurface::InterruptedOnboarding,
+        );
+        let removed = submit_command(
+            &relaunched.handle(),
+            Command::RemoveAccount { account_id: connected_account.account_id },
+        );
+        assert!(matches!(
+            removed.last(),
+            Some(RequestEvent::Completed(CommandResult::AccountRemoved { .. }))
+        ));
+        assert_eq!(
+            actual, expected,
+            "a connected account must be visible on boot and must block a duplicate connect"
+        );
+        drop(relaunched);
         let _ = std::fs::remove_dir_all(base);
     }
 }
