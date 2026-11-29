@@ -2078,7 +2078,7 @@ mod tests {
 
         let root = std::env::temp_dir().join(format!("unifs-rollback-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).expect("root");
-        let db = unifs_db::Database::open(&root.join("db.sqlite")).expect("db");
+        let db = unifs_db::Database::open(root.join("db.sqlite")).expect("db");
         let config = build_config([
             ("sync.poll_interval", ConfigValue::U64(20)),
             ("transport.max_retries", ConfigValue::U32(1)),
