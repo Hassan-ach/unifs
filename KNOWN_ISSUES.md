@@ -1,12 +1,18 @@
 # Known Issues
 
-These are non-blocking findings recorded after the final review of code HEAD `aa764f5`. The two HIGH maintainability findings were resolved by the modularization completed through `052e134`: `vault_flow.rs` is now 432 lines and every command function is under 50 lines. The remaining items below are maintenance debt; none is a known correctness or security defect.
+These are non-blocking findings recorded after the final review of code HEAD `aa764f5`. The two HIGH maintainability findings were resolved by the modularization completed through `052e134`: `vault_flow.rs` is now 432 lines and every command entry point in that file is under 50 lines. The remaining items below are maintenance debt; none is a known correctness or security defect.
 
 ## Medium
 
+### Several implementation functions still exceed the 50-line guideline
+
+- **Where:** `crates/unifs-app/src/vault_rotation.rs:140` (`rotate_inner`, 287 lines), `vault_create.rs:85` (`prepare_fresh_vault`, 193 lines), `vault_recovery.rs:281` (`prepare_recovery_unlock`, 86 lines), `vault_recovery.rs:93` (`change_password`, 80 lines), `vault_rebuild.rs:140` (`prepare_rebuild`, 79 lines), and others.
+- **Issue:** The modularization removed the oversized functions from `vault_flow.rs` but did not split the new implementation functions themselves. The file-size and command-facade goals are met, but these phase implementations remain larger than AGENTS.md suggests.
+- **Suggested fix:** Split the dominant functions into phase helpers in follow-up work units; no behavior change is needed.
+
 ### Failed vault object cleanup errors are discarded
 
-- **Where:** `crates/unifs-app/src/vault_flow.rs:613-620` and `:864-870`.
+- **Where:** `crates/unifs-app/src/vault_create.rs:74,77,270,273`.
 - **Issue:** Cleanup after a failed vault initialization/rebuild uses `let _ = store.delete(object).await`. If cleanup fails, orphaned vault/recovery objects remain in the provider with no diagnostic.
 - **Suggested fix:** Log the cleanup error so operators can identify and remove orphaned objects.
 
