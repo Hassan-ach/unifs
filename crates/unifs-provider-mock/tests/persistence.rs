@@ -104,6 +104,63 @@ fn accounts_and_objects_survive_a_factory_rebuild() {
 }
 
 #[test]
+fn multiple_accounts_and_their_objects_survive_a_factory_rebuild() {
+    let root = common::temp_root("multi-rebuild");
+    let first_credentials;
+    let second_credentials;
+    let first_object;
+    let second_object;
+    {
+        let factory = dev_factory(&root);
+        let first = authorize(&factory);
+        first_credentials = first.credentials.bytes().to_vec();
+        let second = authorize(&factory);
+        second_credentials = second.credentials.bytes().to_vec();
+        assert_eq!(first.display_identifier.as_str(), "user-1@mock.local");
+        assert_eq!(second.display_identifier.as_str(), "user-2@mock.local");
+
+        let first_name = ObjectName::from_bytes(b"one.txt").expect("first name");
+        let second_name = ObjectName::from_bytes(b"two.bin").expect("second name");
+        let mime = MimeType::from_bytes(b"application/octet-stream").expect("mime");
+        let first_vault = common::block_on(first.provider.ensure_location(LocationKind::Vault))
+            .expect("first vault");
+        let second_vault = common::block_on(second.provider.ensure_location(LocationKind::Vault))
+            .expect("second vault");
+        let mut first_upload =
+            common::block_on(first.provider.begin_upload(&first_vault, &first_name, 3, &mime))
+                .expect("first upload");
+        let mut second_upload =
+            common::block_on(second.provider.begin_upload(&second_vault, &second_name, 5, &mime))
+                .expect("second upload");
+        let cancel = unifs_provider_api::CancelFlag::new();
+        common::block_on(first_upload.send_piece(0, b"one", &cancel)).expect("first piece");
+        common::block_on(second_upload.send_piece(0, b"two!!", &cancel)).expect("second piece");
+        let first_info = common::block_on(first_upload.finish()).expect("finish first");
+        let second_info = common::block_on(second_upload.finish()).expect("finish second");
+        first_object =
+            ProviderObjectId::parse_bytes(&first_info.provider_object_id).expect("first id");
+        second_object =
+            ProviderObjectId::parse_bytes(&second_info.provider_object_id).expect("second id");
+    }
+
+    let rebuilt = dev_factory(&root);
+    let restored_first = rebuilt.restore(&first_credentials).expect("first account restored");
+    let restored_second = rebuilt.restore(&second_credentials).expect("second account restored");
+    let first_info =
+        common::block_on(restored_first.stat(&first_object)).expect("first file survives");
+    let second_info =
+        common::block_on(restored_second.stat(&second_object)).expect("second file survives");
+    assert_eq!(first_info.name.as_slice(), b"one.txt");
+    assert_eq!(first_info.size, 3);
+    assert_eq!(second_info.name.as_slice(), b"two.bin");
+    assert_eq!(second_info.size, 5);
+
+    let third = authorize(&rebuilt);
+    assert_eq!(third.display_identifier.as_str(), "user-3@mock.local");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn a_dev_factory_without_saved_state_rejects_restore() {
     let root = common::temp_root("fresh");
     let factory = dev_factory(&root);
