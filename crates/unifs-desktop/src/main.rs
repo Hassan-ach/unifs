@@ -2,11 +2,48 @@
 
 mod ports;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use gpui_kit::component::label::Label;
+use gpui_kit::component::v_flex;
+use gpui_kit::{
+    point, px, size, AppContext as _, Bounds, Context, IntoElement, ParentElement, Render, Styled,
+    Window, WindowBounds, WindowOptions,
+};
 use ports::{DesktopClock, DesktopDialogs, DesktopIdentifiers};
 use unifs_ui_gpui::UiPorts;
+
+#[derive(Debug)]
+struct DataPaths {
+    database: PathBuf,
+    cache: PathBuf,
+}
+
+#[derive(Debug)]
+struct StartupFailure {
+    detail: String,
+}
+
+struct StartupErrorView {
+    detail: String,
+}
+
+impl Render for StartupErrorView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .size_full()
+            .p_8()
+            .gap_4()
+            .child(Label::new("Unifs cannot start"))
+            .child(Label::new(self.detail.clone()).id("startup-failure"))
+            .child(
+                gpui_kit::component::button::Button::new("startup-exit")
+                    .label("Close")
+                    .on_click(|_, _, cx| cx.quit()),
+            )
+    }
+}
 
 fn data_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
@@ -38,6 +75,39 @@ fn data_dir() -> PathBuf {
     std::env::temp_dir().join("unifs")
 }
 
+fn prepare_data_dir(dir: &Path) -> Result<DataPaths, StartupFailure> {
+    std::fs::create_dir_all(dir).map_err(|error| StartupFailure {
+        detail: format!(
+            "The data directory could not be created or opened.\n{}\n{error}",
+            dir.display()
+        ),
+    })?;
+    Ok(DataPaths { database: dir.join("unifs.sqlite"), cache: dir.join("cache") })
+}
+
+fn window_options() -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+            point(px(0.), px(0.)),
+            size(px(700.), px(360.)),
+        ))),
+        ..Default::default()
+    }
+}
+
+fn show_startup_failure(failure: StartupFailure) -> ! {
+    eprintln!("unifs: {}", failure.detail);
+    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
+        gpui_kit::init(cx);
+        let detail = failure.detail.clone();
+        let _ = gpui_kit::open_window(window_options(), cx, move |_window, cx| {
+            let detail = detail.clone();
+            cx.new(|_| StartupErrorView { detail })
+        });
+    });
+    std::process::exit(1)
+}
+
 fn main() {
     let loaded = unifs_app::load_config();
     for warning in &loaded.warnings {
@@ -52,22 +122,20 @@ fn main() {
         ),
     }
     let data = data_dir();
-    match std::fs::create_dir_all(&data) {
-        Ok(()) => {
-            builder = builder
-                .with_database_path(Some(data.join("unifs.sqlite")))
-                .with_cache_dir(data.join("cache"));
-        }
-        Err(error) => {
-            eprintln!("unifs: the data directory could not be created: {error}");
-        }
-    }
+    let paths = match prepare_data_dir(&data) {
+        Ok(paths) => paths,
+        Err(failure) => show_startup_failure(failure),
+    };
+    builder = builder.with_database_path(Some(paths.database)).with_cache_dir(paths.cache);
     let app = match builder.build() {
         Ok(app) => app,
-        Err(error) => {
-            eprintln!("unifs: the core could not start: {}", error.code());
-            std::process::exit(1);
-        }
+        Err(error) => show_startup_failure(StartupFailure {
+            detail: format!(
+                "The core could not start: {}.\nData directory: {}",
+                error.code(),
+                data.display()
+            ),
+        }),
     };
     let ports = UiPorts::new(
         Arc::new(DesktopIdentifiers::new()),
@@ -75,4 +143,36 @@ fn main() {
         Arc::new(DesktopClock),
     );
     unifs_ui_gpui::run(app.handle(), ports);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_base() -> PathBuf {
+        let base = std::env::temp_dir().join(format!("unifs-desktop-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&base).expect("base");
+        base
+    }
+
+    #[test]
+    fn the_data_directory_is_created_with_its_paths() {
+        let base = temp_base();
+        let paths = prepare_data_dir(&base.join("data")).expect("directory");
+        assert_eq!(paths.database, base.join("data").join("unifs.sqlite"));
+        assert_eq!(paths.cache, base.join("data").join("cache"));
+        assert!(base.join("data").is_dir());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_data_directory_that_cannot_be_created_is_a_startup_failure() {
+        let base = temp_base();
+        let blocker = base.join("blocker");
+        std::fs::write(&blocker, b"not a directory").expect("blocker");
+        let error = prepare_data_dir(&blocker.join("data")).expect_err("must fail");
+        assert!(error.detail.contains(&blocker.join("data").display().to_string()));
+        assert!(error.detail.contains("could not be created or opened"));
+        let _ = std::fs::remove_dir_all(base);
+    }
 }

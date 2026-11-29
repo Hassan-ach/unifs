@@ -101,13 +101,13 @@ The dialog adapter never blocks the foreground executor. On Linux it uses whatev
 - The window close path ends the GPUI application; dropping `UnifsApp` stops the service and synchronization tasks and shuts the runtime down.
 - Configuration and Drive warnings never prevent launch.
 - A core build failure is fatal and reported by stable code.
-- A data-directory creation failure prints the error and lets the builder use its default in-memory database. This is a known deviation, see section 9.
+- A data-directory creation or core database-open failure is fatal: the binary prints the path and reason to standard error, opens a minimal error window with the same detail, and exits with status one when the window closes. It never falls back to in-memory storage.
 
 ## 6. Testing
 
 | Layer | Coverage |
 | --- | --- |
-| Unit | Request identifiers are distinct and counted; the desktop clock reads the system time |
+| Unit | Request identifiers are distinct and counted; the desktop clock reads the system time; the data directory is created with its paths; a blocked data directory is a startup failure carrying the path |
 | Manual smoke | Linux launch, config path, missing Drive identity, dialog behavior with and without a portal, Google consent flow (section 10) |
 
 The GUI adapters are not exercised by automated tests because they require a display and an operating-system prompt; the ports are covered by the UI crate's fake adapters instead.
@@ -122,14 +122,13 @@ No value is defined here. Tuning comes from `unifs-app`'s config file; the Googl
 | --- | --- |
 | Config warning | Printed to standard error; launch continues |
 | Core build failure | Stable `AppError` code printed; exit status one |
-| Data directory creation failure | Printed to standard error; in-memory database selected |
+| Data directory creation or database open failure | Detail printed to standard error and shown in a minimal error window; exit status one |
 | Port failure | A stable UI code travels through the port and is rendered by the UI |
 
 ## 9. Known limitations and open decisions
 
 | # | Limitation or decision |
 | --- | --- |
-| D1 | A failed data-directory creation silently degrades to an in-memory database, so vault data written during that run is lost on exit. The crate prints the failure but does not refuse to start. Decision needed: fail startup instead, or require an explicit opt-out |
 | D2 | No logging subscriber is installed; diagnostics are standard-error lines only |
 | D3 | Configuration warnings reach standard error and never the window; the UI crate records this as G11 |
 | D4 | No command-line options for config path, data directory or a headless check |
@@ -143,3 +142,4 @@ No value is defined here. Tuning comes from `unifs-app`'s config file; the Googl
 3. Create a vault, save the recovery keys, and exercise upload, download, rename, move and delete.
 4. Remove the portal or run without a display service and confirm the file chooser failure is shown and the flow stays usable.
 5. Lock and unlock the vault and confirm the session information and dashboard update.
+6. Point the data directory at an unwritable location and confirm the error window shows the path and reason and the process exits non-zero.
