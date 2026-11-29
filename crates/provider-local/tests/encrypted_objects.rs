@@ -6,7 +6,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use provider_api::{
-    CancelFlag, LocationKind, MimeType, ObjectName, ProviderFactory, ProviderObjectId, QuotaState,
+    ByteRange, CancelFlag, LocationKind, MimeType, ObjectName, ProviderFactory, ProviderObjectId,
+    QuotaState,
 };
 use provider_local::{build_dev_factory, STATE_FILE_NAME};
 
@@ -133,6 +134,125 @@ fn a_missing_blob_skips_only_that_object() {
     );
     let key = std::fs::read(root.join("object.key")).expect("key file");
     assert_eq!(key.len(), 32);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_dev_factory_serves_chunked_and_windowed_range_reads_from_blobs() {
+    let root = common::temp_root("dev-ranges");
+    let factory = dev_factory(&root);
+    let (credentials, id) = upload(&factory);
+    let provider = factory.restore(&credentials).expect("restored account");
+
+    let mut body = common::block_on(provider.open_download(&id, None)).expect("download");
+    let mut assembled = Vec::new();
+    loop {
+        let chunk = common::block_on(body.read_chunk(7, &CancelFlag::new())).expect("chunk");
+        if chunk.is_empty() {
+            break;
+        }
+        assembled.extend_from_slice(&chunk);
+    }
+    assert_eq!(assembled, PLAINTEXT);
+
+    let start = 9u64;
+    let mut body =
+        common::block_on(provider.open_download(&id, Some(ByteRange { start, max_len: 20 })))
+            .expect("window");
+    assert_eq!(
+        common::block_on(body.read_chunk(8, &CancelFlag::new())).expect("window chunk"),
+        &PLAINTEXT[start as usize..start as usize + 8]
+    );
+    assert_eq!(
+        common::block_on(body.read_chunk(64, &CancelFlag::new())).expect("window rest"),
+        &PLAINTEXT[start as usize + 8..start as usize + 20]
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_dev_factory_range_read_crosses_a_container_segment() {
+    let root = common::temp_root("dev-cross-segment");
+    let factory = dev_factory(&root);
+    let host = common::TestHost::new(common::clock(0));
+    let account = common::block_on(factory.authorize(&host)).expect("account");
+    let credentials = account.credentials.bytes().to_vec();
+    let vault = common::block_on(account.provider.ensure_location(LocationKind::Vault))
+        .expect("vault folder");
+    let name = ObjectName::from_bytes(b"large.bin").expect("name");
+    let mime = MimeType::from_bytes(b"application/octet-stream").expect("mime");
+    let payload: Vec<u8> = (0..70_000u32).map(|index| (index % 97) as u8).collect();
+    let mut session =
+        common::block_on(account.provider.begin_upload(&vault, &name, payload.len() as u64, &mime))
+            .expect("session");
+    common::block_on(session.send_piece(0, &payload, &CancelFlag::new())).expect("piece");
+    let info = common::block_on(session.finish()).expect("finish");
+    let id = ProviderObjectId::parse_bytes(&info.provider_object_id).expect("id");
+
+    let provider = factory.restore(&credentials).expect("restored account");
+    let start = 65_500u64;
+    let max_len = 2_000u64;
+    let mut body =
+        common::block_on(provider.open_download(&id, Some(ByteRange { start, max_len })))
+            .expect("window");
+    let mut assembled = Vec::new();
+    loop {
+        let chunk = common::block_on(body.read_chunk(512, &CancelFlag::new())).expect("chunk");
+        if chunk.is_empty() {
+            break;
+        }
+        assembled.extend_from_slice(&chunk);
+    }
+    assert_eq!(assembled, payload[start as usize..(start + max_len) as usize]);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_dev_factory_download_respects_the_injected_failure_limit() {
+    let root = common::temp_root("dev-limit");
+    let factory = dev_factory(&root);
+    let (credentials, id) = upload(&factory);
+    let provider = factory.restore(&credentials).expect("restored account");
+    factory.arm_fail_after_download(&credentials, 8).expect("arm");
+
+    let mut body = common::block_on(provider.open_download(&id, None)).expect("download");
+    assert_eq!(
+        common::block_on(body.read_chunk(16, &CancelFlag::new())).expect("at most eight"),
+        &PLAINTEXT[..8]
+    );
+    assert_eq!(
+        common::block_on(body.read_chunk(16, &CancelFlag::new())).err().map(|error| error.code()),
+        Some("provider.transient")
+    );
+    assert_eq!(
+        common::block_on(body.read_chunk(64, &CancelFlag::new())).expect("continues"),
+        &PLAINTEXT[8..]
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_dev_factory_shrink_after_open_keeps_the_short_read_sticky() {
+    let root = common::temp_root("dev-shrink");
+    let factory = dev_factory(&root);
+    let (credentials, id) = upload(&factory);
+    let provider = factory.restore(&credentials).expect("restored account");
+    let mut body = common::block_on(provider.open_download(&id, None)).expect("download");
+    assert_eq!(
+        common::block_on(body.read_chunk(4, &CancelFlag::new())).expect("first"),
+        &PLAINTEXT[..4]
+    );
+
+    factory.modify_object(&credentials, &id, b"xy").expect("shrink");
+
+    for _ in 0..2 {
+        assert_eq!(
+            common::block_on(body.read_chunk(4, &CancelFlag::new()))
+                .err()
+                .map(|error| error.code()),
+            Some("provider.download.short")
+        );
+    }
     let _ = std::fs::remove_dir_all(root);
 }
 

@@ -90,29 +90,36 @@ impl MockDownloadBody {
             self.short = true;
             return Err(Error::download_short());
         };
-        let need = start.saturating_add(owed);
-        let bytes = match state.store.as_ref() {
-            Some(store) => {
-                let id = ProviderObjectId::parse_bytes(&stored.info.provider_object_id)
-                    .map_err(|_| Error::internal())?;
-                store.read(&id)?
-            }
-            None => stored.bytes.clone(),
-        };
-        if (bytes.len() as u64) < need {
+        if state.store.is_none() && (stored.bytes.len() as u64) < start.saturating_add(owed) {
             self.short = true;
             return Err(Error::download_short());
         }
-        self.take_limited(&bytes, start, owed, max_len)
+        let (from, wanted) = self.plan_chunk(start, owed, max_len)?;
+        if wanted == 0 {
+            return Ok(Vec::new());
+        }
+        let chunk = match state.store.as_ref() {
+            Some(store) => {
+                if from.saturating_add(wanted) > stored.info.size {
+                    self.short = true;
+                    return Err(Error::download_short());
+                }
+                let id = ProviderObjectId::parse_bytes(&stored.info.provider_object_id)
+                    .map_err(|_| Error::internal())?;
+                store.read_range(&id, stored.info.size, from, wanted)?
+            }
+            None => {
+                let end = from.saturating_add(wanted);
+                let from = usize::try_from(from).map_err(|_| Error::internal())?;
+                let end = usize::try_from(end).map_err(|_| Error::internal())?;
+                stored.bytes.get(from..end).map(<[u8]>::to_vec).ok_or_else(Error::internal)?
+            }
+        };
+        self.position = self.position.saturating_add(chunk.len() as u64);
+        Ok(chunk)
     }
 
-    fn take_limited(
-        &mut self,
-        bytes: &[u8],
-        start: u64,
-        owed: u64,
-        max_len: u64,
-    ) -> Result<Vec<u8>, Error> {
+    fn plan_chunk(&mut self, start: u64, owed: u64, max_len: u64) -> Result<(u64, u64), Error> {
         if let Some(limit) = self.limit {
             if self.position >= limit {
                 self.limit = None;
@@ -122,12 +129,6 @@ impl MockDownloadBody {
         let window_cap = self.limit.map(|limit| limit.saturating_sub(self.position));
         let remaining = owed.saturating_sub(self.position);
         let wanted = max_len.min(remaining).min(window_cap.unwrap_or(u64::MAX));
-        let from = start.saturating_add(self.position);
-        let end = from.saturating_add(wanted);
-        let from = usize::try_from(from).map_err(|_| Error::internal())?;
-        let end = usize::try_from(end).map_err(|_| Error::internal())?;
-        let chunk = bytes.get(from..end).map(<[u8]>::to_vec).ok_or_else(Error::internal)?;
-        self.position = self.position.saturating_add(chunk.len() as u64);
-        Ok(chunk)
+        Ok((start.saturating_add(self.position), wanted))
     }
 }

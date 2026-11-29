@@ -4,11 +4,14 @@
 //! never the vault key and is never logged. Object writers use atomic rename so
 //! a crash cannot leave a half-written container at the final path.
 
+use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crypto::{
-    decrypt_container, encrypt_container, ContainerContentType, ContainerHeader, SecretKey,
+    decrypt_container, encrypt_container, read_plaintext_range_stored, segments_covering,
+    stored_range_for_segments, ContainerContentType, ContainerHeader, SecretKey,
+    CONTAINER_HEADER_LEN,
 };
 use provider_api::{Error, ProviderObjectId};
 use support::Rng;
@@ -99,6 +102,42 @@ impl ObjectStore {
         decrypt_container(&self.key, &stored).map_err(|_| Error::internal())
     }
 
+    /// Decrypts only the segments covering the requested plaintext range.
+    pub(crate) fn read_range(
+        &self,
+        id: &ProviderObjectId,
+        plaintext_len: u64,
+        start: u64,
+        length: u64,
+    ) -> Result<Vec<u8>, Error> {
+        let mut file = std::fs::File::open(self.path(id)).map_err(|_| Error::internal())?;
+        let mut header_bytes = vec![0u8; CONTAINER_HEADER_LEN];
+        file.read_exact(&mut header_bytes).map_err(|_| Error::internal())?;
+        let header = ContainerHeader::decode(&header_bytes).map_err(|_| Error::internal())?;
+        let segment_size = header.segment_size();
+        let Some((first, last)) = segments_covering(start, length, plaintext_len, segment_size)
+            .map_err(|_| Error::internal())?
+        else {
+            return Ok(Vec::new());
+        };
+        let (offset, region_len) =
+            stored_range_for_segments(first, last, plaintext_len, segment_size)
+                .map_err(|_| Error::internal())?;
+        file.seek(SeekFrom::Start(offset)).map_err(|_| Error::internal())?;
+        let mut region = vec![0u8; usize::try_from(region_len).map_err(|_| Error::internal())?];
+        file.read_exact(&mut region).map_err(|_| Error::internal())?;
+        read_plaintext_range_stored(
+            &self.key,
+            &header,
+            plaintext_len,
+            offset,
+            &region,
+            start,
+            length,
+        )
+        .map_err(|_| Error::internal())
+    }
+
     pub(crate) fn remove(&self, id: &ProviderObjectId) -> Result<(), Error> {
         match std::fs::remove_file(self.path(id)) {
             Ok(()) => Ok(()),
@@ -109,7 +148,7 @@ impl ObjectStore {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
 
@@ -163,6 +202,31 @@ mod tests {
         let reopened = ObjectStore::open(&path, Box::new(SequenceRng(99))).expect("store");
         assert_eq!(*reopened.key.expose(), key);
         assert_eq!(reopened.read(&object()).expect("read"), b"payload");
+
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn a_range_read_decrypts_only_the_covering_segments() {
+        let path = root("range-read");
+        let _ = std::fs::remove_dir_all(&path);
+        let store = ObjectStore::open(&path, Box::new(SequenceRng(23))).expect("store");
+        let plaintext: Vec<u8> = (0..150_000u32).map(|i| (i % 251) as u8).collect();
+        let id = ProviderObjectId::new("range".to_owned()).expect("id");
+        store.write(&id, &plaintext).expect("write");
+
+        for (start, length) in [(0u64, 10u64), (65_000, 2_000), (70_000, 5_000), (149_990, 10)] {
+            let expected = plaintext[start as usize..(start + length) as usize].to_vec();
+            assert_eq!(
+                store.read_range(&id, plaintext.len() as u64, start, length).expect("range"),
+                expected
+            );
+        }
+        assert!(store
+            .read_range(&id, plaintext.len() as u64, 150_000, 0)
+            .expect("empty tail")
+            .is_empty());
+        assert_eq!(store.read(&id).expect("whole"), plaintext);
 
         let _ = std::fs::remove_dir_all(path);
     }
