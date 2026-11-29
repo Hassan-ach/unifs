@@ -113,12 +113,14 @@ fn part_status_from(value: &str) -> Result<PartStatus, Error> {
 fn provider_wire(value: ProviderId) -> &'static str {
     match value {
         ProviderId::Gdrive => "gdrive",
+        ProviderId::Local => "local",
     }
 }
 
 fn provider_from(value: &str) -> Result<ProviderId, Error> {
     match value {
         "gdrive" => Ok(ProviderId::Gdrive),
+        "local" => Ok(ProviderId::Local),
         _ => Err(Error::meta_invalid()),
     }
 }

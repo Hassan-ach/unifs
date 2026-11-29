@@ -69,6 +69,117 @@ fn bootstrap_account() -> AccountRecord {
     }
 }
 
+fn local_account() -> AccountRecord {
+    AccountRecord {
+        account_id: AccountId::parse_str("33333333-3333-4333-8333-333333333333").unwrap(),
+        provider: ProviderId::Local,
+        display_identifier: "user-1@local.invalid".to_owned(),
+        status: AccountStatus::Active,
+        role: AccountRole::Secondary,
+        total_capacity_bytes: Some(10_000),
+        used_capacity_bytes: Some(0),
+        provider_references: HashMap::new(),
+    }
+}
+
+#[test]
+fn a_local_database_stores_a_local_account() {
+    let mut database = Database::open_in_memory_local().expect("local database");
+    let record = local_account();
+    let vault = VaultId::parse_str("22222222-2222-4222-8222-222222222222").unwrap();
+
+    database.insert_bootstrap_account(&record, vault).unwrap();
+    let stored = database.account(record.account_id).unwrap().expect("account");
+
+    assert_eq!(stored.provider, ProviderId::Local);
+    assert_eq!(stored.display_identifier, record.display_identifier);
+}
+
+#[test]
+fn a_cloud_database_rejects_a_local_account() {
+    let mut database = Database::open_in_memory().expect("cloud database");
+    let vault = VaultId::parse_str("22222222-2222-4222-8222-222222222222").unwrap();
+
+    let error = database.insert_bootstrap_account(&local_account(), vault).unwrap_err();
+    assert_eq!(error.code(), "db.projection.constraint");
+}
+
+#[test]
+fn a_local_database_rejects_a_cloud_account() {
+    let mut database = Database::open_in_memory_local().expect("local database");
+    let vault = VaultId::parse_str("22222222-2222-4222-8222-222222222222").unwrap();
+
+    let error = database.insert_bootstrap_account(&bootstrap_account(), vault).unwrap_err();
+    assert_eq!(error.code(), "db.projection.constraint");
+}
+
+#[test]
+fn local_database_contains_every_schema_object() {
+    let database = Database::open_in_memory_local().unwrap();
+
+    for required in schema_objects() {
+        assert!(existing_objects(&database).contains(&required), "missing {required}");
+    }
+}
+
+#[test]
+fn a_local_database_reports_the_shared_schema_version() {
+    let database = Database::open_in_memory_local().unwrap();
+
+    assert_eq!(database.schema_version().unwrap(), 2);
+}
+
+#[test]
+fn opening_a_local_database_twice_is_idempotent() {
+    let path = temp_path("local-idempotent");
+
+    drop(Database::open_local(&path).unwrap());
+    drop(Database::open_local(&path).unwrap());
+
+    remove_database(&path);
+}
+
+#[test]
+fn a_local_database_with_a_future_user_version_is_rejected() {
+    let path = temp_path("local-future-version");
+    drop(Database::open_local(&path).unwrap());
+    rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", 99).unwrap();
+
+    let error = Database::open_local(&path).unwrap_err();
+    assert_eq!(error.code(), "db.schema.unsupported");
+
+    remove_database(&path);
+}
+
+#[test]
+fn a_local_database_with_a_cloud_schema_label_is_rejected() {
+    let path = temp_path("local-wrong-label");
+    drop(Database::open_local(&path).unwrap());
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection.execute("UPDATE meta SET value = '2' WHERE key = 'schema_version'", []).unwrap();
+    drop(connection);
+
+    let error = Database::open_local(&path).unwrap_err();
+    assert_eq!(error.code(), "db.schema.unsupported");
+
+    remove_database(&path);
+}
+
+#[test]
+fn cloud_and_local_databases_refuse_each_others_schema() {
+    let cloud_path = temp_path("cloud-boundary");
+    let local_path = temp_path("local-boundary");
+
+    drop(Database::open(&cloud_path).unwrap());
+    drop(Database::open_local(&local_path).unwrap());
+
+    assert_eq!(Database::open_local(&cloud_path).unwrap_err().code(), "db.schema.unsupported");
+    assert_eq!(Database::open(&local_path).unwrap_err().code(), "db.schema.unsupported");
+
+    remove_database(&cloud_path);
+    remove_database(&local_path);
+}
+
 #[test]
 fn a_bootstrap_account_is_persisted_with_its_vault_id() {
     let mut database = Database::open_in_memory().unwrap();
