@@ -59,6 +59,8 @@ const KNOWN_CODES: &[&str] = &[
     "app.error.code_invalid",
     "ui.identifiers.exhausted",
     "ui.dialogs.failed",
+    "provider.quota_exceeded",
+    "provider.daily_limit",
     "ui.clock.failed",
 ];
 
@@ -192,6 +194,12 @@ pub fn message_for_code(code: &str) -> Option<&'static str> {
             "The app could not create a request identifier. Try again."
         }
         "ui.dialogs.failed" => "The file chooser could not be opened. Try again.",
+        "provider.quota_exceeded" => {
+            "The Google account is full. Free space in Google Drive or connect another account."
+        }
+        "provider.daily_limit" => {
+            "The app has reached Google Drive's daily request limit. It will retry later."
+        }
         "ui.clock.failed" => "The system time could not be read. Try again.",
         _ => return None,
     })
@@ -253,6 +261,15 @@ mod tests {
             let message = message_for_code(code).unwrap_or_else(|| panic!("no message for {code}"));
             assert!(!message.is_empty(), "empty message for {code}");
         }
+    }
+
+    #[test]
+    fn drive_quota_messages_distinguish_a_full_account_from_the_daily_limit() {
+        let full = message_for_code("provider.quota_exceeded").expect("quota message");
+        assert!(full.contains("account is full"), "{full}");
+        let daily = message_for_code("provider.daily_limit").expect("daily message");
+        assert!(daily.contains("daily"), "{daily}");
+        assert!(!daily.contains("account is full"), "{daily}");
     }
 
     #[test]

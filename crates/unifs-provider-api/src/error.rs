@@ -153,6 +153,10 @@ error_catalog! {
         "provider.quota_exceeded",
         if retry_after_ms.is_some() { "retry_after" } else { "none" },
         QuotaExceeded, with_retry_after(retry_after_ms);
+    daily_limit(retry_after_ms: Option<u64>) => DailyLimit,
+        "provider.daily_limit",
+        if retry_after_ms.is_some() { "retry_after" } else { "none" },
+        QuotaExceeded, with_retry_after(retry_after_ms);
     upload_session_missing() => UploadSessionMissing,
         "provider.upload.session_missing", "session_missing", NotFound, identity();
     stat_not_found() => StatNotFound,

@@ -69,7 +69,7 @@ impl UploadRateLimiter {
         let now_ms = self.clock.now().map_err(|_| Error::internal())?.unix_ms;
         let escalated = self.lock()?.observe_rate_limited_upload(now_ms);
         if escalated {
-            Ok(Error::quota_exceeded(Some(ESCALATED_RETRY_AFTER_MS)))
+            Ok(Error::daily_limit(Some(ESCALATED_RETRY_AFTER_MS)))
         } else {
             Ok(Error::rate_limited(None))
         }

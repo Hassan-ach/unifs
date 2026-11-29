@@ -112,7 +112,7 @@ Each row rejects the input with the listed error and otherwise returns the accep
 | earliest_objects | Sequence of object information | Subsequence | Each item passes validate_object_info | Section 6.4. Empty input returns an empty subsequence | — |
 | quota_vault_fields | Quota state | Optional total bytes and optional used bytes | Section 5.2 | Section 6.8. Does not write an account record | — |
 | error_kind_of | Error reference | `ErrorKind` | — | Section 7.2, total for every variant | — |
-| retry_after_ms | Error reference | Optional millisecond count | — | `Some` only for provider.rate_limited and provider.quota_exceeded when the value is present, including zero. Every other error returns none | — |
+| retry_after_ms | Error reference | Optional millisecond count | — | `Some` only for provider.rate_limited, provider.quota_exceeded and provider.daily_limit when the value is present, including zero. Every other error returns none | — |
 
 ### 4.4 Cancel flag and authorization host
 
@@ -408,7 +408,7 @@ One `thiserror` enum belongs to this crate (technical-spec.md 4.3). That enum is
 | provider.list.page_size | `page_size` | Supplied page size |
 | provider.download.chunk_size | `chunk_size` | Supplied maximum |
 | provider.download.range_empty | `range_empty` | Start offset |
-| provider.rate_limited, provider.quota_exceeded | `retry_after` when a duration is present, otherwise `none` | Optional retry-after milliseconds |
+| provider.rate_limited, provider.quota_exceeded, provider.daily_limit | `retry_after` when a duration is present, otherwise `none` | Optional retry-after milliseconds |
 | Every other code in section 7.2 | The same words as the code's last segment | None |
 
 `Debug` and `Display` of an error show the stable code, the detail token, and the numeric context only.
@@ -437,6 +437,7 @@ The catalog is closed. `error_kind_of` returns the kind in this table and no oth
 | provider.cancelled | UserActionRequired |
 | provider.rate_limited | RateLimited |
 | provider.quota_exceeded | QuotaExceeded |
+| provider.daily_limit | QuotaExceeded |
 | provider.upload.session_missing | NotFound |
 | provider.stat.not_found | NotFound |
 | provider.delete.not_found | NotFound |

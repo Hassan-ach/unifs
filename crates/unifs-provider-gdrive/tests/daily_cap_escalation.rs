@@ -91,7 +91,7 @@ fn escalation_repeats_while_the_counter_and_streak_survive() {
 }
 
 #[tokio::test]
-async fn persistent_rate_limited_uploads_escalate_to_quota_exceeded() {
+async fn persistent_rate_limited_uploads_escalate_to_daily_limit() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/token"))
@@ -145,13 +145,13 @@ async fn persistent_rate_limited_uploads_escalate_to_quota_exceeded() {
     clock.advance(1_260_000);
     let third = session.send_piece(0, &piece, &CancelFlag::new()).await;
     let error = third.expect_err("the third rate limit escalates");
-    assert_eq!(error.code(), "provider.quota_exceeded");
+    assert_eq!(error.code(), "provider.daily_limit");
     assert_eq!(retry_after_ms(&error), Some(ESCALATED_RETRY_AFTER_MS));
 
     clock.advance(3_600_000);
     let fourth = session.send_piece(0, &piece, &CancelFlag::new()).await;
     let error = fourth.expect_err("the cap is still hit");
-    assert_eq!(error.code(), "provider.quota_exceeded");
+    assert_eq!(error.code(), "provider.daily_limit");
     assert_eq!(retry_after_ms(&error), Some(ESCALATED_RETRY_AFTER_MS));
 }
 
