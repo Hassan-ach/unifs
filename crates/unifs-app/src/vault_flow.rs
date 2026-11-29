@@ -16,7 +16,7 @@ use unifs_types::{
     NodeStatus, PendingVaultOpKind, PendingVaultOpSummary, RotationScope, SnapshotPayload,
     StorageConfig, VaultId, VaultOp, VaultRevision,
 };
-use unifs_vault::{EnvelopeObjectName, SnapshotObjectName, VaultObjectName};
+use unifs_vault::{EnvelopeObjectName, SnapshotObjectName};
 
 use crate::commit::{
     apply_record, check_vault_object_size, decode_limits, encode_options, load_store, now,
@@ -35,6 +35,7 @@ use crate::vault_rebind::{
 };
 #[cfg(test)]
 use crate::vault_rebind::{restore_skipped_secondary, restore_target_credentials};
+use crate::vault_recovery::{count_recovery, prune_stale_recovery, verify_recovery_keys_current};
 
 const MAX_ROTATION_CONVERGENCE: u32 = 8;
 
@@ -56,49 +57,6 @@ struct PreparedRebuild {
 }
 
 type FreshVaultUpload = (Vec<String>, Vec<ObjectInfo>, Vec<ObjectInfo>);
-
-fn recovery_name(name: &str) -> Option<unifs_types::LookupId> {
-    match VaultObjectName::parse(name) {
-        Ok(VaultObjectName::RecoveryCopy(lookup)) => Some(lookup),
-        _ => None,
-    }
-}
-
-async fn count_recovery(state: &mut CoreState, store: &VaultStore) -> Result<u8, AppError> {
-    let current = state.db.recovery_lookups()?;
-    let objects = store.list_recovery().await?;
-    let mut lookups = BTreeMap::new();
-    for object in objects {
-        if let Ok(text) = std::str::from_utf8(&object.name) {
-            if let Some(lookup) = recovery_name(text) {
-                if current.is_empty() || current.iter().any(|entry| entry == &lookup.to_lower_hex())
-                {
-                    lookups.insert(lookup, ());
-                }
-            }
-        }
-    }
-    let count = u8::try_from(lookups.len()).unwrap_or(u8::MAX);
-    state.set_recovery_present(count);
-    Ok(count)
-}
-
-async fn prune_stale_recovery(state: &CoreState, store: &VaultStore) -> Result<(), AppError> {
-    let current = state.db.recovery_lookups()?;
-    if current.is_empty() {
-        return Ok(());
-    }
-    for object in store.list_recovery().await? {
-        if let Ok(text) = std::str::from_utf8(&object.name) {
-            if let Some(lookup) = recovery_name(text) {
-                if !current.iter().any(|entry| entry == &lookup.to_lower_hex()) {
-                    store.delete(&object).await?;
-                }
-            }
-        }
-    }
-    Ok(())
-}
 
 async fn ensure_empty_vault_location(store: &VaultStore) -> Result<(), AppError> {
     if !store.list_vault().await?.is_empty() || !store.list_recovery().await?.is_empty() {
@@ -411,30 +369,6 @@ pub(crate) async fn create(
         encryption_default,
         recovery_keys: Some(prepared_create.recovery_keys),
     })
-}
-
-async fn verify_recovery_keys_current(
-    state: &mut CoreState,
-    store: &VaultStore,
-    keys: &EnvelopeKeys,
-) -> Result<(), AppError> {
-    for (name, object) in store.snapshots().await? {
-        let bytes = store.download(&object).await?;
-        let header = unifs_crypto::ContainerHeader::decode(&bytes)?;
-        let vault_id = match state.vault_id {
-            Some(vault_id) => vault_id,
-            None => VaultId::from_uuid(uuid::Uuid::from_bytes(*header.binding_id().as_bytes())),
-        };
-        let key_version = header.key_version();
-        let Ok(key) = keys.key_for_version(KeyPurpose::Vault, key_version) else {
-            return Err(AppError::RecoveryCopyStale);
-        };
-        match unifs_vault::decode_snapshot(&name, key, vault_id, &bytes, &decode_limits(state)) {
-            Ok(_) => return Ok(()),
-            Err(_) => continue,
-        }
-    }
-    Err(AppError::RecoveryCopyStale)
 }
 
 async fn discover_envelope(

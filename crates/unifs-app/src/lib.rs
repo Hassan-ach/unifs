@@ -31,6 +31,7 @@ mod sync_task;
 mod vault_common;
 mod vault_flow;
 mod vault_rebind;
+mod vault_recovery;
 
 #[cfg(test)]
 mod unit_tests;
