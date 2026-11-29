@@ -1,0 +1,26 @@
+[package]
+name = "vault"
+description = "Vault encoding and decoding, snapshots, change records, compaction logic."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "vault"
+
+[dependencies]
+serde = { version = "1.0.228", features = ["derive"] }
+ciborium = "0.2.2"
+thiserror = "2.0.17"
+uuid = "1.29.3"
+types = { path = "../types" }
+support = { path = "../support" }
+crypto = { path = "../crypto" }
+
+[dev-dependencies]
+proptest = "1.9.0"
+support = { path = "../support", features = ["test-util"] }

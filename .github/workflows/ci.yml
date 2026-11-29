@@ -40,7 +40,7 @@ jobs:
         uses: taiki-e/install-action@cargo-llvm-cov
 
       - name: cargo llvm-cov
-        run: cargo llvm-cov --workspace --all-targets --features unifs-testkit/test-util --lcov --output-path lcov.info
+        run: cargo llvm-cov --workspace --all-targets --features testkit/test-util --lcov --output-path lcov.info
 
       - name: cargo clean coverage artifacts
         run: cargo clean --target-dir target/llvm-cov-target
@@ -52,7 +52,7 @@ jobs:
         uses: taiki-e/install-action@nextest
 
       - name: cargo nextest
-        run: cargo nextest run --workspace --all-targets --features unifs-testkit/test-util
+        run: cargo nextest run --workspace --all-targets --features testkit/test-util
 
       - name: Install cargo-deny
         run: cargo install cargo-deny --locked

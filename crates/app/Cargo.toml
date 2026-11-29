@@ -1,0 +1,47 @@
+[package]
+name = "app"
+description = "Core runtime: wires everything, runs the tokio runtime, serves the bus."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "app"
+
+[dependencies]
+async-broadcast = "0.7.2"
+async-channel = "2.5.0"
+ciborium = "0.2.2"
+getrandom = "0.4.3"
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1.0.228", features = ["derive"] }
+thiserror = "2.0.17"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+toml = "0.8.23"
+tracing = "0.1.41"
+uuid = "1.29.3"
+
+types = { path = "../types" }
+support = { path = "../support" }
+protocol = { path = "../protocol" }
+provider-api = { path = "../provider-api" }
+oauth-kit = { path = "../oauth-kit" }
+provider-gdrive = { path = "../provider-gdrive" }
+provider-mock = { path = "../provider-mock" }
+credstore = { path = "../credstore" }
+crypto = { path = "../crypto" }
+vault = { path = "../vault" }
+db = { path = "../db" }
+media = { path = "../media" }
+storage = { path = "../storage" }
+sync = { path = "../sync" }
+vfs = { path = "../vfs" }
+
+[dev-dependencies]
+tracing-subscriber = { version = "0.3.23", features = ["fmt"] }
+credstore = { path = "../credstore", features = ["test-util"] }
+testkit = { path = "../testkit", features = ["test-util"] }

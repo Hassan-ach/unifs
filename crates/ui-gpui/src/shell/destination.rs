@@ -1,0 +1,56 @@
+use gpui_kit::assets::IconName;
+use types::{EncryptionMode, RequestId};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Destination {
+    Dashboard,
+    Files,
+    Accounts,
+    Security,
+    Settings,
+}
+
+impl Destination {
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Dashboard => "Dashboard",
+            Self::Files => "Files",
+            Self::Accounts => "Accounts",
+            Self::Security => "Security",
+            Self::Settings => "Settings",
+        }
+    }
+
+    pub(crate) fn icon(self) -> IconName {
+        match self {
+            Self::Dashboard => IconName::LayoutDashboard,
+            Self::Files => IconName::FolderClosed,
+            Self::Accounts => IconName::Users,
+            Self::Security => IconName::ShieldCheck,
+            Self::Settings => IconName::Settings,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Intent {
+    ConnectAccount,
+    CreateVault,
+    ConfirmRecoveryKeys,
+    Unlock,
+    UnlockWithRecoveryKey,
+    ConnectMoreAccount,
+    DisconnectAccount(types::AccountId),
+    RemoveAccount(types::AccountId),
+    SetEncryption(EncryptionMode),
+    CreateFolder,
+    Rename,
+    Move,
+    Delete,
+    Upload,
+    Download(types::NodeId),
+    CancelOperation(RequestId),
+    ChangePassword,
+    RegenerateRecoveryKeys,
+    RotateVaultKey,
+}

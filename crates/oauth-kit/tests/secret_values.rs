@@ -1,0 +1,61 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::fmt::Debug;
+
+use oauth_kit::SecretValue;
+
+#[test]
+fn debug_is_redacted() {
+    let secret = SecretValue::from_bytes(b"43 chars of secret material".to_vec());
+    let rendered: &dyn Debug = &secret;
+    assert_eq!(format!("{rendered:?}"), "[redacted]");
+}
+
+#[test]
+fn explicit_wipe_zeroes_but_keeps_length() {
+    let mut secret = SecretValue::from_bytes(vec![0xAB_u8; 7]);
+    assert_eq!(secret.len(), 7);
+    assert_eq!(secret.bytes(), &[0xAB; 7]);
+    secret.wipe();
+    assert_eq!(secret.len(), 7);
+    assert!(secret.bytes().iter().all(|byte| *byte == 0));
+}
+
+#[test]
+fn wipe_empty_is_noop() {
+    let mut secret = SecretValue::from_bytes(Vec::new());
+    secret.wipe();
+    assert_eq!(secret.len(), 0);
+}
+
+#[test]
+fn bytes_round_trip() {
+    let raw = vec![1_u8, 2, 3, 4];
+    let secret = SecretValue::from_bytes(raw.clone());
+    assert_eq!(secret.bytes(), raw.as_slice());
+    assert!(!secret.is_empty());
+}
+
+#[test]
+fn clone_and_drop() {
+    let secret = SecretValue::from_bytes(vec![7_u8; 43]);
+    let copy = secret.clone();
+    assert_eq!(copy.bytes(), secret.bytes());
+    drop(copy);
+    drop(secret);
+}
+
+#[test]
+fn equality_matches_bytes() {
+    let a = SecretValue::from_bytes(b"secret".to_vec());
+    let b = SecretValue::from_bytes(b"secret".to_vec());
+    let c = SecretValue::from_bytes(b"secreu".to_vec());
+    let d = SecretValue::from_bytes(b"secret!".to_vec());
+    assert!(a == b);
+    assert!(a.ct_eq(&b));
+    assert!(a != c);
+    assert!(!a.ct_eq(&c));
+    assert!(a != d);
+    assert!(!a.ct_eq(&d));
+    assert!(SecretValue::from_bytes(Vec::new()) == SecretValue::from_bytes(Vec::new()));
+}

@@ -1,0 +1,26 @@
+[package]
+name = "sync"
+description = "Revision protocol, polling, conflict detection, rebase."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "sync"
+
+[dependencies]
+thiserror = "2.0.17"
+types = { path = "../types" }
+support = { path = "../support" }
+provider-api = { path = "../provider-api" }
+vault = { path = "../vault" }
+
+[dev-dependencies]
+proptest = "1.9.0"
+support = { path = "../support", features = ["test-util"] }
+provider-mock = { path = "../provider-mock" }
+testkit = { path = "../testkit", features = ["test-util"] }

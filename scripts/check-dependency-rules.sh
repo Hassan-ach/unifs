@@ -87,26 +87,26 @@ direct_workspace_deps() {
   ' <<<"$METADATA_JSON"
 }
 
-UI_CRATES=(unifs-ui-gpui)
-PROVIDER_IMPL=(unifs-provider-gdrive unifs-provider-mock)
+UI_CRATES=(ui-gpui)
+PROVIDER_IMPL=(provider-gdrive provider-mock)
 ENGINE=(
-  unifs-types
-  unifs-support
-  unifs-protocol
-  unifs-provider-api
-  unifs-oauth-kit
-  unifs-credstore
-  unifs-crypto
-  unifs-vault
-  unifs-db
-  unifs-media
-  unifs-storage
-  unifs-sync
-  unifs-vfs
+  types
+  support
+  protocol
+  provider-api
+  oauth-kit
+  credstore
+  crypto
+  vault
+  db
+  media
+  storage
+  sync
+  vfs
 )
 
 for pkg in "${PACKAGES[@]}"; do
-  [[ "$pkg" == "unifs-desktop" ]] && continue
+  [[ "$pkg" == "desktop" ]] && continue
   for ui in "${UI_CRATES[@]}"; do
     if has_dependency "$pkg" "$ui"; then
       fail "rule 1 — \`$pkg\` must not depend on \`$ui\` (UI isolation)"
@@ -125,7 +125,7 @@ for ui in "${UI_CRATES[@]}"; do
   done < <(direct_workspace_deps "$ui")
 
   for dep in ${deps[@]+"${deps[@]}"}; do
-    if [[ "$dep" != "unifs-protocol" && "$dep" != "unifs-types" ]]; then
+    if [[ "$dep" != "protocol" && "$dep" != "types" ]]; then
       fail "rule 2 — \`$ui\` has forbidden workspace dependency \`$dep\`"
     fi
   done
@@ -141,9 +141,9 @@ for eng in "${ENGINE[@]}"; do
 done
 
 for pkg in "${PACKAGES[@]}"; do
-  [[ "$pkg" == "unifs-testkit" ]] && continue
-  if has_dependency "$pkg" "unifs-testkit"; then
-    fail "rule 4 — \`$pkg\` must not depend on \`unifs-testkit\` outside dev-dependencies"
+  [[ "$pkg" == "testkit" ]] && continue
+  if has_dependency "$pkg" "testkit"; then
+    fail "rule 4 — \`$pkg\` must not depend on \`testkit\` outside dev-dependencies"
   fi
 done
 

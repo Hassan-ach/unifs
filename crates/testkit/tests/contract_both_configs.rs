@@ -1,0 +1,46 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
+
+mod common;
+
+use provider_api::QuotaState;
+use testkit::Outcome;
+
+fn quota_shapes() -> [QuotaState; 3] {
+    [
+        QuotaState::Finite { total_bytes: common::DEFAULT_TOTAL, used_bytes: 0 },
+        QuotaState::Unlimited { used_bytes: 1_024 },
+        QuotaState::Unknown { used_bytes: None },
+    ]
+}
+
+#[test]
+fn the_suite_passes_on_the_drive_stand_in_factory() {
+    for quota in quota_shapes() {
+        let (factory, host, account) =
+            common::connect_config(common::DEFAULT_ALIGNMENT, true, quota);
+        let report = common::run_contract(common::contract_input(&factory, account));
+
+        assert!(host.open_url_calls() == 0);
+        assert_eq!(report.rows.len(), 26);
+        for row in &report.rows {
+            assert_eq!(row.outcome, Outcome::Passed, "row {} failed: {row:?}", row.case);
+        }
+    }
+}
+
+#[test]
+fn the_suite_passes_on_alignment_one_with_range_reads_off() {
+    for quota in quota_shapes() {
+        let (factory, host, account) = common::connect_config(1, false, quota);
+        let report = common::run_contract(common::contract_input(&factory, account));
+
+        assert!(host.open_url_calls() == 0);
+        assert_eq!(report.rows.len(), 26);
+        for row in &report.rows {
+            assert_eq!(row.outcome, Outcome::Passed, "row {} failed: {row:?}", row.case);
+        }
+
+        assert_eq!(report.rows[14].case, "download_range");
+        assert_eq!(report.rows[14].outcome, Outcome::Passed);
+    }
+}

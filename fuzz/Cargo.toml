@@ -1,5 +1,5 @@
 [package]
-name = "unifs-fuzz"
+name = "fuzz"
 version = "0.1.0"
 edition = "2021"
 publish = false
@@ -9,10 +9,10 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-unifs-crypto = { path = "../crates/unifs-crypto" }
-unifs-support = { path = "../crates/unifs-support" }
-unifs-types = { path = "../crates/unifs-types" }
-unifs-vault = { path = "../crates/unifs-vault" }
+crypto = { path = "../crates/crypto" }
+support = { path = "../crates/support" }
+types = { path = "../crates/types" }
+vault = { path = "../crates/vault" }
 
 [[bin]]
 name = "envelope_header"

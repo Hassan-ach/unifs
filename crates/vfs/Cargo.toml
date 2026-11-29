@@ -1,0 +1,19 @@
+[package]
+name = "vfs"
+description = "Virtual tree operations (produce VaultOps)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "vfs"
+
+[dependencies]
+types = { path = "../types" }
+
+[dev-dependencies]
+proptest = "1.9.0"

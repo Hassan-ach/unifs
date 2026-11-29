@@ -1,0 +1,22 @@
+[package]
+name = "provider-api"
+description = "ProviderFactory, StorageProvider, AuthHost, provider types."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "provider_api"
+
+[dependencies]
+thiserror = "2.0.17"
+zeroize = "1.8.1"
+types = { path = "../types" }
+support = { path = "../support" }
+
+[dev-dependencies]
+proptest = "1.9.0"

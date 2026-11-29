@@ -1,0 +1,379 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+mod accounts_view;
+mod actions;
+mod boot_flow;
+mod commands;
+mod dashboard_view;
+mod destination;
+mod events;
+mod files_view;
+mod mutations;
+mod security_view;
+mod settings_view;
+mod transfers;
+
+#[cfg(test)]
+mod tests;
+
+mod prelude {
+    pub(crate) use gpui_kit::component::{
+        alert::Alert,
+        breadcrumb::{Breadcrumb, BreadcrumbItem},
+        button::{Button, ButtonVariants as _},
+        clipboard::Clipboard,
+        h_flex,
+        input::{Input, InputContentType, InputEvent, InputState},
+        label::Label,
+        sidebar::{Sidebar, SidebarMenu, SidebarMenuItem},
+        spinner::Spinner,
+        status_bar::StatusBar,
+        switch::Switch,
+        table::{DataTable, TableEvent, TableState},
+        v_flex, ActiveTheme as _, Disableable as _, Icon, WindowExt as _,
+    };
+    pub(crate) use gpui_kit::{
+        div, AppContext as _, Context, Focusable as _, InteractiveElement as _, IntoElement,
+        ParentElement, Render, SharedString, Styled, Subscription, Task, TestSupportExt as _,
+        Window,
+    };
+    pub(crate) use protocol::{
+        Command, CommandKind, CommandResult, CoreHandle, FlagReason, GlobalEvent, Progress,
+        ProtocolError, Query, QueryResult, RequestEvent, SecretString,
+    };
+    pub(crate) use types::{EncryptionMode, ProviderId, RequestId, Timestamp};
+
+    pub(crate) use crate::boot::{self, BootModel, BootSurface};
+    pub(crate) use crate::catalog;
+    pub(crate) use crate::dashboard::{self, Dashboard};
+    pub(crate) use crate::files::{root_id, Files, FilesDelegate};
+    pub(crate) use crate::onboarding::{CreateVault, Onboarding};
+    pub(crate) use crate::ports::UiPorts;
+    pub(crate) use crate::recovery_keys::RecoveryKeys;
+    pub(crate) use crate::state::{Bus, Failure, SyncModel};
+    pub(crate) use crate::unlock::{RecoveryUnlock, Unlock};
+
+    pub(crate) use super::actions::*;
+    pub(crate) use super::mutations::{MovePicker, Mutation};
+    pub(crate) use super::security_view::Security;
+    pub(crate) use super::transfers::{OperationState, UiOperation};
+}
+
+use actions::{bindings, menus};
+use destination::{Destination, Intent};
+use prelude::*;
+
+pub struct Workspace {
+    bus: Bus,
+    ports: UiPorts,
+    boot: BootModel,
+    onboarding: Onboarding,
+    create: Option<CreateVault>,
+    recovery: Option<RecoveryKeys>,
+    recovery_dialog_open: bool,
+    recovery_close_requested: bool,
+    unlock: Unlock,
+    recovery_unlock: Option<RecoveryUnlock>,
+    unlock_focus_pending: bool,
+    unlock_clear_pending: bool,
+    destination: Destination,
+    sync: SyncModel,
+    recovery_present: Option<(u8, u8)>,
+    dashboard: Dashboard,
+    accounts_failure: Option<Failure>,
+    settings_failure: Option<Failure>,
+    session_vault: Option<types::VaultId>,
+    session_method: Option<protocol::UnlockMethod>,
+    envelope_revision: Option<types::EnvelopeRevision>,
+    files: Files,
+    files_table: gpui_kit::Entity<TableState<FilesDelegate>>,
+    mutation: Option<Mutation>,
+    move_picker: Option<MovePicker>,
+    operations: Vec<UiOperation>,
+    security: Security,
+    events_closed: bool,
+    files_loaded: bool,
+    search: gpui_kit::Entity<InputState>,
+    focus_handle: gpui_kit::FocusHandle,
+    focus_pending: bool,
+    _subscriptions: Vec<Subscription>,
+    intents: HashMap<RequestId, Intent>,
+    tasks: Vec<Task<()>>,
+}
+
+impl Workspace {
+    pub(crate) fn new(
+        core: CoreHandle,
+        ports: UiPorts,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let unlock_password = cx.new(|cx| InputState::new(window, cx).placeholder("Password"));
+        let unlock = Unlock::new(unlock_password);
+        let subscription = {
+            let password = unlock.password.clone();
+            cx.subscribe_in(&password, window, |this, _, event, _window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit_unlock(cx);
+                }
+            })
+        };
+        let files_table =
+            cx.new(|cx| TableState::new(FilesDelegate::new(), window, cx).row_selectable(true));
+        let files_subscription = cx.subscribe(&files_table, |this, _, event, cx| {
+            this.on_table_event(event, cx);
+        });
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search files"));
+        let search_subscription = {
+            let search = search.clone();
+            cx.subscribe_in(&search, window, |this, _, event, _window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit_search(cx);
+                }
+            })
+        };
+        cx.bind_keys(bindings());
+        cx.set_menus(menus());
+        let focus_handle = cx.focus_handle();
+        let mut workspace = Self {
+            bus: Bus::new(core, Arc::clone(ports.identifiers())),
+            ports,
+            boot: BootModel::default(),
+            onboarding: Onboarding::default(),
+            create: None,
+            recovery: None,
+            recovery_dialog_open: false,
+            recovery_close_requested: false,
+            unlock,
+            recovery_unlock: None,
+            unlock_focus_pending: false,
+            unlock_clear_pending: false,
+            destination: Destination::Dashboard,
+            sync: SyncModel::default(),
+            recovery_present: None,
+            dashboard: Dashboard::default(),
+            accounts_failure: None,
+            settings_failure: None,
+            session_vault: None,
+            session_method: None,
+            envelope_revision: None,
+            files: Files::default(),
+            mutation: None,
+            move_picker: None,
+            operations: Vec::new(),
+            security: Security::default(),
+            events_closed: false,
+            files_table,
+            files_loaded: false,
+            search,
+            focus_handle,
+            focus_pending: true,
+            _subscriptions: vec![subscription, files_subscription, search_subscription],
+            intents: HashMap::new(),
+            tasks: Vec::new(),
+        };
+        workspace.start_boot(cx);
+        workspace.start_events(cx);
+        workspace
+    }
+
+    pub fn ports(&self) -> &UiPorts {
+        &self.ports
+    }
+
+    pub fn onboarding_failure(&self) -> Option<&Failure> {
+        self.onboarding.failure()
+    }
+
+    pub fn surface(&self) -> BootSurface {
+        self.boot.surface()
+    }
+
+    pub(crate) fn select(&mut self, destination: Destination, cx: &mut Context<Self>) {
+        self.destination = destination;
+        if destination == Destination::Files {
+            self.ensure_files(cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let menu = SidebarMenu::new()
+            .child(self.render_nav_item(Destination::Dashboard, cx))
+            .child(self.render_nav_item(Destination::Files, cx))
+            .child(self.render_nav_item(Destination::Accounts, cx))
+            .child(self.render_nav_item(Destination::Security, cx))
+            .child(self.render_nav_item(Destination::Settings, cx));
+        Sidebar::new("nav")
+            .header(
+                gpui_kit::component::sidebar::SidebarHeader::new()
+                    .child(Label::new("Unifs").id("nav-title")),
+            )
+            .child(menu)
+    }
+
+    pub(crate) fn render_nav_item(
+        &self,
+        destination: Destination,
+        cx: &mut Context<Self>,
+    ) -> SidebarMenuItem {
+        SidebarMenuItem::new(destination.title())
+            .icon(Icon::new(destination.icon()))
+            .active(self.destination == destination)
+            .on_click(cx.listener(move |this, _, _, cx| this.select(destination, cx)))
+    }
+
+    pub(crate) fn render_status_bar(&self) -> impl IntoElement {
+        let now = self.ports.clock().now().unwrap_or(Timestamp { unix_ms: 0 });
+        StatusBar::new().left(Label::new(self.sync.line(now)).id("status-sync")).right(
+            Label::new(match self.latest_progress_line() {
+                Some(line) => format!("{} running · {line}", self.active_operation_count()),
+                None => format!("{} running", self.active_operation_count()),
+            })
+            .id("status-pending"),
+        )
+    }
+
+    pub(crate) fn render_workspace(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex().items_stretch().size_full().child(self.render_sidebar(cx)).child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .px_4()
+                        .py_3()
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .child(Label::new(self.destination.title()).id("destination-title")),
+                )
+                .child(div().flex_1().min_h_0().child(self.render_destination(cx)))
+                .child(self.render_status_bar()),
+        )
+    }
+
+    pub(crate) fn render_destination(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.destination {
+            Destination::Dashboard => self.render_dashboard(cx).into_any_element(),
+            Destination::Files => self.render_files(cx),
+            Destination::Accounts => self.render_accounts(cx),
+            Destination::Security => self.render_security(cx),
+            Destination::Settings => self.render_settings(cx),
+        }
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.unlock_clear_pending {
+            self.unlock_clear_pending = false;
+            let password = self.unlock.password.clone();
+            password.update(cx, |state, cx| state.set_value("", window, cx));
+        }
+        if self.recovery_close_requested {
+            self.recovery_close_requested = false;
+            if self.recovery_dialog_open {
+                self.recovery_dialog_open = false;
+                window.close_dialog(cx);
+            }
+        }
+        if self.recovery.is_some() && !self.recovery_dialog_open {
+            self.recovery_dialog_open = true;
+            self.open_recovery_dialog(window, cx);
+        }
+        let surface = self.boot.surface();
+        if matches!(surface, BootSurface::Unlock) && self.unlock_focus_pending {
+            self.unlock_focus_pending = false;
+            let handle = self.unlock.password.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+        if matches!(surface, BootSurface::Workspace) && self.focus_pending {
+            self.focus_pending = false;
+            window.focus(&self.focus_handle, cx);
+        }
+        let content: gpui_kit::AnyElement = match surface {
+            BootSurface::Loading => self.render_loading().into_any_element(),
+            BootSurface::FirstUse => self.render_first_use(cx).into_any_element(),
+            BootSurface::InterruptedOnboarding => match self.create.as_ref() {
+                Some(form) => self.render_create(form, cx).into_any_element(),
+                None => self.render_interrupted(cx).into_any_element(),
+            },
+            BootSurface::Unlock => self.render_unlock(cx).into_any_element(),
+            BootSurface::Workspace => self.render_workspace(cx).into_any_element(),
+            BootSurface::Failed(failure) => self.render_failure(failure, cx).into_any_element(),
+        };
+        let content = if self.events_closed {
+            v_flex()
+                .size_full()
+                .child(
+                    h_flex()
+                        .id("events-closed")
+                        .test_support()
+                        .p_2()
+                        .gap_2()
+                        .items_center()
+                        .child(Alert::error(
+                            "events-closed-alert",
+                            "The app's event stream closed. Some updates may be missing.",
+                        ))
+                        .child(Button::new("events-retry").label("Retry").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.retry_after_event_close(cx);
+                            },
+                        ))),
+                )
+                .child(content)
+                .into_any_element()
+        } else {
+            content
+        };
+        div()
+            .size_full()
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|_this, _: &Quit, _, cx| cx.quit()))
+            .on_action(cx.listener(|this, _: &About, _, cx| {
+                this.select(Destination::Dashboard, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowDashboard, _, cx| {
+                this.select(Destination::Dashboard, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowFiles, _, cx| {
+                this.select(Destination::Files, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowAccounts, _, cx| {
+                this.select(Destination::Accounts, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowSecurity, _, cx| {
+                this.select(Destination::Security, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowSettings, _, cx| {
+                this.select(Destination::Settings, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Search, window, cx| {
+                this.select(Destination::Files, cx);
+                let handle = this.search.read(cx).focus_handle(cx);
+                window.focus(&handle, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewFolder, window, cx| {
+                this.select(Destination::Files, cx);
+                this.begin_new_folder(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &RenameSelected, window, cx| {
+                this.begin_rename(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &DeleteSelected, window, cx| {
+                this.delete_selected(window, cx);
+            }))
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(content)
+    }
+}
+
+pub(crate) fn centered() -> gpui_kit::Div {
+    v_flex().size_full().items_center().justify_center().gap_4().p_8()
+}

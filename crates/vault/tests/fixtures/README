@@ -1,0 +1,27 @@
+# vault fixtures
+
+`snapshot_payload.cbor.hex` is the canonical logical CBOR of the fixed snapshot used by the payload tests. Every map key is sorted by UTF-8 byte order at every nesting level; arrays keep the supplied order.
+
+`change_record_payload.cbor.hex` is the canonical logical CBOR of the fixed change record. Operation order is preserved.
+
+`snapshot_container.hex` is the complete stored snapshot container for these fixed test inputs:
+
+- vault key: 32 bytes of value 0x42, test-only
+- nonce source: fixed-seed generator with seed 7
+- segment size: 64 bytes
+- zstd level: 3
+- object name: snapshot-00000000000000000001
+
+`change_record_container.hex` is the complete stored change-record container for these fixed test inputs:
+
+- vault key: 32 bytes of value 0x42, test-only
+- nonce source: fixed-seed generator with seed 9
+- segment size: 64 bytes
+- zstd level: 3
+- object name: change-00000000000000000002-0a1b2c3d
+
+`names.txt` has tab-separated rows of category, kind, name text, revision and suffix.
+
+`error_catalog.txt` has tab-separated stable code and error-kind rows.
+
+Goldens change only with an accepted format change. A mismatch is a test failure, never an automatic update.

@@ -1,0 +1,36 @@
+[package]
+name = "testkit"
+description = "Provider contract suite, fixtures, fake clock and RNG (dev-dependency only)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "testkit"
+
+[dependencies]
+md-5 = "0.10.6"
+thiserror = "2.0.17"
+provider-api = { path = "../provider-api" }
+support = { path = "../support" }
+types = { path = "../types" }
+
+[dev-dependencies]
+provider-mock = { path = "../provider-mock" }
+
+[features]
+test-util = ["support/test-util"]
+
+[[test]]
+name = "fixed_rng"
+path = "tests/fixed_rng.rs"
+required-features = ["test-util"]
+
+[[test]]
+name = "failing_rng"
+path = "tests/failing_rng.rs"
+required-features = ["test-util"]

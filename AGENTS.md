@@ -54,7 +54,7 @@ Never batch work units in one commit, never commit without approval, never start
 ## Manual and end-to-end testing
 
 - The user runs the real binary. A problem they report is a bug: ask for the steps, the log output and a screenshot if missing, then reproduce it in a test before fixing.
-- Run with logs: `RUST_LOG=info cargo run -p unifs-desktop` (stderr; default level `warn`).
+- Run with logs: `RUST_LOG=info cargo run -p desktop` (stderr; default level `warn`).
 - Config: `~/.config/unifs/config.toml` (template: `config.toml.example`). Data: `~/.local/share/unifs`.
 - Real Google accounts are tested manually by the user only. Never use real credentials in automated tests or CI.
 - When a bug reached the real binary because a mock or fake accepted something the real service rejects, also tighten the mock or contract tests so that class of bug is caught next time.
@@ -62,14 +62,14 @@ Never batch work units in one commit, never commit without approval, never start
 ## Code rules
 
 - Comments and rustdoc are allowed when they explain *why* or document a public API. No comments that restate the code; no references to deleted documents (spec names, section numbers).
-- Crate dependency rules are enforced by `scripts/check-dependency-rules.sh`. `unifs-ui-gpui` depends only on `unifs-protocol` and `unifs-types` and talks to the core only through the bus; only `unifs-desktop` wires everything together.
+- Crate dependency rules are enforced by `scripts/check-dependency-rules.sh`. `ui-gpui` depends only on `protocol` and `types` and talks to the core only through the bus; only `desktop` wires everything together.
 - gpui-kit: use a kit component wherever one exists; compose missing ones from kit primitives in the UI's `components` module; never fork or patch kit code; style only through kit tokens; verify every API against the pinned version's source, never from memory.
 - Time, randomness, network, filesystem, credential store, browser and file dialogs: injected ports only.
 - Decision logic stays pure.
 - No `unsafe`; no `unwrap` / `expect` / `panic` outside tests.
 - Secrets are never logged and never on the global event broadcast; zeroize after use.
 - Errors map to stable codes and kinds; every new error code gets a UI catalog message.
-- No runtime-specific types in `unifs-protocol`.
+- No runtime-specific types in `protocol`.
 - Tunable parameters come from configuration, not hard-coded values in logic.
 - Persisted formats and golden files never change silently. A format change needs user approval first, a migration, and a test that migrates existing data.
 - Coverage stays at or above 85% of lines.
@@ -139,7 +139,7 @@ These rules apply in any agent environment. Use the commands, skills and subagen
 | `rust-patterns` | Idiomatic Rust structure | New modules and APIs |
 | `test-collaboration` | Test naming and structure | Writing or reorganizing tests |
 | `module-regression` | Regression notes per module | After behavior changes |
-| `hexagonal-architecture` | Ports and adapters | Engine crates vs `unifs-app` and `unifs-desktop` wiring |
+| `hexagonal-architecture` | Ports and adapters | Engine crates vs `app` and `desktop` wiring |
 | `security-reviewer` workflow via `review-security` | Secret handling, crypto boundaries | Crypto, protocol, credstore |
 | `conventional-commit-review` | Commit message fit | After the user approves a commit |
 | `documentation-lookup` | Up-to-date library docs | Checking a dependency's API |

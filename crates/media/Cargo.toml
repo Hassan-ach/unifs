@@ -1,0 +1,23 @@
+[package]
+name = "media"
+description = "Metadata extraction and thumbnails."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "media"
+
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
+infer = "0.22.0"
+kamadak-exif = "0.6.2"
+thiserror = "2.0.17"
+types = { path = "../types" }
+
+[dev-dependencies]
+proptest = "1.9.0"

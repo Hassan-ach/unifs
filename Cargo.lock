@@ -215,6 +215,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "app"
+version = "0.1.0"
+dependencies = [
+ "async-broadcast",
+ "async-channel",
+ "ciborium",
+ "credstore",
+ "crypto",
+ "db",
+ "getrandom 0.4.3",
+ "media",
+ "oauth-kit",
+ "protocol",
+ "provider-api",
+ "provider-gdrive",
+ "provider-mock",
+ "reqwest",
+ "serde",
+ "storage",
+ "support",
+ "sync",
+ "testkit",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 0.8.23",
+ "tracing",
+ "tracing-subscriber",
+ "types",
+ "uuid",
+ "vault",
+ "vfs",
+]
+
+[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1338,6 +1372,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "credstore"
+version = "0.1.0"
+dependencies = [
+ "keyring",
+ "proptest",
+ "support",
+ "thiserror 2.0.21",
+ "types",
+ "zeroize",
+]
+
+[[package]]
 name = "criterion"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1413,6 +1459,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
+name = "crypto"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "blake3",
+ "chacha20poly1305",
+ "ciborium",
+ "hkdf",
+ "proptest",
+ "serde",
+ "sha2 0.10.9",
+ "support",
+ "thiserror 2.0.21",
+ "types",
+ "zeroize",
+ "zstd",
+]
+
+[[package]]
 name = "crypto-common"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1447,6 +1512,20 @@ name = "data-url"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
+
+[[package]]
+name = "db"
+version = "0.1.0"
+dependencies = [
+ "ciborium",
+ "proptest",
+ "rusqlite",
+ "rusqlite_migration",
+ "serde",
+ "support",
+ "thiserror 2.0.21",
+ "types",
+]
 
 [[package]]
 name = "dbus"
@@ -1518,6 +1597,23 @@ dependencies = [
  "quote",
  "rustc_version",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "desktop"
+version = "0.1.0"
+dependencies = [
+ "app",
+ "credstore",
+ "gpui-kit",
+ "protocol",
+ "provider-api",
+ "provider-mock",
+ "tracing",
+ "tracing-subscriber",
+ "types",
+ "ui-gpui",
+ "uuid",
 ]
 
 [[package]]
@@ -4472,6 +4568,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "media"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "infer",
+ "kamadak-exif",
+ "proptest",
+ "thiserror 2.0.21",
+ "types",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4854,6 +4962,23 @@ checksum = "91df4bbde75afed763b708b7eee1e8e7651e02d97f6d5dd763e89367e957b23b"
 dependencies = [
  "hermit-abi",
  "libc",
+]
+
+[[package]]
+name = "oauth-kit"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "open",
+ "percent-encoding",
+ "proptest",
+ "sha2 0.10.9",
+ "subtle",
+ "support",
+ "thiserror 2.0.21",
+ "tokio",
+ "types",
+ "zeroize",
 ]
 
 [[package]]
@@ -5863,6 +5988,66 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "protocol"
+version = "0.1.0"
+dependencies = [
+ "async-broadcast",
+ "async-channel",
+ "ciborium",
+ "proptest",
+ "serde",
+ "thiserror 2.0.21",
+ "types",
+ "zeroize",
+]
+
+[[package]]
+name = "provider-api"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "support",
+ "thiserror 2.0.21",
+ "types",
+ "zeroize",
+]
+
+[[package]]
+name = "provider-gdrive"
+version = "0.1.0"
+dependencies = [
+ "ciborium",
+ "oauth-kit",
+ "proptest",
+ "provider-api",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "support",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "types",
+ "url",
+ "wiremock",
+ "zeroize",
+]
+
+[[package]]
+name = "provider-mock"
+version = "0.1.0"
+dependencies = [
+ "md-5",
+ "proptest",
+ "provider-api",
+ "support",
+ "time",
+ "tracing",
+ "tracing-subscriber",
+ "types",
 ]
 
 [[package]]
@@ -7148,6 +7333,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
+name = "storage"
+version = "0.1.0"
+dependencies = [
+ "crypto",
+ "md-5",
+ "proptest",
+ "provider-api",
+ "provider-mock",
+ "support",
+ "testkit",
+ "thiserror 2.0.21",
+ "types",
+]
+
+[[package]]
 name = "str_indices"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7215,6 +7415,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
+name = "support"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+ "types",
+]
+
+[[package]]
 name = "svg_fmt"
 version = "0.4.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7271,6 +7483,20 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "sync"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "provider-api",
+ "provider-mock",
+ "support",
+ "testkit",
+ "thiserror 2.0.21",
+ "types",
+ "vault",
 ]
 
 [[package]]
@@ -7408,6 +7634,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "testkit"
+version = "0.1.0"
+dependencies = [
+ "md-5",
+ "provider-api",
+ "provider-mock",
+ "support",
+ "thiserror 2.0.21",
+ "types",
 ]
 
 [[package]]
@@ -7859,6 +8097,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
+name = "types"
+version = "0.1.0"
+dependencies = [
+ "ciborium",
+ "proptest",
+ "serde",
+ "thiserror 2.0.21",
+ "time",
+ "unicode-normalization",
+ "uuid",
+]
+
+[[package]]
 name = "uds_windows"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7867,6 +8118,18 @@ dependencies = [
  "memoffset",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ui-gpui"
+version = "0.1.0"
+dependencies = [
+ "async-broadcast",
+ "async-channel",
+ "gpui-kit",
+ "protocol",
+ "thiserror 2.0.21",
+ "types",
 ]
 
 [[package]]
@@ -7955,291 +8218,6 @@ name = "unicode-width"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
-
-[[package]]
-name = "unifs-app"
-version = "0.1.0"
-dependencies = [
- "async-broadcast",
- "async-channel",
- "ciborium",
- "getrandom 0.4.3",
- "reqwest",
- "serde",
- "thiserror 2.0.21",
- "tokio",
- "toml 0.8.23",
- "tracing",
- "tracing-subscriber",
- "unifs-credstore",
- "unifs-crypto",
- "unifs-db",
- "unifs-media",
- "unifs-oauth-kit",
- "unifs-protocol",
- "unifs-provider-api",
- "unifs-provider-gdrive",
- "unifs-provider-mock",
- "unifs-storage",
- "unifs-support",
- "unifs-sync",
- "unifs-testkit",
- "unifs-types",
- "unifs-vault",
- "unifs-vfs",
- "uuid",
-]
-
-[[package]]
-name = "unifs-credstore"
-version = "0.1.0"
-dependencies = [
- "keyring",
- "proptest",
- "thiserror 2.0.21",
- "unifs-support",
- "unifs-types",
- "zeroize",
-]
-
-[[package]]
-name = "unifs-crypto"
-version = "0.1.0"
-dependencies = [
- "argon2",
- "blake3",
- "chacha20poly1305",
- "ciborium",
- "hkdf",
- "proptest",
- "serde",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "unifs-support",
- "unifs-types",
- "zeroize",
- "zstd",
-]
-
-[[package]]
-name = "unifs-db"
-version = "0.1.0"
-dependencies = [
- "ciborium",
- "proptest",
- "rusqlite",
- "rusqlite_migration",
- "serde",
- "thiserror 2.0.21",
- "unifs-support",
- "unifs-types",
-]
-
-[[package]]
-name = "unifs-desktop"
-version = "0.1.0"
-dependencies = [
- "gpui-kit",
- "tracing",
- "tracing-subscriber",
- "unifs-app",
- "unifs-credstore",
- "unifs-protocol",
- "unifs-provider-api",
- "unifs-provider-mock",
- "unifs-types",
- "unifs-ui-gpui",
- "uuid",
-]
-
-[[package]]
-name = "unifs-media"
-version = "0.1.0"
-dependencies = [
- "image",
- "infer",
- "kamadak-exif",
- "proptest",
- "thiserror 2.0.21",
- "unifs-types",
-]
-
-[[package]]
-name = "unifs-oauth-kit"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "open",
- "percent-encoding",
- "proptest",
- "sha2 0.10.9",
- "subtle",
- "thiserror 2.0.21",
- "tokio",
- "unifs-support",
- "unifs-types",
- "zeroize",
-]
-
-[[package]]
-name = "unifs-protocol"
-version = "0.1.0"
-dependencies = [
- "async-broadcast",
- "async-channel",
- "ciborium",
- "proptest",
- "serde",
- "thiserror 2.0.21",
- "unifs-types",
- "zeroize",
-]
-
-[[package]]
-name = "unifs-provider-api"
-version = "0.1.0"
-dependencies = [
- "proptest",
- "thiserror 2.0.21",
- "unifs-support",
- "unifs-types",
- "zeroize",
-]
-
-[[package]]
-name = "unifs-provider-gdrive"
-version = "0.1.0"
-dependencies = [
- "ciborium",
- "proptest",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "unifs-oauth-kit",
- "unifs-provider-api",
- "unifs-support",
- "unifs-types",
- "url",
- "wiremock",
- "zeroize",
-]
-
-[[package]]
-name = "unifs-provider-mock"
-version = "0.1.0"
-dependencies = [
- "md-5",
- "proptest",
- "time",
- "tracing",
- "tracing-subscriber",
- "unifs-provider-api",
- "unifs-support",
- "unifs-types",
-]
-
-[[package]]
-name = "unifs-storage"
-version = "0.1.0"
-dependencies = [
- "md-5",
- "proptest",
- "thiserror 2.0.21",
- "unifs-crypto",
- "unifs-provider-api",
- "unifs-provider-mock",
- "unifs-support",
- "unifs-testkit",
- "unifs-types",
-]
-
-[[package]]
-name = "unifs-support"
-version = "0.1.0"
-dependencies = [
- "proptest",
- "serde",
- "thiserror 2.0.21",
- "tracing",
- "tracing-subscriber",
- "unifs-types",
-]
-
-[[package]]
-name = "unifs-sync"
-version = "0.1.0"
-dependencies = [
- "proptest",
- "thiserror 2.0.21",
- "unifs-provider-api",
- "unifs-provider-mock",
- "unifs-support",
- "unifs-testkit",
- "unifs-types",
- "unifs-vault",
-]
-
-[[package]]
-name = "unifs-testkit"
-version = "0.1.0"
-dependencies = [
- "md-5",
- "thiserror 2.0.21",
- "unifs-provider-api",
- "unifs-provider-mock",
- "unifs-support",
- "unifs-types",
-]
-
-[[package]]
-name = "unifs-types"
-version = "0.1.0"
-dependencies = [
- "ciborium",
- "proptest",
- "serde",
- "thiserror 2.0.21",
- "time",
- "unicode-normalization",
- "uuid",
-]
-
-[[package]]
-name = "unifs-ui-gpui"
-version = "0.1.0"
-dependencies = [
- "async-broadcast",
- "async-channel",
- "gpui-kit",
- "thiserror 2.0.21",
- "unifs-protocol",
- "unifs-types",
-]
-
-[[package]]
-name = "unifs-vault"
-version = "0.1.0"
-dependencies = [
- "ciborium",
- "proptest",
- "serde",
- "thiserror 2.0.21",
- "unifs-crypto",
- "unifs-support",
- "unifs-types",
- "uuid",
-]
-
-[[package]]
-name = "unifs-vfs"
-version = "0.1.0"
-dependencies = [
- "proptest",
- "unifs-types",
-]
 
 [[package]]
 name = "universal-hash"
@@ -8375,6 +8353,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
+name = "vault"
+version = "0.1.0"
+dependencies = [
+ "ciborium",
+ "crypto",
+ "proptest",
+ "serde",
+ "support",
+ "thiserror 2.0.21",
+ "types",
+ "uuid",
+]
+
+[[package]]
 name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8385,6 +8377,14 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vfs"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "types",
+]
 
 [[package]]
 name = "vswhom"

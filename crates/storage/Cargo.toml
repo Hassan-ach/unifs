@@ -1,0 +1,26 @@
+[package]
+name = "storage"
+description = "Placement, splitting, transport, upload and download pipelines."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "storage"
+
+[dependencies]
+thiserror = "2.0.17"
+md-5 = "0.10.6"
+types = { path = "../types" }
+support = { path = "../support" }
+provider-api = { path = "../provider-api" }
+crypto = { path = "../crypto" }
+
+[dev-dependencies]
+proptest = "1.9.0"
+provider-mock = { path = "../provider-mock" }
+testkit = { path = "../testkit" }
