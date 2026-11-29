@@ -1,20 +1,6 @@
 # Known Issues
 
-These are non-blocking findings recorded after the final review of code HEAD `aa764f5`. Functional, security, gate, and coverage checks were clean; no issue below is a known correctness or security defect. They are tracked here as maintenance debt.
-
-## High
-
-### Credential rebind logic is concentrated in oversized functions
-
-- **Where:** `crates/unifs-app/src/vault_flow.rs` (`create()`, `rebuild_from_cloud()`, and the rebind helpers around lines 613–870).
-- **Issue:** `vault_flow.rs` grew to 2,134 lines, and `create()` alone is 276 lines. Master selection, pending rebinding, snapshot preparation, finalization, and rollback are interleaved in one function, making this security-sensitive logic hard to review and change safely.
-- **Suggested fix:** Extract the credential-rebind orchestration into a dedicated module (for example `vault_rebind.rs`) and reduce `create()`/`rebuild_from_cloud()` to phase calls.
-
-### One earlier work unit was too large to review in minutes
-
-- **Where:** commit `d906a7a` (`fix(app): restore vault credentials after restart`), 1,317 insertions across three files.
-- **Issue:** That commit bundled account switching, deferred-account recovery, vault-create/rebuild rebinding, and their rollback paths into one change. The follow-up hardening in `48c79c4` touched the same area again, which indicates the first unit was incomplete.
-- **Suggested fix:** Split future work in this area into separately testable units, each with its own failing test and gate.
+These are non-blocking findings recorded after the final review of code HEAD `aa764f5`. The two HIGH maintainability findings were resolved by the modularization completed through `052e134`: `vault_flow.rs` is now 432 lines and every command function is under 50 lines. The remaining items below are maintenance debt; none is a known correctness or security defect.
 
 ## Medium
 
