@@ -38,6 +38,7 @@ const KNOWN_CODES: &[&str] = &[
     "app.account.master_missing",
     "app.account.not_found",
     "app.account.exists",
+    "app.account.credential_missing",
     "app.account.not_disconnected",
     "app.account.master_move_unavailable",
     "app.operation.in_progress",
@@ -161,6 +162,9 @@ pub fn message_for_code(code: &str) -> Option<&'static str> {
         }
         "app.account.not_found" => "That account is no longer connected.",
         "app.account.exists" => "That account is already connected.",
+        "app.account.credential_missing" => {
+            "This account needs to be connected again before the vault can continue."
+        }
         "app.account.not_disconnected" => "Only a disconnected account can be removed.",
         "app.account.master_move_unavailable" => {
             "The vault cannot move because no other account can take it."

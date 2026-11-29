@@ -19,6 +19,7 @@ use crate::schema::{SCHEMA_V1, SCHEMA_V2, SCHEMA_VERSION};
 
 const META_SCHEMA_VERSION: &str = "schema_version";
 const META_VAULT_ID: &str = "vault_id";
+const META_BOOTSTRAP_VAULT_ID: &str = "bootstrap_vault_id";
 const META_DEVICE_ID: &str = "device_id";
 const META_LOCAL_REVISION: &str = "local_revision";
 const META_STORAGE_CONFIG: &str = "storage_config";
@@ -133,6 +134,47 @@ impl Database {
 
     pub fn vault_id(&self) -> Result<Option<VaultId>, Error> {
         read_vault_id(&self.conn)
+    }
+
+    pub fn bootstrap_vault_id(&self) -> Result<Option<VaultId>, Error> {
+        let Some(value) = meta_text(&self.conn, META_BOOTSTRAP_VAULT_ID)? else {
+            return Ok(None);
+        };
+        VaultId::parse_str(&value).map(Some).map_err(|_| Error::meta_invalid())
+    }
+
+    pub fn insert_bootstrap_account(
+        &mut self,
+        record: &AccountRecord,
+        bootstrap_vault_id: VaultId,
+    ) -> Result<(), Error> {
+        let tx = self.conn.transaction()?;
+        put_text(&tx, META_BOOTSTRAP_VAULT_ID, &bootstrap_vault_id.to_string())?;
+        crate::records::insert_account(&tx, record)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn update_bootstrap_account(&mut self, record: &AccountRecord) -> Result<(), Error> {
+        crate::records::update_account(&self.conn, record)
+    }
+
+    pub fn delete_bootstrap_account(&mut self, account_id: AccountId) -> Result<(), Error> {
+        let tx = self.conn.transaction()?;
+        crate::records::delete_account(&tx, account_id)?;
+        if crate::records::load_accounts(&tx)?.is_empty() {
+            delete_meta(&tx, META_BOOTSTRAP_VAULT_ID)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn clear_bootstrap_vault_id(&mut self) -> Result<(), Error> {
+        delete_meta(&self.conn, META_BOOTSTRAP_VAULT_ID)
+    }
+
+    pub fn set_bootstrap_vault_id(&mut self, vault_id: VaultId) -> Result<(), Error> {
+        put_text(&self.conn, META_BOOTSTRAP_VAULT_ID, &vault_id.to_string())
     }
 
     pub fn device_id(&self) -> Result<Option<DeviceId>, Error> {

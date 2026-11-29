@@ -32,6 +32,7 @@ pub use records::{
     PendingVaultOpSummary, SnapshotPayload, THUMBNAIL_MAX_BYTES,
 };
 pub use scalar::{EnvelopeRevision, KeyVersion, PartIndex, VaultFormatVersion, VaultRevision};
+pub use text::normalize_nfc;
 pub use time::{ProviderTimestamp, Timestamp};
 pub use validate::ValidateShape;
 pub use vault_op::VaultOp;

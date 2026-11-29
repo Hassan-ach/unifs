@@ -71,6 +71,8 @@ pub enum AppError {
     AccountNotFound,
     #[error("app.account.exists")]
     AccountExists,
+    #[error("app.account.credential_missing")]
+    CredentialMissing,
     #[error("app.account.not_disconnected")]
     AccountNotDisconnected,
     #[error("app.account.master_move_unavailable")]
@@ -147,6 +149,7 @@ impl AppError {
             Self::MasterMissing => "app.account.master_missing",
             Self::AccountNotFound => "app.account.not_found",
             Self::AccountExists => "app.account.exists",
+            Self::CredentialMissing => "app.account.credential_missing",
             Self::AccountNotDisconnected => "app.account.not_disconnected",
             Self::MasterMoveUnavailable => "app.account.master_move_unavailable",
             Self::OperationInProgress => "app.operation.in_progress",
@@ -193,6 +196,7 @@ impl AppError {
             | Self::RecoveryCopyStale
             | Self::RecoverySetIncomplete
             | Self::NoAccount
+            | Self::CredentialMissing
             | Self::MasterMissing
             | Self::MasterMoveUnavailable
             | Self::UnsupportedProvider
@@ -301,6 +305,7 @@ mod tests {
         check(AppError::MasterMissing, "app.account.master_missing", UserActionRequired);
         check(AppError::AccountNotFound, "app.account.not_found", NotFound);
         check(AppError::AccountExists, "app.account.exists", Conflict);
+        check(AppError::CredentialMissing, "app.account.credential_missing", UserActionRequired);
         check(AppError::AccountNotDisconnected, "app.account.not_disconnected", Conflict);
         check(
             AppError::MasterMoveUnavailable,

@@ -4,7 +4,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{Database, Error};
-use unifs_types::ErrorKind;
+use std::collections::HashMap;
+use unifs_types::{
+    AccountId, AccountRecord, AccountRole, AccountStatus, ErrorKind, ProviderId, VaultId,
+};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -53,6 +56,63 @@ fn schema_version_is_mirrored_in_meta_and_user_version() {
     let user_version: i64 =
         database.connection().pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
     assert_eq!(user_version, 2);
+}
+
+fn bootstrap_account() -> AccountRecord {
+    AccountRecord {
+        account_id: AccountId::parse_str("11111111-1111-4111-8111-111111111111").unwrap(),
+        provider: ProviderId::Gdrive,
+        display_identifier: "user@mock.local".to_owned(),
+        status: AccountStatus::Active,
+        role: AccountRole::Secondary,
+        total_capacity_bytes: Some(10_000),
+        used_capacity_bytes: Some(0),
+        provider_references: HashMap::new(),
+    }
+}
+
+#[test]
+fn a_bootstrap_account_is_persisted_with_its_vault_id() {
+    let mut database = Database::open_in_memory().unwrap();
+    let record = bootstrap_account();
+    let bootstrap = VaultId::parse_str("22222222-2222-4222-8222-222222222222").unwrap();
+
+    database.insert_bootstrap_account(&record, bootstrap).unwrap();
+
+    assert_eq!(database.bootstrap_vault_id().unwrap(), Some(bootstrap));
+    assert_eq!(database.accounts().unwrap(), vec![record]);
+}
+
+#[test]
+fn deleting_the_last_bootstrap_account_clears_the_bootstrap_vault_id() {
+    let mut database = Database::open_in_memory().unwrap();
+    let record = bootstrap_account();
+    let bootstrap = VaultId::parse_str("22222222-2222-4222-8222-222222222222").unwrap();
+    database.insert_bootstrap_account(&record, bootstrap).unwrap();
+
+    database.delete_bootstrap_account(record.account_id).unwrap();
+
+    assert_eq!(database.bootstrap_vault_id().unwrap(), None);
+    assert!(database.accounts().unwrap().is_empty());
+}
+
+#[test]
+fn the_bootstrap_vault_id_can_be_set_and_cleared() {
+    let mut database = Database::open_in_memory().unwrap();
+    let bootstrap = VaultId::parse_str("22222222-2222-4222-8222-222222222222").unwrap();
+
+    database.set_bootstrap_vault_id(bootstrap).unwrap();
+    assert_eq!(database.bootstrap_vault_id().unwrap(), Some(bootstrap));
+
+    database.clear_bootstrap_vault_id().unwrap();
+    assert_eq!(database.bootstrap_vault_id().unwrap(), None);
+}
+
+#[test]
+fn a_database_without_bootstrap_metadata_starts_unset() {
+    let database = Database::open_in_memory().unwrap();
+
+    assert_eq!(database.bootstrap_vault_id().unwrap(), None);
 }
 
 #[test]
