@@ -284,6 +284,7 @@ pub(crate) struct FactoryState {
     pub(crate) authorize_delay_ms: u64,
     pub(crate) sleeper: Option<Arc<dyn crate::sleeper::Sleeper>>,
     pub(crate) persist: Option<PathBuf>,
+    pub(crate) store: Option<crate::object_store::ObjectStore>,
     pub(crate) persist_failure: Option<String>,
     pub(crate) persist_reporter: Arc<dyn crate::diagnostics::PersistReporter>,
 }
@@ -322,7 +323,11 @@ impl Drop for StateGuard<'_> {
         let Some(path) = self.guard.persist.clone() else {
             return;
         };
-        let failure = match crate::persist::encode(&self.guard) {
+        let encoded = match self.guard.store.as_ref() {
+            Some(_) => crate::persist::encode_metadata(&self.guard),
+            None => crate::persist::encode(&self.guard),
+        };
+        let failure = match encoded {
             Err(error) => Some(format!("mock state could not be encoded: {}", error.code())),
             Ok(bytes) => match crate::persist::write_atomic(&path, &bytes) {
                 Ok(()) => None,

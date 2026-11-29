@@ -23,6 +23,7 @@ fn dev_factory(
         root,
         delay_ms,
         sleeper,
+        common::dev_rng(),
     )
     .expect("valid dev factory configuration")
 }

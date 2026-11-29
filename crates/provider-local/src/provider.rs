@@ -314,6 +314,13 @@ impl StorageProvider for MockProvider {
             if let Some(arm) = account.armed.take_if(|arm| arm.operation == "delete_object") {
                 return Err(arm.error);
             }
+            let known = account.objects.iter().any(|stored| {
+                stored.info.provider_object_id.as_slice() == object_id.as_str().as_bytes()
+            });
+            if !known {
+                return Err(Error::delete_not_found());
+            }
+            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             let index = account
                 .objects
                 .iter()
@@ -322,6 +329,12 @@ impl StorageProvider for MockProvider {
                 })
                 .ok_or_else(Error::delete_not_found)?;
             account.objects.remove(index);
+            // Metadata is removed first: a crash before the blob is deleted
+            // leaves an orphaned blob, which is harmless. The reverse order
+            // would leave metadata pointing at a missing blob.
+            if let Some(store) = state.store.as_ref() {
+                store.remove(object_id)?;
+            }
             Ok(())
         });
         ready(result)

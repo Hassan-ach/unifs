@@ -33,6 +33,7 @@ fn a_dev_factory_identifies_as_local() {
         root.clone(),
         0,
         sleeper,
+        common::dev_rng(),
     )
     .expect("dev factory");
 
@@ -52,6 +53,7 @@ fn the_production_dev_constructor_identifies_as_local() {
         root.clone(),
         0,
         sleeper,
+        common::dev_rng(),
         Arc::new(QuietReporter),
     )
     .expect("production dev factory");

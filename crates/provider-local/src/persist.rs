@@ -9,10 +9,13 @@ use crate::state::{Account, FactoryState, StoredKind, StoredObject};
 
 const MAGIC: &[u8] = b"UMCK";
 const VERSION: u8 = 1;
+const META_MAGIC: &[u8] = b"UMOL";
+const META_VERSION: u8 = 1;
 
 pub(crate) struct RestoredState {
     pub(crate) account_counter: u64,
     pub(crate) accounts: Vec<Account>,
+    pub(crate) missing_blobs: usize,
 }
 
 pub(crate) fn encode(state: &FactoryState) -> Result<Vec<u8>, Error> {
@@ -22,7 +25,21 @@ pub(crate) fn encode(state: &FactoryState) -> Result<Vec<u8>, Error> {
     write_u64(&mut out, state.account_counter);
     write_u32(&mut out, state.accounts.len())?;
     for account in &state.accounts {
-        encode_account(&mut out, account)?;
+        encode_account(&mut out, account, true)?;
+    }
+    Ok(out)
+}
+
+/// Dev-profile state: object bytes live in separate encrypted blobs, so only
+/// metadata is written here.
+pub(crate) fn encode_metadata(state: &FactoryState) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::new();
+    out.extend_from_slice(META_MAGIC);
+    out.push(META_VERSION);
+    write_u64(&mut out, state.account_counter);
+    write_u32(&mut out, state.accounts.len())?;
+    for account in &state.accounts {
+        encode_account(&mut out, account, false)?;
     }
     Ok(out)
 }
@@ -33,7 +50,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&temporary, path)
 }
 
-fn encode_account(out: &mut Vec<u8>, account: &Account) -> Result<(), Error> {
+fn encode_account(out: &mut Vec<u8>, account: &Account, inline_bytes: bool) -> Result<(), Error> {
     write_u64(out, account.number);
     write_str(out, account.display_identifier.as_str())?;
     write_bytes(out, &account.credentials)?;
@@ -44,12 +61,16 @@ fn encode_account(out: &mut Vec<u8>, account: &Account) -> Result<(), Error> {
     write_u64(out, account.object_counter);
     write_u32(out, account.objects.len())?;
     for stored in &account.objects {
-        encode_object(out, stored)?;
+        encode_object(out, stored, inline_bytes)?;
     }
     Ok(())
 }
 
-fn encode_object(out: &mut Vec<u8>, stored: &StoredObject) -> Result<(), Error> {
+fn encode_object(
+    out: &mut Vec<u8>,
+    stored: &StoredObject,
+    inline_bytes: bool,
+) -> Result<(), Error> {
     out.push(match stored.kind {
         StoredKind::Folder => 0,
         StoredKind::File => 1,
@@ -76,7 +97,9 @@ fn encode_object(out: &mut Vec<u8>, stored: &StoredObject) -> Result<(), Error> 
         }
         None => out.push(0),
     }
-    write_bytes(out, &stored.bytes)?;
+    if inline_bytes {
+        write_bytes(out, &stored.bytes)?;
+    }
     Ok(())
 }
 
@@ -198,6 +221,7 @@ fn bounded_count(count: u32, remaining: usize) -> Option<usize> {
     (count <= remaining).then_some(count)
 }
 
+#[cfg(test)]
 pub(crate) fn decode(bytes: &[u8]) -> Option<RestoredState> {
     let mut reader = Reader::new(bytes);
     if reader.take(MAGIC.len())? != MAGIC {
@@ -210,7 +234,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<RestoredState> {
     let account_count = bounded_count(reader.u32()?, reader.remaining())?;
     let mut accounts = Vec::with_capacity(account_count);
     for _ in 0..account_count {
-        accounts.push(decode_account(&mut reader)?);
+        accounts.push(decode_account(&mut reader, true, None, &mut 0)?);
     }
     let numbers_are_unique = accounts.iter().enumerate().all(|(index, account)| {
         accounts.iter().skip(index + 1).all(|other| other.number != account.number)
@@ -218,10 +242,42 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<RestoredState> {
     if !numbers_are_unique || accounts.iter().any(|account| account.number > account_counter) {
         return None;
     }
-    Some(RestoredState { account_counter, accounts })
+    Some(RestoredState { account_counter, accounts, missing_blobs: 0 })
 }
 
-fn decode_account(reader: &mut Reader<'_>) -> Option<Account> {
+pub(crate) fn decode_metadata(
+    bytes: &[u8],
+    store: &crate::object_store::ObjectStore,
+) -> Option<RestoredState> {
+    let mut reader = Reader::new(bytes);
+    if reader.take(META_MAGIC.len())? != META_MAGIC || reader.u8()? != META_VERSION {
+        return None;
+    }
+    let account_counter = reader.u64()?;
+    let account_count = bounded_count(reader.u32()?, reader.remaining())?;
+    let mut accounts = Vec::with_capacity(account_count);
+    let mut missing_blobs = 0usize;
+    for _ in 0..account_count {
+        accounts.push(decode_account(&mut reader, false, Some(store), &mut missing_blobs)?);
+    }
+    let numbers_are_unique = accounts.iter().enumerate().all(|(index, account)| {
+        accounts.iter().skip(index + 1).all(|other| other.number != account.number)
+    });
+    if !numbers_are_unique || accounts.iter().any(|account| account.number > account_counter) {
+        return None;
+    }
+    if reader.remaining() != 0 {
+        return None;
+    }
+    Some(RestoredState { account_counter, accounts, missing_blobs })
+}
+
+fn decode_account(
+    reader: &mut Reader<'_>,
+    inline_bytes: bool,
+    store: Option<&crate::object_store::ObjectStore>,
+    missing_blobs: &mut usize,
+) -> Option<Account> {
     let number = reader.u64()?;
     let display_identifier = validate_display_identifier(&reader.string()?).ok()?;
     let credentials = reader.bytes()?;
@@ -233,7 +289,11 @@ fn decode_account(reader: &mut Reader<'_>) -> Option<Account> {
     let object_count = bounded_count(reader.u32()?, reader.remaining())?;
     let mut objects = Vec::with_capacity(object_count);
     for _ in 0..object_count {
-        objects.push(decode_object(reader)?);
+        if inline_bytes {
+            objects.push(decode_object(reader, inline_bytes, store, missing_blobs)?);
+        } else if let Some(object) = decode_object(reader, inline_bytes, store, missing_blobs) {
+            objects.push(object);
+        }
     }
     validate_credentials(&credentials).ok()?;
     Some(Account {
@@ -257,7 +317,12 @@ fn decode_account(reader: &mut Reader<'_>) -> Option<Account> {
     })
 }
 
-fn decode_object(reader: &mut Reader<'_>) -> Option<StoredObject> {
+fn decode_object(
+    reader: &mut Reader<'_>,
+    inline_bytes: bool,
+    store: Option<&crate::object_store::ObjectStore>,
+    missing_blobs: &mut usize,
+) -> Option<StoredObject> {
     let kind = match reader.u8()? {
         0 => StoredKind::Folder,
         1 => StoredKind::File,
@@ -284,8 +349,20 @@ fn decode_object(reader: &mut Reader<'_>) -> Option<StoredObject> {
         }
         _ => return None,
     };
-    let bytes = reader.bytes()?;
-    ProviderObjectId::parse_bytes(&provider_object_id).ok()?;
+    let parsed_id = ProviderObjectId::parse_bytes(&provider_object_id).ok()?;
+    let bytes = if inline_bytes {
+        reader.bytes()?
+    } else if kind == StoredKind::Folder {
+        Vec::new()
+    } else {
+        match store.and_then(|store| store.read(&parsed_id).ok()) {
+            Some(bytes) => bytes,
+            None => {
+                *missing_blobs += 1;
+                return None;
+            }
+        }
+    };
     validate_object_name(&name).ok()?;
     let info = ObjectInfo { provider_object_id, name, size, created_at, modified_at, checksum };
     Some(StoredObject { info, parent, kind, bytes })
@@ -415,6 +492,7 @@ mod tests {
             authorize_delay_ms: 0,
             sleeper: None,
             persist: None,
+            store: None,
             persist_failure: None,
             persist_reporter: Arc::new(crate::diagnostics::QuietReporter),
         }

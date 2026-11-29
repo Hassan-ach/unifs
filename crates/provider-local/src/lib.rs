@@ -5,6 +5,7 @@ mod diagnostics;
 mod download;
 mod factory;
 mod faults;
+mod object_store;
 mod persist;
 mod provider;
 mod session;

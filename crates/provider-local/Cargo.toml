@@ -16,6 +16,9 @@ name = "provider_local"
 md-5 = "0.10.6"
 time = { version = "0.3.44", features = ["macros", "formatting"] }
 provider-api = { path = "../provider-api" }
+crypto = { path = "../crypto" }
+support = { path = "../support" }
+types = { path = "../types" }
 
 [dev-dependencies]
 

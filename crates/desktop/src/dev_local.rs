@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use app::{sleep_ms, SystemClock, UnifsAppBuilder};
+use app::{sleep_ms, SystemClock, SystemRng, UnifsAppBuilder};
 use provider_api::{Clock, ProviderFuture, QuotaState};
 use provider_local::{build_dev_factory_with_reporter, MockFactory, PersistReporter, Sleeper};
 
@@ -43,6 +43,7 @@ pub(crate) fn install(
         root,
         delay_ms,
         Arc::new(AppSleeper),
+        Box::new(SystemRng),
         Arc::new(TracingReporter),
     )
     .map_err(|error| StartupFailure {

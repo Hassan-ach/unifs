@@ -1,5 +1,6 @@
 use provider_api::{
     validate_chunk_size, CancelFlag, DownloadBody, DownloadPlan, Error, ProviderFuture,
+    ProviderObjectId,
 };
 
 use crate::factory::MockFactory;
@@ -45,13 +46,15 @@ impl MockDownloadBody {
         if cancel.is_cancelled() {
             return Err(Error::cancelled());
         }
-        let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
-        if account.revoked {
-            return Err(Error::auth_expired());
-        }
-        validate_chunk_size(max_len)?;
-        if let Some(arm) = account.armed.take_if(|arm| arm.operation == "read_chunk") {
-            return Err(arm.error);
+        {
+            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
+            if account.revoked {
+                return Err(Error::auth_expired());
+            }
+            validate_chunk_size(max_len)?;
+            if let Some(arm) = account.armed.take_if(|arm| arm.operation == "read_chunk") {
+                return Err(arm.error);
+            }
         }
         if self.short {
             return Err(Error::download_short());
@@ -59,11 +62,17 @@ impl MockDownloadBody {
         let DownloadPlan::Window { start, max_len: plan_len } = self.plan else {
             return Ok(Vec::new());
         };
-        self.read_window(account, start, plan_len, max_len)
+        let account = state
+            .accounts
+            .iter()
+            .find(|account| account.number == self.account)
+            .ok_or_else(Error::internal)?;
+        self.read_window(state, account, start, plan_len, max_len)
     }
 
     fn read_window(
         &mut self,
+        state: &FactoryState,
         account: &Account,
         start: u64,
         plan_len: u64,
@@ -82,11 +91,19 @@ impl MockDownloadBody {
             return Err(Error::download_short());
         };
         let need = start.saturating_add(owed);
-        if (stored.bytes.len() as u64) < need {
+        let bytes = match state.store.as_ref() {
+            Some(store) => {
+                let id = ProviderObjectId::parse_bytes(&stored.info.provider_object_id)
+                    .map_err(|_| Error::internal())?;
+                store.read(&id)?
+            }
+            None => stored.bytes.clone(),
+        };
+        if (bytes.len() as u64) < need {
             self.short = true;
             return Err(Error::download_short());
         }
-        self.take_limited(stored.bytes.as_slice(), start, owed, max_len)
+        self.take_limited(&bytes, start, owed, max_len)
     }
 
     fn take_limited(

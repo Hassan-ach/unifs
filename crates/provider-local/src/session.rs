@@ -163,11 +163,29 @@ impl MockUploadSession {
         };
 
         let stamp = stamp_from_clock(state.clock.as_ref())?;
-        let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
         let checksum = md5_checksum(&buffer);
-        let info =
-            account.create_file(location, &name, total_size, stamp.clone(), checksum, buffer)?;
-        account.sessions.remove(index);
+        let info = state.account_mut(self.account).ok_or_else(Error::internal)?.create_file(
+            location,
+            &name,
+            total_size,
+            stamp,
+            checksum,
+            buffer.clone(),
+        )?;
+        if state.store.is_some() {
+            let object_id = provider_api::ProviderObjectId::parse_bytes(&info.provider_object_id)
+                .map_err(|_| Error::internal())?;
+            let store = state.store.as_ref().ok_or_else(Error::internal)?;
+            store.write(&object_id, &buffer)?;
+            let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
+            let stored = account
+                .objects
+                .iter_mut()
+                .find(|stored| stored.info.provider_object_id == info.provider_object_id)
+                .ok_or_else(Error::internal)?;
+            stored.bytes.clear();
+        }
+        state.account_mut(self.account).ok_or_else(Error::internal)?.sessions.remove(index);
         Ok(info)
     }
 }

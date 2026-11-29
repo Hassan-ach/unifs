@@ -19,6 +19,28 @@ use types::Timestamp;
 pub const DEFAULT_ALIGNMENT: u64 = 262_144;
 pub const DEFAULT_TOTAL: u64 = 16_106_127_360;
 
+pub struct DevRng(u8);
+
+impl DevRng {
+    pub fn new() -> Self {
+        Self(17)
+    }
+}
+
+impl support::Rng for DevRng {
+    fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), support::Error> {
+        for byte in dest {
+            *byte = self.0;
+            self.0 = self.0.wrapping_add(1);
+        }
+        Ok(())
+    }
+}
+
+pub fn dev_rng() -> Box<dyn support::Rng + Send> {
+    Box::new(DevRng::new())
+}
+
 pub fn fabricated_credentials(account: u64) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(9);
     bytes.push(1);

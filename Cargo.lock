@@ -6040,6 +6040,7 @@ dependencies = [
 name = "provider-local"
 version = "0.1.0"
 dependencies = [
+ "crypto",
  "md-5",
  "proptest",
  "provider-api",

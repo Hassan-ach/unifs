@@ -21,6 +21,7 @@ fn dev_factory(root: &std::path::Path) -> MockFactory {
         root.to_path_buf(),
         0,
         Arc::new(common::ImmediateSleeper),
+        common::dev_rng(),
     )
     .expect("valid dev factory configuration")
 }
@@ -58,6 +59,7 @@ fn dev_factory_with_reporter(
         root.to_path_buf(),
         0,
         Arc::new(common::ImmediateSleeper),
+        common::dev_rng(),
         reporter,
     )
     .expect("valid dev factory configuration")

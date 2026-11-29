@@ -8,6 +8,7 @@ use provider_api::{
     ProviderChecksumAlg, ProviderFactory, ProviderFuture, ProviderId, ProviderObjectId,
     ProviderTimestamp, QuotaState, StorageProvider,
 };
+use support::Rng;
 
 use crate::clock::stamp_from_clock;
 use crate::diagnostics::{PersistReporter, QuietReporter};
@@ -15,7 +16,8 @@ use crate::faults::Arm;
 use crate::provider::MockProvider;
 use crate::sleeper::{Sleeper, AUTHORIZE_CANCEL_POLL_MS};
 use crate::state::{
-    credential_bytes, md5_checksum, parse_credential, Account, FactoryState, StateGuard, ROOT_NAME,
+    credential_bytes, md5_checksum, parse_credential, Account, FactoryState, StateGuard,
+    StoredKind, ROOT_NAME,
 };
 
 pub const STATE_FILE_NAME: &str = "mock-state";
@@ -48,11 +50,13 @@ pub fn build_factory(
             persist: None,
             persist_failure: None,
             persist_reporter: Arc::new(QuietReporter),
+            store: None,
         })),
         identity: ProviderId::Gdrive,
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn build_dev_factory(
     clock: Arc<dyn Clock>,
     piece_alignment: u64,
@@ -61,6 +65,7 @@ pub fn build_dev_factory(
     root: PathBuf,
     authorize_delay_ms: u64,
     sleeper: Arc<dyn Sleeper>,
+    rng: Box<dyn Rng + Send>,
 ) -> Result<MockFactory, Error> {
     build_dev_factory_with_reporter(
         clock,
@@ -70,6 +75,7 @@ pub fn build_dev_factory(
         root,
         authorize_delay_ms,
         sleeper,
+        rng,
         Arc::new(QuietReporter),
     )
 }
@@ -83,12 +89,32 @@ pub fn build_dev_factory_with_reporter(
     root: PathBuf,
     authorize_delay_ms: u64,
     sleeper: Arc<dyn Sleeper>,
+    rng: Box<dyn Rng + Send>,
     persist_reporter: Arc<dyn PersistReporter>,
 ) -> Result<MockFactory, Error> {
     let capabilities =
         validate_capabilities(piece_alignment, ProviderChecksumAlg::Md5, range_reads)?;
     std::fs::create_dir_all(&root).map_err(|_| Error::internal())?;
     let state_path = root.join(STATE_FILE_NAME);
+    let store = crate::object_store::ObjectStore::open(&root, rng)?;
+    let (restored, read_failure) = match std::fs::read(&state_path) {
+        Ok(bytes) => match crate::persist::decode_metadata(&bytes, &store) {
+            Some(restored) => (Some(restored), None),
+            None => (
+                None,
+                Some(
+                    "local state was discarded because it is corrupt or in an unsupported format"
+                        .to_owned(),
+                ),
+            ),
+        },
+        Err(error) if error.kind() == ErrorKind::NotFound => (None, None),
+        Err(error) => {
+            let message =
+                format!("local state could not be read from {}: {error}", state_path.display());
+            (None, Some(message))
+        }
+    };
     let mut state = FactoryState {
         clock,
         alignment: capabilities.piece_alignment,
@@ -99,24 +125,24 @@ pub fn build_dev_factory_with_reporter(
         authorize_arm: None,
         authorize_delay_ms,
         sleeper: Some(sleeper),
-        persist: Some(state_path.clone()),
-        persist_failure: None,
+        persist: Some(state_path),
+        persist_failure: read_failure.clone(),
         persist_reporter,
-    };
-    let restored = match std::fs::read(&state_path) {
-        Ok(bytes) => crate::persist::decode(&bytes),
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => {
-            let message =
-                format!("mock state could not be read from {}: {error}", state_path.display());
-            state.persist_reporter.report(&message);
-            state.persist_failure = Some(message);
-            None
-        }
+        store: Some(store),
     };
     if let Some(restored) = restored {
+        if restored.missing_blobs > 0 {
+            let message = format!(
+                "{} local object blob(s) were missing and were skipped",
+                restored.missing_blobs
+            );
+            state.persist_reporter.report(&message);
+        }
         state.account_counter = restored.account_counter;
         state.accounts = restored.accounts;
+    }
+    if let Some(message) = read_failure {
+        state.persist_reporter.report(&message);
     }
     Ok(MockFactory { state: Arc::new(Mutex::new(state)), identity: ProviderId::Local })
 }
@@ -252,13 +278,22 @@ impl MockFactory {
         let known = state
             .account_mut_by_credentials(credentials)
             .ok_or_else(Error::credentials_rejected)?
-            .object_info(object_id.as_str())
-            .is_some();
+            .objects
+            .iter()
+            .any(|stored| {
+                stored.kind == StoredKind::File
+                    && stored.info.provider_object_id.as_slice() == object_id.as_str().as_bytes()
+            });
         if !known {
             return Err(Error::stat_not_found());
         }
 
         let stamp = stamp_from_clock(state.clock.as_ref())?;
+        let has_store = state.store.is_some();
+        if has_store {
+            let store = state.store.as_ref().ok_or_else(Error::internal)?;
+            store.write(object_id, bytes)?;
+        }
         let account = state
             .account_mut_by_credentials(credentials)
             .ok_or_else(Error::credentials_rejected)?;
@@ -272,7 +307,11 @@ impl MockFactory {
         stored.info.size = bytes.len() as u64;
         stored.info.checksum = Some(md5_checksum(bytes));
         stored.info.modified_at = stamp;
-        stored.bytes = bytes.to_vec();
+        if has_store {
+            stored.bytes.clear();
+        } else {
+            stored.bytes = bytes.to_vec();
+        }
         Ok(())
     }
 
@@ -294,6 +333,9 @@ impl MockFactory {
             })
             .ok_or_else(Error::stat_not_found)?;
         account.objects.remove(index);
+        if let Some(store) = state.store.as_ref() {
+            store.remove(object_id)?;
+        }
         Ok(())
     }
 
