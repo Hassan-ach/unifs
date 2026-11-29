@@ -1,5 +1,8 @@
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
+use unifs_credstore::{CredentialSlot, SecretBytes};
 use unifs_crypto::{
     derive_recovery_lookup, open_envelope, open_recovery_copy, seal_envelope, seal_recovery_copy,
     Argon2Limits, Argon2Policy, ContainerHeader, EnvelopeKeys, KeyPurpose, PasswordChangeEvent,
@@ -10,6 +13,7 @@ use unifs_protocol::{
     CommandResult, GlobalEvent, RecoveryKeySet, RecoveryStatusChanged, SecretString,
     SyncStateChanged, UnlockMethod, VaultUnlockedEvent,
 };
+use unifs_provider_api::{ObjectInfo, StorageProvider};
 use unifs_types::{
     AccountRecord, AccountRole, AccountStatus, EncryptionMode, EnvelopeRevision, KeyVersion,
     NodeId, NodeKind, NodeRecord, NodeStatus, PendingVaultOpKind, PendingVaultOpSummary,
@@ -24,7 +28,10 @@ use crate::commit::{
 use crate::error::AppError;
 use crate::ids::new_uuid;
 use crate::objects::VaultStore;
-use crate::state::{AccountRuntime, CoreState, VaultSession};
+use crate::state::{
+    credential_update_sink, switching_credential_sink, AccountRuntime, CoreState, LocationIds,
+    VaultSession,
+};
 
 const MAX_ROTATION_CONVERGENCE: u32 = 8;
 
@@ -52,6 +59,447 @@ fn empty_account_record(
         total_capacity_bytes: total,
         used_capacity_bytes: used,
         provider_references: std::collections::HashMap::new(),
+    }
+}
+
+struct ReboundCredential {
+    source: unifs_credstore::CredentialSlot,
+    target: unifs_credstore::CredentialSlot,
+    previous_target: Option<SecretBytes>,
+    migrate: bool,
+    lock: Arc<Mutex<()>>,
+    active: Arc<AtomicBool>,
+    provider: Arc<dyn StorageProvider>,
+    record: AccountRecord,
+}
+
+struct PreparedRebind {
+    account_id: unifs_types::AccountId,
+    record: AccountRecord,
+    provider: Option<Arc<dyn StorageProvider>>,
+    locations: LocationIds,
+}
+
+struct PreparedCreate {
+    recovery_keys: RecoveryKeySet,
+    prepared: Vec<PreparedRebind>,
+    deferred: Vec<(unifs_types::AccountId, AccountRuntime)>,
+    session: VaultSession,
+    applied: unifs_sync::AppliedLog,
+}
+
+struct PreparedRebuild {
+    count: u8,
+    truncated: bool,
+    last_revision: unifs_types::VaultRevision,
+    prepared: Vec<PreparedRebind>,
+    session: VaultSession,
+    applied: unifs_sync::AppliedLog,
+}
+
+type CredentialRollback = Vec<(CredentialSlot, Option<SecretBytes>)>;
+type SkippedRestore = (Option<Arc<dyn StorageProvider>>, CredentialRollback);
+type FreshVaultUpload = (Vec<String>, Vec<ObjectInfo>, Vec<ObjectInfo>);
+
+fn clone_credential_secret(secret: &SecretBytes) -> SecretBytes {
+    SecretBytes::new(secret.as_bytes().to_vec())
+}
+
+fn clone_key_blob(blob: &unifs_crypto::SecretBytes) -> unifs_crypto::SecretBytes {
+    unifs_crypto::SecretBytes::from_vec(blob.expose().to_vec())
+}
+
+struct PreviousKeyState {
+    vault_id: Option<VaultId>,
+    slot: CredentialSlot,
+    blob: Option<unifs_crypto::SecretBytes>,
+    blob_for_store: Option<SecretBytes>,
+    available: bool,
+}
+
+fn capture_key_state(state: &CoreState) -> PreviousKeyState {
+    PreviousKeyState {
+        vault_id: state.vault_id,
+        slot: state.key_slot(),
+        blob: state.key_blob.as_ref().map(clone_key_blob),
+        blob_for_store: state
+            .key_blob
+            .as_ref()
+            .map(|blob| SecretBytes::new(blob.expose().to_vec())),
+        available: state.credstore_available,
+    }
+}
+
+fn restore_key_state(
+    state: &mut CoreState,
+    previous: PreviousKeyState,
+    attempted_vault_id: VaultId,
+) {
+    state.vault_id = previous.vault_id;
+    if !state.settings.password_at_launch {
+        let attempted_slot = CredentialSlot::vault_keys(attempted_vault_id);
+        if let Err(error) = state.credstore.delete(&attempted_slot) {
+            tracing::warn!(
+                slot = ?attempted_slot,
+                code = error.code(),
+                "a key blob from a failed vault initialization could not be removed"
+            );
+        }
+        if let Some(blob) = previous.blob_for_store {
+            if let Err(error) = state.credstore.store(&previous.slot, &blob) {
+                tracing::warn!(
+                    slot = ?previous.slot,
+                    code = error.code(),
+                    "the previous key blob could not be restored"
+                );
+            }
+        }
+    }
+    state.key_blob = previous.blob;
+    state.credstore_available = previous.available;
+}
+
+fn locking_guard(lock: &Arc<Mutex<()>>) -> std::sync::MutexGuard<'_, ()> {
+    match lock.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+fn ordered_pending_ids(state: &CoreState) -> Vec<unifs_types::AccountId> {
+    let mut ids: Vec<_> = state
+        .pending_order
+        .iter()
+        .copied()
+        .filter(|account_id| state.pending.contains_key(account_id))
+        .collect();
+    for account_id in state.pending.keys().copied() {
+        if !ids.contains(&account_id) {
+            ids.push(account_id);
+        }
+    }
+    ids
+}
+
+fn store_account_id(
+    state: &CoreState,
+    store: &VaultStore,
+) -> Result<unifs_types::AccountId, AppError> {
+    for (account_id, runtime) in &state.accounts {
+        if runtime.provider.as_ref().is_some_and(|provider| Arc::ptr_eq(provider, &store.provider))
+        {
+            return Ok(*account_id);
+        }
+    }
+    state.master_account_id()
+}
+
+fn prepare_pending_rebind(
+    state: &CoreState,
+    vault_id: VaultId,
+    master: unifs_types::AccountId,
+) -> Result<BTreeMap<unifs_types::AccountId, ReboundCredential>, AppError> {
+    let mut rebound = BTreeMap::new();
+    if state.pending.is_empty() {
+        return Ok(rebound);
+    }
+    let factory = state.factory.as_ref().ok_or(AppError::GdriveNotConfigured)?;
+    for account_id in ordered_pending_ids(state) {
+        let bootstrap =
+            unifs_credstore::CredentialSlot::oauth_account(state.bootstrap_vault_id, account_id);
+        let actual = unifs_credstore::CredentialSlot::oauth_account(vault_id, account_id);
+        let Some(bytes) = state.credstore.load(&bootstrap)? else {
+            if account_id == master {
+                return Err(AppError::CredentialMissing);
+            }
+            tracing::warn!(%account_id, "a secondary bootstrap credential is missing and was skipped");
+            continue;
+        };
+        let active = Arc::new(AtomicBool::new(false));
+        let lock = Arc::new(Mutex::new(()));
+        let migrate = bootstrap != actual;
+        let previous_target = if migrate { state.credstore.load(&actual)? } else { None };
+        let update = if migrate {
+            switching_credential_sink(
+                Arc::clone(&state.credstore),
+                bootstrap,
+                actual,
+                Arc::clone(&active),
+                Arc::clone(&lock),
+            )
+        } else {
+            credential_update_sink(Arc::clone(&state.credstore), actual)
+        };
+        let provider = match factory.restore_with_credential_update(bytes.as_bytes(), Some(update))
+        {
+            Ok(provider) => provider,
+            Err(error) => {
+                if account_id == master {
+                    return Err(AppError::Provider(error));
+                }
+                tracing::warn!(
+                    code = error.code(),
+                    %account_id,
+                    "a secondary bootstrap credential could not be restored and was skipped"
+                );
+                continue;
+            }
+        };
+        let display_identifier = state
+            .pending
+            .get(&account_id)
+            .map_or_else(String::new, |pending| pending.display_identifier.clone());
+        let record = state.db.account(account_id)?.unwrap_or_else(|| {
+            empty_account_record(account_id, display_identifier, AccountRole::Secondary, None, None)
+        });
+        rebound.insert(
+            account_id,
+            ReboundCredential {
+                source: bootstrap,
+                target: actual,
+                previous_target,
+                migrate,
+                lock,
+                active,
+                provider: Arc::<dyn StorageProvider>::from(provider),
+                record,
+            },
+        );
+    }
+    Ok(rebound)
+}
+
+fn commit_pending_rebind(
+    state: &CoreState,
+    rebound: &mut BTreeMap<unifs_types::AccountId, ReboundCredential>,
+) -> Result<(), AppError> {
+    let mut committed = Vec::new();
+    for (account_id, rebind) in rebound.iter() {
+        let result = (|| -> Result<(), AppError> {
+            if !rebind.migrate {
+                return Ok(());
+            }
+            let _guard = locking_guard(&rebind.lock);
+            let current =
+                state.credstore.load(&rebind.source)?.ok_or(AppError::CredentialMissing)?;
+            state.credstore.store(&rebind.target, &current)?;
+            rebind.active.store(true, Ordering::SeqCst);
+            Ok(())
+        })();
+        if let Err(error) = result {
+            rollback_pending_rebind(state, rebound, &committed);
+            return Err(error);
+        }
+        committed.push(*account_id);
+    }
+    Ok(())
+}
+
+fn restore_target_credentials(
+    credstore: &dyn unifs_credstore::CredStore,
+    entries: &[(unifs_credstore::CredentialSlot, Option<SecretBytes>)],
+) {
+    for (slot, previous) in entries {
+        let restored = match previous {
+            Some(secret) => credstore.store(slot, secret),
+            None => credstore.delete(slot),
+        };
+        if let Err(error) = restored {
+            tracing::warn!(
+                slot = ?slot,
+                code = error.code(),
+                "a migrated credential could not be rolled back"
+            );
+        }
+    }
+}
+
+fn rollback_pending_rebind(
+    state: &CoreState,
+    rebound: &mut BTreeMap<unifs_types::AccountId, ReboundCredential>,
+    committed: &[unifs_types::AccountId],
+) {
+    let mut entries = Vec::new();
+    for account_id in committed {
+        if let Some(rebind) = rebound.get_mut(account_id) {
+            let _guard = locking_guard(&rebind.lock);
+            rebind.active.store(false, Ordering::SeqCst);
+            if rebind.migrate {
+                entries.push((
+                    rebind.target,
+                    rebind.previous_target.as_ref().map(clone_credential_secret),
+                ));
+            }
+        }
+    }
+    restore_target_credentials(state.credstore.as_ref(), &entries);
+}
+
+fn finalization_entries(
+    rebound: &BTreeMap<unifs_types::AccountId, ReboundCredential>,
+) -> Vec<(unifs_credstore::CredentialSlot, Arc<Mutex<()>>)> {
+    rebound
+        .values()
+        .filter(|rebind| rebind.migrate)
+        .map(|rebind| (rebind.source, Arc::clone(&rebind.lock)))
+        .collect()
+}
+
+fn finalize_pending_rebind(
+    state: &CoreState,
+    entries: &[(unifs_credstore::CredentialSlot, Arc<Mutex<()>>)],
+) {
+    for (slot, lock) in entries {
+        let _guard = locking_guard(lock);
+        if let Err(error) = state.credstore.delete(slot) {
+            tracing::warn!(
+                slot = ?slot,
+                code = error.code(),
+                "a bootstrap credential could not be removed after vault creation"
+            );
+        }
+    }
+}
+
+pub(crate) fn clear_bootstrap_metadata(state: &mut CoreState) {
+    if !state.pending.is_empty() || !state.deferred.is_empty() {
+        return;
+    }
+    let Ok(Some(bootstrap)) = state.db.bootstrap_vault_id() else {
+        return;
+    };
+    if Some(bootstrap) != state.vault_id {
+        let Ok(accounts) = state.db.accounts() else {
+            return;
+        };
+        for record in accounts {
+            let slot = unifs_credstore::CredentialSlot::oauth_account(bootstrap, record.account_id);
+            match state.credstore.load(&slot) {
+                Ok(Some(_)) => return,
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        code = error.code(),
+                        "bootstrap credentials could not be checked before clearing metadata"
+                    );
+                    return;
+                }
+            }
+        }
+    }
+    if let Err(error) = state.db.clear_bootstrap_vault_id() {
+        tracing::warn!(code = error.code(), "the bootstrap vault id could not be cleared");
+    }
+}
+
+fn restore_skipped_secondary(
+    state: &CoreState,
+    account_id: unifs_types::AccountId,
+) -> Result<SkippedRestore, AppError> {
+    let Some(factory) = state.factory.as_ref() else {
+        return Ok((None, Vec::new()));
+    };
+    let vault_id = state.vault_id.ok_or(AppError::VaultLocked)?;
+    let source = CredentialSlot::oauth_account(state.bootstrap_vault_id, account_id);
+    let target = CredentialSlot::oauth_account(vault_id, account_id);
+    let previous_source = state.credstore.load(&source)?;
+    let bytes = match previous_source.as_ref() {
+        Some(bytes) => Some(clone_credential_secret(bytes)),
+        None => state.credstore.load(&target)?,
+    };
+    let Some(bytes) = bytes else {
+        tracing::warn!(%account_id, "a skipped secondary account has no credential to restore");
+        return Ok((None, Vec::new()));
+    };
+    if source == target {
+        let update = credential_update_sink(Arc::clone(&state.credstore), target);
+        let provider = match factory.restore_with_credential_update(bytes.as_bytes(), Some(update))
+        {
+            Ok(provider) => Some(Arc::<dyn StorageProvider>::from(provider)),
+            Err(error) => {
+                tracing::warn!(
+                    code = error.code(),
+                    %account_id,
+                    "a skipped secondary account is unavailable until its credential is restored"
+                );
+                None
+            }
+        };
+        return Ok((provider, Vec::new()));
+    }
+    let previous_target = state.credstore.load(&target)?;
+    state.credstore.store(&target, &bytes)?;
+    let update = credential_update_sink(Arc::clone(&state.credstore), target);
+    match factory.restore_with_credential_update(bytes.as_bytes(), Some(update)) {
+        Ok(provider) => {
+            if let Err(error) = state.credstore.delete(&source) {
+                tracing::warn!(
+                    code = error.code(),
+                    %account_id,
+                    "a skipped secondary bootstrap credential could not be removed"
+                );
+            }
+            let rollback = vec![(source, previous_source), (target, previous_target)];
+            Ok((Some(Arc::<dyn StorageProvider>::from(provider)), rollback))
+        }
+        Err(error) => {
+            restore_target_credentials(state.credstore.as_ref(), &[(target, previous_target)]);
+            tracing::warn!(
+                code = error.code(),
+                %account_id,
+                "a skipped secondary account is unavailable until its credential is restored"
+            );
+            Ok((None, Vec::new()))
+        }
+    }
+}
+
+fn prepare_finished_rebind(
+    state: &CoreState,
+    rebound: &BTreeMap<unifs_types::AccountId, ReboundCredential>,
+    account_id: unifs_types::AccountId,
+    role: AccountRole,
+    record: Option<&AccountRecord>,
+    skipped_rollbacks: &mut CredentialRollback,
+) -> Result<PreparedRebind, AppError> {
+    let pending = state.pending.get(&account_id).ok_or(AppError::AccountNotFound)?;
+    let (mut record, provider) = match rebound.get(&account_id) {
+        Some(rebind) => (
+            record.cloned().unwrap_or_else(|| rebind.record.clone()),
+            Some(Arc::clone(&rebind.provider)),
+        ),
+        None => {
+            let (provider, rollback) = restore_skipped_secondary(state, account_id)?;
+            skipped_rollbacks.extend(rollback);
+            let record = record.cloned().or_else(|| state.db.account(account_id).ok().flatten());
+            let record = record.unwrap_or_else(|| {
+                let (total, used) = quota_fields(pending.quota);
+                empty_account_record(
+                    account_id,
+                    pending.display_identifier.clone(),
+                    role,
+                    total,
+                    used,
+                )
+            });
+            (record, provider)
+        }
+    };
+    record.role = role;
+    Ok(PreparedRebind { account_id, record, provider, locations: pending.locations.clone() })
+}
+
+fn install_finished_rebinds(state: &mut CoreState, prepared: Vec<PreparedRebind>) {
+    for entry in prepared {
+        state.pending.remove(&entry.account_id);
+        state.accounts.insert(
+            entry.account_id,
+            AccountRuntime {
+                record: entry.record,
+                provider: entry.provider,
+                locations: entry.locations,
+            },
+        );
     }
 }
 
@@ -144,7 +592,7 @@ async fn upload_fresh_vault(
     rng: &mut crate::ports::AppRng,
     snapshot_name: &SnapshotObjectName,
     snapshot_bytes: &[u8],
-) -> Result<Vec<String>, AppError> {
+) -> Result<FreshVaultUpload, AppError> {
     let mut vault_objects = Vec::new();
     let mut recovery_objects = Vec::new();
     let mut lookups = Vec::new();
@@ -172,7 +620,7 @@ async fn upload_fresh_vault(
         }
         return Err(error);
     }
-    Ok(lookups)
+    Ok((lookups, vault_objects, recovery_objects))
 }
 
 pub(crate) async fn create(
@@ -183,8 +631,15 @@ pub(crate) async fn create(
     if state.session.is_some() || state.db.vault_id()?.is_some() {
         return Err(AppError::VaultExists);
     }
+    let restore_error = state.restore_deferred().err();
+    if let Some(error) = &restore_error {
+        tracing::warn!(
+            code = error.code(),
+            "deferred accounts could not be restored before vault creation"
+        );
+    }
     if state.pending.is_empty() && state.accounts.is_empty() {
-        return Err(AppError::NoAccount);
+        return Err(restore_error.unwrap_or(AppError::NoAccount));
     }
     let master = state
         .pending_order
@@ -194,179 +649,246 @@ pub(crate) async fn create(
         .or_else(|| state.pending.keys().next().copied())
         .or_else(|| state.accounts.keys().next().copied())
         .ok_or(AppError::NoAccount)?;
-    let store = {
-        let provider = state.provider(master)?;
-        let vault_location =
-            state.ensure_location(master, unifs_provider_api::LocationKind::Vault).await?;
-        let recovery_location =
-            state.ensure_location(master, unifs_provider_api::LocationKind::Recovery).await?;
-        VaultStore {
-            provider,
-            vault_location,
-            recovery_location,
-            max_object_bytes: crate::commit::object_limit(state),
-        }
-    };
-    ensure_empty_vault_location(&store).await?;
+    let ordered_pending = ordered_pending_ids(state);
     let vault_id = VaultId::from_uuid(new_uuid(&mut state.rng)?);
-    let vault_key = SecretKey::generate(&mut state.rng)?;
-    let file_key = SecretKey::generate(&mut state.rng)?;
-    let keys = EnvelopeKeys::new(
-        vec![VersionedKey::new(KeyVersion(1), vault_key)],
-        vec![VersionedKey::new(KeyVersion(1), file_key)],
-    )?;
-    let created_at = now(state)?;
-    let policy = argon2_policy(state);
-    let limits = argon2_limits(state);
-    let envelope =
-        seal_envelope(password, EnvelopeRevision(1), &keys, &policy, &limits, &mut state.rng)?;
-    let envelope_name = EnvelopeObjectName::new(EnvelopeRevision(1)).to_string();
-
-    let recovery = [
-        RecoveryKey::generate(&mut state.rng)?,
-        RecoveryKey::generate(&mut state.rng)?,
-        RecoveryKey::generate(&mut state.rng)?,
-        RecoveryKey::generate(&mut state.rng)?,
-        RecoveryKey::generate(&mut state.rng)?,
-    ];
-    let recovery_secrets = recovery.each_ref().map(|key| SecretString::new(key.encode()));
-
-    let root_id = NodeId::from_uuid(uuid::Uuid::nil());
-    let root = NodeRecord {
-        node_id: root_id,
-        parent_id: None,
-        kind: NodeKind::Folder,
-        name: "Unifs".to_owned(),
-        created_at,
-        modified_at: created_at,
-        mime_type: None,
-        size_bytes: None,
-        stored_size_bytes: None,
-        encryption_mode: EncryptionMode::Plain,
-        key_version: KeyVersion(1),
-        provider_hash: None,
-        app_hash: None,
-        status: NodeStatus::Complete,
-        media_metadata: None,
-        inline_thumbnail: None,
-    };
-
-    let mut records = Vec::new();
-    let pending_ids: Vec<_> = state.pending.keys().copied().collect();
-    let ordered_pending: Vec<_> = state
-        .pending_order
+    let mut rebound = prepare_pending_rebind(state, vault_id, master)?;
+    commit_pending_rebind(state, &mut rebound)?;
+    for (account_id, rebind) in &rebound {
+        if let Some(pending) = state.pending.get_mut(account_id) {
+            pending.provider = Arc::clone(&rebind.provider);
+        }
+    }
+    let committed: Vec<_> = rebound.keys().copied().collect();
+    let finalizations = finalization_entries(&rebound);
+    let roles: BTreeMap<_, _> = ordered_pending
         .iter()
-        .filter(|account_id| state.pending.contains_key(account_id))
         .copied()
-        .chain(
-            pending_ids
-                .iter()
-                .copied()
-                .filter(|account_id| !state.pending_order.contains(account_id)),
-        )
+        .enumerate()
+        .map(|(index, account_id)| {
+            let role = if account_id == master {
+                AccountRole::Master
+            } else if index == 1 {
+                AccountRole::Backup
+            } else {
+                AccountRole::Secondary
+            };
+            (account_id, role)
+        })
         .collect();
-    for (index, account_id) in ordered_pending.iter().enumerate() {
-        let pending = state.pending.get(account_id).ok_or(AppError::AccountNotFound)?;
-        let (total, used) = quota_fields(pending.quota);
-        let role = if *account_id == master {
-            AccountRole::Master
-        } else if index == 1 {
-            AccountRole::Backup
-        } else {
-            AccountRole::Secondary
-        };
-        records.push(empty_account_record(
-            *account_id,
-            pending.display_identifier.clone(),
-            role,
-            total,
-            used,
-        ));
-    }
-    if records.is_empty() {
-        for runtime in state.accounts.values() {
-            records.push(runtime.record.clone());
-        }
-    }
-    let config = StorageConfig::new_vault_default(encryption_default);
-    let snapshot = SnapshotPayload {
-        vault_id,
-        format_version: unifs_types::VaultFormatVersion(1),
-        revision: VaultRevision(0),
-        vault_key_version: KeyVersion(1),
-        created_at,
-        accounts: records,
-        nodes: vec![root],
-        parts: Vec::new(),
-        storage_config: config.clone(),
-        pending_ops: Vec::new(),
-    };
-    let snapshot_name = SnapshotObjectName::new(VaultRevision(0));
-    let key = keys.key_for_version(KeyPurpose::Vault, KeyVersion(1))?;
-    let snapshot_bytes = unifs_vault::encode_snapshot(
-        &snapshot_name,
-        &snapshot,
-        key,
-        &encode_options(state),
-        &mut state.rng,
-    )?;
-    check_vault_object_size(state, &snapshot_bytes)?;
-    let initial_lookups = upload_fresh_vault(
-        &store,
-        &envelope_name,
-        &envelope,
-        &keys,
-        &recovery,
-        &mut state.rng,
-        &snapshot_name,
-        &snapshot_bytes,
-    )
-    .await?;
-    state.db.set_recovery_lookups(&initial_lookups)?;
-
-    state.db.initialize_vault(vault_id, state.device_id, &config)?;
-    state.db.rebuild(&snapshot, &[], state.device_id, created_at)?;
-
+    let mut skipped_rollbacks: CredentialRollback = Vec::new();
+    let previous_key_state = capture_key_state(state);
     state.vault_id = Some(vault_id);
-    state.session = Some(VaultSession {
-        state: unifs_vault::VaultState::from_snapshot(snapshot)?,
-        envelope_revision: EnvelopeRevision(1),
-    });
-    state.applied = unifs_sync::AppliedLog::new(VaultRevision(0), BTreeMap::new())?;
-    state.set_recovery_present(5);
-
-    for account_id in pending_ids {
-        if let Some(pending) = state.pending.remove(&account_id) {
-            let bootstrap = unifs_credstore::CredentialSlot::oauth_account(
-                state.bootstrap_vault_id,
-                account_id,
-            );
-            let actual = unifs_credstore::CredentialSlot::oauth_account(vault_id, account_id);
-            if let Ok(Some(bytes)) = state.credstore.load(&bootstrap) {
-                state.credstore.store(&actual, &bytes)?;
-                state.credstore.delete(&bootstrap)?;
+    let outcome: Result<PreparedCreate, AppError> = async {
+        let store = {
+            let provider = state.provider(master)?;
+            let vault_location =
+                state.ensure_location(master, unifs_provider_api::LocationKind::Vault).await?;
+            let recovery_location =
+                state.ensure_location(master, unifs_provider_api::LocationKind::Recovery).await?;
+            VaultStore {
+                provider,
+                vault_location,
+                recovery_location,
+                max_object_bytes: crate::commit::object_limit(state),
             }
-            let record = state.db.account(account_id)?.unwrap_or_else(|| {
-                empty_account_record(
-                    account_id,
-                    pending.display_identifier.clone(),
-                    if account_id == master { AccountRole::Master } else { AccountRole::Secondary },
-                    None,
-                    None,
-                )
-            });
-            state.accounts.insert(
-                account_id,
-                AccountRuntime {
-                    record,
-                    provider: Some(pending.provider),
-                    locations: pending.locations,
-                },
-            );
+        };
+        ensure_empty_vault_location(&store).await?;
+        let vault_key = SecretKey::generate(&mut state.rng)?;
+        let file_key = SecretKey::generate(&mut state.rng)?;
+        let keys = EnvelopeKeys::new(
+            vec![VersionedKey::new(KeyVersion(1), vault_key)],
+            vec![VersionedKey::new(KeyVersion(1), file_key)],
+        )?;
+        let created_at = now(state)?;
+        let policy = argon2_policy(state);
+        let limits = argon2_limits(state);
+        let envelope =
+            seal_envelope(password, EnvelopeRevision(1), &keys, &policy, &limits, &mut state.rng)?;
+        let envelope_name = EnvelopeObjectName::new(EnvelopeRevision(1)).to_string();
+
+        let recovery = [
+            RecoveryKey::generate(&mut state.rng)?,
+            RecoveryKey::generate(&mut state.rng)?,
+            RecoveryKey::generate(&mut state.rng)?,
+            RecoveryKey::generate(&mut state.rng)?,
+            RecoveryKey::generate(&mut state.rng)?,
+        ];
+        let root_id = NodeId::from_uuid(uuid::Uuid::nil());
+        let root = NodeRecord {
+            node_id: root_id,
+            parent_id: None,
+            kind: NodeKind::Folder,
+            name: "Unifs".to_owned(),
+            created_at,
+            modified_at: created_at,
+            mime_type: None,
+            size_bytes: None,
+            stored_size_bytes: None,
+            encryption_mode: EncryptionMode::Plain,
+            key_version: KeyVersion(1),
+            provider_hash: None,
+            app_hash: None,
+            status: NodeStatus::Complete,
+            media_metadata: None,
+            inline_thumbnail: None,
+        };
+
+        let mut records = Vec::new();
+        for (index, account_id) in ordered_pending.iter().enumerate() {
+            let pending = state.pending.get(account_id).ok_or(AppError::AccountNotFound)?;
+            let (total, used) = quota_fields(pending.quota);
+            let role = if *account_id == master {
+                AccountRole::Master
+            } else if index == 1 {
+                AccountRole::Backup
+            } else {
+                AccountRole::Secondary
+            };
+            records.push(empty_account_record(
+                *account_id,
+                pending.display_identifier.clone(),
+                role,
+                total,
+                used,
+            ));
         }
+        if records.is_empty() {
+            for runtime in state.accounts.values() {
+                records.push(runtime.record.clone());
+            }
+        }
+        for account_id in state.deferred.keys() {
+            if ordered_pending.contains(account_id) {
+                continue;
+            }
+            if let Some(record) = state.db.account(*account_id)? {
+                records.push(record);
+            }
+        }
+        let config = StorageConfig::new_vault_default(encryption_default);
+        let snapshot = SnapshotPayload {
+            vault_id,
+            format_version: unifs_types::VaultFormatVersion(1),
+            revision: VaultRevision(0),
+            vault_key_version: KeyVersion(1),
+            created_at,
+            accounts: records,
+            nodes: vec![root],
+            parts: Vec::new(),
+            storage_config: config.clone(),
+            pending_ops: Vec::new(),
+        };
+        let snapshot_name = SnapshotObjectName::new(VaultRevision(0));
+        let key = keys.key_for_version(KeyPurpose::Vault, KeyVersion(1))?;
+        let snapshot_bytes = unifs_vault::encode_snapshot(
+            &snapshot_name,
+            &snapshot,
+            key,
+            &encode_options(state),
+            &mut state.rng,
+        )?;
+        check_vault_object_size(state, &snapshot_bytes)?;
+        let (initial_lookups, vault_objects, recovery_objects) = upload_fresh_vault(
+            &store,
+            &envelope_name,
+            &envelope,
+            &keys,
+            &recovery,
+            &mut state.rng,
+            &snapshot_name,
+            &snapshot_bytes,
+        )
+        .await?;
+        let finalized: Result<_, AppError> = async {
+            let snapshot_accounts: BTreeMap<_, _> = snapshot
+                .accounts
+                .iter()
+                .map(|record| (record.account_id, record.clone()))
+                .collect();
+            let session = VaultSession {
+                state: unifs_vault::VaultState::from_snapshot(snapshot.clone())?,
+                envelope_revision: EnvelopeRevision(1),
+            };
+            let applied = unifs_sync::AppliedLog::new(VaultRevision(0), BTreeMap::new())?;
+            let mut deferred_entries = Vec::new();
+            for account_id in state.deferred.keys() {
+                if let Some(record) = state.db.account(*account_id)? {
+                    deferred_entries.push((
+                        *account_id,
+                        AccountRuntime {
+                            record,
+                            provider: None,
+                            locations: LocationIds::default(),
+                        },
+                    ));
+                }
+            }
+            let mut prepared = Vec::new();
+            for account_id in &ordered_pending {
+                let role = roles.get(account_id).copied().ok_or(AppError::AccountNotFound)?;
+                prepared.push(prepare_finished_rebind(
+                    state,
+                    &rebound,
+                    *account_id,
+                    role,
+                    snapshot_accounts.get(account_id),
+                    &mut skipped_rollbacks,
+                )?);
+            }
+            state.save_keys(&keys)?;
+            let mut sync = state.db.sync_state()?;
+            sync.remote_revision = Some(VaultRevision(0));
+            sync.last_poll = Some(created_at);
+            sync.envelope_revision = Some(EnvelopeRevision(1));
+            state.db.initialize_vault_with_snapshot(
+                vault_id,
+                state.device_id,
+                &config,
+                &snapshot,
+                &initial_lookups,
+                created_at,
+                Some(&sync),
+            )?;
+            state.set_recovery_present(5);
+            Ok(PreparedCreate {
+                recovery_keys: RecoveryKeySet::new(
+                    recovery.each_ref().map(|key| SecretString::new(key.encode())),
+                ),
+                prepared,
+                deferred: deferred_entries,
+                session,
+                applied,
+            })
+        }
+        .await;
+        if finalized.is_err() {
+            for object in &vault_objects {
+                let _ = store.delete(object).await;
+            }
+            for object in &recovery_objects {
+                let _ = store.delete(object).await;
+            }
+        }
+        finalized
     }
-    state.save_keys(&keys)?;
-    update_sync_state(state, VaultRevision(0), created_at)?;
+    .await;
+    let prepared_create = match outcome {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            rollback_pending_rebind(state, &mut rebound, &committed);
+            restore_target_credentials(state.credstore.as_ref(), &skipped_rollbacks);
+            restore_key_state(state, previous_key_state, vault_id);
+            return Err(error);
+        }
+    };
+    state.session = Some(prepared_create.session);
+    state.applied = prepared_create.applied;
+    for (account_id, runtime) in prepared_create.deferred {
+        state.accounts.entry(account_id).or_insert(runtime);
+    }
+    install_finished_rebinds(state, prepared_create.prepared);
+    finalize_pending_rebind(state, &finalizations);
+    clear_bootstrap_metadata(state);
     let _ = crate::backup::mirror(state).await;
     emit_unlocked(state, vault_id);
     emit_recovery(state, 5);
@@ -374,7 +896,7 @@ pub(crate) async fn create(
     Ok(CommandResult::VaultCreated {
         vault_id,
         encryption_default,
-        recovery_keys: Some(RecoveryKeySet::new(recovery_secrets)),
+        recovery_keys: Some(prepared_create.recovery_keys),
     })
 }
 
@@ -483,6 +1005,12 @@ pub(crate) async fn rebuild_from_cloud(
     method: UnlockMethod,
     recovery_keys: Option<RecoveryKeySet>,
 ) -> Result<CommandResult, AppError> {
+    if let Err(error) = state.restore_deferred() {
+        tracing::warn!(
+            code = error.code(),
+            "deferred accounts could not be restored before the vault was rebuilt"
+        );
+    }
     let mut snapshot = None;
     for (name, object) in store.snapshots().await? {
         let bytes = store.download(&object).await?;
@@ -505,91 +1033,119 @@ pub(crate) async fn rebuild_from_cloud(
     }
     let snapshot = snapshot.ok_or(AppError::VaultCorrupt)?;
     let vault_id = snapshot.vault_id;
-    let candidates = store.change_records().await?;
-    let max_revision = candidates
-        .iter()
-        .map(|candidate| candidate.name.revision().0)
-        .max()
-        .unwrap_or(snapshot.revision.0);
-    let mut records = Vec::new();
-    let mut winners = BTreeMap::new();
-    let mut truncated = false;
-    let mut revision = snapshot.revision.0.saturating_add(1);
-    while revision <= max_revision {
-        let Some(winner) = unifs_sync::select_revision_winner(&candidates, VaultRevision(revision))
-        else {
-            truncated = true;
-            break;
-        };
-        let bytes = store.download(&winner.object).await?;
-        let header = unifs_crypto::ContainerHeader::decode(&bytes)?;
-        let key_version = header.key_version();
-        let Ok(key) = keys.key_for_version(KeyPurpose::Vault, key_version) else {
-            truncated = true;
-            break;
-        };
-        match unifs_vault::decode_change_record(
-            &winner.name,
-            key,
-            key_version,
-            vault_id,
-            &bytes,
-            &decode_limits(state),
-        ) {
-            Ok(record) => {
-                winners.insert(revision, winner.name);
-                records.push(record);
-                revision = revision.saturating_add(1);
-            }
-            Err(_) => {
+    let master = store_account_id(state, store)?;
+    let snapshot_accounts: BTreeMap<_, _> =
+        snapshot.accounts.iter().map(|record| (record.account_id, record.clone())).collect();
+    let mut rebound = prepare_pending_rebind(state, vault_id, master)?;
+    rebound.retain(|account_id, _| snapshot_accounts.contains_key(account_id));
+    commit_pending_rebind(state, &mut rebound)?;
+    let committed: Vec<_> = rebound.keys().copied().collect();
+    let finalizations = finalization_entries(&rebound);
+    let mut skipped_rollbacks: CredentialRollback = Vec::new();
+    let previous_key_state = capture_key_state(state);
+    state.vault_id = Some(vault_id);
+    let rebuilt: Result<PreparedRebuild, AppError> = async {
+        let candidates = store.change_records().await?;
+        let max_revision = candidates
+            .iter()
+            .map(|candidate| candidate.name.revision().0)
+            .max()
+            .unwrap_or(snapshot.revision.0);
+        let mut records = Vec::new();
+        let mut winners = BTreeMap::new();
+        let mut truncated = false;
+        let mut revision = snapshot.revision.0.saturating_add(1);
+        while revision <= max_revision {
+            let Some(winner) =
+                unifs_sync::select_revision_winner(&candidates, VaultRevision(revision))
+            else {
                 truncated = true;
                 break;
-            }
-        }
-    }
-    let replay = unifs_vault::replay(&snapshot, &records)?;
-    let last_revision = replay.revision();
-    let at = now(state)?;
-    let outcome = state.db.rebuild(&snapshot, &records, state.device_id, at)?;
-    for asset in &outcome.thumbnails {
-        let path = state.settings.cache_dir.join(&asset.thumb_ref);
-        if let Some(parent) = path.parent() {
-            state.files.ensure_dir(parent)?;
-        }
-        state.files.write(&path, &asset.bytes)?;
-    }
-    state.vault_id = Some(vault_id);
-    state.session = Some(VaultSession { state: replay, envelope_revision });
-    state.applied = unifs_sync::AppliedLog::new(last_revision, winners)?;
-    let pending_ids: Vec<_> = state.pending.keys().copied().collect();
-    for account_id in pending_ids {
-        if state.db.account(account_id)?.is_some() {
-            if let Some(pending) = state.pending.remove(&account_id) {
-                let bootstrap = unifs_credstore::CredentialSlot::oauth_account(
-                    state.bootstrap_vault_id,
-                    account_id,
-                );
-                let actual = unifs_credstore::CredentialSlot::oauth_account(vault_id, account_id);
-                if let Ok(Some(bytes)) = state.credstore.load(&bootstrap) {
-                    state.credstore.store(&actual, &bytes)?;
-                    state.credstore.delete(&bootstrap)?;
+            };
+            let bytes = store.download(&winner.object).await?;
+            let header = unifs_crypto::ContainerHeader::decode(&bytes)?;
+            let key_version = header.key_version();
+            let Ok(key) = keys.key_for_version(KeyPurpose::Vault, key_version) else {
+                truncated = true;
+                break;
+            };
+            match unifs_vault::decode_change_record(
+                &winner.name,
+                key,
+                key_version,
+                vault_id,
+                &bytes,
+                &decode_limits(state),
+            ) {
+                Ok(record) => {
+                    winners.insert(revision, winner.name);
+                    records.push(record);
+                    revision = revision.saturating_add(1);
                 }
-                let record = state.db.account(account_id)?.ok_or(AppError::AccountNotFound)?;
-                state.accounts.insert(
-                    account_id,
-                    AccountRuntime {
-                        record,
-                        provider: Some(pending.provider),
-                        locations: pending.locations,
-                    },
-                );
+                Err(_) => {
+                    truncated = true;
+                    break;
+                }
             }
         }
+        let replay = unifs_vault::replay(&snapshot, &records)?;
+        let last_revision = replay.revision();
+        let at = now(state)?;
+        let count = count_recovery(state, store).await?;
+        let session = VaultSession { state: replay, envelope_revision };
+        let applied = unifs_sync::AppliedLog::new(last_revision, winners)?;
+        let mut prepared = Vec::new();
+        for account_id in rebound.keys().copied().collect::<Vec<_>>() {
+            let record = snapshot_accounts.get(&account_id).ok_or(AppError::AccountNotFound)?;
+            prepared.push(prepare_finished_rebind(
+                state,
+                &rebound,
+                account_id,
+                record.role,
+                Some(record),
+                &mut skipped_rollbacks,
+            )?);
+        }
+        state.save_keys(&keys)?;
+        let mut sync = state.db.sync_state()?;
+        sync.remote_revision = Some(last_revision);
+        sync.last_poll = Some(at);
+        sync.envelope_revision = Some(envelope_revision);
+        let outcome = state.db.rebuild_with_sync_state(
+            &snapshot,
+            &records,
+            state.device_id,
+            at,
+            Some(&sync),
+        )?;
+        for asset in &outcome.thumbnails {
+            let path = state.settings.cache_dir.join(&asset.thumb_ref);
+            if let Some(parent) = path.parent() {
+                state.files.ensure_dir(parent)?;
+            }
+            state.files.write(&path, &asset.bytes)?;
+        }
+        Ok(PreparedRebuild { count, truncated, last_revision, prepared, session, applied })
     }
-    state.save_keys(&keys)?;
-    update_sync_state(state, last_revision, at)?;
+    .await;
+    let prepared_rebuild = match rebuilt {
+        Ok(rebuilt) => rebuilt,
+        Err(error) => {
+            rollback_pending_rebind(state, &mut rebound, &committed);
+            restore_target_credentials(state.credstore.as_ref(), &skipped_rollbacks);
+            restore_key_state(state, previous_key_state, vault_id);
+            return Err(error);
+        }
+    };
+    let PreparedRebuild { count, truncated, last_revision, prepared, session, applied, .. } =
+        prepared_rebuild;
+    state.session = Some(session);
+    state.applied = applied;
+    state.set_recovery_present(count);
+    install_finished_rebinds(state, prepared);
+    finalize_pending_rebind(state, &finalizations);
+    clear_bootstrap_metadata(state);
     let _ = crate::backup::mirror(state).await;
-    let count = count_recovery(state, store).await?;
     emit_unlocked(state, vault_id);
     emit_recovery(state, count);
     emit_sync(state, Some(last_revision));
@@ -1330,6 +1886,7 @@ mod tests {
     use super::*;
     use crate::objects::VaultStore;
 
+    #[derive(Clone)]
     struct StaticListing {
         vault: ProviderObjectId,
         vault_items: Vec<ObjectInfo>,
@@ -1450,5 +2007,128 @@ mod tests {
     #[tokio::test]
     async fn an_empty_cloud_location_is_accepted() {
         ensure_empty_vault_location(&store_with(Vec::new())).await.expect("empty locations");
+    }
+
+    #[test]
+    fn a_late_failure_restores_the_previous_target_credential_and_keeps_the_source() {
+        use unifs_credstore::{CredStore, MemoryCredStore, SecretBytes};
+        use unifs_types::AccountId;
+
+        let credstore = MemoryCredStore::new();
+        let bootstrap = VaultId::from_uuid(uuid::Uuid::from_u128(1));
+        let vault = VaultId::from_uuid(uuid::Uuid::from_u128(2));
+        let account_id = AccountId::from_uuid(uuid::Uuid::from_u128(3));
+        let source = unifs_credstore::CredentialSlot::oauth_account(bootstrap, account_id);
+        let target = unifs_credstore::CredentialSlot::oauth_account(vault, account_id);
+        credstore.store(&source, &SecretBytes::new(b"source".to_vec())).expect("source");
+        credstore.store(&target, &SecretBytes::new(b"migrated".to_vec())).expect("target");
+
+        restore_target_credentials(&credstore, &[(target, None)]);
+
+        assert_eq!(credstore.load(&source).expect("load source").unwrap().as_bytes(), b"source");
+        assert!(credstore.load(&target).expect("load target").is_none());
+    }
+
+    #[test]
+    fn a_target_fallback_rollback_keeps_the_source_absent() {
+        use std::path::PathBuf;
+        use std::sync::atomic::AtomicU8;
+
+        use unifs_credstore::{CredStore, MemoryCredStore, SecretBytes};
+        use unifs_provider_api::{AuthHost, ConnectedAccount, ProviderFactory};
+        use unifs_support::{build_config, Clock, ConfigValue};
+        use unifs_testkit::{build_fixed_rng, build_manual_clock};
+        use unifs_types::{AccountId, ProviderId};
+
+        use crate::ops::OperationRegistry;
+        use crate::ports::{AppRng, Browser, SystemFiles};
+        use crate::state::CoreSettings;
+
+        struct NoBrowser;
+
+        impl Browser for NoBrowser {
+            fn open(&self, _url: &str) -> Result<(), AppError> {
+                Ok(())
+            }
+        }
+
+        struct AcceptingFactory {
+            provider: StaticListing,
+        }
+
+        impl ProviderFactory for AcceptingFactory {
+            fn identify(&self) -> ProviderId {
+                ProviderId::Gdrive
+            }
+
+            fn authorize<'a>(
+                &'a self,
+                _host: &'a dyn AuthHost,
+            ) -> ProviderFuture<'a, ConnectedAccount> {
+                StaticListing::unreachable()
+            }
+
+            fn restore(
+                &self,
+                _credentials: &[u8],
+            ) -> Result<Box<dyn StorageProvider>, ProviderError> {
+                Ok(Box::new(self.provider.clone()))
+            }
+        }
+
+        let root = std::env::temp_dir().join(format!("unifs-rollback-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).expect("root");
+        let db = unifs_db::Database::open(&root.join("db.sqlite")).expect("db");
+        let config = build_config([
+            ("sync.poll_interval", ConfigValue::U64(20)),
+            ("transport.max_retries", ConfigValue::U32(1)),
+            ("transport.piece_size", ConfigValue::U32(1)),
+            ("placement.headroom", ConfigValue::U64(0)),
+            ("argon2.memory_kib", ConfigValue::U32(19_456)),
+            ("argon2.iterations", ConfigValue::U32(2)),
+            ("argon2.parallelism", ConfigValue::U32(1)),
+        ])
+        .expect("config");
+        let settings =
+            CoreSettings { config, cache_dir: PathBuf::from(&root), password_at_launch: false };
+        let clock =
+            Arc::new(build_manual_clock(1_700_000_000_000).expect("clock")) as Arc<dyn Clock>;
+        let provider = StaticListing {
+            vault: ProviderObjectId::parse_bytes(b"vault").expect("vault"),
+            vault_items: Vec::new(),
+        };
+        let factory = Arc::new(AcceptingFactory { provider }) as Arc<dyn ProviderFactory>;
+        let credstore = Arc::new(MemoryCredStore::new());
+        let (global, _receiver) = async_broadcast::broadcast(16);
+        let mut state = CoreState::new(
+            settings,
+            db,
+            Some(factory),
+            Arc::clone(&credstore) as Arc<dyn CredStore>,
+            clock,
+            AppRng::new(Box::new(build_fixed_rng(42))),
+            Arc::new(SystemFiles),
+            Arc::new(NoBrowser),
+            None,
+            global,
+            Arc::new(OperationRegistry::new()),
+            Arc::new(AtomicU8::new(0)),
+        )
+        .expect("state");
+        let bootstrap = VaultId::from_uuid(uuid::Uuid::from_u128(1));
+        let vault = VaultId::from_uuid(uuid::Uuid::from_u128(2));
+        let account_id = AccountId::from_uuid(uuid::Uuid::from_u128(3));
+        let source = CredentialSlot::oauth_account(bootstrap, account_id);
+        let target = CredentialSlot::oauth_account(vault, account_id);
+        credstore.store(&target, &SecretBytes::new(b"target".to_vec())).expect("target credential");
+        state.vault_id = Some(vault);
+        state.bootstrap_vault_id = bootstrap;
+
+        let (provider, rollback) =
+            restore_skipped_secondary(&state, account_id).expect("skipped restore");
+
+        assert!(provider.is_some());
+        assert!(rollback.iter().any(|(slot, previous)| *slot == source && previous.is_none()));
+        std::fs::remove_dir_all(&root).ok();
     }
 }

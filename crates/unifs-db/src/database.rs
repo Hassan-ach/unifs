@@ -132,6 +132,44 @@ impl Database {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn initialize_vault_with_snapshot(
+        &mut self,
+        vault_id: VaultId,
+        device_id: DeviceId,
+        storage_config: &StorageConfig,
+        snapshot: &unifs_types::SnapshotPayload,
+        recovery_lookups: &[String],
+        at: Timestamp,
+        sync: Option<&SyncState>,
+    ) -> Result<crate::model::RebuildOutcome, Error> {
+        storage_config.validate_shape().map_err(|_| Error::meta_invalid())?;
+        if let Some(existing) = self.device_id()? {
+            if existing != device_id {
+                return Err(Error::device_mismatch());
+            }
+        }
+        if self.vault_id()?.is_some() {
+            return Err(Error::already_initialized());
+        }
+        let config = codec::encode(storage_config)?;
+        let pending = codec::encode(&Vec::<PendingVaultOpSummary>::new())?;
+        let tx = self.conn.transaction()?;
+        put_text(&tx, META_VAULT_ID, &vault_id.to_string())?;
+        put_text(&tx, META_DEVICE_ID, &device_id.to_string())?;
+        put_text(&tx, META_LOCAL_REVISION, "0")?;
+        put_blob(&tx, META_STORAGE_CONFIG, &config)?;
+        put_blob(&tx, META_PENDING_OPS, &pending)?;
+        delete_meta(&tx, META_ROTATION)?;
+        put_text(&tx, META_RECOVERY_LOOKUPS, &recovery_lookups.join(","))?;
+        let outcome = crate::rebuild::rebuild_in(&tx, snapshot, &[], device_id, at)?;
+        if let Some(sync) = sync {
+            crate::control::write_sync_state(&tx, sync)?;
+        }
+        tx.commit()?;
+        Ok(outcome)
+    }
+
     pub fn vault_id(&self) -> Result<Option<VaultId>, Error> {
         read_vault_id(&self.conn)
     }
@@ -422,8 +460,22 @@ impl Database {
         device_id: DeviceId,
         at: Timestamp,
     ) -> Result<crate::model::RebuildOutcome, Error> {
+        self.rebuild_with_sync_state(snapshot, records, device_id, at, None)
+    }
+
+    pub fn rebuild_with_sync_state(
+        &mut self,
+        snapshot: &unifs_types::SnapshotPayload,
+        records: &[ChangeRecordHeader],
+        device_id: DeviceId,
+        at: Timestamp,
+        sync: Option<&SyncState>,
+    ) -> Result<crate::model::RebuildOutcome, Error> {
         let tx = self.conn.transaction()?;
         let outcome = crate::rebuild::rebuild_in(&tx, snapshot, records, device_id, at)?;
+        if let Some(sync) = sync {
+            crate::control::write_sync_state(&tx, sync)?;
+        }
         tx.commit()?;
         Ok(outcome)
     }
