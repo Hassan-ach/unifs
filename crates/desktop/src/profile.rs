@@ -3,19 +3,19 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RuntimeProfile {
     // Tests exercise both profiles regardless of the compiled desktop feature.
-    #[cfg_attr(feature = "dev-mock-provider", allow(dead_code))]
+    #[cfg_attr(feature = "dev-local-provider", allow(dead_code))]
     Cloud,
-    #[cfg_attr(not(feature = "dev-mock-provider"), allow(dead_code))]
+    #[cfg_attr(not(feature = "dev-local-provider"), allow(dead_code))]
     LocalDevelopment,
 }
 
 impl RuntimeProfile {
     pub(crate) fn current() -> Self {
-        #[cfg(feature = "dev-mock-provider")]
+        #[cfg(feature = "dev-local-provider")]
         {
             Self::LocalDevelopment
         }
-        #[cfg(not(feature = "dev-mock-provider"))]
+        #[cfg(not(feature = "dev-local-provider"))]
         {
             Self::Cloud
         }
@@ -189,7 +189,7 @@ mod tests {
         assert_eq!(RuntimeProfile::Cloud.config_path(), app::config_path());
     }
 
-    #[cfg(feature = "dev-mock-provider")]
+    #[cfg(feature = "dev-local-provider")]
     #[test]
     fn the_dev_feature_uses_the_development_paths() {
         let profile = RuntimeProfile::current();
@@ -200,7 +200,7 @@ mod tests {
         assert_ne!(profile.data_dir(), RuntimeProfile::Cloud.data_dir());
     }
 
-    #[cfg(not(feature = "dev-mock-provider"))]
+    #[cfg(not(feature = "dev-local-provider"))]
     #[test]
     fn a_normal_build_uses_the_cloud_paths() {
         let profile = RuntimeProfile::current();
@@ -211,13 +211,13 @@ mod tests {
         assert_ne!(profile.data_dir(), RuntimeProfile::LocalDevelopment.data_dir());
     }
 
-    #[cfg(feature = "dev-mock-provider")]
+    #[cfg(feature = "dev-local-provider")]
     #[test]
     fn the_dev_feature_selects_the_local_development_profile() {
         assert_eq!(RuntimeProfile::current(), RuntimeProfile::LocalDevelopment);
     }
 
-    #[cfg(not(feature = "dev-mock-provider"))]
+    #[cfg(not(feature = "dev-local-provider"))]
     #[test]
     fn a_normal_build_selects_the_cloud_profile() {
         assert_eq!(RuntimeProfile::current(), RuntimeProfile::Cloud);

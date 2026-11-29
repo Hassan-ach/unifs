@@ -1,10 +1,10 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
-#[cfg(all(feature = "dev-mock-provider", not(debug_assertions)))]
-compile_error!("dev-mock-provider must never be enabled in a release build");
+#[cfg(all(feature = "dev-local-provider", not(debug_assertions)))]
+compile_error!("dev-local-provider must never be enabled in a release build");
 
-#[cfg(any(feature = "dev-mock-provider", test))]
-mod dev_mock;
+#[cfg(any(feature = "dev-local-provider", test))]
+mod dev_local;
 mod ports;
 mod profile;
 
@@ -72,9 +72,9 @@ fn window_options() -> WindowOptions {
     }
 }
 
-#[cfg(any(feature = "dev-mock-provider", test))]
+#[cfg(any(feature = "dev-local-provider", test))]
 const UI_PROVIDER: types::ProviderId = types::ProviderId::Local;
-#[cfg(not(any(feature = "dev-mock-provider", test)))]
+#[cfg(not(any(feature = "dev-local-provider", test)))]
 const UI_PROVIDER: types::ProviderId = types::ProviderId::Gdrive;
 
 fn init_logging() {
@@ -117,21 +117,21 @@ fn main() {
         Err(failure) => show_startup_failure(failure),
     };
     let mut builder = app::UnifsAppBuilder::new().with_config(loaded.config);
-    #[cfg(feature = "dev-mock-provider")]
+    #[cfg(feature = "dev-local-provider")]
     {
         let (installed, factory) =
-            match dev_mock::install(builder, &data, loaded.mock_authorize_delay_ms) {
+            match dev_local::install(builder, &data, loaded.local_authorize_delay_ms) {
                 Ok(installed) => installed,
                 Err(failure) => show_startup_failure(failure),
             };
         tracing::warn!(
             accounts = factory.account_count(),
-            delay_ms = loaded.mock_authorize_delay_ms,
-            "dev mock provider is active; this build is not for release"
+            delay_ms = loaded.local_authorize_delay_ms,
+            "dev local provider is active; this build is not for release"
         );
         builder = installed;
     }
-    #[cfg(not(feature = "dev-mock-provider"))]
+    #[cfg(not(feature = "dev-local-provider"))]
     match loaded.gdrive {
         Some(drive) => builder = builder.with_gdrive(drive),
         None => tracing::warn!(
@@ -253,7 +253,7 @@ mod tests {
     }
 
     #[test]
-    fn the_desktop_build_connects_a_mock_account_through_the_real_core() {
+    fn the_desktop_build_connects_a_local_account_through_the_real_core() {
         use protocol::{Command, CommandResult, RequestEvent};
         use types::ProviderId;
 
@@ -265,7 +265,7 @@ mod tests {
             .with_database_path(Some(paths.database))
             .with_cache_dir(paths.cache)
             .with_credstore(credstore);
-        let (builder, factory) = dev_mock::install(builder, &data, 0).expect("mock provider");
+        let (builder, factory) = dev_local::install(builder, &data, 0).expect("local provider");
         let app = builder.build().expect("app");
         let handle = app.handle();
         let events = submit_connect(&handle, None);
@@ -370,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn a_relaunched_mock_connect_keeps_the_interrupted_onboarding_surface() {
+    fn a_relaunched_local_connect_keeps_the_interrupted_onboarding_surface() {
         use protocol::{Command, CommandResult, RequestEvent};
         use ui_gpui::boot::BootSurface;
 
@@ -382,7 +382,7 @@ mod tests {
             .with_database_path(Some(paths.database.clone()))
             .with_cache_dir(paths.cache.clone())
             .with_credstore(Arc::clone(&credstore));
-        let (builder, factory) = dev_mock::install(builder, &data, 0).expect("mock provider");
+        let (builder, factory) = dev_local::install(builder, &data, 0).expect("local provider");
         let stable = Arc::new(StableIdentityFactory::new(Arc::clone(&factory)));
         let builder =
             builder.with_provider_factory(stable as Arc<dyn provider_api::ProviderFactory>);
@@ -409,7 +409,7 @@ mod tests {
             .with_cache_dir(paths.cache)
             .with_credstore(credstore);
         let (builder, _relaunch_factory) =
-            dev_mock::install(builder, &data, 0).expect("mock provider");
+            dev_local::install(builder, &data, 0).expect("local provider");
         let relaunched = builder.build().expect("relaunched app");
         let after_relaunch = boot_surface(&relaunched.handle());
 

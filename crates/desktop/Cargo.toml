@@ -14,7 +14,7 @@ name = "unifs-desktop"
 path = "src/main.rs"
 
 [features]
-dev-mock-provider = ["dep:provider-api", "dep:provider-local"]
+dev-local-provider = ["dep:provider-api", "dep:provider-local"]
 
 [dependencies]
 gpui-kit = "=0.11.0"
