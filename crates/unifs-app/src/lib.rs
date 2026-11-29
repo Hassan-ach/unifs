@@ -28,6 +28,7 @@ mod state;
 mod storage_adapters;
 mod sync_flow;
 mod sync_task;
+mod vault_common;
 mod vault_flow;
 mod vault_rebind;
 

@@ -4,13 +4,11 @@ use std::collections::BTreeMap;
 use unifs_credstore::CredentialSlot;
 use unifs_crypto::{
     derive_recovery_lookup, open_envelope, open_recovery_copy, seal_envelope, seal_recovery_copy,
-    Argon2Limits, Argon2Policy, ContainerHeader, EnvelopeKeys, KeyPurpose, PasswordChangeEvent,
-    PasswordChangeJournal, RecoveryKey, RecoveryReplacementEvent, RecoveryReplacementJournal,
-    SecretKey, VersionedKey,
+    ContainerHeader, EnvelopeKeys, KeyPurpose, PasswordChangeEvent, PasswordChangeJournal,
+    RecoveryKey, RecoveryReplacementEvent, RecoveryReplacementJournal, SecretKey, VersionedKey,
 };
 use unifs_protocol::{
-    CommandResult, GlobalEvent, RecoveryKeySet, RecoveryStatusChanged, SecretString,
-    SyncStateChanged, UnlockMethod, VaultUnlockedEvent,
+    CommandResult, GlobalEvent, RecoveryKeySet, SecretString, SyncStateChanged, UnlockMethod,
 };
 use unifs_provider_api::ObjectInfo;
 use unifs_types::{
@@ -28,6 +26,9 @@ use crate::error::AppError;
 use crate::ids::new_uuid;
 use crate::objects::VaultStore;
 use crate::state::{AccountRuntime, CoreState, LocationIds, VaultSession};
+use crate::vault_common::{
+    argon2_limits, argon2_policy, emit_recovery, emit_sync, emit_unlocked, store_for,
+};
 use crate::vault_rebind::{
     empty_account_record, ordered_pending_ids, quota_fields, store_account_id, PreparedRebind,
     RebindSession,
@@ -36,14 +37,6 @@ use crate::vault_rebind::{
 use crate::vault_rebind::{restore_skipped_secondary, restore_target_credentials};
 
 const MAX_ROTATION_CONVERGENCE: u32 = 8;
-
-pub(crate) fn argon2_limits(state: &CoreState) -> Argon2Limits {
-    Argon2Limits::from_config(&state.config)
-}
-
-pub(crate) fn argon2_policy(state: &CoreState) -> Argon2Policy {
-    Argon2Policy::from_config(&state.config)
-}
 
 struct PreparedCreate {
     recovery_keys: RecoveryKeySet,
@@ -63,25 +56,6 @@ struct PreparedRebuild {
 }
 
 type FreshVaultUpload = (Vec<String>, Vec<ObjectInfo>, Vec<ObjectInfo>);
-
-fn emit_unlocked(state: &CoreState, vault_id: VaultId) {
-    let _ = state.global.try_broadcast(GlobalEvent::VaultUnlocked(VaultUnlockedEvent { vault_id }));
-}
-
-fn emit_recovery(state: &CoreState, present: u8) {
-    let _ = state.global.try_broadcast(GlobalEvent::RecoveryStatusChanged(RecoveryStatusChanged {
-        copies_present: present,
-        copies_total: 5,
-    }));
-}
-
-fn emit_sync(state: &CoreState, revision: Option<VaultRevision>) {
-    let _ = state.global.try_broadcast(GlobalEvent::SyncStateChanged(SyncStateChanged {
-        state: unifs_protocol::SyncState::Idle,
-        last_synced_revision: revision,
-        pending_local_changes: state.operations.running_mutations(),
-    }));
-}
 
 fn recovery_name(name: &str) -> Option<unifs_types::LookupId> {
     match VaultObjectName::parse(name) {
@@ -436,23 +410,6 @@ pub(crate) async fn create(
         vault_id,
         encryption_default,
         recovery_keys: Some(prepared_create.recovery_keys),
-    })
-}
-
-async fn store_for(
-    state: &mut CoreState,
-    account_id: unifs_types::AccountId,
-) -> Result<VaultStore, AppError> {
-    let provider = state.provider(account_id)?;
-    let vault_location =
-        state.ensure_location(account_id, unifs_provider_api::LocationKind::Vault).await?;
-    let recovery_location =
-        state.ensure_location(account_id, unifs_provider_api::LocationKind::Recovery).await?;
-    Ok(VaultStore {
-        provider,
-        vault_location,
-        recovery_location,
-        max_object_bytes: crate::commit::object_limit(state),
     })
 }
 
