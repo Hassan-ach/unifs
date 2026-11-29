@@ -203,7 +203,7 @@ fn an_unknown_state_version_starts_an_empty_mock() {
 }
 
 #[test]
-fn fault_arms_and_upload_sessions_do_not_survive_a_rebuild() {
+fn fault_arms_do_not_survive_a_rebuild_but_upload_sessions_do() {
     let root = common::temp_root("transients");
     let credentials;
     let token_bytes;
@@ -230,10 +230,9 @@ fn fault_arms_and_upload_sessions_do_not_survive_a_rebuild() {
         .expect("the armed fault did not survive the rebuild");
     assert_eq!(summary.display_identifier.as_str(), "user-1@mock.local");
     let token = UploadToken::from_bytes(&token_bytes).expect("token");
-    let error = common::block_on(provider.resume_upload(&token))
-        .err()
-        .expect("the upload session did not survive the rebuild");
-    assert_eq!(error.code(), "provider.upload.session_missing");
+    let resumed = common::block_on(provider.resume_upload(&token))
+        .expect("the upload session survives the rebuild");
+    assert_eq!(common::block_on(resumed.confirmed_offset()).expect("offset"), 0);
     let _ = std::fs::remove_dir_all(root);
 }
 

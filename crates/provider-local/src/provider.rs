@@ -106,6 +106,7 @@ impl StorageProvider for MockProvider {
         mime: &'a MimeType,
     ) -> ProviderFuture<'a, Box<dyn UploadSession>> {
         let result = self.factory.lock().and_then(|mut state| {
+            let store = state.store.clone();
             let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             if account.revoked {
                 return Err(Error::auth_expired());
@@ -128,8 +129,12 @@ impl StorageProvider for MockProvider {
 
             account.quota_allows(total_size)?;
             let token = account.next_session_token()?;
+            let token_bytes = token.bytes().to_vec();
+            if let Some(store) = store.as_ref() {
+                store.write_staging(&token_bytes, &[])?;
+            }
             account.sessions.push(StoredSession {
-                token: token.bytes().to_vec(),
+                token: token_bytes,
                 location: location_id.as_str().to_owned(),
                 name: name.as_bytes().to_vec(),
                 total_size,
@@ -307,6 +312,7 @@ impl StorageProvider for MockProvider {
 
     fn delete_object(&self, object_id: &ProviderObjectId) -> ProviderFuture<'_, ()> {
         let result = self.factory.lock().and_then(|mut state| {
+            let store = state.store.clone();
             let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             if account.revoked {
                 return Err(Error::auth_expired());
@@ -332,7 +338,7 @@ impl StorageProvider for MockProvider {
             // Metadata is removed first: a crash before the blob is deleted
             // leaves an orphaned blob, which is harmless. The reverse order
             // would leave metadata pointing at a missing blob.
-            if let Some(store) = state.store.as_ref() {
+            if let Some(store) = store.as_ref() {
                 store.remove(object_id)?;
             }
             Ok(())

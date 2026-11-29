@@ -284,7 +284,7 @@ pub(crate) struct FactoryState {
     pub(crate) authorize_delay_ms: u64,
     pub(crate) sleeper: Option<Arc<dyn crate::sleeper::Sleeper>>,
     pub(crate) persist: Option<PathBuf>,
-    pub(crate) store: Option<crate::object_store::ObjectStore>,
+    pub(crate) store: Option<Arc<crate::object_store::ObjectStore>>,
     pub(crate) persist_failure: Option<String>,
     pub(crate) persist_reporter: Arc<dyn crate::diagnostics::PersistReporter>,
 }

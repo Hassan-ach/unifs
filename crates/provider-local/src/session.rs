@@ -72,6 +72,7 @@ impl UploadSession for MockUploadSession {
         cancel: &'a CancelFlag,
     ) -> ProviderFuture<'a, u64> {
         let result = self.factory.lock().and_then(|mut state| {
+            let store = state.store.clone();
             if cancel.is_cancelled() {
                 return Err(Error::cancelled());
             }
@@ -109,21 +110,43 @@ impl UploadSession for MockUploadSession {
                         let added = usize::try_from(new_offset - confirmed)
                             .map_err(|_| Error::internal())?;
                         let prefix = piece.get(..added).ok_or_else(Error::internal)?;
+                        let (token, mut buffer) = {
+                            let session = account
+                                .session(self.token.bytes())
+                                .ok_or_else(Error::upload_session_missing)?;
+                            let mut buffer = session.buffer.clone();
+                            buffer.extend_from_slice(prefix);
+                            (session.token.clone(), buffer)
+                        };
+                        if let Some(store) = store.as_ref() {
+                            store.write_staging(&token, &buffer)?;
+                        }
                         let session = account
                             .session_mut(self.token.bytes())
                             .ok_or_else(Error::upload_session_missing)?;
-                        session.buffer.extend_from_slice(prefix);
+                        session.buffer = core::mem::take(&mut buffer);
                         session.confirmed = new_offset;
                     }
                     return Err(Error::transient());
                 }
             }
+            let (token, mut buffer, new_confirmed) = {
+                let session = account
+                    .session(self.token.bytes())
+                    .ok_or_else(Error::upload_session_missing)?;
+                let mut buffer = session.buffer.clone();
+                buffer.extend_from_slice(piece);
+                (session.token.clone(), buffer, confirmed.saturating_add(piece.len() as u64))
+            };
+            if let Some(store) = store.as_ref() {
+                store.write_staging(&token, &buffer)?;
+            }
             let session = account
                 .session_mut(self.token.bytes())
                 .ok_or_else(Error::upload_session_missing)?;
-            session.buffer.extend_from_slice(piece);
-            session.confirmed = confirmed.saturating_add(piece.len() as u64);
-            Ok(session.confirmed)
+            session.buffer = core::mem::take(&mut buffer);
+            session.confirmed = new_confirmed;
+            Ok(new_confirmed)
         });
         ready(result)
     }
@@ -136,6 +159,7 @@ impl UploadSession for MockUploadSession {
 impl MockUploadSession {
     fn finish_impl(self) -> Result<ObjectInfo, Error> {
         let mut state = self.factory.lock()?;
+        let store = state.store.clone();
         let (index, total_size, location, name, buffer) = {
             let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             if account.revoked {
@@ -175,8 +199,8 @@ impl MockUploadSession {
         if state.store.is_some() {
             let object_id = provider_api::ProviderObjectId::parse_bytes(&info.provider_object_id)
                 .map_err(|_| Error::internal())?;
-            let store = state.store.as_ref().ok_or_else(Error::internal)?;
-            store.write(&object_id, &buffer)?;
+            let store = store.as_ref().ok_or_else(Error::internal)?;
+            store.promote_staging(self.token.bytes(), &object_id)?;
             let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
             let stored = account
                 .objects

@@ -21,6 +21,7 @@ use crate::persist::write_atomic;
 
 pub(crate) const KEY_FILE_NAME: &str = "object.key";
 pub(crate) const OBJECTS_DIR: &str = "objects";
+pub(crate) const STAGING_DIR: &str = ".staging";
 
 const KEY_VERSION: KeyVersion = KeyVersion(1);
 const SEGMENT_SIZE: u32 = 64 * 1024;
@@ -69,16 +70,31 @@ impl ObjectStore {
             Err(_) => return Err(Error::internal()),
         };
         let objects = root.join(OBJECTS_DIR);
-        std::fs::create_dir_all(&objects).map_err(|_| Error::internal())?;
+        std::fs::create_dir_all(objects.join(STAGING_DIR)).map_err(|_| Error::internal())?;
         Ok(Self { root: objects, key, rng: Mutex::new(rng) })
     }
 
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
     fn path(&self, id: &ProviderObjectId) -> PathBuf {
-        let hex: String = id.as_str().as_bytes().iter().map(|byte| format!("{byte:02x}")).collect();
-        self.root.join(format!("{hex}.unfc"))
+        self.root.join(format!("{}.unfc", Self::hex(id.as_str().as_bytes())))
+    }
+
+    fn staging_path(&self, token: &[u8]) -> PathBuf {
+        self.root.join(STAGING_DIR).join(format!("{}.unfc", Self::hex(token)))
     }
 
     pub(crate) fn write(&self, id: &ProviderObjectId, plaintext: &[u8]) -> Result<(), Error> {
+        self.write_to(self.path(id), plaintext)
+    }
+
+    pub(crate) fn write_staging(&self, token: &[u8], plaintext: &[u8]) -> Result<(), Error> {
+        self.write_to(self.staging_path(token), plaintext)
+    }
+
+    fn write_to(&self, path: PathBuf, plaintext: &[u8]) -> Result<(), Error> {
         let header = {
             let mut rng = self.rng.lock().map_err(|_| Error::internal())?;
             let mut adapter = RngAdapter { inner: rng.as_mut() };
@@ -94,7 +110,24 @@ impl ObjectStore {
         };
         let stored =
             encrypt_container(&self.key, &header, plaintext).map_err(|_| Error::internal())?;
-        write_atomic(&self.path(id), &stored).map_err(|_| Error::internal())
+        write_atomic(&path, &stored).map_err(|_| Error::internal())
+    }
+
+    pub(crate) fn read_staging(&self, token: &[u8]) -> Result<Vec<u8>, Error> {
+        let stored = std::fs::read(self.staging_path(token)).map_err(|_| Error::internal())?;
+        decrypt_container(&self.key, &stored).map_err(|_| Error::internal())
+    }
+
+    pub(crate) fn promote_staging(&self, token: &[u8], id: &ProviderObjectId) -> Result<(), Error> {
+        std::fs::rename(self.staging_path(token), self.path(id)).map_err(|_| Error::internal())
+    }
+
+    pub(crate) fn remove_staging(&self, token: &[u8]) -> Result<(), Error> {
+        match std::fs::remove_file(self.staging_path(token)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(Error::internal()),
+        }
     }
 
     pub(crate) fn read(&self, id: &ProviderObjectId) -> Result<Vec<u8>, Error> {

@@ -1,21 +1,23 @@
 use std::path::Path;
 
 use provider_api::{
-    validate_credentials, validate_display_identifier, validate_object_name, Error, ObjectInfo,
-    ProviderChecksumAlg, ProviderHash, ProviderObjectId, ProviderTimestamp, QuotaState,
+    validate_credentials, validate_display_identifier, validate_object_name, validate_upload_token,
+    Error, ObjectInfo, ProviderChecksumAlg, ProviderHash, ProviderObjectId, ProviderTimestamp,
+    QuotaState,
 };
 
-use crate::state::{Account, FactoryState, StoredKind, StoredObject};
+use crate::state::{Account, FactoryState, StoredKind, StoredObject, StoredSession};
 
 const MAGIC: &[u8] = b"UMCK";
 const VERSION: u8 = 1;
 const META_MAGIC: &[u8] = b"UMOL";
-const META_VERSION: u8 = 1;
+const META_VERSION: u8 = 2;
 
 pub(crate) struct RestoredState {
     pub(crate) account_counter: u64,
     pub(crate) accounts: Vec<Account>,
     pub(crate) missing_blobs: usize,
+    pub(crate) missing_sessions: usize,
 }
 
 pub(crate) fn encode(state: &FactoryState) -> Result<Vec<u8>, Error> {
@@ -25,7 +27,7 @@ pub(crate) fn encode(state: &FactoryState) -> Result<Vec<u8>, Error> {
     write_u64(&mut out, state.account_counter);
     write_u32(&mut out, state.accounts.len())?;
     for account in &state.accounts {
-        encode_account(&mut out, account, true)?;
+        encode_account(&mut out, account, true, false)?;
     }
     Ok(out)
 }
@@ -39,7 +41,20 @@ pub(crate) fn encode_metadata(state: &FactoryState) -> Result<Vec<u8>, Error> {
     write_u64(&mut out, state.account_counter);
     write_u32(&mut out, state.accounts.len())?;
     for account in &state.accounts {
-        encode_account(&mut out, account, false)?;
+        encode_account(&mut out, account, false, true)?;
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+fn encode_metadata_v1(state: &FactoryState) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::new();
+    out.extend_from_slice(META_MAGIC);
+    out.push(1);
+    write_u64(&mut out, state.account_counter);
+    write_u32(&mut out, state.accounts.len())?;
+    for account in &state.accounts {
+        encode_account(&mut out, account, false, false)?;
     }
     Ok(out)
 }
@@ -50,7 +65,12 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&temporary, path)
 }
 
-fn encode_account(out: &mut Vec<u8>, account: &Account, inline_bytes: bool) -> Result<(), Error> {
+fn encode_account(
+    out: &mut Vec<u8>,
+    account: &Account,
+    inline_bytes: bool,
+    with_sessions: bool,
+) -> Result<(), Error> {
     write_u64(out, account.number);
     write_str(out, account.display_identifier.as_str())?;
     write_bytes(out, &account.credentials)?;
@@ -62,6 +82,17 @@ fn encode_account(out: &mut Vec<u8>, account: &Account, inline_bytes: bool) -> R
     write_u32(out, account.objects.len())?;
     for stored in &account.objects {
         encode_object(out, stored, inline_bytes)?;
+    }
+    if with_sessions {
+        write_u64(out, account.session_counter);
+        write_u32(out, account.sessions.len())?;
+        for session in &account.sessions {
+            write_bytes(out, &session.token)?;
+            write_str(out, &session.location)?;
+            write_bytes(out, &session.name)?;
+            write_u64(out, session.total_size);
+            write_u64(out, session.confirmed);
+        }
     }
     Ok(())
 }
@@ -234,7 +265,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<RestoredState> {
     let account_count = bounded_count(reader.u32()?, reader.remaining())?;
     let mut accounts = Vec::with_capacity(account_count);
     for _ in 0..account_count {
-        accounts.push(decode_account(&mut reader, true, None, &mut 0)?);
+        accounts.push(decode_account(&mut reader, true, None, &mut 0, &mut 0, false)?);
     }
     let numbers_are_unique = accounts.iter().enumerate().all(|(index, account)| {
         accounts.iter().skip(index + 1).all(|other| other.number != account.number)
@@ -242,7 +273,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<RestoredState> {
     if !numbers_are_unique || accounts.iter().any(|account| account.number > account_counter) {
         return None;
     }
-    Some(RestoredState { account_counter, accounts, missing_blobs: 0 })
+    Some(RestoredState { account_counter, accounts, missing_blobs: 0, missing_sessions: 0 })
 }
 
 pub(crate) fn decode_metadata(
@@ -250,15 +281,28 @@ pub(crate) fn decode_metadata(
     store: &crate::object_store::ObjectStore,
 ) -> Option<RestoredState> {
     let mut reader = Reader::new(bytes);
-    if reader.take(META_MAGIC.len())? != META_MAGIC || reader.u8()? != META_VERSION {
+    if reader.take(META_MAGIC.len())? != META_MAGIC {
         return None;
     }
+    let version = reader.u8()?;
+    if version == 0 || version > META_VERSION {
+        return None;
+    }
+    let with_sessions = version == 2;
     let account_counter = reader.u64()?;
     let account_count = bounded_count(reader.u32()?, reader.remaining())?;
     let mut accounts = Vec::with_capacity(account_count);
     let mut missing_blobs = 0usize;
+    let mut missing_sessions = 0usize;
     for _ in 0..account_count {
-        accounts.push(decode_account(&mut reader, false, Some(store), &mut missing_blobs)?);
+        accounts.push(decode_account(
+            &mut reader,
+            false,
+            Some(store),
+            &mut missing_blobs,
+            &mut missing_sessions,
+            with_sessions,
+        )?);
     }
     let numbers_are_unique = accounts.iter().enumerate().all(|(index, account)| {
         accounts.iter().skip(index + 1).all(|other| other.number != account.number)
@@ -269,7 +313,7 @@ pub(crate) fn decode_metadata(
     if reader.remaining() != 0 {
         return None;
     }
-    Some(RestoredState { account_counter, accounts, missing_blobs })
+    Some(RestoredState { account_counter, accounts, missing_blobs, missing_sessions })
 }
 
 fn decode_account(
@@ -277,6 +321,8 @@ fn decode_account(
     inline_bytes: bool,
     store: Option<&crate::object_store::ObjectStore>,
     missing_blobs: &mut usize,
+    missing_sessions: &mut usize,
+    with_sessions: bool,
 ) -> Option<Account> {
     let number = reader.u64()?;
     let display_identifier = validate_display_identifier(&reader.string()?).ok()?;
@@ -295,6 +341,19 @@ fn decode_account(
             objects.push(object);
         }
     }
+    let (sessions, session_counter) = if inline_bytes || !with_sessions {
+        (Vec::new(), 0)
+    } else {
+        let persisted_counter = reader.u64()?;
+        let count = bounded_count(reader.u32()?, reader.remaining())?;
+        let mut sessions = Vec::with_capacity(count);
+        for _ in 0..count {
+            if let Some(session) = decode_session(reader, store, missing_sessions) {
+                sessions.push(session);
+            }
+        }
+        (sessions, persisted_counter)
+    };
     validate_credentials(&credentials).ok()?;
     Some(Account {
         number,
@@ -305,9 +364,9 @@ fn decode_account(
         quota,
         pin_sum,
         object_counter,
-        session_counter: 0,
+        session_counter,
         objects,
-        sessions: Vec::new(),
+        sessions,
         fail_after_upload: None,
         fail_after_download: None,
         issued_page_tokens: Vec::new(),
@@ -368,6 +427,34 @@ fn decode_object(
     Some(StoredObject { info, parent, kind, bytes })
 }
 
+fn decode_session(
+    reader: &mut Reader<'_>,
+    store: Option<&crate::object_store::ObjectStore>,
+    missing_sessions: &mut usize,
+) -> Option<StoredSession> {
+    let token = reader.bytes()?;
+    let location = reader.string()?;
+    let name = reader.bytes()?;
+    let total_size = reader.u64()?;
+    let confirmed = reader.u64()?;
+    let buffer = match store.and_then(|store| store.read_staging(&token).ok()) {
+        Some(buffer) => buffer,
+        None => {
+            *missing_sessions += 1;
+            return None;
+        }
+    };
+    if validate_upload_token(&token).is_err() {
+        *missing_sessions += 1;
+        return None;
+    }
+    let mut buffer = buffer;
+    if let Ok(confirmed_len) = usize::try_from(confirmed) {
+        buffer.truncate(confirmed_len);
+    }
+    Some(StoredSession { token, location, name, total_size, confirmed, buffer })
+}
+
 fn decode_quota(reader: &mut Reader<'_>) -> Option<QuotaState> {
     match reader.u8()? {
         0 => Some(QuotaState::Finite { total_bytes: reader.u64()?, used_bytes: reader.u64()? }),
@@ -414,6 +501,41 @@ mod tests {
         fn now(&self) -> Result<Timestamp, support::Error> {
             Ok(Timestamp { unix_ms: 0 })
         }
+    }
+
+    struct FixedRng;
+
+    impl support::Rng for FixedRng {
+        fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), support::Error> {
+            for (index, byte) in dest.iter_mut().enumerate() {
+                *byte = (index as u8).wrapping_add(9);
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn version_one_metadata_without_sessions_restores_accounts_and_objects() {
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let root = std::env::temp_dir().join(format!("unifs-meta-v1-{}-{id}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = crate::object_store::ObjectStore::open(&root, Box::new(FixedRng))
+            .expect("object store");
+        let state = state();
+        let id =
+            ProviderObjectId::parse_bytes(&state.accounts[0].objects[1].info.provider_object_id)
+                .expect("file id");
+        store.write(&id, b"abc").expect("blob");
+
+        let bytes = encode_metadata_v1(&state).expect("version one encoding");
+        let restored = decode_metadata(&bytes, &store).expect("legacy state survives");
+        assert_eq!(restored.accounts.len(), 1);
+        assert_eq!(restored.accounts[0].objects.len(), 2);
+        assert!(restored.accounts[0].sessions.is_empty());
+        assert_eq!(restored.accounts[0].objects[1].bytes, b"abc".to_vec());
+
+        let _ = std::fs::remove_dir_all(root);
     }
 
     fn display(text: &str) -> DisplayIdentifier {

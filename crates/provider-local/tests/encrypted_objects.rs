@@ -52,6 +52,7 @@ fn blobs(root: &Path) -> Vec<std::path::PathBuf> {
     std::fs::read_dir(root.join("objects"))
         .expect("objects directory")
         .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.is_file())
         .collect()
 }
 

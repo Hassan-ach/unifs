@@ -128,13 +128,20 @@ pub fn build_dev_factory_with_reporter(
         persist: Some(state_path),
         persist_failure: read_failure.clone(),
         persist_reporter,
-        store: Some(store),
+        store: Some(Arc::new(store)),
     };
     if let Some(restored) = restored {
         if restored.missing_blobs > 0 {
             let message = format!(
                 "{} local object blob(s) were missing and were skipped",
                 restored.missing_blobs
+            );
+            state.persist_reporter.report(&message);
+        }
+        if restored.missing_sessions > 0 {
+            let message = format!(
+                "{} local upload session(s) were missing and were skipped",
+                restored.missing_sessions
             );
             state.persist_reporter.report(&message);
         }
@@ -275,6 +282,7 @@ impl MockFactory {
     ) -> Result<(), Error> {
         validate_credentials(credentials)?;
         let mut state = self.lock()?;
+        let store = state.store.clone();
         let known = state
             .account_mut_by_credentials(credentials)
             .ok_or_else(Error::credentials_rejected)?
@@ -291,7 +299,7 @@ impl MockFactory {
         let stamp = stamp_from_clock(state.clock.as_ref())?;
         let has_store = state.store.is_some();
         if has_store {
-            let store = state.store.as_ref().ok_or_else(Error::internal)?;
+            let store = store.as_ref().ok_or_else(Error::internal)?;
             store.write(object_id, bytes)?;
         }
         let account = state
@@ -322,6 +330,7 @@ impl MockFactory {
     ) -> Result<(), Error> {
         validate_credentials(credentials)?;
         let mut state = self.lock()?;
+        let store = state.store.clone();
         let account = state
             .account_mut_by_credentials(credentials)
             .ok_or_else(Error::credentials_rejected)?;
@@ -333,7 +342,7 @@ impl MockFactory {
             })
             .ok_or_else(Error::stat_not_found)?;
         account.objects.remove(index);
-        if let Some(store) = state.store.as_ref() {
+        if let Some(store) = store.as_ref() {
             store.remove(object_id)?;
         }
         Ok(())
@@ -391,6 +400,7 @@ impl MockFactory {
     pub fn drop_session(&self, credentials: &[u8], token: &[u8]) -> Result<(), Error> {
         validate_credentials(credentials)?;
         let mut state = self.lock()?;
+        let store = state.store.clone();
         let account = state
             .account_mut_by_credentials(credentials)
             .ok_or_else(Error::credentials_rejected)?;
@@ -400,6 +410,9 @@ impl MockFactory {
             .position(|session| session.token.as_slice() == token)
             .ok_or_else(Error::upload_session_missing)?;
         account.sessions.remove(index);
+        if let Some(store) = store.as_ref() {
+            store.remove_staging(token)?;
+        }
         Ok(())
     }
 }
