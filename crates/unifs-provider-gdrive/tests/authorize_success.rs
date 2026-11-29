@@ -63,7 +63,15 @@ async fn full_installed_app_flow_returns_a_connected_account() {
     let url = url::Url::parse(&opened[0]).expect("the authorization URL parses");
     let pairs: std::collections::HashMap<String, String> =
         url.query_pairs().map(|(name, value)| (name.into_owned(), value.into_owned())).collect();
-    assert_eq!(pairs.get("scope").map(String::as_str), Some("drive.file"));
+    assert_eq!(
+        pairs.get("scope").map(String::as_str),
+        Some("https://www.googleapis.com/auth/drive.file")
+    );
+    assert!(
+        opened[0].contains("scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.file"),
+        "the authorization URL contains the URL-encoded scope: {}",
+        opened[0]
+    );
     assert_eq!(pairs.get("access_type").map(String::as_str), Some("offline"));
     assert_eq!(pairs.get("prompt").map(String::as_str), Some("consent"));
     assert_eq!(pairs.get("response_type").map(String::as_str), Some("code"));

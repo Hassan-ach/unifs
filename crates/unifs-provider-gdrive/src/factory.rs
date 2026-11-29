@@ -107,7 +107,7 @@ impl GDriveFactory {
             .append_pair("client_id", &self.config.client_id)
             .append_pair("redirect_uri", redirect_uri)
             .append_pair("response_type", "code")
-            .append_pair("scope", "drive.file")
+            .append_pair("scope", "https://www.googleapis.com/auth/drive.file")
             .append_pair("access_type", "offline")
             .append_pair("prompt", "consent")
             .append_pair("code_challenge", challenge)
