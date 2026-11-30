@@ -205,6 +205,51 @@ fn a_stale_folder_reply_does_not_replace_newer_entries(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn file_detail_opens_from_drive_and_returns(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let dialogs = Arc::new(FakeDialogs::new());
+    let root = crate::files::root_id().expect("root");
+    let file_id = NodeId::parse_str("22222222-2222-4222-8222-222222222222").expect("file");
+    let (handle, view) = open_files_view(
+        cx,
+        &core,
+        dialogs,
+        QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+            parent_id: root,
+            entries: vec![node(file_id, "Report.txt", NodeKind::File)],
+        })),
+    );
+    wait_for_files(cx, &core, handle, &view, 1);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(format!("file-row-{file_id}"), cx);
+    })
+    .expect("window");
+    core.script_query(QueryReply::Ok(QueryResult::File(FileDetail {
+        node: node(file_id, "Report.txt", NodeKind::File),
+        mime_type: Some("text/plain".to_owned()),
+        key_version: None,
+        provider_hash: None,
+        app_hash: None,
+        flagged_reason: None,
+        media: None,
+    })));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-details", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "file-detail-name");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("file-detail-name").value(), Some("Report.txt"));
+        window.click("file-detail-back", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "files-breadcrumb");
+}
+
+#[gpui_kit::test]
 fn a_non_transfer_operation_does_not_offer_cancel(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::Unlocked, vec![account()]);

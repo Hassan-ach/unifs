@@ -9,6 +9,7 @@ mod commands;
 mod dashboard_view;
 mod destination;
 mod events;
+mod file_detail;
 mod files_view;
 mod mutation;
 mod mutations;
@@ -93,6 +94,9 @@ pub struct Workspace {
     operations: Vec<UiOperation>,
     security: Security,
     events_closed: bool,
+    file_detail: Option<protocol::FileDetail>,
+    detail_loading: bool,
+    detail_failure: Option<Failure>,
     files_loaded: bool,
     files_generation: u64,
     search: gpui_kit::Entity<InputState>,
@@ -163,6 +167,9 @@ impl Workspace {
             operations: Vec::new(),
             security: Security::default(),
             events_closed: false,
+            file_detail: None,
+            detail_loading: false,
+            detail_failure: None,
             files_table,
             files_loaded: false,
             files_generation: 0,

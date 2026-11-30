@@ -144,6 +144,9 @@ impl Workspace {
     }
 
     pub(crate) fn render_files(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        if self.file_detail.is_some() || self.detail_loading || self.detail_failure.is_some() {
+            return self.render_file_detail(cx);
+        }
         let trail = self.files.breadcrumbs();
         let breadcrumb_text =
             trail.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>().join(" / ");
@@ -222,6 +225,17 @@ impl Workspace {
                     .label("Delete")
                     .disabled(self.selected_entry().is_none())
                     .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx))),
+            )
+            .child(
+                Button::new("files-details")
+                    .outline()
+                    .label("Details")
+                    .disabled(self.selected_entry().is_none())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(entry) = this.selected_entry() {
+                            this.open_file_detail(entry.node_id, cx);
+                        }
+                    })),
             );
         view = view
             .child(v_flex().gap_2().child(search_bar).child(actions_bar))
