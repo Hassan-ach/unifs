@@ -185,6 +185,56 @@ fn downloading_reports_the_written_bytes_and_shows_a_notice(cx: &mut TestAppCont
     .expect("window");
 }
 #[gpui_kit::test]
+fn a_failed_flag_lookup_does_not_fabricate_a_checksum_reason(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let dialogs = Arc::new(FakeDialogs::new());
+    let root = crate::files::root_id().expect("root");
+    let file_id = NodeId::parse_str("22222222-2222-4222-8222-222222222222").expect("file");
+    let (handle, view) = open_files_view(
+        cx,
+        &core,
+        dialogs.clone(),
+        QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+            parent_id: root,
+            entries: vec![node(file_id, "Report.txt", NodeKind::File)],
+        })),
+    );
+    wait_for_files(cx, &core, handle, &view, 1);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(format!("file-row-{file_id}"), cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    dialogs.set_pick_save(Some(PathBuf::from("/tmp/report.txt")));
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Failed(ErrorDto::new(
+            ErrorCode::new("app.file.flagged").expect("code"),
+            ErrorKind::Integrity,
+            ErrorContext::new(),
+        )),
+    ]);
+    core.script_query(QueryReply::Failed(ErrorDto::from_protocol_error(
+        ProtocolError::QueryBusClosed,
+    )));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-download", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    assert!(
+        cx.update(|cx| view.read(cx).dashboard.flagged.is_empty()),
+        "an unknown reason must not be invented as a checksum mismatch"
+    );
+}
+
+#[gpui_kit::test]
 fn an_integrity_failure_flags_the_downloaded_row_and_shows_the_error(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     let dialogs = Arc::new(FakeDialogs::new());

@@ -245,13 +245,13 @@ impl Workspace {
         let task = cx.spawn(async move |this, cx| {
             let reply = boot::query(&bus, Query::GetFile { file_id }).await;
             let _ = this.update(cx, |this, cx| {
-                let reason = match reply {
-                    Ok(QueryResult::File(detail)) => detail.flagged_reason,
-                    _ => None,
-                };
-                this.dashboard
-                    .flag(file_id, reason.unwrap_or(FlagReason::ProviderChecksumMismatch));
-                this.refresh_files_table(cx);
+                if let Ok(QueryResult::File(detail)) = reply {
+                    if let Some(reason) = detail.flagged_reason {
+                        this.dashboard.flag(file_id, reason);
+                        this.refresh_files_table(cx);
+                    }
+                }
+                cx.notify();
                 cx.notify();
             });
         });

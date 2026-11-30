@@ -41,8 +41,8 @@ mod prelude {
         Window,
     };
     pub(crate) use protocol::{
-        Command, CommandKind, CommandResult, CoreHandle, FlagReason, GlobalEvent, Progress,
-        ProtocolError, Query, QueryResult, RequestEvent, SecretString,
+        Command, CommandKind, CommandResult, CoreHandle, GlobalEvent, Progress, ProtocolError,
+        Query, QueryResult, RequestEvent, SecretString,
     };
     pub(crate) use types::{EncryptionMode, RequestId, Timestamp};
 
