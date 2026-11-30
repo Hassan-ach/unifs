@@ -39,9 +39,24 @@ pub fn window_options() -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
             point(px(0.), px(0.)),
-            size(px(1200.), px(800.)),
+            size(px(1280.), px(800.)),
         ))),
-        window_min_size: Some(size(px(900.), px(600.))),
+        window_min_size: Some(size(px(1024.), px(700.))),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+
+    #[test]
+    fn window_defaults_match_the_design_contract() {
+        let options = window_options();
+        let WindowBounds::Windowed(bounds) = options.window_bounds.expect("window bounds") else {
+            panic!("expected windowed bounds")
+        };
+        assert_eq!(bounds.size, size(px(1280.), px(800.)));
+        assert_eq!(options.window_min_size, Some(size(px(1024.), px(700.))));
     }
 }
