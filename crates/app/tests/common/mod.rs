@@ -11,7 +11,7 @@ use protocol::{
     Command, CommandEnvelope, CommandHandle, CoreHandle, Query, QueryHandle, QueryReply,
 };
 use provider_api::QuotaState;
-use provider_mock::{build_factory, MockFactory};
+use provider_local::{build_factory, MockFactory};
 use support::{build_config, AppConfig, Clock, ConfigValue};
 use testkit::{build_fixed_rng, build_manual_clock, ManualClock};
 use types::RequestId;

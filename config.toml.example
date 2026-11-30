@@ -57,7 +57,7 @@
 # client_id = "your-desktop-client-id"
 # client_secret = "your-desktop-client-secret"
 
-# Development-only mock provider timing. Used only by builds compiled with
-# the dev-mock-provider feature; ignored in normal builds.
-[mock]
+# Development-only local provider timing. Used only by builds compiled with
+# the dev-local-provider feature; parsed and validated, but unused, in normal builds.
+[local]
 # authorize_delay_ms = 3000

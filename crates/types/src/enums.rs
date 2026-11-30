@@ -31,7 +31,7 @@ macro_rules! wire_enum {
 
 wire_enum! {
 
-    ProviderId { Gdrive => "gdrive" }
+    ProviderId { Gdrive => "gdrive", Local => "local" }
 }
 
 wire_enum! {

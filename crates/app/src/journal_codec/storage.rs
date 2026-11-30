@@ -1,0 +1,441 @@
+use ::storage::{
+    DeleteJournal, DeletePartLocation, DeleteState, DownloadJournal, DownloadState, JournalRecord,
+    OperationId, RelocationJournal, RelocationKind, RelocationState, UploadJournal,
+    UploadPartJournal, UploadState,
+};
+use serde::{Deserialize, Serialize};
+use types::{
+    AccountId, AppHash, CloudObjectName, FileId, PartIndex, PartStatus, ProviderHash,
+    ProviderObjectId, ProviderTimestamp, Timestamp,
+};
+
+use crate::error::AppError;
+
+#[derive(Serialize, Deserialize)]
+enum WireJournal {
+    Upload(WireUpload),
+    Download(WireDownload),
+    Delete(WireDelete),
+    Relocation(WireRelocation),
+}
+
+#[derive(Serialize, Deserialize)]
+struct WireUpload {
+    operation_id: Vec<u8>,
+    file_id: FileId,
+    state: u8,
+    stored_size: u64,
+    #[serde(default)]
+    vault_commit_record: Option<String>,
+    parts: Vec<WireUploadPart>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WireUploadPart {
+    plan: WirePartPlan,
+    cloud_object_name: Option<CloudObjectName>,
+    token: Option<Vec<u8>>,
+    confirmed_offset: u64,
+    provider_object_id: Option<ProviderObjectId>,
+    provider_hash: Option<ProviderHash>,
+    app_hash: Option<AppHash>,
+    provider_modified_at: Option<ProviderTimestamp>,
+    status: PartStatus,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WirePartPlan {
+    part_index: PartIndex,
+    byte_offset: u64,
+    byte_length: u64,
+    account_id: AccountId,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WireDownload {
+    operation_id: Vec<u8>,
+    file_id: FileId,
+    state: u8,
+    total_parts: u32,
+    checked_parts: u32,
+    flagged: Option<u8>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WireDelete {
+    operation_id: Vec<u8>,
+    file_id: FileId,
+    state: u8,
+    parts: Vec<WireDeletePart>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WireDeletePart {
+    account_id: AccountId,
+    provider_object_id: ProviderObjectId,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WireRelocation {
+    operation_id: Vec<u8>,
+    kind: u8,
+    state: u8,
+    segments: Vec<WireSegment>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WireSegment {
+    file_id: FileId,
+    source_part_index: PartIndex,
+    source_byte_offset: u64,
+    account_id: AccountId,
+    byte_offset: u64,
+    byte_length: u64,
+}
+
+fn operation_bytes(operation: &OperationId) -> Vec<u8> {
+    operation.as_bytes().to_vec()
+}
+
+fn operation_id(bytes: &[u8]) -> Result<OperationId, AppError> {
+    let fixed: [u8; 16] =
+        bytes.try_into().map_err(|_| AppError::Storage(storage::Error::JournalStore))?;
+    Ok(OperationId::from_bytes(fixed))
+}
+
+fn upload_state(value: UploadState) -> u8 {
+    match value {
+        UploadState::Planned => 0,
+        UploadState::Reserved => 1,
+        UploadState::Uploading => 2,
+        UploadState::PartsVerified => 3,
+        UploadState::VaultCommitInFlight => 7,
+        UploadState::VaultCommitted => 4,
+        UploadState::Complete => 5,
+        UploadState::RolledBack => 6,
+    }
+}
+
+fn upload_state_from(value: u8) -> Result<UploadState, AppError> {
+    match value {
+        0 => Ok(UploadState::Planned),
+        1 => Ok(UploadState::Reserved),
+        2 => Ok(UploadState::Uploading),
+        3 => Ok(UploadState::PartsVerified),
+        4 => Ok(UploadState::VaultCommitted),
+        5 => Ok(UploadState::Complete),
+        6 => Ok(UploadState::RolledBack),
+        7 => Ok(UploadState::VaultCommitInFlight),
+        _ => Err(AppError::Storage(storage::Error::JournalStore)),
+    }
+}
+
+fn download_state(value: DownloadState) -> u8 {
+    match value {
+        DownloadState::Planned => 0,
+        DownloadState::PartsChecked => 1,
+        DownloadState::Streaming => 2,
+        DownloadState::Verified => 3,
+        DownloadState::Done => 4,
+        DownloadState::Flagged => 5,
+    }
+}
+
+fn download_state_from(value: u8) -> Result<DownloadState, AppError> {
+    match value {
+        0 => Ok(DownloadState::Planned),
+        1 => Ok(DownloadState::PartsChecked),
+        2 => Ok(DownloadState::Streaming),
+        3 => Ok(DownloadState::Verified),
+        4 => Ok(DownloadState::Done),
+        5 => Ok(DownloadState::Flagged),
+        _ => Err(AppError::Storage(storage::Error::JournalStore)),
+    }
+}
+
+fn delete_state(value: DeleteState) -> u8 {
+    match value {
+        DeleteState::Planned => 0,
+        DeleteState::MarkedDeleting => 1,
+        DeleteState::PartsDeleted => 2,
+        DeleteState::NodeRemoved => 3,
+        DeleteState::Done => 4,
+    }
+}
+
+fn delete_state_from(value: u8) -> Result<DeleteState, AppError> {
+    match value {
+        0 => Ok(DeleteState::Planned),
+        1 => Ok(DeleteState::MarkedDeleting),
+        2 => Ok(DeleteState::PartsDeleted),
+        3 => Ok(DeleteState::NodeRemoved),
+        4 => Ok(DeleteState::Done),
+        _ => Err(AppError::Storage(storage::Error::JournalStore)),
+    }
+}
+
+fn relocation_kind(value: RelocationKind) -> u8 {
+    match value {
+        RelocationKind::Migration => 0,
+        RelocationKind::Consolidation => 1,
+    }
+}
+
+fn relocation_kind_from(value: u8) -> Result<RelocationKind, AppError> {
+    match value {
+        0 => Ok(RelocationKind::Migration),
+        1 => Ok(RelocationKind::Consolidation),
+        _ => Err(AppError::Storage(storage::Error::JournalStore)),
+    }
+}
+
+fn relocation_state(value: RelocationState) -> u8 {
+    match value {
+        RelocationState::Planned => 0,
+        RelocationState::Reserved => 1,
+        RelocationState::Copied => 2,
+        RelocationState::Verified => 3,
+        RelocationState::Committed => 4,
+        RelocationState::OldDeleted => 5,
+        RelocationState::Done => 6,
+        RelocationState::RolledBack => 7,
+    }
+}
+
+fn relocation_state_from(value: u8) -> Result<RelocationState, AppError> {
+    match value {
+        0 => Ok(RelocationState::Planned),
+        1 => Ok(RelocationState::Reserved),
+        2 => Ok(RelocationState::Copied),
+        3 => Ok(RelocationState::Verified),
+        4 => Ok(RelocationState::Committed),
+        5 => Ok(RelocationState::OldDeleted),
+        6 => Ok(RelocationState::Done),
+        7 => Ok(RelocationState::RolledBack),
+        _ => Err(AppError::Storage(storage::Error::JournalStore)),
+    }
+}
+
+fn flag(value: storage::FlagReason) -> u8 {
+    match value {
+        storage::FlagReason::MetadataMismatch => 0,
+        storage::FlagReason::ProviderSizeMismatch => 1,
+        storage::FlagReason::ChecksumMismatch => 2,
+        storage::FlagReason::AppHashMismatch => 3,
+        storage::FlagReason::DownloadShort => 4,
+        storage::FlagReason::DecodeFailed => 5,
+    }
+}
+
+fn flag_from(value: u8) -> Result<storage::FlagReason, AppError> {
+    match value {
+        0 => Ok(storage::FlagReason::MetadataMismatch),
+        1 => Ok(storage::FlagReason::ProviderSizeMismatch),
+        2 => Ok(storage::FlagReason::ChecksumMismatch),
+        3 => Ok(storage::FlagReason::AppHashMismatch),
+        4 => Ok(storage::FlagReason::DownloadShort),
+        5 => Ok(storage::FlagReason::DecodeFailed),
+        _ => Err(AppError::Storage(storage::Error::JournalStore)),
+    }
+}
+
+pub(crate) fn encode(record: &JournalRecord) -> Result<Vec<u8>, AppError> {
+    let wire = match record {
+        JournalRecord::Upload(journal) => WireJournal::Upload(WireUpload {
+            operation_id: operation_bytes(&journal.operation_id),
+            file_id: journal.file_id,
+            state: upload_state(journal.state),
+            stored_size: journal.stored_size,
+            vault_commit_record: journal.vault_commit_record.clone(),
+            parts: journal
+                .parts
+                .iter()
+                .map(|part| WireUploadPart {
+                    plan: WirePartPlan {
+                        part_index: part.plan.part_index,
+                        byte_offset: part.plan.byte_offset,
+                        byte_length: part.plan.byte_length,
+                        account_id: part.plan.account_id,
+                    },
+                    cloud_object_name: part.cloud_object_name,
+                    token: part.token.as_ref().map(|token| token.bytes().to_vec()),
+                    confirmed_offset: part.confirmed_offset,
+                    provider_object_id: part.provider_object_id.clone(),
+                    provider_hash: part.provider_hash.clone(),
+                    app_hash: part.app_hash.clone(),
+                    provider_modified_at: part.provider_modified_at.clone(),
+                    status: part.status,
+                })
+                .collect(),
+            created_at: journal.created_at,
+            updated_at: journal.updated_at,
+        }),
+        JournalRecord::Download(journal) => WireJournal::Download(WireDownload {
+            operation_id: operation_bytes(&journal.operation_id),
+            file_id: journal.file_id,
+            state: download_state(journal.state),
+            total_parts: journal.total_parts,
+            checked_parts: journal.checked_parts,
+            flagged: journal.flagged.map(flag),
+            created_at: journal.created_at,
+            updated_at: journal.updated_at,
+        }),
+        JournalRecord::Delete(journal) => WireJournal::Delete(WireDelete {
+            operation_id: operation_bytes(&journal.operation_id),
+            file_id: journal.file_id,
+            state: delete_state(journal.state),
+            parts: journal
+                .parts
+                .iter()
+                .map(|part| WireDeletePart {
+                    account_id: part.account_id,
+                    provider_object_id: part.provider_object_id.clone(),
+                })
+                .collect(),
+            created_at: journal.created_at,
+            updated_at: journal.updated_at,
+        }),
+        JournalRecord::Relocation(journal) => WireJournal::Relocation(WireRelocation {
+            operation_id: operation_bytes(&journal.operation_id),
+            kind: relocation_kind(journal.kind),
+            state: relocation_state(journal.state),
+            segments: journal
+                .segments
+                .iter()
+                .map(|segment| WireSegment {
+                    file_id: segment.file_id,
+                    source_part_index: segment.source_part_index,
+                    source_byte_offset: segment.source_byte_offset,
+                    account_id: segment.account_id,
+                    byte_offset: segment.byte_offset,
+                    byte_length: segment.byte_length,
+                })
+                .collect(),
+            created_at: journal.created_at,
+            updated_at: journal.updated_at,
+        }),
+    };
+    let mut bytes = Vec::new();
+    ciborium::ser::into_writer(&wire, &mut bytes)
+        .map_err(|_| AppError::Storage(storage::Error::JournalStore))?;
+    Ok(bytes)
+}
+
+pub(crate) fn decode(bytes: &[u8]) -> Result<JournalRecord, AppError> {
+    let mut cursor = bytes;
+    let wire: WireJournal = ciborium::de::from_reader(&mut cursor)
+        .map_err(|_| AppError::Storage(storage::Error::JournalStore))?;
+    if !cursor.is_empty() {
+        return Err(AppError::Storage(storage::Error::JournalStore));
+    }
+    match wire {
+        WireJournal::Upload(wire) => {
+            let mut parts = Vec::with_capacity(wire.parts.len());
+            for part in wire.parts {
+                let token = match part.token {
+                    Some(token) => Some(
+                        provider_api::UploadToken::from_bytes(&token)
+                            .map_err(AppError::Provider)?,
+                    ),
+                    None => None,
+                };
+                parts.push(UploadPartJournal {
+                    plan: storage::PartPlan {
+                        part_index: part.plan.part_index,
+                        byte_offset: part.plan.byte_offset,
+                        byte_length: part.plan.byte_length,
+                        account_id: part.plan.account_id,
+                    },
+                    cloud_object_name: part.cloud_object_name,
+                    token,
+                    confirmed_offset: part.confirmed_offset,
+                    provider_object_id: part.provider_object_id,
+                    provider_hash: part.provider_hash,
+                    app_hash: part.app_hash,
+                    provider_modified_at: part.provider_modified_at,
+                    status: part.status,
+                });
+            }
+            Ok(JournalRecord::Upload(UploadJournal {
+                operation_id: operation_id(&wire.operation_id)?,
+                file_id: wire.file_id,
+                state: upload_state_from(wire.state)?,
+                stored_size: wire.stored_size,
+                vault_commit_record: wire.vault_commit_record,
+                parts,
+                created_at: wire.created_at,
+                updated_at: wire.updated_at,
+            }))
+        }
+        WireJournal::Download(wire) => Ok(JournalRecord::Download(DownloadJournal {
+            operation_id: operation_id(&wire.operation_id)?,
+            file_id: wire.file_id,
+            state: download_state_from(wire.state)?,
+            total_parts: wire.total_parts,
+            checked_parts: wire.checked_parts,
+            flagged: match wire.flagged {
+                Some(value) => Some(flag_from(value)?),
+                None => None,
+            },
+            created_at: wire.created_at,
+            updated_at: wire.updated_at,
+        })),
+        WireJournal::Delete(wire) => Ok(JournalRecord::Delete(DeleteJournal {
+            operation_id: operation_id(&wire.operation_id)?,
+            file_id: wire.file_id,
+            state: delete_state_from(wire.state)?,
+            parts: wire
+                .parts
+                .into_iter()
+                .map(|part| DeletePartLocation {
+                    account_id: part.account_id,
+                    provider_object_id: part.provider_object_id,
+                })
+                .collect(),
+            created_at: wire.created_at,
+            updated_at: wire.updated_at,
+        })),
+        WireJournal::Relocation(wire) => Ok(JournalRecord::Relocation(RelocationJournal {
+            operation_id: operation_id(&wire.operation_id)?,
+            kind: relocation_kind_from(wire.kind)?,
+            state: relocation_state_from(wire.state)?,
+            segments: wire
+                .segments
+                .into_iter()
+                .map(|segment| storage::MigrationSegment {
+                    file_id: segment.file_id,
+                    source_part_index: segment.source_part_index,
+                    source_byte_offset: segment.source_byte_offset,
+                    account_id: segment.account_id,
+                    byte_offset: segment.byte_offset,
+                    byte_length: segment.byte_length,
+                })
+                .collect(),
+            created_at: wire.created_at,
+            updated_at: wire.updated_at,
+        })),
+    }
+}
+
+pub(crate) fn journal_is_terminal(record: &JournalRecord) -> bool {
+    match record {
+        JournalRecord::Upload(journal) => {
+            matches!(journal.state, UploadState::Complete | UploadState::RolledBack)
+        }
+        JournalRecord::Download(journal) => {
+            matches!(journal.state, DownloadState::Done | DownloadState::Flagged)
+        }
+        JournalRecord::Delete(journal) => journal.state == DeleteState::Done,
+        JournalRecord::Relocation(journal) => {
+            matches!(journal.state, RelocationState::Done | RelocationState::RolledBack)
+        }
+    }
+}

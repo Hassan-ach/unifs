@@ -184,3 +184,5 @@ CREATE TABLE command_results (
     completed_at INTEGER NOT NULL
 );
 "#;
+
+pub(crate) const LOCAL_SCHEMA_V1: &str = include_str!("local_schema.sql");

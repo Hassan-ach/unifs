@@ -1,0 +1,171 @@
+use types::{ChangeRecordHeader, RequestId, Timestamp, ValidateShape, VaultOp, VaultRevision};
+
+use crate::error::Error;
+use crate::model::{ApplyOutcome, JournalEntry, JournalKind, JournalState};
+
+use super::{meta_store::*, *};
+
+use crate::database::{insert_journal, read_journal_entry, set_journal_state};
+
+impl Database {
+    pub fn append_journal(
+        &mut self,
+        operation_id: RequestId,
+        kind: JournalKind,
+        payload: &[u8],
+        at: Timestamp,
+    ) -> Result<(), Error> {
+        insert_journal(&self.conn, operation_id, kind, JournalState::Pending, payload, at)
+    }
+
+    pub fn append_vault_op(
+        &mut self,
+        operation_id: RequestId,
+        revision: VaultRevision,
+        op: &VaultOp,
+        at: Timestamp,
+    ) -> Result<(), Error> {
+        let tx = self.conn.transaction()?;
+        crate::apply::insert_guarded_entry(&tx, operation_id, revision, op, at)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn mark_journal_failed(
+        &mut self,
+        operation_id: RequestId,
+        at: Timestamp,
+    ) -> Result<(), Error> {
+        let entry =
+            read_journal_entry(&self.conn, operation_id)?.ok_or_else(Error::journal_missing)?;
+        if entry.state != JournalState::Pending {
+            return Err(Error::journal_not_pending());
+        }
+        set_journal_state(&self.conn, operation_id, JournalState::Failed, at)
+    }
+
+    pub fn journal_entry(&self, operation_id: RequestId) -> Result<Option<JournalEntry>, Error> {
+        read_journal_entry(&self.conn, operation_id)
+    }
+
+    pub fn update_journal_payload(
+        &mut self,
+        operation_id: RequestId,
+        payload: &[u8],
+        at: Timestamp,
+    ) -> Result<(), Error> {
+        let entry =
+            read_journal_entry(&self.conn, operation_id)?.ok_or_else(Error::journal_missing)?;
+        if entry.state != JournalState::Pending {
+            return Err(Error::journal_not_pending());
+        }
+        self.conn.execute(
+            "UPDATE journal SET payload = ?1, updated_at = ?2 WHERE operation_id = ?3",
+            rusqlite::params![payload, at.unix_ms, operation_id.wire_bytes().to_vec()],
+        )?;
+        Ok(())
+    }
+
+    pub fn mark_journal_applied(
+        &mut self,
+        operation_id: RequestId,
+        at: Timestamp,
+    ) -> Result<(), Error> {
+        let entry =
+            read_journal_entry(&self.conn, operation_id)?.ok_or_else(Error::journal_missing)?;
+        if entry.state != JournalState::Pending {
+            return Err(Error::journal_not_pending());
+        }
+        set_journal_state(&self.conn, operation_id, JournalState::Applied, at)
+    }
+
+    pub fn remove_journal_entry(&mut self, operation_id: RequestId) -> Result<(), Error> {
+        self.conn.execute(
+            "DELETE FROM journal WHERE operation_id = ?1",
+            [operation_id.wire_bytes().to_vec()],
+        )?;
+        Ok(())
+    }
+
+    pub fn apply(
+        &mut self,
+        revision: VaultRevision,
+        op: &VaultOp,
+        operation_id: RequestId,
+        at: Timestamp,
+    ) -> Result<ApplyOutcome, Error> {
+        let tx = self.conn.transaction()?;
+        let outcome = crate::apply::apply_guarded(&tx, revision, op, operation_id, at)?;
+        tx.commit()?;
+        Ok(outcome)
+    }
+
+    pub fn commit_op(
+        &mut self,
+        operation_id: RequestId,
+        revision: VaultRevision,
+        op: &VaultOp,
+        at: Timestamp,
+    ) -> Result<ApplyOutcome, Error> {
+        let tx = self.conn.transaction()?;
+        crate::apply::insert_guarded_entry(&tx, operation_id, revision, op, at)?;
+        let outcome = crate::apply::apply_guarded(&tx, revision, op, operation_id, at)?;
+        tx.commit()?;
+        Ok(outcome)
+    }
+
+    pub fn apply_change_record(
+        &mut self,
+        record: &ChangeRecordHeader,
+        operation_ids: &[RequestId],
+        at: Timestamp,
+    ) -> Result<Vec<ApplyOutcome>, Error> {
+        record.validate_shape().map_err(|_| Error::record_sequence())?;
+        if self.vault_id()? != Some(record.vault_id) {
+            return Err(Error::record_sequence());
+        }
+        let current = self.local_revision()?;
+        if record.revision.0 != current.0 + 1 || record.base_revision != current {
+            return Err(Error::record_sequence());
+        }
+        if operation_ids.len() != record.operations.len() {
+            return Err(Error::record_sequence());
+        }
+        let tx = self.conn.transaction()?;
+        let mut outcomes = Vec::with_capacity(record.operations.len());
+        for (op, operation_id) in record.operations.iter().zip(operation_ids) {
+            crate::apply::insert_guarded_entry(&tx, *operation_id, record.revision, op, at)?;
+            outcomes.push(crate::apply::apply_guarded(
+                &tx,
+                record.revision,
+                op,
+                *operation_id,
+                at,
+            )?);
+        }
+        tx.commit()?;
+        Ok(outcomes)
+    }
+
+    pub fn journal_entries(&self, kind: Option<JournalKind>) -> Result<Vec<JournalEntry>, Error> {
+        let raw = match kind {
+            Some(kind) => {
+                let mut statement = self.conn.prepare(
+                    "SELECT operation_id, kind, state, payload, created_at, updated_at
+                     FROM journal WHERE kind = ?1 ORDER BY created_at, operation_id",
+                )?;
+                let rows = statement.query_map([kind.as_str()], journal_raw)?;
+                rows.collect::<Result<Vec<_>, _>>()?
+            }
+            None => {
+                let mut statement = self.conn.prepare(
+                    "SELECT operation_id, kind, state, payload, created_at, updated_at
+                     FROM journal ORDER BY created_at, operation_id",
+                )?;
+                let rows = statement.query_map([], journal_raw)?;
+                rows.collect::<Result<Vec<_>, _>>()?
+            }
+        };
+        raw.into_iter().map(journal_from_raw).collect()
+    }
+}

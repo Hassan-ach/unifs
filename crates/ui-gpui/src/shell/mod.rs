@@ -4,11 +4,13 @@ use std::sync::Arc;
 mod accounts_view;
 mod actions;
 mod boot_flow;
+mod boot_render;
 mod commands;
 mod dashboard_view;
 mod destination;
 mod events;
 mod files_view;
+mod mutation;
 mod mutations;
 mod security_view;
 mod settings_view;
@@ -42,7 +44,7 @@ mod prelude {
         Command, CommandKind, CommandResult, CoreHandle, FlagReason, GlobalEvent, Progress,
         ProtocolError, Query, QueryResult, RequestEvent, SecretString,
     };
-    pub(crate) use types::{EncryptionMode, ProviderId, RequestId, Timestamp};
+    pub(crate) use types::{EncryptionMode, RequestId, Timestamp};
 
     pub(crate) use crate::boot::{self, BootModel, BootSurface};
     pub(crate) use crate::catalog;

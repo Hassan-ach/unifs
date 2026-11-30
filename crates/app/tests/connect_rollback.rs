@@ -15,7 +15,7 @@ use provider_api::{
     AuthHost, ConnectedAccount, CredentialUpdate, Error as ProviderError, ProviderFactory,
     ProviderFuture, QuotaState, StorageProvider,
 };
-use provider_mock::MockFactory;
+use provider_local::MockFactory;
 use support::Clock;
 use testkit::{build_fixed_rng, build_manual_clock};
 use types::{AccountId, EncryptionMode, NodeId, ProviderId, RequestId, VaultId};
@@ -77,7 +77,7 @@ struct Rig {
 fn rig() -> Rig {
     let clock = Arc::new(build_manual_clock(common::START_MS).expect("clock"));
     let inner = Arc::new(
-        provider_mock::build_factory(
+        provider_local::build_factory(
             Arc::clone(&clock) as Arc<dyn Clock>,
             1,
             true,

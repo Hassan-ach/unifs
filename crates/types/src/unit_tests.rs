@@ -69,6 +69,13 @@ fn provider_timestamp_orders_by_parsed_instant() {
 }
 
 #[test]
+fn provider_ids_use_their_wire_values() {
+    assert_eq!(ProviderId::try_from("local".to_owned()).unwrap(), ProviderId::Local);
+    assert_eq!(ProviderId::try_from("gdrive".to_owned()).unwrap(), ProviderId::Gdrive);
+    assert!(ProviderId::try_from("unknown".to_owned()).is_err());
+}
+
+#[test]
 fn storage_config_default_validates() {
     let cfg = StorageConfig::new_vault_default(EncryptionMode::Plain);
     cfg.validate_shape().unwrap();
