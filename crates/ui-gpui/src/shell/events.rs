@@ -81,7 +81,7 @@ impl Workspace {
             }
             GlobalEvent::VaultLocked => {
                 self.boot.set_session(protocol::SessionState::Locked);
-                self.unlock_clear_pending = true;
+                self.clear_unlock_input(cx);
                 self.unlock_focus_pending = true;
                 self.unlock.field_error = None;
                 self.unlock.failure = None;

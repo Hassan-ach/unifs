@@ -166,7 +166,7 @@ impl Workspace {
                         self.unlock.empty = false;
                         self.unlock.field_error = None;
                         self.unlock.failure = None;
-                        self.unlock_clear_pending = true;
+                        self.clear_unlock_input(cx);
                         if let Some(keys) = recovery_keys {
                             self.present_recovery_keys(keys, cx);
                         }

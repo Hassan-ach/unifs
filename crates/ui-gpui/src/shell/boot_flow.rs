@@ -170,6 +170,15 @@ impl Workspace {
         cx.notify();
     }
 
+    pub(crate) fn clear_unlock_input(&mut self, cx: &mut Context<Self>) {
+        let password = self.unlock.password.clone();
+        let window_handle = self.window_handle;
+        // The window can be gone during shutdown; there is no input to clear then.
+        let _ = cx.update_window(window_handle, |_, window, cx| {
+            password.update(cx, |state, cx| state.set_value("", window, cx));
+        });
+    }
+
     pub(crate) fn submit_unlock(&mut self, cx: &mut Context<Self>) {
         if self.unlock.submitting {
             return;

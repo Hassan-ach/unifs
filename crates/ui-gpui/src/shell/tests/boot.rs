@@ -542,6 +542,29 @@ fn a_password_mismatch_keeps_the_create_form_without_submitting(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn rendering_a_workspace_does_not_clear_the_unlock_password(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Locked, vec![account()]);
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-unlock");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("unlock-password", cx);
+        window.input("correct horse", cx);
+    })
+    .expect("window");
+    cx.update(|cx| {
+        view.update(cx, |this, cx| this.apply_global_event(GlobalEvent::VaultLocked, cx));
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+        })
+        .expect("window");
+    });
+    let value = cx.update(|cx| view.read(cx).unlock.password.read(cx).value().to_string());
+    assert_eq!(value, "", "the lock event must clear the password without relying on render");
+}
+
+#[gpui_kit::test]
 fn rendering_a_workspace_does_not_open_the_recovery_dialog(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::Unlocked, vec![account()]);

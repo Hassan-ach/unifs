@@ -79,7 +79,6 @@ pub struct Workspace {
     unlock: Unlock,
     recovery_unlock: Option<RecoveryUnlock>,
     unlock_focus_pending: bool,
-    unlock_clear_pending: bool,
     destination: Destination,
     sync: SyncModel,
     recovery_present: Option<(u8, u8)>,
@@ -152,7 +151,6 @@ impl Workspace {
             unlock,
             recovery_unlock: None,
             unlock_focus_pending: false,
-            unlock_clear_pending: false,
             destination: Destination::Dashboard,
             sync: SyncModel::default(),
             recovery_present: None,
@@ -273,11 +271,6 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.unlock_clear_pending {
-            self.unlock_clear_pending = false;
-            let password = self.unlock.password.clone();
-            password.update(cx, |state, cx| state.set_value("", window, cx));
-        }
         if self.recovery_close_requested {
             self.recovery_close_requested = false;
             if self.recovery_dialog_open {
