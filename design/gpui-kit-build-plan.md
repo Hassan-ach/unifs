@@ -528,6 +528,14 @@ Frames 17–20, 34, 54. Keep `DataTable`; selected `NodeId`; folder-empty versus
 
 Frames 21–22. Use `DescriptionList`, `TextView`, thumbnail `img`. Preserve origin folder/query, selection, scroll, and a visible `Back to Drive` or persistent detail pane. No Open, repair, timestamp, replacement, or invented flag action.
 
+**W4b manual checklist (real binary, user-run):**
+
+1. Launch `RUST_LOG=info cargo run -p desktop` with the bundled fonts and open any text-heavy screen.
+2. Confirm the rendered UI uses the bundled faces, not a system font: compare Syne bold titles, Onest body/labels, and JetBrains Mono keys against the design; the real-binary smoke must read `TextSystem::all_font_names()` (or the equivalent startup log) and show `Syne`, `Onest`, `JetBrains Mono`.
+3. Run `fc-list | grep -Ei 'Syne|Onest|JetBrains Mono'` and record whether any same-named system copies are installed. If present, repeat the check in a clean font environment so a system face cannot mask a missing bundled face.
+4. Verify weights render distinctly (Syne 700, Onest 400/500, JetBrains Mono 500) at 16 rem and 18 rem.
+5. Record font family, weight, OS, and whether system copies existed in the W4b report.
+
 ### W5 — File mutations
 
 Frames 23–27. Form/Field for create/rename/move with controlled RadioGroup encryption override; AlertDialog delete with provider-removal caveat; injected file dialogs; metadata port for preselection sizes.
