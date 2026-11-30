@@ -288,6 +288,10 @@ impl Render for Workspace {
             self.focus_pending = false;
             window.focus(&self.focus_handle, cx);
         }
+        let workspace_ready = matches!(surface, BootSurface::Workspace)
+            && !self.recovery_dialog_open
+            && self.move_picker.is_none()
+            && self.mutation.is_none();
         let content: gpui_kit::AnyElement = match surface {
             BootSurface::Loading => self.render_loading().into_any_element(),
             BootSurface::FirstUse => self.render_first_use(cx).into_any_element(),
@@ -319,35 +323,55 @@ impl Render for Workspace {
             .size_full()
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_this, _: &Quit, _, cx| cx.quit()))
-            .on_action(cx.listener(|this, _: &ShowDashboard, _, cx| {
-                this.select(Destination::Dashboard, cx);
+            .on_action(cx.listener(move |this, _: &ShowDashboard, _, cx| {
+                if workspace_ready {
+                    this.select(Destination::Dashboard, cx);
+                }
             }))
-            .on_action(cx.listener(|this, _: &ShowFiles, _, cx| {
-                this.select(Destination::Files, cx);
+            .on_action(cx.listener(move |this, _: &ShowFiles, _, cx| {
+                if workspace_ready {
+                    this.select(Destination::Files, cx);
+                }
             }))
-            .on_action(cx.listener(|this, _: &ShowAccounts, _, cx| {
-                this.select(Destination::Accounts, cx);
+            .on_action(cx.listener(move |this, _: &ShowAccounts, _, cx| {
+                if workspace_ready {
+                    this.select(Destination::Accounts, cx);
+                }
             }))
-            .on_action(cx.listener(|this, _: &ShowSecurity, _, cx| {
-                this.select(Destination::Security, cx);
+            .on_action(cx.listener(move |this, _: &ShowSecurity, _, cx| {
+                if workspace_ready {
+                    this.select(Destination::Security, cx);
+                }
             }))
-            .on_action(cx.listener(|this, _: &ShowSettings, _, cx| {
-                this.select(Destination::Settings, cx);
+            .on_action(cx.listener(move |this, _: &ShowSettings, _, cx| {
+                if workspace_ready {
+                    this.select(Destination::Settings, cx);
+                }
             }))
-            .on_action(cx.listener(|this, _: &Search, window, cx| {
+            .on_action(cx.listener(move |this, _: &Search, window, cx| {
+                if !workspace_ready {
+                    return;
+                }
                 this.select(Destination::Files, cx);
                 let handle = this.search.read(cx).focus_handle(cx);
                 window.focus(&handle, cx);
             }))
-            .on_action(cx.listener(|this, _: &NewFolder, window, cx| {
+            .on_action(cx.listener(move |this, _: &NewFolder, window, cx| {
+                if !workspace_ready {
+                    return;
+                }
                 this.select(Destination::Files, cx);
                 this.begin_new_folder(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &RenameSelected, window, cx| {
-                this.begin_rename(window, cx);
+            .on_action(cx.listener(move |this, _: &RenameSelected, window, cx| {
+                if workspace_ready {
+                    this.begin_rename(window, cx);
+                }
             }))
-            .on_action(cx.listener(|this, _: &DeleteSelected, window, cx| {
-                this.delete_selected(window, cx);
+            .on_action(cx.listener(move |this, _: &DeleteSelected, window, cx| {
+                if workspace_ready {
+                    this.delete_selected(window, cx);
+                }
             }))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)

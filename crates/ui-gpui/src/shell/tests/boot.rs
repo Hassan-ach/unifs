@@ -1,4 +1,5 @@
 use super::*;
+use crate::shell::Destination;
 
 #[gpui_kit::test]
 fn a_vault_less_install_shows_the_first_use_welcome(cx: &mut TestAppContext) {
@@ -542,6 +543,26 @@ fn a_password_mismatch_keeps_the_create_form_without_submitting(cx: &mut TestApp
         assert_eq!(window.find("setup-mismatch").value(), Some("The passwords do not match."));
     })
     .expect("window");
+}
+
+#[gpui_kit::test]
+fn a_welcome_screen_ignores_file_actions(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::NoVault, Vec::new());
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-first-use");
+
+    cx.update_window(handle, |_, window, cx| {
+        let focus = view.read(cx).focus_handle.clone();
+        window.focus(&focus, cx);
+        window.press("ctrl-shift-n", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    assert!(
+        cx.update(|cx| view.read(cx).destination == Destination::Dashboard),
+        "file actions must be gated by the boot surface"
+    );
 }
 
 #[gpui_kit::test]
