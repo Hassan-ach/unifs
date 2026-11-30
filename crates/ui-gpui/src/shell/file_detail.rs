@@ -9,9 +9,13 @@ impl Workspace {
         self.detail_failure = None;
         self.file_detail = None;
         let bus = self.bus.clone();
+        let generation = self.data_generation;
         let task = cx.spawn(async move |this, cx| {
             let reply = boot::query(&bus, Query::GetFile { file_id: node_id }).await;
             let _ = this.update(cx, |this, cx| {
+                if generation != this.data_generation {
+                    return;
+                }
                 this.detail_loading = false;
                 match reply {
                     Ok(QueryResult::File(detail)) => this.file_detail = Some(detail),
@@ -24,7 +28,7 @@ impl Workspace {
                 cx.notify();
             });
         });
-        self.tasks.push(task);
+        self.push_task(task);
         cx.notify();
     }
 

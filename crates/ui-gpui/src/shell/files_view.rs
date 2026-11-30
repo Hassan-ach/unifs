@@ -38,7 +38,7 @@ impl Workspace {
             let thumbs = fetch_thumbnails(&bus, &reply).await;
             let _ = this.update(cx, |this, cx| this.apply_entries(generation, reply, thumbs, cx));
         });
-        self.tasks.push(task);
+        self.push_task(task);
         cx.notify();
     }
 
@@ -67,7 +67,7 @@ impl Workspace {
             let thumbs = fetch_thumbnails(&bus, &reply).await;
             let _ = this.update(cx, |this, cx| this.apply_entries(generation, reply, thumbs, cx));
         });
-        self.tasks.push(task);
+        self.push_task(task);
         cx.notify();
     }
 

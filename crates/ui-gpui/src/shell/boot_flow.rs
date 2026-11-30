@@ -5,20 +5,25 @@ impl Workspace {
     pub(crate) fn start_boot(&mut self, cx: &mut Context<Self>) {
         self.boot.begin();
         let bus = self.bus.clone();
+        let generation = self.next_data_generation();
         let task = cx.spawn(async move |this, cx| {
             let loaded = boot::load(&bus).await;
             let _ = this.update(cx, |this, cx| {
-                this.apply_boot(loaded, cx);
+                this.apply_boot(generation, loaded, cx);
             });
         });
-        self.tasks.push(task);
+        self.push_task(task);
     }
 
     pub(crate) fn apply_boot(
         &mut self,
+        generation: u64,
         loaded: Result<boot::BootData, crate::state::Failure>,
         cx: &mut Context<Self>,
     ) {
+        if generation != self.data_generation {
+            return;
+        }
         match loaded {
             Ok(data) => {
                 self.boot.set_session(data.session);
@@ -42,24 +47,29 @@ impl Workspace {
 
     pub(crate) fn load_dashboard(&mut self, cx: &mut Context<Self>) {
         let bus = self.bus.clone();
+        let generation = self.data_generation;
         let task = cx.spawn(async move |this, cx| {
             let stats = boot::query(&bus, protocol::Query::GetStorageStats).await;
             let recovery = boot::query(&bus, protocol::Query::GetRecoveryStatus).await;
             let settings = boot::query(&bus, protocol::Query::GetSettings).await;
             let _ = this.update(cx, |this, cx| {
-                this.apply_dashboard(stats, recovery, settings, cx);
+                this.apply_dashboard(generation, stats, recovery, settings, cx);
             });
         });
-        self.tasks.push(task);
+        self.push_task(task);
     }
 
     pub(crate) fn apply_dashboard(
         &mut self,
+        generation: u64,
         stats: Result<protocol::QueryResult, Failure>,
         recovery: Result<protocol::QueryResult, Failure>,
         settings: Result<protocol::QueryResult, Failure>,
         cx: &mut Context<Self>,
     ) {
+        if generation != self.data_generation {
+            return;
+        }
         let unexpected = || Failure::protocol(ProtocolError::QueryStreamClosed);
         let mut failure = None;
         match stats {
@@ -133,7 +143,7 @@ impl Workspace {
                 }
             });
         });
-        self.tasks.push(task);
+        self.push_task(task);
         cx.notify();
     }
 

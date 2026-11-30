@@ -27,7 +27,7 @@ impl Workspace {
                 }
             }
         });
-        self.tasks.push(task);
+        self.push_task(task);
     }
 
     fn apply_account_status(
@@ -59,21 +59,26 @@ impl Workspace {
 
     fn list_accounts(&mut self, cx: &mut Context<Self>) {
         let bus = self.bus.clone();
+        let generation = self.data_generation;
         let task = cx.spawn(async move |this, cx| {
             let reply = boot::query(&bus, Query::ListAccounts).await;
             let _ = this.update(cx, |this, cx| {
+                if generation != this.data_generation {
+                    return;
+                }
                 if let Ok(QueryResult::Accounts(list)) = reply {
                     this.boot.set_accounts(list.accounts);
                 }
                 cx.notify();
             });
         });
-        self.tasks.push(task);
+        self.push_task(task);
     }
 
     pub(crate) fn apply_global_event(&mut self, event: GlobalEvent, cx: &mut Context<Self>) {
         match event {
             GlobalEvent::VaultUnlocked(payload) => {
+                self.next_data_generation();
                 self.session_vault = Some(payload.vault_id);
                 self.recovery_unlock = None;
                 self.boot.set_session(protocol::SessionState::Unlocked);
@@ -81,6 +86,7 @@ impl Workspace {
                 self.load_dashboard(cx);
             }
             GlobalEvent::VaultLocked => {
+                self.next_data_generation();
                 self.boot.set_session(protocol::SessionState::Locked);
                 self.clear_unlock_input(cx);
                 self.focus_unlock_input(cx);

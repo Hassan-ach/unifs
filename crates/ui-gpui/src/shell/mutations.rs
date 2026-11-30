@@ -177,7 +177,7 @@ impl Workspace {
             let reply = boot::query(&bus, Query::ListFolder { parent_id: folder }).await;
             let _ = this.update(cx, |this, cx| this.apply_move_folders(reply, excluded, cx));
         });
-        self.tasks.push(task);
+        self.push_task(task);
         cx.notify();
     }
 

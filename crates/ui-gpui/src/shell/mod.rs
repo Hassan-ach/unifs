@@ -99,6 +99,7 @@ pub struct Workspace {
     detail_failure: Option<Failure>,
     files_loaded: bool,
     files_generation: u64,
+    data_generation: u64,
     search: gpui_kit::Entity<InputState>,
     focus_handle: gpui_kit::FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -173,6 +174,7 @@ impl Workspace {
             files_table,
             files_loaded: false,
             files_generation: 0,
+            data_generation: 0,
             search,
             focus_handle,
             _subscriptions: vec![subscription, files_subscription, search_subscription],
@@ -204,6 +206,20 @@ impl Workspace {
             self.ensure_files(cx);
         }
         cx.notify();
+    }
+
+    pub(crate) fn next_data_generation(&mut self) -> u64 {
+        self.data_generation = self.data_generation.wrapping_add(1);
+        self.data_generation
+    }
+
+    pub(crate) fn push_task(&mut self, task: Task<()>) {
+        self.tasks.push(task);
+        const MAX_TASKS: usize = 64;
+        let excess = self.tasks.len().saturating_sub(MAX_TASKS);
+        if excess > 0 {
+            self.tasks.drain(0..excess);
+        }
     }
 
     pub(crate) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {

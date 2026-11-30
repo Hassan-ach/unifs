@@ -104,7 +104,7 @@ impl Workspace {
             let picked = picked.await;
             let _ = this.update(cx, |this, cx| this.apply_upload_pick(parent_id, picked, cx));
         });
-        self.tasks.push(task);
+        self.push_task(task);
     }
 
     fn apply_upload_pick(
@@ -142,7 +142,7 @@ impl Workspace {
             let picked = picked.await;
             let _ = this.update(cx, |this, cx| this.apply_download_pick(file_id, picked, cx));
         });
-        self.tasks.push(task);
+        self.push_task(task);
     }
 
     fn apply_download_pick(
@@ -243,9 +243,13 @@ impl Workspace {
 
     pub(crate) fn load_file_flag(&mut self, file_id: types::NodeId, cx: &mut Context<Self>) {
         let bus = self.bus.clone();
+        let generation = self.data_generation;
         let task = cx.spawn(async move |this, cx| {
             let reply = boot::query(&bus, Query::GetFile { file_id }).await;
             let _ = this.update(cx, |this, cx| {
+                if generation != this.data_generation {
+                    return;
+                }
                 if let Ok(QueryResult::File(detail)) = reply {
                     if let Some(reason) = detail.flagged_reason {
                         this.dashboard.flag(file_id, reason);
@@ -256,7 +260,7 @@ impl Workspace {
                 cx.notify();
             });
         });
-        self.tasks.push(task);
+        self.push_task(task);
     }
 
     pub(crate) fn recover_from_overflow(&mut self, cx: &mut Context<Self>) {

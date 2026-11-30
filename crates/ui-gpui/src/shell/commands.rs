@@ -25,7 +25,7 @@ impl Workspace {
                         }
                     }
                 });
-                self.tasks.push(task);
+                self.push_task(task);
                 self.record_operation(request_id, &recorded);
                 Some(request_id)
             }
