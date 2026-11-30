@@ -295,6 +295,22 @@ impl Workspace {
         if let Some(picker) = self.render_move_picker(cx) {
             view = view.child(picker);
         }
+        if let Some(node_id) = self.files.incomplete_delete {
+            let name = self
+                .files
+                .entries
+                .iter()
+                .find(|entry| entry.node_id == node_id)
+                .map_or_else(|| node_id.to_string(), |entry| entry.name.clone());
+            view = view.child(div().id("files-delete-incomplete").test_support().child(
+                Alert::warning(
+                    "files-delete-incomplete-alert",
+                    SharedString::from(format!(
+                        "Deleting {name} may be incomplete. Refresh before retrying."
+                    )),
+                ),
+            ));
+        }
         if let Some(text) = self.files.query_text.as_ref() {
             view = view.child(Label::new(format!("Results for {text}")).id("files-search-active"));
         }

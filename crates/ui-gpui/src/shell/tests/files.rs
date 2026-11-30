@@ -551,6 +551,56 @@ fn deleting_the_selected_row_requires_naming_it_first(cx: &mut TestAppContext) {
     wait_for_files(cx, &core, handle, &view, 0);
 }
 #[gpui_kit::test]
+fn a_failed_delete_reports_incomplete_deletion(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(&core);
+    let root = crate::files::root_id().expect("root");
+    let file_id = NodeId::parse_str("22222222-2222-4222-8222-222222222222").expect("file");
+    core.script_query(QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+        parent_id: root,
+        entries: vec![node(file_id, "Report.txt", NodeKind::File)],
+    })));
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "activity-loaded");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-0", cx);
+    })
+    .expect("window");
+    wait_for_files(cx, &core, handle, &view, 1);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(format!("file-row-{file_id}"), cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Failed(ErrorDto::from_protocol_error(ProtocolError::CommandBusClosed)),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-delete", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("ok", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| view.read(cx).files.incomplete_delete), Some(file_id));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("files-delete-incomplete").is_some());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
 fn moving_the_selected_row_uses_a_lazy_folder_picker(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::Unlocked, vec![account()]);

@@ -229,7 +229,7 @@ impl Workspace {
 
     pub(crate) fn submit_delete(&mut self, node_id: types::NodeId, cx: &mut Context<Self>) {
         self.files.failure = None;
-        self.submit(Command::Delete { node_id }, Intent::Delete, cx);
+        self.submit(Command::Delete { node_id }, Intent::Delete(node_id), cx);
     }
 
     pub(crate) fn selected_entry(&self) -> Option<protocol::NodeSummary> {

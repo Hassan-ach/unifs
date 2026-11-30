@@ -30,6 +30,7 @@ pub struct Files {
     pub selected: Option<NodeId>,
     pub notice: Option<String>,
     pub notice_error: bool,
+    pub incomplete_delete: Option<NodeId>,
 }
 
 impl Files {

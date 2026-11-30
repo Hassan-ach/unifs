@@ -72,7 +72,7 @@ impl Workspace {
                             picker.failure = Some(failure);
                         }
                     }
-                    Intent::Delete => self.files.failure = Some(failure),
+                    Intent::Delete(_) => self.files.failure = Some(failure),
                     Intent::Upload | Intent::Download(_) => {
                         self.show_notice(true, failure.message(), cx);
                     }
@@ -264,7 +264,8 @@ impl Workspace {
                         self.move_picker = None;
                         self.refresh_listing(cx);
                     }
-                    (Some(Intent::Delete), CommandResult::Deleted { .. }) => {
+                    (Some(Intent::Delete(_)), CommandResult::Deleted { .. }) => {
+                        self.files.incomplete_delete = None;
                         self.refresh_listing(cx);
                     }
                     (Some(Intent::CreateFolder | Intent::Rename), _) => {
@@ -279,7 +280,8 @@ impl Workspace {
                                 Some(Failure::protocol(ProtocolError::RequestStreamClosed));
                         }
                     }
-                    (Some(Intent::Delete), _) => {
+                    (Some(Intent::Delete(node_id)), _) => {
+                        self.files.incomplete_delete = Some(node_id);
                         self.files.failure =
                             Some(Failure::protocol(ProtocolError::RequestStreamClosed));
                     }
@@ -429,7 +431,8 @@ impl Workspace {
                             picker.failure = Some(Failure::Bus(Box::new(error)));
                         }
                     }
-                    Some(Intent::Delete) => {
+                    Some(Intent::Delete(node_id)) => {
+                        self.files.incomplete_delete = Some(node_id);
                         self.files.failure = Some(Failure::Bus(Box::new(error)));
                     }
                     Some(Intent::Upload) => {

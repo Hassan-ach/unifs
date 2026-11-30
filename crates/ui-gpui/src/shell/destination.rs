@@ -47,7 +47,7 @@ pub(crate) enum Intent {
     CreateFolder,
     Rename,
     Move,
-    Delete,
+    Delete(types::NodeId),
     Upload,
     Download(types::NodeId),
     CancelOperation(RequestId),
