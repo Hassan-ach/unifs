@@ -6,6 +6,7 @@ pub mod dashboard;
 pub mod error;
 pub mod files;
 pub mod fonts;
+pub mod layout;
 pub mod onboarding;
 pub mod ports;
 pub mod recovery_keys;
