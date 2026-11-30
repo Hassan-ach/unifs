@@ -3,6 +3,20 @@
 //! Geometry that must scale with the root font size lives here. Direct pixels
 //! are reserved for physical boundaries and the base rem value.
 
+/// Which shell regions a layout shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayoutSpec {
+    pub title_bar: bool,
+    pub sidebar: bool,
+    pub status_bar: bool,
+}
+
+impl Default for LayoutSpec {
+    fn default() -> Self {
+        Self { title_bar: true, sidebar: true, status_bar: true }
+    }
+}
+
 /// Product spacing and pane constraints for the Terrazzo shell.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayoutTokens {
@@ -57,6 +71,14 @@ mod tests {
         assert_eq!(at_16.space(4), 16.0);
         assert_eq!(at_18.space(4), 18.0);
         assert_eq!(at_18.space(2), 9.0);
+    }
+
+    #[test]
+    fn the_default_layout_shows_every_shell_region() {
+        let spec = LayoutSpec::default();
+        assert!(spec.title_bar);
+        assert!(spec.sidebar);
+        assert!(spec.status_bar);
     }
 
     #[test]
