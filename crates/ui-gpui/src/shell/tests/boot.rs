@@ -546,6 +546,29 @@ fn a_password_mismatch_keeps_the_create_form_without_submitting(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn a_fresh_device_with_an_existing_vault_can_unlock_by_password_or_recovery_key(
+    cx: &mut TestAppContext,
+) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Locked, vec![account()]);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-unlock");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("boot-restore").is_none());
+        assert!(window.try_find("unlock-submit").is_some());
+        assert!(window.try_find("unlock-recovery").is_some());
+        window.click("unlock-recovery", cx);
+    })
+    .expect("window");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("unlock-recovery-submit").is_some());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
 fn a_welcome_screen_ignores_file_actions(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::NoVault, Vec::new());
