@@ -141,6 +141,7 @@ impl Workspace {
         self.recovery = None;
         self.close_recovery_dialog(cx);
         self.create = None;
+        self.upload = None;
         self.recovery_unlock = None;
         self.security.form = None;
         self.security.generation = self.security.generation.wrapping_add(1);

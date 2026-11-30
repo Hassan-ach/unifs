@@ -19,7 +19,7 @@ use types::{
 
 use crate::ports::UiPorts;
 use crate::shell::Workspace;
-use crate::testing::{FakeClock, FakeCore, FakeDialogs, FakeIdentifiers};
+use crate::testing::{FakeClock, FakeCore, FakeDialogs, FakeIdentifiers, FakeMetadata};
 
 fn account() -> AccountSummary {
     AccountSummary {
@@ -258,10 +258,18 @@ fn open_files_view(
     dialogs: Arc<FakeDialogs>,
     listing: QueryReply,
 ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<Workspace>) {
+    open_files_view_with_ports(cx, core, ports_with_dialogs(dialogs), listing)
+}
+fn open_files_view_with_ports(
+    cx: &mut TestAppContext,
+    core: &FakeCore,
+    ports: UiPorts,
+    listing: QueryReply,
+) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<Workspace>) {
     script_boot(core, SessionState::Unlocked, vec![account()]);
     script_dashboard(core);
     core.script_query(listing);
-    let (handle, view) = open_with_ports(cx, core, ports_with_dialogs(dialogs));
+    let (handle, view) = open_with_ports(cx, core, ports);
     wait_for_surface(cx, core, handle, "activity-loaded");
     cx.update_window(handle, |_, window, cx| {
         window.click("0-0", cx);

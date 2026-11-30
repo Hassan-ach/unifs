@@ -30,6 +30,12 @@ fn the_dashboard_lists_operations_with_a_cancel_action(cx: &mut TestAppContext) 
         window.click("files-upload", cx);
     })
     .expect("window");
+    wait_for_surface(cx, &core, handle, "files-upload-submit");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-upload-submit", cx);
+    })
+    .expect("window");
     cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
@@ -526,6 +532,12 @@ fn a_failed_file_pick_shows_the_dialog_error_and_returns_to_idle(cx: &mut TestAp
     core.script_command_partial(vec![RequestEvent::Accepted]);
     cx.update_window(handle, |_, window, cx| {
         window.click("files-upload", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "files-upload-submit");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-upload-submit", cx);
     })
     .expect("window");
     cx.run_until_parked();

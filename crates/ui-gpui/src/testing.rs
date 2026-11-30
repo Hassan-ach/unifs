@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -14,7 +14,7 @@ use protocol::{
 use types::{RequestId, Timestamp};
 
 use crate::error::Error;
-use crate::ports::{Clock, FileDialogs, IdentifierSource};
+use crate::ports::{Clock, FileDialogs, FileMetadata, IdentifierSource};
 
 pub struct FakeCore {
     handle: Option<CoreHandle>,
@@ -212,6 +212,31 @@ impl IdentifierSource for FakeIdentifiers {
         *next = next.saturating_add(1);
         let text = format!("00000000-0000-4000-8000-{value:012}");
         RequestId::parse_str(&text).map_err(|_| Error::IdentifiersExhausted)
+    }
+}
+
+pub struct FakeMetadata {
+    sizes: Mutex<Vec<(PathBuf, Option<u64>)>>,
+}
+
+impl FakeMetadata {
+    pub fn new() -> Self {
+        Self { sizes: Mutex::new(Vec::new()) }
+    }
+
+    pub fn set(&self, path: impl Into<PathBuf>, size: Option<u64>) {
+        self.sizes.lock().expect("sizes").push((path.into(), size));
+    }
+}
+
+impl FileMetadata for FakeMetadata {
+    fn size(&self, path: &Path) -> Option<u64> {
+        self.sizes
+            .lock()
+            .expect("sizes")
+            .iter()
+            .find(|(candidate, _)| candidate == path)
+            .and_then(|(_, size)| *size)
     }
 }
 

@@ -30,6 +30,7 @@ mod prelude {
         h_flex,
         input::{Input, InputContentType, InputEvent, InputState},
         label::Label,
+        radio::Radio,
         sidebar::{Sidebar, SidebarMenu, SidebarMenuItem},
         spinner::Spinner,
         status_bar::StatusBar,
@@ -50,6 +51,7 @@ mod prelude {
 
     pub(crate) use crate::boot::{self, BootModel, BootSurface};
     pub(crate) use crate::catalog;
+    pub(crate) use crate::components::FormField;
     pub(crate) use crate::dashboard::{self, Dashboard};
     pub(crate) use crate::files::{root_id, Files, FilesDelegate};
     pub(crate) use crate::onboarding::{CreateVault, Onboarding};
@@ -61,7 +63,7 @@ mod prelude {
     pub(crate) use super::actions::*;
     pub(crate) use super::mutations::{MovePicker, Mutation};
     pub(crate) use super::security_view::Security;
-    pub(crate) use super::transfers::{OperationState, UiOperation};
+    pub(crate) use super::transfers::{OperationState, UiOperation, UploadSelection};
 }
 
 use actions::{bindings, menus};
@@ -92,6 +94,7 @@ pub struct Workspace {
     files: Files,
     files_table: gpui_kit::Entity<TableState<FilesDelegate>>,
     mutation: Option<Mutation>,
+    upload: Option<UploadSelection>,
     move_picker: Option<MovePicker>,
     operations: Vec<UiOperation>,
     security: Security,
@@ -168,6 +171,7 @@ impl Workspace {
             envelope_revision: None,
             files: Files::default(),
             mutation: None,
+            upload: None,
             move_picker: None,
             operations: Vec::new(),
             security: Security::default(),

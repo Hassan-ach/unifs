@@ -73,7 +73,14 @@ impl Workspace {
                         }
                     }
                     Intent::Delete(_) => self.files.failure = Some(failure),
-                    Intent::Upload | Intent::Download(_) => {
+                    Intent::Upload => {
+                        if let Some(upload) = self.upload.as_mut() {
+                            upload.submitting = false;
+                            upload.failure = Some(failure.clone());
+                        }
+                        self.show_notice(true, failure.message(), cx);
+                    }
+                    Intent::Download(_) => {
                         self.show_notice(true, failure.message(), cx);
                     }
                     Intent::CancelOperation(_) => {}
@@ -283,6 +290,7 @@ impl Workspace {
                             Some(Failure::protocol(ProtocolError::RequestStreamClosed));
                     }
                     (Some(Intent::Upload), CommandResult::UploadCompleted { .. }) => {
+                        self.upload = None;
                         self.refresh_listing(cx);
                         self.show_notice(false, "Upload complete.", cx);
                     }
@@ -304,6 +312,10 @@ impl Workspace {
                     ) => {}
                     (Some(Intent::Upload | Intent::Download(_)), _) => {
                         let failure = Failure::protocol(ProtocolError::RequestStreamClosed);
+                        if let Some(upload) = self.upload.as_mut() {
+                            upload.submitting = false;
+                            upload.failure = Some(failure.clone());
+                        }
                         self.set_operation_state(
                             request_id,
                             OperationState::Failed,

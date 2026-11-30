@@ -1,10 +1,10 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::{App, PathPromptOptions};
 use types::{RequestId, Timestamp};
-use ui_gpui::{Clock, DialogFuture, Error, FileDialogs, IdentifierSource};
+use ui_gpui::{Clock, DialogFuture, Error, FileDialogs, FileMetadata, IdentifierSource};
 use uuid::Uuid;
 
 pub struct DesktopIdentifiers {
@@ -62,6 +62,14 @@ impl FileDialogs for DesktopDialogs {
                 Ok(Err(_)) | Err(_) => Err(Error::DialogsFailed),
             }
         })
+    }
+}
+
+pub struct DesktopMetadata;
+
+impl FileMetadata for DesktopMetadata {
+    fn size(&self, path: &Path) -> Option<u64> {
+        std::fs::metadata(path).ok().map(|metadata| metadata.len())
     }
 }
 

@@ -95,7 +95,9 @@ impl Workspace {
         window.open_alert_dialog(cx, move |alert, _, _| {
             alert
                 .title(format!("Delete \"{name}\"?"))
-                .description(format!("This permanently deletes the {kind}. This cannot be undone."))
+                .description(format!(
+                    "This permanently deletes the {kind}. Unifs does not use a recycle bin; the provider may retain a copy, and this cannot be undone."
+                ))
                 .confirm()
                 .ok_text("Delete")
                 .ok_variant(gpui_kit::component::button::ButtonVariant::Danger)
@@ -351,24 +353,28 @@ impl Workspace {
                 "Rename",
             )
         };
-        let mut form = h_flex()
+        let mut form = v_flex()
             .gap_2()
-            .items_center()
-            .child(Label::new(title).id("files-mutation-title"))
-            .child(Input::new(name).id(field))
             .child(
-                Button::new(submit)
-                    .primary()
-                    .label("Save")
-                    .loading(submitting)
-                    .disabled(submitting)
-                    .on_click(cx.listener(|this, _, _, cx| this.submit_mutation(cx))),
+                FormField::new(title).id("files-mutation-field").child(Input::new(name).id(field)),
             )
             .child(
-                Button::new("files-mutation-cancel")
-                    .ghost()
-                    .label("Cancel")
-                    .on_click(cx.listener(|this, _, _, cx| this.cancel_mutation(cx))),
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new(submit)
+                            .primary()
+                            .label("Save")
+                            .loading(submitting)
+                            .disabled(submitting)
+                            .on_click(cx.listener(|this, _, _, cx| this.submit_mutation(cx))),
+                    )
+                    .child(
+                        Button::new("files-mutation-cancel")
+                            .ghost()
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel_mutation(cx))),
+                    ),
             );
         if empty {
             form = form.child(Label::new("Enter a name.").id(empty_label));

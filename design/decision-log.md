@@ -111,3 +111,20 @@ manually; the handler is wired to the same policy.
 with kit `TitleBar::window_options`. `UiState` is now the single owner of the
 active destination (moved from `shell/destination.rs`), theme mode and layout
 profile; the shell reads it instead of keeping a second destination field.
+
+## 2026-11-30 — W5 upload preparation
+
+**Decision:** a picked upload batch opens a preparation form before any
+command is sent. It shows the file count and total size from the injected
+`FileMetadata` port and offers a controlled encryption override (vault default,
+encrypt, or plain) because `UploadFiles` already accepts `encryption`. Desktop
+implements the port with `std::fs::metadata`; tests use `FakeMetadata`.
+
+**Decision:** create/rename/move keep the FormField layout but have no
+per-operation encryption override: `CreateFolder`, `Rename` and `Move` in the
+v1 protocol carry no encryption field. Adding one is a protocol change and
+needs separate approval.
+
+**Decision:** the delete AlertDialog now says Unifs uses no recycle bin, the
+provider may retain a copy, and deletion cannot be undone. The dialog already
+used a danger confirm.

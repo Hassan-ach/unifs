@@ -21,6 +21,12 @@ pub trait FileDialogs {
     fn pick_save_path(&self, cx: &App, suggested_name: &str) -> DialogFuture<PathBuf>;
 }
 
+/// Reads the size of a file the user selected, before upload.
+pub trait FileMetadata: Send + Sync {
+    /// The size in bytes, or `None` when it cannot be read.
+    fn size(&self, path: &Path) -> Option<u64>;
+}
+
 pub trait Clock: Send + Sync {
     fn now(&self) -> Result<Timestamp, Error>;
 }
@@ -51,6 +57,7 @@ pub struct UiPorts {
     clock: Arc<dyn Clock>,
     provider: ProviderId,
     environment: Option<EnvironmentInfo>,
+    metadata: Option<Arc<dyn FileMetadata>>,
 }
 
 impl UiPorts {
@@ -60,7 +67,17 @@ impl UiPorts {
         clock: Arc<dyn Clock>,
         provider: ProviderId,
     ) -> Self {
-        Self { identifiers, dialogs, clock, provider, environment: None }
+        Self { identifiers, dialogs, clock, provider, environment: None, metadata: None }
+    }
+
+    #[must_use]
+    pub fn with_metadata(mut self, metadata: Arc<dyn FileMetadata>) -> Self {
+        self.metadata = Some(metadata);
+        self
+    }
+
+    pub fn metadata(&self) -> Option<&Arc<dyn FileMetadata>> {
+        self.metadata.as_ref()
     }
 
     #[must_use]

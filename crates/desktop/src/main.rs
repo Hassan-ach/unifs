@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::{point, px, size, AppContext as _, Bounds, WindowBounds, WindowOptions};
-use ports::{DesktopClock, DesktopDialogs, DesktopIdentifiers};
+use ports::{DesktopClock, DesktopDialogs, DesktopIdentifiers, DesktopMetadata};
 use tracing_subscriber::EnvFilter;
 use ui_gpui::{fatal, EnvironmentInfo, StartupOutcome, UiPorts};
 
@@ -145,7 +145,8 @@ fn main() {
         Arc::new(DesktopClock),
         UI_PROVIDER,
     )
-    .with_environment(environment);
+    .with_environment(environment)
+    .with_metadata(Arc::new(DesktopMetadata));
     let outcome = Arc::new(std::sync::Mutex::new(StartupOutcome::Started));
     let sink = {
         let outcome = Arc::clone(&outcome);

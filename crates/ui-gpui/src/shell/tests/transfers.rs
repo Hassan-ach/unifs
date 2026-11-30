@@ -40,6 +40,12 @@ fn uploading_reports_progress_and_refreshes_the_listing(cx: &mut TestAppContext)
         window.click("files-upload", cx);
     })
     .expect("window");
+    wait_for_surface(cx, &core, handle, "files-upload-submit");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-upload-submit", cx);
+    })
+    .expect("window");
     cx.run_until_parked();
     core.pump();
     cx.run_until_parked();
@@ -83,6 +89,12 @@ fn cancelling_an_upload_sends_the_cancel_command_for_its_request(cx: &mut TestAp
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.click("files-upload", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "files-upload-submit");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-upload-submit", cx);
     })
     .expect("window");
     cx.run_until_parked();
@@ -551,4 +563,51 @@ fn rotating_the_vault_key_warns_then_opens_the_new_keys(cx: &mut TestAppContext)
         other => panic!("unexpected command {other:?}"),
     }
     wait_for_surface(cx, &core, handle, "recovery-confirm");
+}
+
+#[gpui_kit::test]
+fn an_upload_pick_previews_sizes_and_lets_the_user_choose_encryption(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let dialogs = Arc::new(FakeDialogs::new());
+    let path = PathBuf::from("/tmp/report.pdf");
+    dialogs.set_pick_files(Some(vec![path.clone()]));
+    let metadata = Arc::new(FakeMetadata::new());
+    metadata.set(path, Some(2_048));
+    let root = crate::files::root_id().expect("root");
+    let listing = QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+        parent_id: root,
+        entries: Vec::new(),
+    }));
+    let ports = ports_with_dialogs(dialogs).with_metadata(metadata);
+    let (handle, _view) = open_files_view_with_ports(cx, &core, ports, listing);
+    wait_for_files(cx, &core, handle, &_view, 0);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-upload", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "files-upload-submit");
+    assert!(core.commands().is_empty(), "the pick must not submit before confirmation");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("files-upload-size").value(), Some("1 file · 2.0 KiB"));
+        window.click("files-upload-encrypt", cx);
+    })
+    .expect("window");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-upload-submit", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    let command = core.commands().first().expect("upload command").1.clone();
+    match command {
+        Command::UploadFiles { encryption, paths, .. } => {
+            assert_eq!(encryption, Some(EncryptionMode::Encrypted));
+            assert_eq!(paths, vec![PathBuf::from("/tmp/report.pdf")]);
+        }
+        other => panic!("unexpected command {other:?}"),
+    }
 }

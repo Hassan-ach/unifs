@@ -295,6 +295,9 @@ impl Workspace {
         if let Some(picker) = self.render_move_picker(cx) {
             view = view.child(picker);
         }
+        if let Some(form) = self.render_upload_form(cx) {
+            view = view.child(form);
+        }
         if let Some(node_id) = self.files.incomplete_delete {
             let name = self
                 .files

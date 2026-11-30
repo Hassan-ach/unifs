@@ -42,6 +42,50 @@ impl UiOperation {
     }
 }
 
+/// The encryption choice for one upload batch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum UploadEncryption {
+    #[default]
+    Default,
+    Encrypted,
+    Plain,
+}
+
+impl UploadEncryption {
+    pub(crate) fn override_value(self) -> Option<types::EncryptionMode> {
+        match self {
+            Self::Default => None,
+            Self::Encrypted => Some(types::EncryptionMode::Encrypted),
+            Self::Plain => Some(types::EncryptionMode::Plain),
+        }
+    }
+}
+
+/// A picked upload batch waiting for confirmation.
+pub(crate) struct UploadSelection {
+    pub parent_id: types::NodeId,
+    pub paths: Vec<std::path::PathBuf>,
+    pub sizes: Vec<Option<u64>>,
+    pub encryption: UploadEncryption,
+    pub submitting: bool,
+    pub failure: Option<Failure>,
+}
+
+impl UploadSelection {
+    pub(crate) fn total_bytes(&self) -> Option<u64> {
+        self.sizes.iter().try_fold(0_u64, |total, size| size.map(|size| total.saturating_add(size)))
+    }
+
+    pub(crate) fn summary(&self) -> String {
+        let count = self.paths.len();
+        let files = if count == 1 { "1 file".to_owned() } else { format!("{count} files") };
+        match self.total_bytes() {
+            Some(total) => format!("{files} · {}", crate::dashboard::format_bytes(total)),
+            None => format!("{files} · size unavailable"),
+        }
+    }
+}
+
 pub(crate) fn label_for(command: &Command) -> String {
     match command {
         Command::ConnectAccount { reconnect_account_id: Some(_), .. } => {
@@ -117,14 +161,132 @@ impl Workspace {
             Ok(None) => {}
             Ok(Some(paths)) if paths.is_empty() => {}
             Ok(Some(paths)) => {
-                self.submit(
-                    Command::UploadFiles { parent_id, paths, encryption: None },
-                    Intent::Upload,
-                    cx,
-                );
+                let metadata = self.ports.metadata().cloned();
+                let sizes = paths
+                    .iter()
+                    .map(|path| metadata.as_ref().and_then(|metadata| metadata.size(path)))
+                    .collect();
+                self.upload = Some(UploadSelection {
+                    parent_id,
+                    paths,
+                    sizes,
+                    encryption: UploadEncryption::Default,
+                    submitting: false,
+                    failure: None,
+                });
+                cx.notify();
             }
             Err(error) => self.show_notice(true, error.message(), cx),
         }
+    }
+
+    pub(crate) fn set_upload_encryption(
+        &mut self,
+        encryption: UploadEncryption,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(upload) = self.upload.as_mut() {
+            upload.encryption = encryption;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn cancel_upload(&mut self, cx: &mut Context<Self>) {
+        self.upload = None;
+        cx.notify();
+    }
+
+    pub(crate) fn submit_upload(&mut self, cx: &mut Context<Self>) {
+        let Some(upload) = self.upload.as_ref() else {
+            return;
+        };
+        if upload.submitting {
+            return;
+        }
+        let parent_id = upload.parent_id;
+        let paths = upload.paths.clone();
+        let encryption = upload.encryption.override_value();
+        if let Some(upload) = self.upload.as_mut() {
+            upload.submitting = true;
+            upload.failure = None;
+        }
+        self.submit(Command::UploadFiles { parent_id, paths, encryption }, Intent::Upload, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn render_upload_form(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        let upload = self.upload.as_ref()?;
+        let this = cx.entity().downgrade();
+        let option = |id: &'static str, label: &'static str, value: UploadEncryption| {
+            let this = this.clone();
+            Radio::new(id).label(label).checked(upload.encryption == value).on_click(
+                move |checked, _, cx| {
+                    if *checked {
+                        let _ = this.update(cx, |this, cx| this.set_upload_encryption(value, cx));
+                    }
+                },
+            )
+        };
+        let mut form = v_flex()
+            .gap_2()
+            .p_3()
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(
+                FormField::new("Files")
+                    .id("files-upload-files")
+                    .child(Label::new(upload.summary()).id("files-upload-size")),
+            )
+            .child(
+                FormField::new("Encryption")
+                    .id("files-upload-encryption")
+                    .description("Use the vault default unless this batch needs a different mode.")
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .child(option(
+                                "files-upload-default",
+                                "Use vault default",
+                                UploadEncryption::Default,
+                            ))
+                            .child(option(
+                                "files-upload-encrypt",
+                                "Encrypt these files",
+                                UploadEncryption::Encrypted,
+                            ))
+                            .child(option(
+                                "files-upload-plain",
+                                "Store these files unencrypted",
+                                UploadEncryption::Plain,
+                            )),
+                    ),
+            );
+        if let Some(failure) = upload.failure.as_ref() {
+            form = form
+                .child(Alert::error("files-upload-error", SharedString::from(failure.message())));
+        }
+        form = form.child(
+            h_flex()
+                .gap_2()
+                .child(
+                    Button::new("files-upload-submit")
+                        .primary()
+                        .label("Upload")
+                        .loading(upload.submitting)
+                        .disabled(upload.submitting)
+                        .on_click(cx.listener(|this, _, _, cx| this.submit_upload(cx))),
+                )
+                .child(
+                    Button::new("files-upload-cancel")
+                        .ghost()
+                        .label("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| this.cancel_upload(cx))),
+                ),
+        );
+        Some(form.into_any_element())
     }
 
     pub(crate) fn begin_download(&mut self, cx: &mut Context<Self>) {

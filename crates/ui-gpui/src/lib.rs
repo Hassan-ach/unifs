@@ -19,7 +19,9 @@ pub mod unlock;
 
 pub use error::Error;
 pub use fatal::FatalSurface;
-pub use ports::{Clock, DialogFuture, EnvironmentInfo, FileDialogs, IdentifierSource, UiPorts};
+pub use ports::{
+    Clock, DialogFuture, EnvironmentInfo, FileDialogs, FileMetadata, IdentifierSource, UiPorts,
+};
 pub use shell::Workspace;
 
 use gpui_kit::{point, px, size, AppContext as _, Bounds, QuitMode, WindowBounds, WindowOptions};
