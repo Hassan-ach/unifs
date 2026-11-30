@@ -234,7 +234,7 @@ impl Workspace {
 
     pub(crate) fn selected_entry(&self) -> Option<protocol::NodeSummary> {
         let selected = self.files.selected?;
-        self.files.entries.get(selected).cloned()
+        self.files.entries.iter().find(|entry| entry.node_id == selected).cloned()
     }
 
     pub(crate) fn refresh_listing(&mut self, cx: &mut Context<Self>) {

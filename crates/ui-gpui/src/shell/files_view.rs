@@ -26,7 +26,6 @@ impl Workspace {
         self.files.folder = Some(folder);
         self.files.path = path;
         self.files.query_text = None;
-        self.files.selected = None;
         self.files.loading = true;
         self.files.failure = None;
         self.refresh_files_table(cx);
@@ -57,7 +56,6 @@ impl Workspace {
     pub(crate) fn run_search(&mut self, text: String, cx: &mut Context<Self>) {
         self.files.loading = true;
         self.files.failure = None;
-        self.files.selected = None;
         self.files.query_text = Some(text.clone());
         let bus = self.bus.clone();
         self.files_generation = self.files_generation.wrapping_add(1);
@@ -96,6 +94,11 @@ impl Workspace {
             }
             Err(failure) => self.files.failure = Some(failure),
         }
+        if let Some(selected) = self.files.selected {
+            if !self.files.entries.iter().any(|entry| entry.node_id == selected) {
+                self.files.selected = None;
+            }
+        }
         for (node_id, bytes) in thumbs {
             self.files.thumbs.insert(
                 node_id,
@@ -123,7 +126,9 @@ impl Workspace {
     pub(crate) fn on_table_event(&mut self, event: &TableEvent, cx: &mut Context<Self>) {
         match event {
             TableEvent::SelectRow(index) => {
-                self.files.selected = Some(*index);
+                if let Some(entry) = self.files.entries.get(*index) {
+                    self.files.selected = Some(entry.node_id);
+                }
                 cx.notify();
             }
             TableEvent::DoubleClickedRow(index) => self.open_file_row(*index, cx),

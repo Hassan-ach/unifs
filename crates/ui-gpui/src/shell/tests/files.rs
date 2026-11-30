@@ -250,6 +250,47 @@ fn file_detail_opens_from_drive_and_returns(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn selection_survives_a_reordered_refresh(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let dialogs = Arc::new(FakeDialogs::new());
+    let root = crate::files::root_id().expect("root");
+    let first = NodeId::parse_str("22222222-2222-4222-8222-222222222222").expect("first");
+    let second = NodeId::parse_str("44444444-4444-4444-8444-444444444444").expect("second");
+    let (handle, view) = open_files_view(
+        cx,
+        &core,
+        dialogs,
+        QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+            parent_id: root,
+            entries: vec![
+                node(first, "A.txt", NodeKind::File),
+                node(second, "B.txt", NodeKind::File),
+            ],
+        })),
+    );
+    wait_for_files(cx, &core, handle, &view, 2);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(format!("file-row-{second}"), cx);
+    })
+    .expect("window");
+    assert_eq!(cx.update(|cx| view.read(cx).files.selected), Some(second));
+
+    core.script_query(QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+        parent_id: root,
+        entries: vec![node(second, "B.txt", NodeKind::File), node(first, "A.txt", NodeKind::File)],
+    })));
+    cx.update(|cx| {
+        view.update(cx, |this, cx| {
+            this.load_folder(root, Vec::new(), cx);
+        });
+    });
+    wait_for_files(cx, &core, handle, &view, 2);
+    let selected = cx.update(|cx| view.read(cx).selected_entry().map(|entry| entry.name));
+    assert_eq!(selected.as_deref(), Some("B.txt"));
+}
+
+#[gpui_kit::test]
 fn a_non_transfer_operation_does_not_offer_cancel(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::Unlocked, vec![account()]);
