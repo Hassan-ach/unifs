@@ -341,8 +341,33 @@ pub fn contrast_ratio(foreground: Hsla, background: Hsla) -> f32 {
     (lighter + 0.05) / (darker + 0.05)
 }
 
-fn hsla(rgb: u32) -> Hsla {
+/// Convert a packed RGB value to an `Hsla`.
+#[must_use]
+pub fn hsla(rgb: u32) -> Hsla {
     Hsla::from(gpui_kit::rgb(rgb))
+}
+
+/// The active palette for the current theme mode.
+#[must_use]
+pub fn palette(cx: &App) -> Palette {
+    Palette::for_mode(Theme::global(cx).mode)
+}
+
+/// Hairline or strong rule color for the active palette.
+#[must_use]
+pub fn rule_color(cx: &App, strong: bool) -> Hsla {
+    let palette = palette(cx);
+    if strong {
+        hsla(palette.border_strong)
+    } else {
+        hsla(palette.border)
+    }
+}
+
+/// Danger text color for the active palette.
+#[must_use]
+pub fn danger_text(cx: &App) -> Hsla {
+    hsla(palette(cx).danger)
 }
 
 /// Apply the palette for the current mode.

@@ -2,6 +2,7 @@
 
 pub mod boot;
 pub mod catalog;
+pub mod components;
 pub mod dashboard;
 pub mod error;
 pub mod fatal;
