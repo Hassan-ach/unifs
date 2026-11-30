@@ -59,7 +59,7 @@ impl Workspace {
         self.files.query_text = Some(text.clone());
         let bus = self.bus.clone();
         let task = cx.spawn(async move |this, cx| {
-            let reply = boot::query(&bus, Query::Search { text, limit: Some(200) }).await;
+            let reply = boot::query(&bus, Query::Search { text, limit: None }).await;
             let thumbs = fetch_thumbnails(&bus, &reply).await;
             let _ = this.update(cx, |this, cx| this.apply_entries(reply, thumbs, cx));
         });

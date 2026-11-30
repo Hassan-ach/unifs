@@ -1,4 +1,5 @@
 use super::*;
+use protocol::Query;
 
 #[gpui_kit::test]
 fn the_sidebar_switches_between_destinations(cx: &mut TestAppContext) {
@@ -140,6 +141,12 @@ fn searching_from_the_files_screen_shows_the_result_set(cx: &mut TestAppContext)
     })
     .expect("window");
     wait_for_value(cx, &core, handle, "files-search-active", "Results for report");
+    assert!(
+        core.queries().iter().any(|query| {
+            matches!(query, Query::Search { text, limit: None } if text == "report")
+        }),
+        "search must use the protocol default limit instead of a hard-coded 200"
+    );
 }
 #[gpui_kit::test]
 fn creating_a_folder_submits_the_parent_and_name(cx: &mut TestAppContext) {
