@@ -71,6 +71,8 @@ pub(crate) trait QuerySource {
 
     fn recovery_present(&self) -> u8;
 
+    fn recovery_acknowledged(&self) -> bool;
+
     fn password_at_launch(&self) -> bool;
 
     fn flag_reason(&self, node_id: &NodeId) -> Result<Option<FlagReason>, AppError>;
@@ -94,6 +96,13 @@ impl QuerySource for CoreState {
 
     fn recovery_present(&self) -> u8 {
         self.recovery_present
+    }
+
+    fn recovery_acknowledged(&self) -> bool {
+        let Some(vault_id) = self.context_vault_id() else {
+            return false;
+        };
+        self.db.recovery_acknowledged(vault_id).unwrap_or(false)
     }
 
     fn password_at_launch(&self) -> bool {
@@ -129,6 +138,14 @@ impl QuerySource for QueryContext {
 
     fn recovery_present(&self) -> u8 {
         self.recovery_present.load(Ordering::Relaxed)
+    }
+
+    fn recovery_acknowledged(&self) -> bool {
+        let Some(vault_id) = self.vault_id() else {
+            return false;
+        };
+        self.with_db(|db| db.recovery_acknowledged(vault_id).map_err(AppError::from))
+            .unwrap_or(false)
     }
 
     fn password_at_launch(&self) -> bool {

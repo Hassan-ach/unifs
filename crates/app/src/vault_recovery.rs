@@ -274,6 +274,9 @@ pub(crate) async fn confirm_recovery_keys(
         &new_lookups,
     )?;
     let count = count_recovery(state, &store).await?;
+    if let Some(vault_id) = state.context_vault_id() {
+        state.db.set_recovery_acknowledged(vault_id, true)?;
+    }
     emit_recovery(state, count);
     Ok(CommandResult::RecoveryKeysConfirmed)
 }

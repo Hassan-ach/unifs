@@ -144,7 +144,10 @@ pub(crate) async fn rotate_inner(
     resume_state: Option<&str>,
     resume_lookups: &[String],
 ) -> Result<CommandResult, AppError> {
-    state.session_state()?;
+    let vault_id = state.session_state()?.vault_id();
+    // Persist "not acknowledged" before the first prune/upload so a crash
+    // between them still prompts the user after relaunch.
+    state.db.set_recovery_acknowledged(vault_id, false)?;
     let step = rotation_step(resume_state);
     let store = load_store(state).await?;
     let envelopes = store.envelopes().await?;

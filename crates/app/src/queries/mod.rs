@@ -70,6 +70,7 @@ pub(crate) fn execute<S: QuerySource>(source: &S, query: &Query) -> Result<Query
         Query::GetRecoveryStatus => Ok(QueryResult::RecoveryStatus(RecoveryStatusReport {
             copies_present: source.recovery_present(),
             copies_total: 5,
+            acknowledged: source.recovery_acknowledged(),
         })),
         Query::GetSettings => settings(source),
         Query::GetOperations => Ok(QueryResult::Operations(OperationList {

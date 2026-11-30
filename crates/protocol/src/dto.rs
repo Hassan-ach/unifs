@@ -107,6 +107,12 @@ pub struct StorageStatsReport {
 pub struct RecoveryStatusReport {
     pub copies_present: u8,
     pub copies_total: u8,
+    /// Whether the user has acknowledged the current recovery set on this
+    /// device. Set before create/rotate uploads the new set, cleared only on
+    /// `Done` or successful regeneration. `serde(default)` keeps older peers
+    /// decoding as "not acknowledged".
+    #[serde(default)]
+    pub acknowledged: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

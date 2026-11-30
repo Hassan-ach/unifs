@@ -5,7 +5,7 @@ use rusqlite_migration::{Migrations, M};
 use types::{RequestId, Timestamp};
 
 use crate::error::Error;
-use crate::schema::{LOCAL_SCHEMA_V1, SCHEMA_V1, SCHEMA_V2, SCHEMA_VERSION};
+use crate::schema::{LOCAL_SCHEMA_V1, SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_VERSION};
 
 use super::{meta_store::*, *};
 
@@ -42,7 +42,7 @@ impl Database {
 
     fn prepare(conn: &mut Connection) -> Result<(), Error> {
         Self::configure(conn)?;
-        let migrations = Migrations::new(vec![M::up(SCHEMA_V1), M::up(SCHEMA_V2)]);
+        let migrations = Migrations::new(vec![M::up(SCHEMA_V1), M::up(SCHEMA_V2), M::up(SCHEMA_V3)]);
         migrations.to_latest(conn).map_err(Self::migration_error)?;
         let user_version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if user_version != SCHEMA_VERSION {

@@ -160,4 +160,34 @@ impl Database {
     pub fn set_recovery_lookups(&mut self, values: &[String]) -> Result<(), Error> {
         put_text(&self.conn, META_RECOVERY_LOOKUPS, &values.join(","))
     }
+
+    /// Record whether the user has acknowledged the current recovery set.
+    ///
+    /// The row is device-local and survives a crash between upload and `Done`.
+    pub fn set_recovery_acknowledged(
+        &mut self,
+        vault_id: types::VaultId,
+        acknowledged: bool,
+    ) -> Result<(), Error> {
+        self.conn.execute(
+            "INSERT INTO recovery_ack (vault_id, acknowledged) VALUES (?1, ?2)
+             ON CONFLICT(vault_id) DO UPDATE SET acknowledged = excluded.acknowledged",
+            rusqlite::params![vault_id.wire_bytes().as_slice(), if acknowledged { 1i64 } else { 0i64 }],
+        )?;
+        Ok(())
+    }
+
+    /// Whether the user acknowledged the recovery set for this vault.
+    ///
+    /// A missing row means "not acknowledged": a fresh or crashing create or
+    /// rotate must prompt before the next destructive step.
+    pub fn recovery_acknowledged(&self, vault_id: types::VaultId) -> Result<bool, Error> {
+        let mut statement =
+            self.conn.prepare("SELECT acknowledged FROM recovery_ack WHERE vault_id = ?1")?;
+        let mut rows = statement.query(rusqlite::params![vault_id.wire_bytes().as_slice()])?;
+        match rows.next()? {
+            Some(row) => Ok(row.get::<_, i64>(0)? == 1),
+            None => Ok(false),
+        }
+    }
 }

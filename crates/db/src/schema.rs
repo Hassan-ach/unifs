@@ -1,4 +1,4 @@
-pub(crate) const SCHEMA_VERSION: i64 = 2;
+pub(crate) const SCHEMA_VERSION: i64 = 3;
 
 pub(crate) const SCHEMA_V1: &str = r#"
 CREATE TABLE meta (
@@ -182,6 +182,18 @@ pub(crate) const SCHEMA_V2: &str = r#"
 CREATE TABLE command_results (
     request_id BLOB PRIMARY KEY NOT NULL CHECK (length(request_id) = 16),
     completed_at INTEGER NOT NULL
+);
+"#;
+
+/// Device-local acknowledgment of the current recovery set.
+///
+/// One row per vault. `acknowledged = 1` means the user has seen and closed
+/// the key handoff with `Done`; the flag is set before the first destructive
+/// step of create/rotate and must survive a crash.
+pub(crate) const SCHEMA_V3: &str = r#"
+CREATE TABLE recovery_ack (
+    vault_id BLOB PRIMARY KEY NOT NULL CHECK (length(vault_id) = 16),
+    acknowledged INTEGER NOT NULL CHECK (acknowledged IN (0, 1))
 );
 "#;
 
