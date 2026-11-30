@@ -60,3 +60,19 @@ warning; a successful delete clears it. No invented resume action.
 folder or reruns the active search. OAuth-cancel remains unimplemented because
 the backend cancel path is transfer-only; recorded as a limitation rather than
 inventing a command.
+
+## 2026-11-30 — W9 Activity source
+
+**Decision:** Activity queries `GetOperations` as part of the workspace load and
+renders `OperationSummary` rows. Local UI records remain only for failure text
+and cancel eligibility; they are not the source of truth. If the authoritative
+list is empty, local session rows are shown so in-flight work is visible before
+the next poll.
+
+## 2026-11-30 — W0h Done command
+
+**Decision:** added `AcknowledgeRecoveryKeys` / `RecoveryKeysAcknowledged`
+rather than overloading `ConfirmRecoveryKeysSaved`. Create and rotation use the
+acknowledgment handoff (`Done`); recovery unlock and regeneration keep the
+confirmation handoff. `recovery_ack` exists in both cloud and local schemas,
+with an additive local migration for existing databases.
