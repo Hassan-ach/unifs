@@ -98,6 +98,7 @@ pub struct Workspace {
     focus_handle: gpui_kit::FocusHandle,
     _subscriptions: Vec<Subscription>,
     intents: HashMap<RequestId, Intent>,
+    security_requests: HashMap<RequestId, u64>,
     tasks: Vec<Task<()>>,
 }
 
@@ -167,6 +168,7 @@ impl Workspace {
             focus_handle,
             _subscriptions: vec![subscription, files_subscription, search_subscription],
             intents: HashMap::new(),
+            security_requests: HashMap::new(),
             tasks: Vec::new(),
         };
         workspace.start_boot(cx);

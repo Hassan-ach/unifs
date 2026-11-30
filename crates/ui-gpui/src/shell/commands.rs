@@ -103,10 +103,26 @@ impl Workspace {
             RequestEvent::Progress(progress) => self.observe_progress(request_id, progress),
             RequestEvent::Completed(result) => {
                 self.intents.remove(&request_id);
+                let stale_security = matches!(
+                    intent,
+                    Some(
+                        Intent::ChangePassword
+                            | Intent::RegenerateRecoveryKeys
+                            | Intent::RotateVaultKey
+                    )
+                ) && self
+                    .security_requests
+                    .get(&request_id)
+                    .is_some_and(|generation| *generation != self.security.generation);
+                self.security_requests.remove(&request_id);
                 if let CommandResult::OperationCancelled { target_request_id } = &result {
                     self.set_operation_state(*target_request_id, OperationState::Cancelled, None);
                 }
                 self.set_operation_state(request_id, OperationState::Completed, None);
+                if stale_security {
+                    cx.notify();
+                    return;
+                }
                 match (intent, result) {
                     (Some(Intent::ConnectAccount), CommandResult::AccountConnected { .. }) => {
                         self.onboarding.finish();
@@ -333,12 +349,28 @@ impl Workspace {
             }
             RequestEvent::Failed(error) => {
                 self.intents.remove(&request_id);
+                let stale_security = matches!(
+                    intent,
+                    Some(
+                        Intent::ChangePassword
+                            | Intent::RegenerateRecoveryKeys
+                            | Intent::RotateVaultKey
+                    )
+                ) && self
+                    .security_requests
+                    .get(&request_id)
+                    .is_some_and(|generation| *generation != self.security.generation);
+                self.security_requests.remove(&request_id);
                 let cancelled = error.code.as_str() == "app.operation.cancelled";
                 self.set_operation_state(
                     request_id,
                     if cancelled { OperationState::Cancelled } else { OperationState::Failed },
                     Some(catalog::message_for(&error)),
                 );
+                if stale_security {
+                    cx.notify();
+                    return;
+                }
                 match intent {
                     Some(Intent::ConnectAccount) => {
                         self.onboarding.fail(Failure::Bus(Box::new(error)))

@@ -346,6 +346,55 @@ fn changing_the_password_submits_both_secrets_and_reports_success(cx: &mut TestA
     .expect("window");
 }
 #[gpui_kit::test]
+fn a_late_security_result_does_not_mutate_a_replaced_form(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let (handle, view) = open_security(cx, &core);
+    core.script_command_partial(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Failed(ErrorDto::from_protocol_error(ProtocolError::CommandBusClosed)),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("security-change-password", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("security-current-password", cx);
+        window.input("old horse", cx);
+        window.click("security-new-password", cx);
+        window.input("new horse", cx);
+        window.click("security-confirm-password", cx);
+        window.input("new horse", cx);
+        window.click("security-change-submit", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    assert_eq!(core.held_terminals(), 1);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("security-form-cancel", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("security-change-password", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+
+    core.release_terminal();
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| view.read(cx).security.submitting));
+    assert!(cx.update(|cx| view.read(cx).security.failure.is_none()));
+}
+
+#[gpui_kit::test]
 fn a_password_change_requires_the_new_pair_to_match(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     let (handle, _view) = open_security(cx, &core);

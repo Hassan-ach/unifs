@@ -24,6 +24,9 @@ pub(crate) struct Security {
     pub field_error: Option<&'static str>,
     pub failure: Option<Failure>,
     pub notice: Option<&'static str>,
+    /// Incremented whenever the form is opened, replaced, or cancelled. A
+    /// completion from an older generation must not touch the current form.
+    pub generation: u64,
 }
 
 impl Workspace {
@@ -41,6 +44,7 @@ impl Workspace {
         let new = cx.new(|cx| InputState::new(window, cx).placeholder("New password"));
         let confirm = cx.new(|cx| InputState::new(window, cx).placeholder("Confirm new password"));
         self.security.form = Some(SecurityForm::Password { current, new, confirm });
+        self.security.generation = self.security.generation.wrapping_add(1);
         self.reset_security_feedback();
         cx.notify();
     }
@@ -48,6 +52,7 @@ impl Workspace {
     pub(crate) fn begin_regenerate_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let password = cx.new(|cx| InputState::new(window, cx).placeholder("Password"));
         self.security.form = Some(SecurityForm::Regenerate { password });
+        self.security.generation = self.security.generation.wrapping_add(1);
         self.reset_security_feedback();
         cx.notify();
     }
@@ -55,12 +60,14 @@ impl Workspace {
     pub(crate) fn begin_rotate_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let password = cx.new(|cx| InputState::new(window, cx).placeholder("Password"));
         self.security.form = Some(SecurityForm::Rotate { password });
+        self.security.generation = self.security.generation.wrapping_add(1);
         self.reset_security_feedback();
         cx.notify();
     }
 
     pub(crate) fn cancel_security_form(&mut self, cx: &mut Context<Self>) {
         self.security.form = None;
+        self.security.generation = self.security.generation.wrapping_add(1);
         self.reset_security_feedback();
         cx.notify();
     }
@@ -119,7 +126,10 @@ impl Workspace {
             return;
         }
         self.security.submitting = true;
-        self.submit(command, intent, cx);
+        let request_id = self.submit(command, intent, cx);
+        if let Some(request_id) = request_id {
+            self.security_requests.insert(request_id, self.security.generation);
+        }
         cx.notify();
     }
 
