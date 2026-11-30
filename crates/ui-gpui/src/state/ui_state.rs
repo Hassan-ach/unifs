@@ -5,9 +5,45 @@
 //! It never holds backend snapshots, and changing it never rewrites a feature
 //! state machine.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::ThemeMode;
 
 use crate::theme::ThemeController;
+
+/// The workspace destination the user is looking at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Destination {
+    Drive,
+    #[default]
+    Activity,
+    Accounts,
+    Security,
+    Settings,
+}
+
+impl Destination {
+    #[must_use]
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Drive => "Drive",
+            Self::Activity => "Activity",
+            Self::Accounts => "Accounts",
+            Self::Security => "Security",
+            Self::Settings => "Settings",
+        }
+    }
+
+    #[must_use]
+    pub fn icon(self) -> IconName {
+        match self {
+            Self::Drive => IconName::FolderClosed,
+            Self::Activity => IconName::LayoutDashboard,
+            Self::Accounts => IconName::Users,
+            Self::Security => IconName::ShieldCheck,
+            Self::Settings => IconName::Settings,
+        }
+    }
+}
 
 /// Density profile for the shell.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,12 +68,17 @@ impl LayoutProfile {
 pub struct UiState {
     theme_mode: ThemeMode,
     layout_profile: LayoutProfile,
+    destination: Destination,
 }
 
 impl UiState {
     #[must_use]
     pub fn new(theme_mode: ThemeMode) -> Self {
-        Self { theme_mode, layout_profile: LayoutProfile::default() }
+        Self {
+            theme_mode,
+            layout_profile: LayoutProfile::default(),
+            destination: Destination::default(),
+        }
     }
 
     #[must_use]
@@ -48,6 +89,20 @@ impl UiState {
     #[must_use]
     pub fn layout_profile(&self) -> LayoutProfile {
         self.layout_profile
+    }
+
+    #[must_use]
+    pub fn destination(&self) -> Destination {
+        self.destination
+    }
+
+    /// Returns true when the destination changed.
+    pub fn set_destination(&mut self, destination: Destination) -> bool {
+        if self.destination == destination {
+            return false;
+        }
+        self.destination = destination;
+        true
     }
 
     /// Returns true when the mode changed.
@@ -85,6 +140,15 @@ mod tests {
         assert!(state.set_theme_mode(ThemeMode::Dark));
         assert_eq!(state.theme_mode(), ThemeMode::Dark);
         assert_eq!(state.layout_profile(), LayoutProfile::Compact);
+    }
+
+    #[test]
+    fn the_destination_survives_a_theme_and_layout_change() {
+        let mut state = UiState::new(ThemeMode::Light);
+        assert!(state.set_destination(Destination::Security));
+        assert!(state.set_theme_mode(ThemeMode::Dark));
+        assert!(state.set_layout_profile(LayoutProfile::Compact));
+        assert_eq!(state.destination(), Destination::Security);
     }
 
     #[test]

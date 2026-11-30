@@ -1,11 +1,12 @@
 use super::*;
+use crate::state::Destination;
 use protocol::Query;
 
 #[gpui_kit::test]
 fn the_sidebar_switches_between_destinations(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::Unlocked, vec![account()]);
-    let (handle, _view) = open(cx, &core);
+    let (handle, view) = open(cx, &core);
     wait_for_surface(cx, &core, handle, "activity-title");
 
     cx.update_window(handle, |_, window, cx| {
@@ -14,6 +15,7 @@ fn the_sidebar_switches_between_destinations(cx: &mut TestAppContext) {
     })
     .expect("window");
     wait_for_surface(cx, &core, handle, "files-search");
+    assert_eq!(cx.update(|cx| view.read(cx).ui_state.destination()), Destination::Drive);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("files-breadcrumb").value(), Some("My files"));

@@ -583,7 +583,7 @@ fn a_welcome_screen_ignores_file_actions(cx: &mut TestAppContext) {
     .expect("window");
     cx.run_until_parked();
     assert!(
-        cx.update(|cx| view.read(cx).destination == Destination::Activity),
+        cx.update(|cx| view.read(cx).ui_state.destination() == Destination::Activity),
         "file actions must be gated by the boot surface"
     );
 }

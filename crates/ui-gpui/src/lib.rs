@@ -90,7 +90,7 @@ pub fn window_options() -> WindowOptions {
             size(px(1280.), px(800.)),
         ))),
         window_min_size: Some(size(px(1024.), px(700.))),
-        ..Default::default()
+        ..gpui_kit::component::TitleBar::window_options()
     }
 }
 

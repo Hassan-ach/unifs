@@ -151,3 +151,14 @@ fn the_quit_action_uses_the_same_warning_instead_of_quitting(cx: &mut TestAppCon
     wait_for_surface(cx, &FakeCore::new(), handle, "close-anyway");
     assert!(cx.update(|cx| view.read(cx).close_warning_open));
 }
+
+#[gpui_kit::test]
+fn the_shell_renders_the_title_bar(cx: &mut TestAppContext) {
+    let (handle, _view) = open_workspace(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("title-bar").is_some());
+        assert!(window.try_find("titlebar-title").is_some());
+    })
+    .expect("window");
+}

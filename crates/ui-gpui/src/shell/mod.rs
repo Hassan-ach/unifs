@@ -35,7 +35,7 @@ mod prelude {
         status_bar::StatusBar,
         switch::Switch,
         table::{DataTable, TableEvent, TableState},
-        v_flex, ActiveTheme as _, Disableable as _, Icon, WindowExt as _,
+        v_flex, ActiveTheme as _, Disableable as _, Icon, TitleBar, WindowExt as _,
     };
     pub(crate) use gpui_kit::{
         div, AppContext as _, Context, Focusable as _, InteractiveElement as _, IntoElement,
@@ -55,7 +55,7 @@ mod prelude {
     pub(crate) use crate::onboarding::{CreateVault, Onboarding};
     pub(crate) use crate::ports::UiPorts;
     pub(crate) use crate::recovery_keys::RecoveryKeys;
-    pub(crate) use crate::state::{Bus, Failure, SyncModel};
+    pub(crate) use crate::state::{Bus, Destination, Failure, SyncModel, UiState};
     pub(crate) use crate::unlock::{RecoveryUnlock, Unlock};
 
     pub(crate) use super::actions::*;
@@ -65,7 +65,7 @@ mod prelude {
 }
 
 use actions::{bindings, menus};
-use destination::{Destination, Intent};
+use destination::Intent;
 use prelude::*;
 
 pub struct Workspace {
@@ -80,7 +80,7 @@ pub struct Workspace {
     close_warning_open: bool,
     unlock: Unlock,
     recovery_unlock: Option<RecoveryUnlock>,
-    destination: Destination,
+    ui_state: UiState,
     sync: SyncModel,
     recovery_present: Option<(u8, u8)>,
     dashboard: Dashboard,
@@ -157,7 +157,7 @@ impl Workspace {
             close_warning_open: false,
             unlock,
             recovery_unlock: None,
-            destination: Destination::Activity,
+            ui_state: UiState::new(gpui_kit::component::Theme::global(cx).mode),
             sync: SyncModel::default(),
             recovery_present: None,
             dashboard: Dashboard::default(),
@@ -210,7 +210,7 @@ impl Workspace {
     }
 
     pub(crate) fn select(&mut self, destination: Destination, cx: &mut Context<Self>) {
-        self.destination = destination;
+        self.ui_state.set_destination(destination);
         if destination == Destination::Drive {
             self.ensure_files(cx);
         }
@@ -253,7 +253,7 @@ impl Workspace {
     ) -> SidebarMenuItem {
         SidebarMenuItem::new(destination.title())
             .icon(Icon::new(destination.icon()))
-            .active(self.destination == destination)
+            .active(self.ui_state.destination() == destination)
             .on_click(cx.listener(move |this, _, _, cx| this.select(destination, cx)))
     }
 
@@ -282,15 +282,26 @@ impl Workspace {
                         .py_3()
                         .border_b_1()
                         .border_color(cx.theme().border)
-                        .child(Label::new(self.destination.title()).id("destination-title")),
+                        .child(
+                            Label::new(self.ui_state.destination().title()).id("destination-title"),
+                        ),
                 )
                 .child(div().flex_1().min_h_0().child(self.render_destination(cx)))
                 .child(self.render_status_bar()),
         )
     }
 
+    pub(crate) fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.entity().downgrade();
+        TitleBar::new().child(Label::new("Unifs").id("titlebar-title")).on_close_window(
+            move |_, window, cx| {
+                let _ = this.update(cx, |this, cx| this.request_quit(window, cx));
+            },
+        )
+    }
+
     pub(crate) fn render_destination(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        match self.destination {
+        match self.ui_state.destination() {
             Destination::Activity => self.render_activity(cx).into_any_element(),
             Destination::Drive => self.render_files(cx),
             Destination::Accounts => self.render_accounts(cx),
@@ -318,6 +329,12 @@ impl Render for Workspace {
             BootSurface::Workspace => self.render_workspace(cx).into_any_element(),
             BootSurface::Failed(failure) => self.render_failure(failure, cx).into_any_element(),
         };
+        let content = v_flex()
+            .size_full()
+            .min_h_0()
+            .child(self.render_title_bar(cx))
+            .child(div().flex_1().min_h_0().child(content))
+            .into_any_element();
         let content = if self.events_closed {
             v_flex()
                 .size_full()

@@ -35,7 +35,7 @@ impl Workspace {
                 if data.session == protocol::SessionState::Unlocked {
                     self.focus_workspace(cx);
                     self.load_dashboard(cx);
-                    if self.destination == Destination::Drive {
+                    if self.ui_state.destination() == Destination::Drive {
                         self.ensure_files(cx);
                     }
                 }

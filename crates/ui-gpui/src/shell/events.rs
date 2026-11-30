@@ -95,7 +95,7 @@ impl Workspace {
                 self.move_picker = None;
                 self.mutation = None;
                 self.security = Security::default();
-                self.destination = Destination::Drive;
+                self.ui_state.set_destination(Destination::Drive);
             }
             GlobalEvent::SyncStateChanged(payload) => {
                 if let Ok(now) = self.ports.clock().now() {

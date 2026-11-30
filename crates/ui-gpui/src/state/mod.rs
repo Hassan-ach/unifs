@@ -4,4 +4,4 @@ pub mod ui_state;
 
 pub use bus::{Bus, Failure, Submission};
 pub use sync::SyncModel;
-pub use ui_state::{LayoutProfile, UiState};
+pub use ui_state::{Destination, LayoutProfile, UiState};

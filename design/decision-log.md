@@ -76,3 +76,38 @@ rather than overloading `ConfirmRecoveryKeysSaved`. Create and rotation use the
 acknowledgment handoff (`Done`); recovery unlock and regeneration keep the
 confirmation handoff. `recovery_ack` exists in both cloud and local schemas,
 with an additive local migration for existing databases.
+
+## 2026-11-30 — W1b theme controller
+
+**Decision:** `theme.rs` owns the full light and dark palettes from
+`design/terrazzo-tokens.css`, the semantic role mapping, zero radii, and the
+body/mono families. `ThemeController::apply` switches mode first and writes the
+palette in a second update. Warning, text, status and control-boundary contrast
+are test assertions. `state/ui_state.rs` owns theme mode, layout profile and the
+active destination; it is a root-owned value, not an entity of its own.
+
+## 2026-11-30 — W1d startup outcome
+
+**Decision:** `run_with_outcome` reports `Started` or `Fatal { code, kind }`
+once, before the loop returns; desktop records it and exits nonzero after
+normal cleanup. `run` keeps the old signature. A failed main window falls back
+to the shared `FatalSurface`; if that also fails the app logs, quits and
+reports. Desktop maps `AppError` code and kind through the catalog and no
+longer prints the data path.
+
+## 2026-11-30 — W2a close policy
+
+**Decision:** native close, the Quit action and the Linux title-bar close call
+`request_close`. Active side-effecting operations and unsaved recovery keys
+open a non-dismissible warning with Keep working and Close anyway. One
+`drop_ui_key_copies` path clears recovery keys, create/unlock/security forms,
+and the unlock password on close, Done, confirmation and lock. Headless tests
+cannot show native window controls, so the title-bar button itself is exercised
+manually; the handler is wired to the same policy.
+
+## 2026-11-30 — W2b shell composition
+
+**Decision:** the workspace renders `TitleBar + Sidebar + content + StatusBar`
+with kit `TitleBar::window_options`. `UiState` is now the single owner of the
+active destination (moved from `shell/destination.rs`), theme mode and layout
+profile; the shell reads it instead of keeping a second destination field.
