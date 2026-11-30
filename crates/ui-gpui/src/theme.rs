@@ -449,6 +449,7 @@ mod tests {
             assert_eq!(theme.radius_lg, gpui_kit::px(0.));
             assert_eq!(theme.font_family, crate::fonts::ONEST);
             assert_eq!(theme.mono_font_family, crate::fonts::JETBRAINS_MONO);
+            assert!(theme.focus_ring);
         });
     }
 

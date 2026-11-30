@@ -181,3 +181,27 @@ provided it says so instead of inventing paths.
 `ErrorKind` name with one optional action; the boot failure surface uses it.
 W10 is recorded as **UI-complete**, not a release candidate; keyring and
 provider-delete release gates remain outside this plan.
+
+## 2026-11-30 — W6, W6b and W11 verification
+
+**W6/W6b:** onboarding, vault creation, unlock and recovery unlock already
+match the plan: acknowledgment-only handoff after create/rotation,
+confirmation-only after recovery unlock/regeneration, a visible connect wait
+state, catalog failures that re-enable the action, and no password-at-launch or
+strength policy. Existing boot tests cover first use, interrupted onboarding,
+wrong password, invalid recovery key, recovery-key password mismatch and the
+replacement-key handoff; no new behavior was needed.
+
+**W11 headless checks:** window defaults are 1280×800 with a 1024×700 minimum;
+layout tokens pass at 16 and 18 rem and still fit the detail pane at both
+window sizes; the full palette applies in light and dark with the required
+contrast ratios; focus rings stay enabled; `cargo fmt`, clippy, the full test
+suite, `cargo deny` and the dependency-rule script are green.
+
+**Font environment:** `fc-list | grep -Ei 'Syne|Onest|JetBrains Mono'` returns
+nothing on this machine, so no system copy can mask a missing bundled face.
+The real-binary weight check and screenshots remain on the W4b manual
+checklist because headless tests do not render system fonts.
+
+**W10 status:** UI-complete, not a release candidate. Keyring and
+provider-delete release gates remain outside this plan.

@@ -60,6 +60,15 @@ mod tests {
     }
 
     #[test]
+    fn the_default_window_sizes_fit_the_shell_at_both_rem_values() {
+        for rem in [16.0, 18.0] {
+            let tokens = LayoutTokens { rem, ..LayoutTokens::default() };
+            assert!(tokens.can_show_detail(1024.0 - tokens.sidebar_rem * rem));
+            assert!(tokens.can_show_detail(1280.0 - tokens.sidebar_rem * rem));
+        }
+    }
+
+    #[test]
     fn pane_minimums_scale_and_gate_detail() {
         let tokens = LayoutTokens::default();
         assert_eq!(tokens.content_min(), 384.0);

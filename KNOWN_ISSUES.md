@@ -70,6 +70,9 @@ These describe deliberate product behavior or externally observable properties a
 - Encrypted partial reads cannot detect damage in segments that were not fetched; those are checked on later accesses. Consistent with the decoder at `crates/crypto/src/container.rs:454-479`, which processes only pushed segments.
 - The dev mock uses direct filesystem I/O (`crates/provider-local/src/persist.rs:62-66`). It is accepted while dev-only, and release builds refuse to enable the `dev-local-provider` feature (`crates/desktop/src/main.rs:3-7`).
 - UI gaps: no file timestamps, flagged-files list is session-only, no vault export/import, no password-at-every-launch control in the UI, no device identifier in session info, no CLI options, single window with no tray/background mode, and configuration warnings go to stderr (`crates/desktop/src/main.rs:80-87,104-112,134-137`). `password_at_launch` exists in the protocol DTO (`crates/protocol/src/dto.rs:115`) and query (`crates/app/src/queries.rs:138-140`) but is not surfaced as a UI setting.
+- Upload encryption is chosen per batch before the command (`crates/ui-gpui/src/shell/transfers.rs:199-265`). Create folder, rename and move have no encryption override because those protocol commands carry no encryption field (`crates/protocol/src/command.rs:24-26`).
+- The UI offers cooperative cancellation only for upload and download, matching the core cancel path (`crates/ui-gpui/src/shell/transfers.rs:329`). OAuth connect cancellation is not exposed.
+- Native window close and the Linux title-bar close button are wired through one policy (`crates/ui-gpui/src/shell/close.rs:66`, `crates/ui-gpui/src/shell/mod.rs:306`), but headless tests can only invoke the policy directly; the real button remains part of manual testing.
 
 ---
 
