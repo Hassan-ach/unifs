@@ -109,14 +109,12 @@ fn a_disconnected_account_can_be_removed_after_naming_it(cx: &mut TestAppContext
         window.click(format!("account-remove-{account_id}"), cx);
     })
     .expect("window");
-    cx.run_until_parked();
+    wait_for_surface(cx, &core, handle, "account-remove-input");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-    })
-    .expect("window");
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.click("ok", cx);
+        window.click("account-remove-input", cx);
+        window.input("person@example.com", cx);
+        window.click("account-remove-submit", cx);
     })
     .expect("window");
     cx.run_until_parked();
@@ -222,6 +220,44 @@ fn creating_a_vault_shows_the_keys_and_requires_confirmation(cx: &mut TestAppCon
         window.render_frame(cx);
         assert!(window.try_find("recovery-confirm").is_none());
         assert!(window.try_find("destination-title").is_some());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn removing_the_master_account_warns_and_requires_the_typed_identifier(cx: &mut TestAppContext) {
+    let mut master = account();
+    master.status = AccountStatus::Disconnected;
+    assert_eq!(master.role, AccountRole::Master);
+    let account_id = master.account_id;
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![master]);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "destination-title");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-2", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "accounts-title");
+    cx.update_window(handle, |_, window, cx| {
+        window.click(format!("account-remove-{account_id}"), cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "account-remove-input");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("account-remove-master-warning").is_some());
+        window.click("account-remove-input", cx);
+        window.input("wrong@example.com", cx);
+        window.click("account-remove-submit", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    assert!(core.commands().is_empty(), "a mismatched identifier must not remove the account");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("account-remove-error").is_some());
     })
     .expect("window");
 }

@@ -62,11 +62,13 @@ fn interrupted_onboarding_offers_reconnect_and_removal(cx: &mut TestAppContext) 
         window.click(format!("boot-remove-{account_id}"), cx);
     })
     .expect("window");
-    cx.run_until_parked();
-    assert_eq!(core.commands().len(), 1, "removal waits for confirmation");
+    wait_for_surface(cx, &core, handle, "account-remove-input");
+    assert_eq!(core.commands().len(), 1, "removal waits for the typed identifier");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click("ok", cx);
+        window.click("account-remove-input", cx);
+        window.input("person@example.com", cx);
+        window.click("account-remove-submit", cx);
     })
     .expect("window");
     cx.run_until_parked();

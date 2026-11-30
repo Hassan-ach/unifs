@@ -144,3 +144,15 @@ remain a separate condition.
 **Decision:** the rotation warning states that local metadata is re-encrypted,
 file keys do not change, and old snapshots remain readable with the old key.
 `KNOWN_ISSUES.md` already records the same accepted limitation.
+
+## 2026-11-30 — W8 Accounts
+
+**Decision:** account row callbacks capture the full `AccountSummary`; they no
+longer look the account up by row index, so a reordered list cannot act on the
+wrong account. Reconnect opens a dialog naming the scoped account identity.
+
+**Decision:** removal is an inline typed confirmation, not an AlertDialog. The
+user types the exact display identifier; a mismatch keeps the account and shows
+an error, and the panel is reused on the interrupted-onboarding surface. Master
+removal is allowed with a high-risk warning that it removes the vault entry
+point for every device.

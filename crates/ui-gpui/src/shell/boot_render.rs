@@ -88,6 +88,9 @@ impl Workspace {
             view = view
                 .child(Alert::error("boot-account-error", SharedString::from(failure.message())));
         }
+        if let Some(panel) = self.render_remove_confirm(cx) {
+            view = view.child(panel);
+        }
         view
     }
 
