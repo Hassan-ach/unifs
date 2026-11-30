@@ -149,6 +149,46 @@ fn searching_from_the_files_screen_shows_the_result_set(cx: &mut TestAppContext)
     );
 }
 #[gpui_kit::test]
+fn a_stale_folder_reply_does_not_replace_newer_entries(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(&core);
+    let root = crate::files::root_id().expect("root");
+    let file_id = NodeId::parse_str("22222222-2222-4222-8222-222222222222").expect("file");
+    core.script_query(QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+        parent_id: root,
+        entries: vec![node(file_id, "Report.txt", NodeKind::File)],
+    })));
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-1", cx);
+    })
+    .expect("window");
+    wait_for_files(cx, &core, handle, &view, 1);
+
+    let current = cx.update(|cx| view.read(cx).files_generation);
+    cx.update(|cx| {
+        view.update(cx, |this, cx| {
+            this.apply_entries(
+                current.wrapping_sub(1),
+                Ok(QueryResult::FolderListing(FolderListing {
+                    parent_id: root,
+                    entries: Vec::new(),
+                })),
+                Vec::new(),
+                cx,
+            );
+        });
+    });
+    assert_eq!(
+        cx.update(|cx| view.read(cx).files.entries.len()),
+        1,
+        "an older reply must not overwrite the current folder"
+    );
+}
+
+#[gpui_kit::test]
 fn a_non_transfer_operation_does_not_offer_cancel(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::Unlocked, vec![account()]);

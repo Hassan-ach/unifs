@@ -31,10 +31,12 @@ impl Workspace {
         self.files.failure = None;
         self.refresh_files_table(cx);
         let bus = self.bus.clone();
+        self.files_generation = self.files_generation.wrapping_add(1);
+        let generation = self.files_generation;
         let task = cx.spawn(async move |this, cx| {
             let reply = boot::query(&bus, Query::ListFolder { parent_id: folder }).await;
             let thumbs = fetch_thumbnails(&bus, &reply).await;
-            let _ = this.update(cx, |this, cx| this.apply_entries(reply, thumbs, cx));
+            let _ = this.update(cx, |this, cx| this.apply_entries(generation, reply, thumbs, cx));
         });
         self.tasks.push(task);
         cx.notify();
@@ -58,10 +60,12 @@ impl Workspace {
         self.files.selected = None;
         self.files.query_text = Some(text.clone());
         let bus = self.bus.clone();
+        self.files_generation = self.files_generation.wrapping_add(1);
+        let generation = self.files_generation;
         let task = cx.spawn(async move |this, cx| {
             let reply = boot::query(&bus, Query::Search { text, limit: None }).await;
             let thumbs = fetch_thumbnails(&bus, &reply).await;
-            let _ = this.update(cx, |this, cx| this.apply_entries(reply, thumbs, cx));
+            let _ = this.update(cx, |this, cx| this.apply_entries(generation, reply, thumbs, cx));
         });
         self.tasks.push(task);
         cx.notify();
@@ -69,10 +73,14 @@ impl Workspace {
 
     pub(crate) fn apply_entries(
         &mut self,
+        generation: u64,
         reply: Result<QueryResult, Failure>,
         thumbs: Vec<(types::NodeId, Vec<u8>)>,
         cx: &mut Context<Self>,
     ) {
+        if generation != self.files_generation {
+            return;
+        }
         self.files.loading = false;
         match reply {
             Ok(QueryResult::FolderListing(listing)) => {
