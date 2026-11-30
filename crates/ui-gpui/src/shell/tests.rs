@@ -97,6 +97,7 @@ fn script_dashboard(core: &FakeCore) {
     core.script_query(QueryReply::Ok(QueryResult::RecoveryStatus(RecoveryStatusReport {
         copies_present: 3,
         copies_total: 5,
+        acknowledged: false,
     })));
     core.script_query(QueryReply::Ok(QueryResult::Settings(SettingsSnapshot {
         encryption_default: EncryptionMode::Encrypted,

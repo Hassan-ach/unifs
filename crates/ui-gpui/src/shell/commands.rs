@@ -38,7 +38,7 @@ impl Workspace {
                             form.failure = Some(failure);
                         }
                     }
-                    Intent::ConfirmRecoveryKeys => {
+                    Intent::ConfirmRecoveryKeys | Intent::AcknowledgeRecoveryKeys => {
                         if let Some(recovery) = self.recovery.as_mut() {
                             recovery.fail(failure);
                         }
@@ -140,7 +140,7 @@ impl Workspace {
                         self.create = None;
                         self.boot.set_session(protocol::SessionState::Unlocked);
                         if let Some(keys) = recovery_keys {
-                            self.present_recovery_keys(keys, cx);
+                            self.present_recovery_keys(keys, true, cx);
                         } else {
                             self.recovery = None;
                             self.recovery_dialog_open = false;
@@ -153,7 +153,11 @@ impl Workspace {
                                 Some(Failure::protocol(ProtocolError::RequestStreamClosed));
                         }
                     }
-                    (Some(Intent::ConfirmRecoveryKeys), CommandResult::RecoveryKeysConfirmed) => {
+                    (Some(Intent::ConfirmRecoveryKeys), CommandResult::RecoveryKeysConfirmed)
+                    | (
+                        Some(Intent::AcknowledgeRecoveryKeys),
+                        CommandResult::RecoveryKeysAcknowledged,
+                    ) => {
                         if let Some(recovery) = self.recovery.as_mut() {
                             recovery.finish();
                         }
@@ -161,7 +165,7 @@ impl Workspace {
                         self.close_recovery_dialog(cx);
                         self.boot.set_session(protocol::SessionState::Unlocked);
                     }
-                    (Some(Intent::ConfirmRecoveryKeys), _) => {
+                    (Some(Intent::ConfirmRecoveryKeys | Intent::AcknowledgeRecoveryKeys), _) => {
                         if let Some(recovery) = self.recovery.as_mut() {
                             recovery.fail(Failure::protocol(ProtocolError::RequestStreamClosed));
                         }
@@ -184,7 +188,7 @@ impl Workspace {
                         self.unlock.failure = None;
                         self.clear_unlock_input(cx);
                         if let Some(keys) = recovery_keys {
-                            self.present_recovery_keys(keys, cx);
+                            self.present_recovery_keys(keys, false, cx);
                         }
                         self.boot.set_session(protocol::SessionState::Unlocked);
                     }
@@ -207,7 +211,7 @@ impl Workspace {
                         self.session_method = Some(method);
                         self.recovery_unlock = None;
                         if let Some(keys) = recovery_keys {
-                            self.present_recovery_keys(keys, cx);
+                            self.present_recovery_keys(keys, false, cx);
                         } else {
                             self.recovery = None;
                             self.recovery_dialog_open = false;
@@ -320,7 +324,7 @@ impl Workspace {
                         CommandResult::RecoveryKeysRegenerated { keys },
                     ) => {
                         self.finish_security("Recovery keys regenerated.");
-                        self.present_recovery_keys(keys, cx);
+                        self.present_recovery_keys(keys, false, cx);
                     }
                     (
                         Some(Intent::RotateVaultKey),
@@ -329,7 +333,7 @@ impl Workspace {
                         self.envelope_revision = Some(envelope_revision);
                         self.finish_security("Vault key rotated.");
                         if let Some(keys) = recovery_keys {
-                            self.present_recovery_keys(keys, cx);
+                            self.present_recovery_keys(keys, true, cx);
                         }
                     }
                     (
@@ -381,7 +385,7 @@ impl Workspace {
                             form.failure = Some(Failure::Bus(Box::new(error)));
                         }
                     }
-                    Some(Intent::ConfirmRecoveryKeys) => {
+                    Some(Intent::ConfirmRecoveryKeys | Intent::AcknowledgeRecoveryKeys) => {
                         if let Some(recovery) = self.recovery.as_mut() {
                             recovery.fail(Failure::Bus(Box::new(error)));
                         }

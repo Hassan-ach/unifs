@@ -42,6 +42,7 @@ pub enum CommandResult {
         keys: RecoveryKeySet,
     },
     RecoveryKeysConfirmed,
+    RecoveryKeysAcknowledged,
     VaultKeyRotated {
         key_version: KeyVersion,
         envelope_revision: EnvelopeRevision,

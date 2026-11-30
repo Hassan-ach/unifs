@@ -291,17 +291,26 @@ impl Workspace {
             return;
         }
         recovery.begin_confirm();
-        self.submit(Command::ConfirmRecoveryKeysSaved, Intent::ConfirmRecoveryKeys, cx);
+        if recovery.is_acknowledgment() {
+            self.submit(Command::AcknowledgeRecoveryKeys, Intent::AcknowledgeRecoveryKeys, cx);
+        } else {
+            self.submit(Command::ConfirmRecoveryKeysSaved, Intent::ConfirmRecoveryKeys, cx);
+        }
         cx.notify();
     }
 
     pub(crate) fn present_recovery_keys(
         &mut self,
         keys: protocol::RecoveryKeySet,
+        acknowledgment: bool,
         cx: &mut Context<Self>,
     ) {
         let dialog_keys = keys.clone();
-        self.recovery = Some(RecoveryKeys::new(keys));
+        self.recovery = Some(if acknowledgment {
+            RecoveryKeys::acknowledgment(keys)
+        } else {
+            RecoveryKeys::new(keys)
+        });
         self.recovery_dialog_open = false;
         let confirming = false;
         let failure = None;
@@ -309,7 +318,15 @@ impl Workspace {
         let window_handle = self.window_handle;
         self.recovery_dialog_open = cx
             .update_window(window_handle, |_, window, cx| {
-                build_recovery_dialog(window, cx, dialog_keys, confirming, failure, this.clone());
+                build_recovery_dialog(
+                    window,
+                    cx,
+                    dialog_keys,
+                    acknowledgment,
+                    confirming,
+                    failure,
+                    this.clone(),
+                );
             })
             .is_ok();
     }
@@ -319,10 +336,11 @@ impl Workspace {
             return;
         };
         let keys = recovery.keys().clone();
+        let acknowledging = recovery.is_acknowledgment();
         let confirming = recovery.is_confirming();
         let failure = recovery.failure().map(|failure| failure.message());
         let this = cx.entity().downgrade();
-        build_recovery_dialog(window, cx, keys, confirming, failure, this);
+        build_recovery_dialog(window, cx, keys, acknowledging, confirming, failure, this);
         self.recovery_dialog_open = true;
     }
 }
@@ -331,6 +349,7 @@ fn build_recovery_dialog(
     window: &mut Window,
     cx: &mut gpui_kit::App,
     keys: protocol::RecoveryKeySet,
+    acknowledging: bool,
     confirming: bool,
     failure: Option<&'static str>,
     this: gpui_kit::WeakEntity<Workspace>,
@@ -356,7 +375,7 @@ fn build_recovery_dialog(
         }
         let confirm = Button::new("recovery-confirm")
             .primary()
-            .label("I saved the keys")
+            .label(if acknowledging { "Done" } else { "I saved the keys" })
             .loading(confirming)
             .disabled(confirming)
             .on_click({

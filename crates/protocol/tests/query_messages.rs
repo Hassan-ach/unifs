@@ -115,7 +115,11 @@ fn result_samples() -> Vec<QueryResult> {
                 reserved_bytes: 1_000,
             }],
         }),
-        QueryResult::RecoveryStatus(RecoveryStatusReport { copies_present: 5, copies_total: 5 }),
+        QueryResult::RecoveryStatus(RecoveryStatusReport {
+            copies_present: 5,
+            copies_total: 5,
+            acknowledged: false,
+        }),
         QueryResult::Settings(SettingsSnapshot {
             encryption_default: EncryptionMode::Plain,
             password_at_launch: true,

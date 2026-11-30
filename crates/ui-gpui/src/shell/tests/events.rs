@@ -167,7 +167,7 @@ fn the_lock_event_closes_the_recovery_dialog_without_a_render(cx: &mut TestAppCo
     let core = FakeCore::new();
     let (handle, view) = open_security(cx, &core);
     cx.update(|cx| {
-        view.update(cx, |this, cx| this.present_recovery_keys(recovery_keys(), cx));
+        view.update(cx, |this, cx| this.present_recovery_keys(recovery_keys(), true, cx));
     });
     assert!(cx.update(|cx| view.read(cx).recovery_dialog_open));
     cx.update(|cx| {

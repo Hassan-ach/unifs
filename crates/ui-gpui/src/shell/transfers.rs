@@ -56,6 +56,7 @@ pub(crate) fn label_for(command: &Command) -> String {
         Command::ChangePassword { .. } => "Change password".to_owned(),
         Command::RegenerateRecoveryKeys { .. } => "Regenerate recovery keys".to_owned(),
         Command::ConfirmRecoveryKeysSaved => "Confirm recovery keys".to_owned(),
+        Command::AcknowledgeRecoveryKeys => "Acknowledge recovery keys".to_owned(),
         Command::RotateVaultKey { .. } => "Rotate vault key".to_owned(),
         Command::UploadFiles { paths, .. } => match paths.len() {
             1 => "Upload 1 file".to_owned(),

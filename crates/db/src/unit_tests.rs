@@ -50,10 +50,10 @@ fn in_memory_database_contains_every_schema_object() {
 #[test]
 fn schema_version_is_mirrored_in_meta_and_user_version() {
     let database = Database::open_in_memory().unwrap();
-    assert_eq!(database.schema_version().unwrap(), 2);
+    assert_eq!(database.schema_version().unwrap(), 3);
     let user_version: i64 =
         database.connection().pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-    assert_eq!(user_version, 2);
+    assert_eq!(user_version, 3);
 }
 
 fn bootstrap_account() -> AccountRecord {
@@ -126,7 +126,7 @@ fn local_database_contains_every_schema_object() {
 fn a_local_database_reports_the_shared_schema_version() {
     let database = Database::open_in_memory_local().unwrap();
 
-    assert_eq!(database.schema_version().unwrap(), 2);
+    assert_eq!(database.schema_version().unwrap(), 3);
 }
 
 #[test]
@@ -236,10 +236,10 @@ fn foreign_keys_are_enabled() {
 fn file_database_open_is_idempotent() {
     let path = temp_path("idempotent");
     let first = Database::open(&path).unwrap();
-    assert_eq!(first.schema_version().unwrap(), 2);
+    assert_eq!(first.schema_version().unwrap(), 3);
     drop(first);
     let second = Database::open(&path).unwrap();
-    assert_eq!(second.schema_version().unwrap(), 2);
+    assert_eq!(second.schema_version().unwrap(), 3);
     drop(second);
     remove_database(&path);
 }
@@ -292,7 +292,7 @@ fn a_version_one_database_migrates_with_its_data() {
             .unwrap();
     }
     let database = Database::open(&path).unwrap();
-    assert_eq!(database.schema_version().unwrap(), 2);
+    assert_eq!(database.schema_version().unwrap(), 3);
     let name: String = database
         .connection()
         .query_row(

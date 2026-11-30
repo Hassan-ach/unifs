@@ -178,3 +178,8 @@ BEGIN
     INSERT INTO node_names (node_id, name)
     VALUES (lower(hex(NEW.node_id)), NEW.name);
 END;
+
+CREATE TABLE recovery_ack (
+    vault_id BLOB PRIMARY KEY NOT NULL CHECK (length(vault_id) = 16),
+    acknowledged INTEGER NOT NULL CHECK (acknowledged IN (0, 1))
+);

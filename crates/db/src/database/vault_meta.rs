@@ -172,7 +172,10 @@ impl Database {
         self.conn.execute(
             "INSERT INTO recovery_ack (vault_id, acknowledged) VALUES (?1, ?2)
              ON CONFLICT(vault_id) DO UPDATE SET acknowledged = excluded.acknowledged",
-            rusqlite::params![vault_id.wire_bytes().as_slice(), if acknowledged { 1i64 } else { 0i64 }],
+            rusqlite::params![
+                vault_id.wire_bytes().as_slice(),
+                if acknowledged { 1i64 } else { 0i64 }
+            ],
         )?;
         Ok(())
     }

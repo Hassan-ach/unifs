@@ -209,7 +209,7 @@ fn creating_a_vault_shows_the_keys_and_requires_confirmation(cx: &mut TestAppCon
 
     core.script_command(vec![
         RequestEvent::Accepted,
-        RequestEvent::Completed(CommandResult::RecoveryKeysConfirmed),
+        RequestEvent::Completed(CommandResult::RecoveryKeysAcknowledged),
     ]);
     cx.update_window(handle, |_, window, cx| {
         window.click("recovery-confirm", cx);

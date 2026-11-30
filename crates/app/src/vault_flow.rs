@@ -134,6 +134,16 @@ pub(crate) async fn regenerate_recovery(
     crate::vault_recovery::regenerate_recovery(state, request_id, password).await
 }
 
+pub(crate) async fn acknowledge_recovery_keys(
+    state: &mut crate::state::CoreState,
+    _request_id: types::RequestId,
+) -> Result<protocol::CommandResult, AppError> {
+    state.session_state()?;
+    let vault_id = state.context_vault_id().ok_or(AppError::VaultLocked)?;
+    state.db.set_recovery_acknowledged(vault_id, true)?;
+    Ok(protocol::CommandResult::RecoveryKeysAcknowledged)
+}
+
 pub(crate) async fn confirm_recovery_keys(
     state: &mut CoreState,
     request_id: types::RequestId,

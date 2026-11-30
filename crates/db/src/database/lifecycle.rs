@@ -42,7 +42,8 @@ impl Database {
 
     fn prepare(conn: &mut Connection) -> Result<(), Error> {
         Self::configure(conn)?;
-        let migrations = Migrations::new(vec![M::up(SCHEMA_V1), M::up(SCHEMA_V2), M::up(SCHEMA_V3)]);
+        let migrations =
+            Migrations::new(vec![M::up(SCHEMA_V1), M::up(SCHEMA_V2), M::up(SCHEMA_V3)]);
         migrations.to_latest(conn).map_err(Self::migration_error)?;
         let user_version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if user_version != SCHEMA_VERSION {
@@ -75,8 +76,20 @@ impl Database {
             tx.pragma_update(None, "user_version", LOCAL_USER_VERSION)?;
             tx.commit()?;
             put_text(conn, META_SCHEMA_VERSION, LOCAL_SCHEMA_LABEL)?;
-        } else if user_version != LOCAL_USER_VERSION {
+        } else if user_version > LOCAL_USER_VERSION {
             return Err(Error::schema_unsupported());
+        } else {
+            // Additive local migration: older local databases predate the
+            // recovery acknowledgment table.
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS recovery_ack (
+                    vault_id BLOB PRIMARY KEY NOT NULL CHECK (length(vault_id) = 16),
+                    acknowledged INTEGER NOT NULL CHECK (acknowledged IN (0, 1))
+                );",
+            )?;
+            if user_version != LOCAL_USER_VERSION {
+                conn.pragma_update(None, "user_version", LOCAL_USER_VERSION)?;
+            }
         }
         match meta_text(conn, META_SCHEMA_VERSION)? {
             Some(value) if value == LOCAL_SCHEMA_LABEL => Ok(()),

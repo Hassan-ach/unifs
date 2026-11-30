@@ -4,13 +4,24 @@ use crate::state::Failure;
 
 pub struct RecoveryKeys {
     keys: RecoveryKeySet,
+    /// Create/rotate handoffs acknowledge with `Done`; regeneration and
+    /// recovery unlock confirm that old copies may be deleted.
+    acknowledgment: bool,
     confirming: bool,
     failure: Option<Failure>,
 }
 
 impl RecoveryKeys {
     pub fn new(keys: RecoveryKeySet) -> Self {
-        Self { keys, confirming: false, failure: None }
+        Self { keys, acknowledgment: false, confirming: false, failure: None }
+    }
+
+    pub fn acknowledgment(keys: RecoveryKeySet) -> Self {
+        Self { keys, acknowledgment: true, confirming: false, failure: None }
+    }
+
+    pub fn is_acknowledgment(&self) -> bool {
+        self.acknowledgment
     }
 
     pub fn keys(&self) -> &RecoveryKeySet {

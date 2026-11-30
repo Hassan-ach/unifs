@@ -58,6 +58,9 @@ pub(crate) async fn execute(
         Command::ConfirmRecoveryKeysSaved => {
             vault_flow::confirm_recovery_keys(state, request_id).await
         }
+        Command::AcknowledgeRecoveryKeys => {
+            vault_flow::acknowledge_recovery_keys(state, request_id).await
+        }
         Command::RotateVaultKey { password } => {
             vault_flow::rotate(state, request_id, password.expose_secret().as_bytes()).await
         }

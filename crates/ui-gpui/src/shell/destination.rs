@@ -37,6 +37,7 @@ pub(crate) enum Intent {
     ConnectAccount,
     CreateVault,
     ConfirmRecoveryKeys,
+    AcknowledgeRecoveryKeys,
     Unlock,
     UnlockWithRecoveryKey,
     ConnectMoreAccount,
