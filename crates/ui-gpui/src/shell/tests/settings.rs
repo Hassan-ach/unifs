@@ -1,0 +1,227 @@
+use super::*;
+
+#[gpui_kit::test]
+fn the_settings_screen_shows_session_info_and_sets_encryption(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(&core);
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-4", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "settings-title");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("settings-session").value(), Some("State: Unlocked"));
+        assert_eq!(window.find("settings-method").value(), Some("Unlock method: -"));
+        assert!(window.try_find("settings-launch-note").is_some());
+    })
+    .expect("window");
+
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::EncryptionDefaultSet {
+            mode: EncryptionMode::Encrypted,
+        }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("settings-encryption", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    assert_eq!(
+        core.commands().last().map(|entry| entry.1.kind()),
+        Some(protocol::CommandKind::SetEncryptionDefault)
+    );
+    let encryption = cx.update(|cx| view.read(cx).dashboard.encryption);
+    assert_eq!(encryption, Some(EncryptionMode::Encrypted));
+}
+#[gpui_kit::test]
+fn the_accounts_screen_lists_connects_and_disconnects(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "destination-title");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-2", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "accounts-title");
+    let account_id = account().account_id;
+    assert_eq!(cx.update(|cx| view.read(cx).boot.accounts().map(|a| a.len())), Some(1));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(format!("account-row-{account_id}")).is_some());
+        window.click("accounts-connect", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    assert_eq!(
+        core.commands().last().map(|entry| entry.1.kind()),
+        Some(protocol::CommandKind::ConnectAccount)
+    );
+
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::AccountDisconnected { account_id }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click(format!("account-disconnect-{account_id}"), cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.click("ok", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    assert_eq!(
+        core.commands().last().map(|entry| entry.1.kind()),
+        Some(protocol::CommandKind::DisconnectAccount)
+    );
+}
+#[gpui_kit::test]
+fn a_disconnected_account_can_be_removed_after_naming_it(cx: &mut TestAppContext) {
+    let mut disconnected = account();
+    disconnected.status = AccountStatus::Disconnected;
+    let account_id = disconnected.account_id;
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![disconnected]);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "destination-title");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-2", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "accounts-title");
+    cx.update_window(handle, |_, window, cx| {
+        window.click(format!("account-remove-{account_id}"), cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.click("ok", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    assert_eq!(
+        core.commands().last().map(|entry| entry.1.kind()),
+        Some(protocol::CommandKind::RemoveAccount)
+    );
+}
+#[gpui_kit::test]
+fn the_status_bar_shows_time_since_the_last_sync(cx: &mut TestAppContext) {
+    let clock = Arc::new(FakeClock::new(1_000));
+    let ports = UiPorts::new(
+        Arc::new(FakeIdentifiers::sequence()),
+        Arc::new(FakeDialogs::new()),
+        clock.clone(),
+        ProviderId::Gdrive,
+    );
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    let (handle, _view) = open_with_ports(cx, &core, ports);
+    wait_for_surface(cx, &core, handle, "destination-title");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("status-sync").value(), Some("Sync idle"));
+    })
+    .expect("window");
+
+    core.send_event(GlobalEvent::SyncStateChanged(SyncStateChanged {
+        state: SyncState::Idle,
+        last_synced_revision: Some(VaultRevision(3)),
+        pending_local_changes: 0,
+    }));
+    cx.run_until_parked();
+    clock.advance(5_000);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("status-sync").value(), Some("Up to date · Synced 5 seconds ago"));
+    })
+    .expect("window");
+}
+#[gpui_kit::test]
+fn creating_a_vault_shows_the_keys_and_requires_confirmation(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::NoVault, vec![account()]);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-interrupted");
+
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::VaultCreated {
+            vault_id: VaultId::parse_str("33333333-3333-4333-8333-333333333333").expect("vault"),
+            encryption_default: EncryptionMode::Plain,
+            recovery_keys: Some(recovery_keys()),
+        }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("boot-create", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    script_settings(&core);
+    core.pump();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("setup-password", cx);
+        window.input("correct horse", cx);
+        window.click("setup-confirm", cx);
+        window.input("correct horse", cx);
+        window.click("setup-submit", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    assert_eq!(core.commands().len(), 1);
+    assert_eq!(
+        core.commands().first().map(|entry| entry.1.kind()),
+        Some(protocol::CommandKind::CreateVault)
+    );
+
+    wait_for_surface(cx, &core, handle, "recovery-confirm");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("destination-title").is_some());
+    })
+    .expect("window");
+
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::RecoveryKeysConfirmed),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("recovery-confirm", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("recovery-confirm").is_none());
+        assert!(window.try_find("destination-title").is_some());
+    })
+    .expect("window");
+}
