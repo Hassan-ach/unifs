@@ -1,0 +1,184 @@
+use super::{feed::*, *};
+
+use provider_api::{piece_accepted, CancelFlag, LocationKind, ProviderObjectId, StorageProvider};
+use support::{Clock, RetryPolicy, Rng};
+use types::Timestamp;
+
+use crate::error::Error;
+use crate::event::{ProgressPhase, ProgressSink, RetryControl};
+use crate::ids::OperationId;
+use crate::journal::{JournalStore, UploadEvent, UploadJournal};
+use crate::placement::PartPlan;
+use crate::ports::{plan_retry, Providers};
+use crate::reservation::release_plan;
+use crate::transform::StoredHasher;
+use crate::verify::Md5Hasher;
+
+pub(super) fn aligned_piece_size(piece_size: u32, alignment: u64) -> Result<u64, Error> {
+    if alignment == 0 {
+        return Err(Error::PieceRule);
+    }
+    let requested = u64::from(piece_size);
+    let aligned = (requested / alignment) * alignment;
+    if aligned == 0 {
+        return Err(Error::PieceRule);
+    }
+    Ok(aligned)
+}
+
+pub(super) async fn ensure_data_location(
+    provider: &dyn StorageProvider,
+    policy: &RetryPolicy,
+    rng: &mut dyn Rng,
+    retry: &dyn RetryControl,
+) -> Result<ProviderObjectId, Error> {
+    let mut attempt = 0u32;
+    loop {
+        match provider.ensure_location(LocationKind::Data).await {
+            Ok(location) => return Ok(location),
+            Err(error) => {
+                let wrapped = Error::Provider(error);
+                if plan_retry(&wrapped, attempt, policy, rng, retry)? {
+                    attempt = attempt.saturating_add(1);
+                    continue;
+                }
+                return Err(wrapped);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn stream_pieces(
+    session: &mut dyn provider_api::UploadSession,
+    part: &PartPlan,
+    feed: &mut dyn StoredFeed,
+    initial_offset: u64,
+    alignment: u64,
+    piece_size: u32,
+    policy: &RetryPolicy,
+    rng: &mut dyn Rng,
+    retry: &dyn RetryControl,
+    journal: &mut UploadJournal,
+    journal_store: &dyn JournalStore,
+    progress: &dyn ProgressSink,
+    operation_id: OperationId,
+    total: u64,
+    clock: &dyn Clock,
+    mut part_hasher: Option<&mut dyn StoredHasher>,
+    mut part_md5: Option<&mut Md5Hasher>,
+    mut object_hasher: Option<&mut dyn StoredHasher>,
+) -> Result<u64, Error> {
+    let aligned = aligned_piece_size(piece_size, alignment)?;
+    let cancel = CancelFlag::new();
+    let mut offset = initial_offset;
+    let mut attempt = 0u32;
+    if offset > part.byte_length {
+        return Err(Error::OffsetMismatch { expected: part.byte_length, actual: offset });
+    }
+    feed.skip(offset)?;
+    let mut buffer: Vec<u8> = Vec::new();
+    let mut buffer_start = offset;
+    while offset < part.byte_length {
+        if buffer.is_empty() {
+            let remaining = part.byte_length - offset;
+            let length = remaining.min(aligned);
+            feed.fill(length, &mut buffer)?;
+            let filled = u64::try_from(buffer.len()).map_err(|_| Error::InvalidLayout)?;
+            if filled != length {
+                return Err(Error::InvalidLayout);
+            }
+            buffer_start = offset;
+            if let Some(hasher) = part_hasher.as_mut() {
+                hasher.update(&buffer);
+            }
+            if let Some(hasher) = part_md5.as_mut() {
+                hasher.update(&buffer);
+            }
+            if let Some(hasher) = object_hasher.as_mut() {
+                hasher.update(&buffer);
+            }
+        }
+        let skip = usize::try_from(offset - buffer_start).map_err(|_| Error::InvalidLayout)?;
+        let piece = buffer.get(skip..).ok_or(Error::InvalidLayout)?;
+        let length = u64::try_from(piece.len()).map_err(|_| Error::InvalidLayout)?;
+        piece_accepted(alignment, part.byte_length, offset, length)?;
+        let buffer_end =
+            buffer_start.saturating_add(u64::try_from(buffer.len()).unwrap_or(u64::MAX));
+        match session.send_piece(offset, piece, &cancel).await {
+            Ok(confirmed) => {
+                if confirmed != offset + length {
+                    return Err(Error::OffsetMismatch {
+                        expected: offset + length,
+                        actual: confirmed,
+                    });
+                }
+                offset = confirmed;
+                if offset == buffer_end {
+                    buffer.clear();
+                }
+                journal.apply(
+                    UploadEvent::PieceSent {
+                        part_index: part.part_index.0,
+                        confirmed_offset: offset,
+                    },
+                    now(clock)?,
+                )?;
+                save(journal_store, journal)?;
+                emit(
+                    progress,
+                    operation_id,
+                    ProgressPhase::Uploading,
+                    part.byte_offset.saturating_add(offset),
+                    total,
+                );
+                attempt = 0;
+            }
+            Err(error) => {
+                let wrapped = Error::Provider(error);
+                if plan_retry(&wrapped, attempt, policy, rng, retry)? {
+                    attempt = attempt.saturating_add(1);
+                    let confirmed = session.confirmed_offset().await?;
+                    if confirmed < offset || confirmed > offset + length {
+                        return Err(Error::OffsetMismatch {
+                            expected: offset + length,
+                            actual: confirmed,
+                        });
+                    }
+                    offset = confirmed;
+                    if offset == buffer_end {
+                        buffer.clear();
+                    }
+                    journal.apply(
+                        UploadEvent::PieceSent {
+                            part_index: part.part_index.0,
+                            confirmed_offset: offset,
+                        },
+                        now(clock)?,
+                    )?;
+                    save(journal_store, journal)?;
+                    continue;
+                }
+                return Err(wrapped);
+            }
+        }
+    }
+    Ok(offset)
+}
+
+pub(super) async fn rollback_upload(
+    journal: &mut UploadJournal,
+    ports: &UploadPorts<'_>,
+    providers: &Providers<'_>,
+) {
+    for part in &journal.parts {
+        if let Some(object_id) = &part.provider_object_id {
+            if let Ok(provider) = providers.get(&part.plan.account_id) {
+                let _ = provider.delete_object(object_id).await;
+            }
+        }
+    }
+    let _ = release_plan(ports.reservations, &journal.operation_id);
+    let _ = journal.apply(UploadEvent::Rollback, Timestamp { unix_ms: journal.updated_at.unix_ms });
+    let _ = save(ports.journal, journal);
+}
