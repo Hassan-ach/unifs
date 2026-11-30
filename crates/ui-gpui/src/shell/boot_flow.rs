@@ -84,6 +84,7 @@ impl Workspace {
         match recovery {
             Ok(protocol::QueryResult::RecoveryStatus(report)) => {
                 self.dashboard.copies = Some((report.copies_present, report.copies_total));
+                self.dashboard.acknowledged = Some(report.acknowledged);
             }
             Ok(_) => failure = failure.or_else(|| Some(unexpected())),
             Err(error) => failure = failure.or(Some(error)),

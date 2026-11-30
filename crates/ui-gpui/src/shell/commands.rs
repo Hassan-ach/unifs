@@ -460,11 +460,17 @@ impl Workspace {
                         }
                     }
                     Some(Intent::CancelOperation(_)) => {}
-                    Some(
-                        Intent::ChangePassword
-                        | Intent::RegenerateRecoveryKeys
-                        | Intent::RotateVaultKey,
-                    ) => {
+                    Some(Intent::ChangePassword) => {
+                        if error.code.as_str() == "app.vault.invalid_password" {
+                            self.security.submitting = false;
+                            self.security.field_error = Some(catalog::message_for(&error));
+                        } else {
+                            self.finish_security(
+                                "Password change may have succeeded. Try your new password first, then your old one.",
+                            );
+                        }
+                    }
+                    Some(Intent::RegenerateRecoveryKeys | Intent::RotateVaultKey) => {
                         self.security.submitting = false;
                         if error.code.as_str() == "app.vault.invalid_password" {
                             self.security.field_error = Some(catalog::message_for(&error));

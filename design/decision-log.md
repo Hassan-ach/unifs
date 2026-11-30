@@ -128,3 +128,19 @@ needs separate approval.
 **Decision:** the delete AlertDialog now says Unifs uses no recycle bin, the
 provider may retain a copy, and deletion cannot be undone. The dialog already
 used a danger confirm.
+
+## 2026-11-30 — W7 Security failure and acknowledgment copy
+
+**Decision:** a non-password ChangePassword failure after submission shows only
+the approved copy, "Password change may have succeeded. Try your new password
+first, then your old one.", and clears the form. No generic Retry and no
+backend state are introduced. `InvalidPassword` stays a field error.
+
+**Decision:** Security now renders the W0h acknowledged flag: full recovery
+copies with `acknowledged = false` show a warning that the keys are not
+acknowledged on this device and that regeneration is the remedy. Missing copies
+remain a separate condition.
+
+**Decision:** the rotation warning states that local metadata is re-encrypted,
+file keys do not change, and old snapshots remain readable with the old key.
+`KNOWN_ISSUES.md` already records the same accepted limitation.

@@ -256,7 +256,7 @@ impl Workspace {
                     .child(Label::new("Rotate vault key").id("security-form-title"))
                     .child(
                         Label::new(
-                            "Old-key snapshots and copies are deleted. Save the new keys that appear next.",
+                            "Local metadata is re-encrypted and old-key snapshots and copies are deleted. File keys do not change, and old snapshots that still exist remain readable with the old key. Save the new keys that appear next.",
                         )
                         .id("security-rotate-warning"),
                     )

@@ -8,6 +8,7 @@ pub struct Dashboard {
     pub stats: Option<StorageStatsReport>,
     pub encryption: Option<EncryptionMode>,
     pub copies: Option<(u8, u8)>,
+    pub acknowledged: Option<bool>,
     pub failure: Option<Failure>,
     pub flagged: Vec<(NodeId, FlagReason)>,
 }

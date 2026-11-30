@@ -534,7 +534,7 @@ fn rotating_the_vault_key_warns_then_opens_the_new_keys(cx: &mut TestAppContext)
         window.render_frame(cx);
         assert_eq!(
             window.find("security-rotate-warning").value(),
-            Some("Old-key snapshots and copies are deleted. Save the new keys that appear next.")
+            Some("Local metadata is re-encrypted and old-key snapshots and copies are deleted. File keys do not change, and old snapshots that still exist remain readable with the old key. Save the new keys that appear next.")
         );
     })
     .expect("window");
@@ -610,4 +610,75 @@ fn an_upload_pick_previews_sizes_and_lets_the_user_choose_encryption(cx: &mut Te
         }
         other => panic!("unexpected command {other:?}"),
     }
+}
+
+#[gpui_kit::test]
+fn a_password_change_failure_after_submission_offers_only_both_password_options(
+    cx: &mut TestAppContext,
+) {
+    let core = FakeCore::new();
+    let (handle, _view) = open_security(cx, &core);
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Failed(ErrorDto::from_protocol_error(ProtocolError::CommandBusClosed)),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("security-change-password", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("security-current-password", cx);
+        window.input("old horse", cx);
+        window.click("security-new-password", cx);
+        window.input("new horse", cx);
+        window.click("security-confirm-password", cx);
+        window.input("new horse", cx);
+        window.click("security-change-submit", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("security-notice").value(),
+            Some("Password change may have succeeded. Try your new password first, then your old one.")
+        );
+        assert!(window.try_find("security-current-password").is_none());
+        assert!(window.try_find("security-error").is_none());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn security_separates_unacknowledged_keys_from_missing_copies(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let (handle, view) = open_security(cx, &core);
+    cx.update(|cx| {
+        view.update(cx, |this, _| {
+            this.dashboard.copies = Some((5, 5));
+            this.dashboard.acknowledged = Some(false);
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("security-unacknowledged").is_some());
+        assert_eq!(window.find("security-copies").value(), Some("Recovery copies present: 5 of 5"));
+    })
+    .expect("window");
+    cx.update(|cx| {
+        view.update(cx, |this, _| {
+            this.dashboard.copies = Some((3, 5));
+            this.dashboard.acknowledged = Some(false);
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("security-unacknowledged").is_none());
+    })
+    .expect("window");
 }

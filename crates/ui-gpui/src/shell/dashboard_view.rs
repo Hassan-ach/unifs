@@ -210,12 +210,26 @@ impl Workspace {
                 EncryptionMode::Encrypted => "Encrypted",
             })
             .to_owned();
-        v_flex()
+        let unacknowledged = self.dashboard.acknowledged == Some(false)
+            && self.dashboard.copies.is_some_and(|(present, total)| total > 0 && present == total);
+        let mut summary = v_flex()
             .gap_1()
             .child(Label::new(format!("Recovery copies present: {copies}")).id("security-copies"))
             .child(
                 Label::new(format!("Default protection: {encryption}")).id("security-encryption"),
-            )
+            );
+        if unacknowledged {
+            summary = summary.child(
+                div()
+                    .id("security-unacknowledged")
+                    .test_support()
+                    .child(Alert::warning(
+                        "security-unacknowledged-alert",
+                        "Recovery keys are saved on the provider but not yet acknowledged on this device. Regenerate them to acknowledge a fresh set.",
+                    )),
+            );
+        }
+        summary
     }
 
     /// Session-only flagged files, shown on the Drive destination.
