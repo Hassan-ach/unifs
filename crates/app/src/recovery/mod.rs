@@ -1,0 +1,116 @@
+use std::sync::Arc;
+
+use storage::OperationId;
+
+use crate::error::AppError;
+use crate::journal_codec;
+use crate::state::CoreState;
+use crate::storage_adapters::DbStoragePorts;
+
+mod delete;
+mod relocation;
+mod upload;
+
+use delete::resume_delete;
+use relocation::recover_relocation;
+use upload::{roll_forward_upload, rollback_upload};
+
+pub(crate) use upload::{load_upload_journal, resolve_upload_commit, UploadCommitOutcome};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RecoveryReport {
+    pub reservations_released: u64,
+    pub uploads_rolled_back: u64,
+    pub deletes_resumed: u64,
+    pub relocations_recovered: u64,
+}
+
+fn operation_from_request(request: types::RequestId) -> OperationId {
+    OperationId::from_bytes(request.wire_bytes())
+}
+
+pub(crate) async fn recover_interrupted(state: &mut CoreState) -> Result<RecoveryReport, AppError> {
+    state.session_state()?;
+    let mut report = RecoveryReport {
+        reservations_released: state.db.release_orphaned_reservations()?,
+        ..RecoveryReport::default()
+    };
+    let entries = state.db.journal_entries(None)?;
+    for entry in entries {
+        if entry.state == db::JournalState::Applied && entry.kind == db::JournalKind::Upload {
+            let storage::JournalRecord::Upload(journal) = journal_codec::decode(&entry.payload)?
+            else {
+                return Err(AppError::Storage(storage::Error::JournalStore));
+            };
+            if matches!(
+                journal.state,
+                storage::UploadState::VaultCommitted | storage::UploadState::Complete
+            ) {
+                roll_forward_upload(state, &journal).await?;
+            }
+            continue;
+        }
+        if entry.state != db::JournalState::Pending {
+            continue;
+        }
+        if !matches!(
+            entry.kind,
+            db::JournalKind::Upload | db::JournalKind::Delete | db::JournalKind::Migration
+        ) {
+            continue;
+        }
+        let record = match journal_codec::decode(&entry.payload) {
+            Ok(record) => record,
+            Err(error) => {
+                tracing::warn!(code = %error.code(), "journal entry could not be decoded");
+                state.db.release_transaction(entry.operation_id)?;
+                state.db.mark_journal_failed(entry.operation_id, entry.updated_at)?;
+                continue;
+            }
+        };
+        match &record {
+            storage::JournalRecord::Upload(journal)
+                if journal.state == storage::UploadState::VaultCommitInFlight =>
+            {
+                match resolve_upload_commit(state, operation_from_request(entry.operation_id))
+                    .await?
+                {
+                    UploadCommitOutcome::Committed => {
+                        let mut finished = journal.clone();
+                        let at = state.clock.now()?;
+                        {
+                            let db_holder = std::sync::Mutex::new(&mut state.db);
+                            let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+                            storage::finish_upload(&mut finished, &storage, &storage, at)?;
+                        }
+                    }
+                    UploadCommitOutcome::Absent => {
+                        rollback_upload(state, operation_from_request(entry.operation_id), &record)
+                            .await?;
+                        report.uploads_rolled_back = report.uploads_rolled_back.saturating_add(1);
+                    }
+                }
+            }
+            storage::JournalRecord::Upload(journal)
+                if !matches!(
+                    journal.state,
+                    storage::UploadState::VaultCommitted | storage::UploadState::Complete
+                ) =>
+            {
+                rollback_upload(state, operation_from_request(entry.operation_id), &record).await?;
+                report.uploads_rolled_back = report.uploads_rolled_back.saturating_add(1);
+            }
+            storage::JournalRecord::Delete(_) => {
+                resume_delete(state, operation_from_request(entry.operation_id)).await?;
+                report.deletes_resumed = report.deletes_resumed.saturating_add(1);
+            }
+            storage::JournalRecord::Relocation(_journal) => {
+                recover_relocation(state, operation_from_request(entry.operation_id), &record)
+                    .await?;
+                report.relocations_recovered = report.relocations_recovered.saturating_add(1);
+            }
+            _ => {}
+        }
+    }
+    Ok(report)
+}
