@@ -72,19 +72,13 @@ impl Workspace {
                 Label::new("A storage account is connected, but no vault is ready yet.")
                     .id("boot-interrupted-detail"),
             )
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(
-                        Button::new("boot-create").primary().label("Create a new vault").on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.begin_create(window, cx);
-                            }),
-                        ),
-                    )
-                    .child(Button::new("boot-restore").outline().label("Restore existing data")),
-            )
+            .child(div().flex().gap_2().child(
+                Button::new("boot-create").primary().label("Create a new vault").on_click(
+                    cx.listener(|this, _, window, cx| {
+                        this.begin_create(window, cx);
+                    }),
+                ),
+            ))
             .child(self.render_boot_accounts(cx));
         if let Some(failure) = self.onboarding.failure() {
             view =

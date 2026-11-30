@@ -232,10 +232,10 @@ fn invalid_recovery_key() -> ErrorDto {
     )
 }
 #[test]
-fn the_menu_bar_offers_file_edit_view_and_help() {
+fn the_menu_bar_offers_only_working_actions() {
     let menus = super::menus();
     let names: Vec<String> = menus.iter().map(|menu| menu.name.to_string()).collect();
-    assert_eq!(names, ["File", "Edit", "View", "Help"]);
+    assert_eq!(names, ["File", "Edit", "View"]);
     assert_eq!(menus.first().map(|menu| menu.items.len()), Some(5));
     assert_eq!(menus.get(1).map(|menu| menu.items.len()), Some(1));
     assert_eq!(menus.get(2).map(|menu| menu.items.len()), Some(5));

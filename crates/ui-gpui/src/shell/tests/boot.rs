@@ -23,7 +23,10 @@ fn connected_accounts_without_a_vault_report_interrupted_onboarding(cx: &mut Tes
         window.render_frame(cx);
         assert_eq!(window.find("boot-interrupted").value(), Some("Finish setting up your vault"));
         assert!(window.try_find("boot-create").is_some());
-        assert!(window.try_find("boot-restore").is_some());
+        assert!(
+            window.try_find("boot-restore").is_none(),
+            "inert restore action must not be offered"
+        );
         assert!(window.try_find("boot-unlock").is_none());
     })
     .expect("window");

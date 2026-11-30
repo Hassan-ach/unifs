@@ -319,9 +319,6 @@ impl Render for Workspace {
             .size_full()
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_this, _: &Quit, _, cx| cx.quit()))
-            .on_action(cx.listener(|this, _: &About, _, cx| {
-                this.select(Destination::Dashboard, cx);
-            }))
             .on_action(cx.listener(|this, _: &ShowDashboard, _, cx| {
                 this.select(Destination::Dashboard, cx);
             }))

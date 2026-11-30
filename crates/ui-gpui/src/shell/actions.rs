@@ -4,7 +4,6 @@ gpui_kit::actions!(
     unifs_ui,
     [
         Quit,
-        About,
         ShowDashboard,
         ShowFiles,
         ShowAccounts,
@@ -34,7 +33,6 @@ pub(crate) fn menus() -> Vec<Menu> {
             MenuItem::action("Security", ShowSecurity),
             MenuItem::action("Settings", ShowSettings),
         ]),
-        Menu::new("Help").items([MenuItem::action("About Unifs", About)]),
     ]
 }
 
