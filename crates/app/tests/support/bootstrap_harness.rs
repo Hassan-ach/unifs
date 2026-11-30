@@ -1,4 +1,4 @@
-fn build_app(
+pub(crate) fn build_app(
     path: PathBuf,
     factory: impl Into<Option<Arc<dyn ProviderFactory>>>,
     credstore: impl Into<Arc<dyn CredStore>>,
@@ -25,7 +25,7 @@ fn build_app(
     (app, handle)
 }
 
-async fn submit(handle: &CoreHandle, command: Command) -> Vec<RequestEvent> {
+pub(crate) async fn submit(handle: &CoreHandle, command: Command) -> Vec<RequestEvent> {
     let request_id = RequestId::from_uuid(Uuid::new_v4());
     let handle: CommandHandle =
         handle.submit(CommandEnvelope::new(request_id, command)).expect("submit");
@@ -40,20 +40,20 @@ async fn submit(handle: &CoreHandle, command: Command) -> Vec<RequestEvent> {
     }
 }
 
-async fn query(handle: &CoreHandle, query: Query) -> QueryReply {
+pub(crate) async fn query(handle: &CoreHandle, query: Query) -> QueryReply {
     let handle: QueryHandle = handle.query(query).expect("query");
     handle.reply_receiver().recv().await.expect("query reply")
 }
 
-fn connect_command() -> Command {
+pub(crate) fn connect_command() -> Command {
     Command::ConnectAccount { provider: ProviderId::Gdrive, reconnect_account_id: None }
 }
 
-fn reconnect_command(account_id: types::AccountId) -> Command {
+pub(crate) fn reconnect_command(account_id: types::AccountId) -> Command {
     Command::ConnectAccount { provider: ProviderId::Gdrive, reconnect_account_id: Some(account_id) }
 }
 
-fn create_command() -> Command {
+pub(crate) fn create_command() -> Command {
     Command::CreateVault {
         password: SecretString::new(crate::common::PASSWORD),
         encryption_default: EncryptionMode::Plain,
