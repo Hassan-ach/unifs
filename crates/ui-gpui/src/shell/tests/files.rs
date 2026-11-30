@@ -149,6 +149,54 @@ fn searching_from_the_files_screen_shows_the_result_set(cx: &mut TestAppContext)
     );
 }
 #[gpui_kit::test]
+fn a_non_transfer_operation_does_not_offer_cancel(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(&core);
+    let root = crate::files::root_id().expect("root");
+    core.script_query(QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+        parent_id: root,
+        entries: Vec::new(),
+    })));
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-1", cx);
+    })
+    .expect("window");
+    wait_for_value(cx, &core, handle, "files-breadcrumb", "My files");
+
+    core.script_command_partial(vec![RequestEvent::Accepted]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-new-folder", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-new-folder-name", cx);
+        window.input("Plans", cx);
+        window.click("files-new-folder-submit", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    let request_id = core.commands().first().expect("command").0;
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-0", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find(format!("activity-cancel-{request_id}")).is_none(),
+            "Cancel is only valid for upload and download"
+        );
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
 fn creating_a_folder_submits_the_parent_and_name(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::Unlocked, vec![account()]);

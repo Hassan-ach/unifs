@@ -164,10 +164,9 @@ impl Workspace {
     }
 
     pub(crate) fn cancel_operation(&mut self, request_id: RequestId, cx: &mut Context<Self>) {
-        let active = self
-            .operations
-            .iter()
-            .any(|operation| operation.request_id == request_id && operation.is_active());
+        let active = self.operations.iter().any(|operation| {
+            operation.request_id == request_id && operation.is_active() && operation.is_transfer()
+        });
         if !active {
             return;
         }

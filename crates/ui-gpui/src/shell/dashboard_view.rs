@@ -165,7 +165,7 @@ impl Workspace {
             if let Some(failure) = operation.failure {
                 row = row.child(Label::new(failure).id(format!("activity-error-{request_id}")));
             }
-            if operation.is_active() {
+            if operation.is_active() && operation.is_transfer() {
                 row = row.child(
                     Button::new(format!("activity-cancel-{request_id}"))
                         .outline()
