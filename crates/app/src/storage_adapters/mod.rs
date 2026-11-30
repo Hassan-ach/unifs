@@ -34,13 +34,6 @@ pub(crate) struct CapturedCommit {
     inner: Mutex<Option<StorageChange>>,
 }
 
-impl CapturedCommit {
-    #[cfg(test)]
-    pub(crate) fn take(&self) -> Option<StorageChange> {
-        self.inner.lock().ok().and_then(|mut inner| inner.take())
-    }
-}
-
 impl CommitSink for CapturedCommit {
     fn commit(&self, change: &StorageChange) -> Result<(), storage::Error> {
         if let Ok(mut inner) = self.inner.lock() {

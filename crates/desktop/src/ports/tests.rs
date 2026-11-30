@@ -1,5 +1,11 @@
 use super::*;
 
+impl DesktopIdentifiers {
+    pub fn issued(&self) -> u64 {
+        self.issued.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 #[test]
 fn identifiers_are_distinct_and_counted() {
     let source = DesktopIdentifiers::new();

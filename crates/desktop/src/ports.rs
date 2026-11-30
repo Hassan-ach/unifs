@@ -15,11 +15,6 @@ impl DesktopIdentifiers {
     pub fn new() -> Self {
         Self { issued: AtomicU64::new(0) }
     }
-
-    #[cfg(test)]
-    pub fn issued(&self) -> u64 {
-        self.issued.load(Ordering::Relaxed)
-    }
 }
 
 impl Default for DesktopIdentifiers {

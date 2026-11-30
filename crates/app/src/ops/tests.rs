@@ -1,6 +1,12 @@
 use super::*;
 use protocol::CommandResult;
 
+impl OperationRegistry {
+    pub(crate) fn new() -> Self {
+        Self::with_persistence(None, Arc::new(crate::ports::SystemClock))
+    }
+}
+
 fn id(value: u128) -> RequestId {
     RequestId::from_uuid(uuid::Uuid::from_u128(value))
 }

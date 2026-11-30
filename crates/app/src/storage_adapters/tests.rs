@@ -1,6 +1,12 @@
 use super::*;
 use storage::{DeleteJournal, OperationId};
 
+impl CapturedCommit {
+    pub(crate) fn take(&self) -> Option<StorageChange> {
+        self.inner.lock().ok().and_then(|mut inner| inner.take())
+    }
+}
+
 fn operation() -> OperationId {
     OperationId::from_bytes([7u8; 16])
 }

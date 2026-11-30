@@ -80,9 +80,7 @@ impl Database {
         tx.commit()?;
         Ok(())
     }
-
-    #[cfg(test)]
-    pub(crate) fn connection(&self) -> &Connection {
-        &self.conn
-    }
 }
+
+#[cfg(test)]
+mod test_support;

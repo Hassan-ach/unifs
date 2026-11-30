@@ -48,11 +48,6 @@ pub(crate) struct OperationRegistry {
 }
 
 impl OperationRegistry {
-    #[cfg(test)]
-    pub(crate) fn new() -> Self {
-        Self::with_persistence(None, Arc::new(crate::ports::SystemClock))
-    }
-
     pub(crate) fn with_persistence(
         persistence: Option<Arc<Mutex<Database>>>,
         clock: Arc<dyn Clock>,

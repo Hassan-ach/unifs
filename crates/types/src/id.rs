@@ -279,11 +279,6 @@ impl ProviderObjectId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-
-    #[cfg(test)]
-    pub(crate) fn from_decoded_string(s: String) -> Self {
-        Self(s)
-    }
 }
 
 impl fmt::Debug for ProviderObjectId {
@@ -291,3 +286,6 @@ impl fmt::Debug for ProviderObjectId {
         write!(f, "ProviderObjectId({})", self.0)
     }
 }
+
+#[cfg(test)]
+mod test_support;
