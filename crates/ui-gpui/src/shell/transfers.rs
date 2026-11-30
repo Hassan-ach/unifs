@@ -268,9 +268,4 @@ impl Workspace {
         self.events_closed = true;
         cx.notify();
     }
-
-    pub(crate) fn retry_after_event_close(&mut self, cx: &mut Context<Self>) {
-        self.events_closed = false;
-        self.start_boot(cx);
-    }
 }

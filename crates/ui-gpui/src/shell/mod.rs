@@ -303,21 +303,12 @@ impl Render for Workspace {
             v_flex()
                 .size_full()
                 .child(
-                    h_flex()
-                        .id("events-closed")
-                        .test_support()
-                        .p_2()
-                        .gap_2()
-                        .items_center()
-                        .child(Alert::error(
+                    h_flex().id("events-closed").test_support().p_2().gap_2().items_center().child(
+                        Alert::error(
                             "events-closed-alert",
-                            "The app's event stream closed. Some updates may be missing.",
-                        ))
-                        .child(Button::new("events-retry").label("Retry").on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.retry_after_event_close(cx);
-                            },
-                        ))),
+                            "The app's event stream closed. Restart Unifs to reconnect.",
+                        ),
+                    ),
                 )
                 .child(content)
                 .into_any_element()

@@ -163,7 +163,7 @@ fn an_event_overflow_reissues_the_launch_and_destination_queries(cx: &mut TestAp
     assert_eq!(cx.update(|cx| view.read(cx).files.entries.len()), 1);
 }
 #[gpui_kit::test]
-fn a_closed_event_endpoint_shows_a_retry_banner(cx: &mut TestAppContext) {
+fn a_closed_event_endpoint_is_fatal_without_a_fake_retry(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     let (handle, view) = open_security(cx, &core);
     core.close_events();
@@ -177,29 +177,14 @@ fn a_closed_event_endpoint_shows_a_retry_banner(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("events-closed").is_some());
+        assert!(window.try_find("events-retry").is_none(), "no fake resubscription control");
     })
     .expect("window");
 
     let before = core.queries().len();
-    script_boot(&core, SessionState::Unlocked, vec![account()]);
-    script_dashboard(&core);
-    core.script_query(QueryReply::Ok(QueryResult::Accounts(AccountList {
-        accounts: vec![account()],
-    })));
-    cx.update_window(handle, |_, window, cx| {
-        window.click("events-retry", cx);
-    })
-    .expect("window");
-    for _ in 0..50 {
-        cx.run_until_parked();
-        core.pump();
-        cx.run_until_parked();
-        if core.queries().len() > before + 1 {
-            break;
-        }
-    }
-    assert!(core.queries().len() > before);
-    assert!(!cx.update(|cx| view.read(cx).events_closed));
+    cx.run_until_parked();
+    cx.run_until_parked();
+    assert_eq!(core.queries().len(), before, "a closed core receiver cannot resubscribe");
 }
 #[gpui_kit::test]
 fn file_shortcuts_open_the_forms_and_escape_dismisses_the_delete_dialog(cx: &mut TestAppContext) {
