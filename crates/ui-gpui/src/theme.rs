@@ -66,6 +66,8 @@ pub fn apply(cx: &mut App) {
         };
         theme.colors.warning = hsla(warning.background);
         theme.colors.warning_foreground = hsla(warning.foreground);
+        theme.font_family = crate::fonts::ONEST.into();
+        theme.mono_font_family = crate::fonts::JETBRAINS_MONO.into();
     });
 }
 
