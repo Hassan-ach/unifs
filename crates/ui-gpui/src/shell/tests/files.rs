@@ -250,6 +250,31 @@ fn file_detail_opens_from_drive_and_returns(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_failed_folder_query_has_a_real_retry(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let dialogs = Arc::new(FakeDialogs::new());
+    let root = crate::files::root_id().expect("root");
+    let file_id = NodeId::parse_str("22222222-2222-4222-8222-222222222222").expect("file");
+    let (handle, view) = open_files_view(
+        cx,
+        &core,
+        dialogs,
+        QueryReply::Failed(ErrorDto::from_protocol_error(ProtocolError::QueryBusClosed)),
+    );
+    wait_for_surface(cx, &core, handle, "files-retry");
+    core.script_query(QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+        parent_id: root,
+        entries: vec![node(file_id, "Report.txt", NodeKind::File)],
+    })));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("files-retry", cx);
+    })
+    .expect("window");
+    wait_for_files(cx, &core, handle, &view, 1);
+}
+
+#[gpui_kit::test]
 fn selection_survives_a_reordered_refresh(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     let dialogs = Arc::new(FakeDialogs::new());

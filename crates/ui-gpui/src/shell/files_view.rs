@@ -41,6 +41,15 @@ impl Workspace {
         cx.notify();
     }
 
+    pub(crate) fn retry_files(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.files.query_text.clone() {
+            self.run_search(text, cx);
+        } else if let Some(folder) = self.files.folder {
+            let path = self.files.path.clone();
+            self.load_folder(folder, path, cx);
+        }
+    }
+
     pub(crate) fn submit_search(&mut self, cx: &mut Context<Self>) {
         let text = self.search.read(cx).value().trim().to_owned();
         if text.is_empty() {
@@ -300,6 +309,12 @@ impl Workspace {
             );
         } else if let Some(failure) = self.files.failure.as_ref() {
             view = view.child(Alert::error("files-error", SharedString::from(failure.message())));
+            view = view.child(
+                Button::new("files-retry")
+                    .outline()
+                    .label("Retry")
+                    .on_click(cx.listener(|this, _, _, cx| this.retry_files(cx))),
+            );
         } else {
             view = view.child(DataTable::new(&self.files_table));
         }
