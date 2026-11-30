@@ -41,3 +41,22 @@ races. Task handles are pruned to a bounded number.
 unlock entry point. A fresh device with an existing vault reaches password
 unlock and the recovery-key form from the normal locked surface; a regression
 test proves it.
+
+## 2026-11-30 — W0e selection identity
+
+**Decision:** `Files.selected` stores a `NodeId`, not a row index. A refresh
+keeps the selection when the node is still present and clears it otherwise.
+Regression test reverses the listing after selecting.
+
+## 2026-11-30 — W0i failed delete
+
+**Decision:** `Intent::Delete` carries the `NodeId`. A failed delete keeps that
+id in `Files.incomplete_delete` and renders an explicit "may be incomplete"
+warning; a successful delete clears it. No invented resume action.
+
+## 2026-11-30 — W0f files retry
+
+**Decision:** the files error state offers Retry, which reloads the current
+folder or reruns the active search. OAuth-cancel remains unimplemented because
+the backend cancel path is transfer-only; recorded as a limitation rather than
+inventing a command.
