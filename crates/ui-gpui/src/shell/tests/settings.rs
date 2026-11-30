@@ -1,4 +1,5 @@
 use super::*;
+use crate::ports::EnvironmentInfo;
 
 #[gpui_kit::test]
 fn the_settings_screen_shows_session_info_and_sets_encryption(cx: &mut TestAppContext) {
@@ -27,7 +28,13 @@ fn the_settings_screen_shows_session_info_and_sets_encryption(cx: &mut TestAppCo
         }),
     ]);
     cx.update_window(handle, |_, window, cx| {
-        window.click("settings-encryption", cx);
+        window.click("settings-encryption-encrypted", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("settings-save", cx);
     })
     .expect("window");
     cx.run_until_parked();
@@ -258,6 +265,42 @@ fn removing_the_master_account_warns_and_requires_the_typed_identifier(cx: &mut 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("account-remove-error").is_some());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn settings_shows_environment_paths_and_copy_controls(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(&core);
+    let environment = EnvironmentInfo::new(
+        PathBuf::from("/tmp/unifs-config.toml"),
+        PathBuf::from("/tmp/unifs-data"),
+        PathBuf::from("/tmp/unifs-cache"),
+        true,
+    );
+    let ports = ports().with_environment(environment);
+    let (handle, _view) = open_with_ports(cx, &core, ports);
+    wait_for_surface(cx, &core, handle, "activity-loaded");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-4", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "settings-title");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("settings-env-config-path").value(),
+            Some("Config: /tmp/unifs-config.toml")
+        );
+        assert_eq!(window.find("settings-env-data-path").value(), Some("Data: /tmp/unifs-data"));
+        assert_eq!(window.find("settings-env-cache-path").value(), Some("Cache: /tmp/unifs-cache"));
+        assert_eq!(
+            window.find("settings-env-gdrive").value(),
+            Some("Google Drive configured: yes")
+        );
+        assert!(window.try_find("settings-env-config-copy").is_some());
     })
     .expect("window");
 }

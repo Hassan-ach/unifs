@@ -4,6 +4,7 @@ use gpui_kit::{
     div, point, px, size, test::TestWindowExt as _, AppContext as _, Bounds, Context, IntoElement,
     ParentElement, Render, Styled, TestAppContext, Window, WindowBounds, WindowOptions,
 };
+use types::ErrorKind;
 
 use super::*;
 
@@ -39,6 +40,15 @@ impl Render for Showcase {
                     .child(Label::new("control").id("field-control")),
             )
             .child(StatusTag::new("Encrypted", RowTone::Success).id("tag"))
+            .child(
+                ErrorRow::new(
+                    "app.vault.corrupt",
+                    ErrorKind::Integrity,
+                    "The vault could not be read.",
+                )
+                .id("error-row")
+                .action(Button::new("error-action").label("Retry")),
+            )
     }
 }
 
@@ -82,6 +92,10 @@ fn the_showcase_renders_every_shared_primitive(cx: &mut TestAppContext) {
         );
         assert!(window.try_find("field-control").is_some());
         assert_eq!(window.find("tag-text").value(), Some("Encrypted"));
+        assert_eq!(window.find("error-row-code").value(), Some("Code: app.vault.corrupt"));
+        assert_eq!(window.find("error-row-kind").value(), Some("Kind: Integrity"));
+        assert_eq!(window.find("error-row-message").value(), Some("The vault could not be read."));
+        assert!(window.try_find("error-action").is_some());
     })
     .expect("window");
 }
@@ -92,6 +106,10 @@ fn the_status_tag_keeps_text_and_tone_separate(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("tag-text").value(), Some("Encrypted"));
+        assert_eq!(window.find("error-row-code").value(), Some("Code: app.vault.corrupt"));
+        assert_eq!(window.find("error-row-kind").value(), Some("Kind: Integrity"));
+        assert_eq!(window.find("error-row-message").value(), Some("The vault could not be read."));
+        assert!(window.try_find("error-action").is_some());
     })
     .expect("window");
 }

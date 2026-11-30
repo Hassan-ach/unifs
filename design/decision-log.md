@@ -165,3 +165,19 @@ enabled for an active upload/download even when no local UI record exists,
 because the authoritative list is the source of truth. A failed cancel keeps
 the catalog message in Activity instead of discarding it; a successful cancel
 marks the authoritative row Cancelled.
+
+## 2026-11-30 — W10 settings and errors
+
+**Decision:** Settings uses two radios for the encryption default plus an
+explicit Save that stays disabled until the draft differs from the loaded
+snapshot. Save is the only submission; switching a radio is presentation
+memory in `settings_draft`.
+
+**Decision:** Settings shows the injected environment paths and a Copy control
+per path, plus the Google Drive configured flag. When no `EnvironmentInfo` is
+provided it says so instead of inventing paths.
+
+**Decision:** a shared `ErrorRow` renders the message, stable code and exact
+`ErrorKind` name with one optional action; the boot failure surface uses it.
+W10 is recorded as **UI-complete**, not a release candidate; keyring and
+provider-delete release gates remain outside this plan.

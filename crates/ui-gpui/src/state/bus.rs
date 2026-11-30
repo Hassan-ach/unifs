@@ -29,6 +29,20 @@ impl Failure {
         }
     }
 
+    pub fn code(&self) -> &str {
+        match self {
+            Self::Ui(error) => error.code(),
+            Self::Bus(error) => error.code.as_str(),
+        }
+    }
+
+    pub fn kind(&self) -> types::ErrorKind {
+        match self {
+            Self::Ui(error) => error.kind(),
+            Self::Bus(error) => error.kind,
+        }
+    }
+
     pub fn protocol(error: ProtocolError) -> Self {
         Self::Bus(Box::new(ErrorDto::from_protocol_error(error)))
     }

@@ -59,6 +59,7 @@ impl Workspace {
                         self.accounts_failure = Some(failure);
                     }
                     Intent::SetEncryption(_) => {
+                        self.settings_saving = false;
                         self.settings_failure = Some(failure);
                     }
                     Intent::CreateFolder | Intent::Rename => {
@@ -253,9 +254,12 @@ impl Workspace {
                         CommandResult::EncryptionDefaultSet { mode },
                     ) => {
                         self.dashboard.encryption = Some(mode);
+                        self.settings_draft = None;
+                        self.settings_saving = false;
                         self.settings_failure = None;
                     }
                     (Some(Intent::SetEncryption(_)), _) => {
+                        self.settings_saving = false;
                         self.settings_failure =
                             Some(Failure::protocol(ProtocolError::RequestStreamClosed));
                     }
@@ -435,6 +439,7 @@ impl Workspace {
                         self.accounts_failure = Some(Failure::Bus(Box::new(error)));
                     }
                     Some(Intent::SetEncryption(_)) => {
+                        self.settings_saving = false;
                         self.settings_failure = Some(Failure::Bus(Box::new(error)));
                     }
                     Some(Intent::CreateFolder | Intent::Rename) => {

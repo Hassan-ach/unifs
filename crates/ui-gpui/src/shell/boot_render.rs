@@ -270,11 +270,14 @@ impl Workspace {
         failure: crate::state::Failure,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let message = SharedString::from(failure.message());
-        centered().child(Alert::error("boot-error", message)).child(
-            Button::new("boot-retry")
-                .label("Retry")
-                .on_click(cx.listener(|this, _, _, cx| this.start_boot(cx))),
+        centered().child(
+            crate::components::ErrorRow::new(failure.code(), failure.kind(), failure.message())
+                .id("boot-error")
+                .action(
+                    Button::new("boot-retry")
+                        .label("Retry")
+                        .on_click(cx.listener(|this, _, _, cx| this.start_boot(cx))),
+                ),
         )
     }
 }
