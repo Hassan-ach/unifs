@@ -103,7 +103,7 @@ Test written first and now passing (for a bug, the regression test failed before
 - Never commit secrets or a real `config.toml`.
 - Never commit without user approval.
 - Do not create new Markdown documentation (architecture, guides, specs) unless asked; that comes after the first working release.
-- Any known issue or limitation discovered in the code must be recorded in `KNOWN_ISSUES.md`, one entry per issue, with current `file:line` locations verified against the source. Remove the entry or move it to the resolved section when it is fixed.
+- `KNOWN_ISSUES.md` lists only active issues and active limitations. Any known issue or limitation discovered in the code must be recorded there, one entry per issue, with current `file:line` locations verified against the source. When an issue is fixed or a limitation is implemented or otherwise resolved, delete its entry; never keep a resolved section or resolved history in that file.
 
 ## Tools
 
