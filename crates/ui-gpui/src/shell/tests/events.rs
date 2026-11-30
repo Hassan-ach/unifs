@@ -163,6 +163,28 @@ fn an_event_overflow_reissues_the_launch_and_destination_queries(cx: &mut TestAp
     assert_eq!(cx.update(|cx| view.read(cx).files.entries.len()), 1);
 }
 #[gpui_kit::test]
+fn the_lock_event_closes_the_recovery_dialog_without_a_render(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let (handle, view) = open_security(cx, &core);
+    cx.update(|cx| {
+        view.update(cx, |this, cx| this.present_recovery_keys(recovery_keys(), cx));
+    });
+    assert!(cx.update(|cx| view.read(cx).recovery_dialog_open));
+    cx.update(|cx| {
+        view.update(cx, |this, cx| this.apply_global_event(GlobalEvent::VaultLocked, cx));
+    });
+    assert!(
+        !cx.update(|cx| view.read(cx).recovery_dialog_open),
+        "the lock handler must close the dialog, not render"
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("recovery-confirm").is_none());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
 fn a_closed_event_endpoint_is_fatal_without_a_fake_retry(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     let (handle, view) = open_security(cx, &core);

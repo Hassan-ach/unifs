@@ -25,9 +25,10 @@ impl Workspace {
                 self.boot.set_accounts(data.accounts);
                 self.accounts_failure = None;
                 if data.session == protocol::SessionState::Locked {
-                    self.unlock_focus_pending = true;
+                    self.focus_unlock_input(cx);
                 }
                 if data.session == protocol::SessionState::Unlocked {
+                    self.focus_workspace(cx);
                     self.load_dashboard(cx);
                     if self.destination == Destination::Files {
                         self.ensure_files(cx);
@@ -170,6 +171,33 @@ impl Workspace {
         cx.notify();
     }
 
+    pub(crate) fn close_recovery_dialog(&mut self, cx: &mut Context<Self>) {
+        if !self.recovery_dialog_open {
+            return;
+        }
+        self.recovery_dialog_open = false;
+        let window_handle = self.window_handle;
+        let _ = cx.update_window(window_handle, |_, window, cx| {
+            window.close_dialog(cx);
+        });
+    }
+
+    pub(crate) fn focus_unlock_input(&mut self, cx: &mut Context<Self>) {
+        let handle = self.unlock.password.read(cx).focus_handle(cx);
+        let window_handle = self.window_handle;
+        let _ = cx.update_window(window_handle, |_, window, cx| {
+            window.focus(&handle, cx);
+        });
+    }
+
+    pub(crate) fn focus_workspace(&mut self, cx: &mut Context<Self>) {
+        let handle = self.focus_handle.clone();
+        let window_handle = self.window_handle;
+        let _ = cx.update_window(window_handle, |_, window, cx| {
+            window.focus(&handle, cx);
+        });
+    }
+
     pub(crate) fn clear_unlock_input(&mut self, cx: &mut Context<Self>) {
         let password = self.unlock.password.clone();
         let window_handle = self.window_handle;
@@ -274,7 +302,6 @@ impl Workspace {
     ) {
         let dialog_keys = keys.clone();
         self.recovery = Some(RecoveryKeys::new(keys));
-        self.recovery_close_requested = false;
         self.recovery_dialog_open = false;
         let confirming = false;
         let failure = None;

@@ -75,10 +75,8 @@ pub struct Workspace {
     create: Option<CreateVault>,
     recovery: Option<RecoveryKeys>,
     recovery_dialog_open: bool,
-    recovery_close_requested: bool,
     unlock: Unlock,
     recovery_unlock: Option<RecoveryUnlock>,
-    unlock_focus_pending: bool,
     destination: Destination,
     sync: SyncModel,
     recovery_present: Option<(u8, u8)>,
@@ -98,7 +96,6 @@ pub struct Workspace {
     files_loaded: bool,
     search: gpui_kit::Entity<InputState>,
     focus_handle: gpui_kit::FocusHandle,
-    focus_pending: bool,
     _subscriptions: Vec<Subscription>,
     intents: HashMap<RequestId, Intent>,
     tasks: Vec<Task<()>>,
@@ -147,10 +144,8 @@ impl Workspace {
             create: None,
             recovery: None,
             recovery_dialog_open: false,
-            recovery_close_requested: false,
             unlock,
             recovery_unlock: None,
-            unlock_focus_pending: false,
             destination: Destination::Dashboard,
             sync: SyncModel::default(),
             recovery_present: None,
@@ -170,13 +165,13 @@ impl Workspace {
             files_loaded: false,
             search,
             focus_handle,
-            focus_pending: true,
             _subscriptions: vec![subscription, files_subscription, search_subscription],
             intents: HashMap::new(),
             tasks: Vec::new(),
         };
         workspace.start_boot(cx);
         workspace.start_events(cx);
+        workspace.focus_workspace(cx);
         workspace
     }
 
@@ -270,24 +265,8 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.recovery_close_requested {
-            self.recovery_close_requested = false;
-            if self.recovery_dialog_open {
-                self.recovery_dialog_open = false;
-                window.close_dialog(cx);
-            }
-        }
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let surface = self.boot.surface();
-        if matches!(surface, BootSurface::Unlock) && self.unlock_focus_pending {
-            self.unlock_focus_pending = false;
-            let handle = self.unlock.password.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
-        }
-        if matches!(surface, BootSurface::Workspace) && self.focus_pending {
-            self.focus_pending = false;
-            window.focus(&self.focus_handle, cx);
-        }
         let workspace_ready = matches!(surface, BootSurface::Workspace)
             && !self.recovery_dialog_open
             && self.move_picker.is_none()

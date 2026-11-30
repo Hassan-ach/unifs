@@ -142,7 +142,7 @@ impl Workspace {
                             recovery.finish();
                         }
                         self.recovery = None;
-                        self.recovery_close_requested = true;
+                        self.close_recovery_dialog(cx);
                         self.boot.set_session(protocol::SessionState::Unlocked);
                     }
                     (Some(Intent::ConfirmRecoveryKeys), _) => {

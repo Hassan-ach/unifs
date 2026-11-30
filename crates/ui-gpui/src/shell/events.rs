@@ -77,12 +77,13 @@ impl Workspace {
                 self.session_vault = Some(payload.vault_id);
                 self.recovery_unlock = None;
                 self.boot.set_session(protocol::SessionState::Unlocked);
+                self.focus_workspace(cx);
                 self.load_dashboard(cx);
             }
             GlobalEvent::VaultLocked => {
                 self.boot.set_session(protocol::SessionState::Locked);
                 self.clear_unlock_input(cx);
-                self.unlock_focus_pending = true;
+                self.focus_unlock_input(cx);
                 self.unlock.field_error = None;
                 self.unlock.failure = None;
                 self.recovery = None;
@@ -91,7 +92,7 @@ impl Workspace {
                 self.move_picker = None;
                 self.mutation = None;
                 self.security = Security::default();
-                self.recovery_close_requested = self.recovery_dialog_open;
+                self.close_recovery_dialog(cx);
                 self.destination = Destination::Dashboard;
             }
             GlobalEvent::SyncStateChanged(payload) => {
