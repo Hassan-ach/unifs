@@ -103,6 +103,9 @@ fn script_dashboard(core: &FakeCore) {
         encryption_default: EncryptionMode::Encrypted,
         password_at_launch: false,
     })));
+    core.script_query(QueryReply::Ok(QueryResult::Operations(protocol::OperationList {
+        operations: Vec::new(),
+    })));
 }
 fn open(
     cx: &mut TestAppContext,

@@ -1,4 +1,5 @@
 use super::*;
+use types::RequestId;
 
 #[gpui_kit::test]
 fn the_dashboard_lists_operations_with_a_cancel_action(cx: &mut TestAppContext) {
@@ -162,6 +163,30 @@ fn an_event_overflow_reissues_the_launch_and_destination_queries(cx: &mut TestAp
     assert_eq!(cx.update(|cx| view.read(cx).boot.session()), Some(SessionState::Unlocked));
     assert_eq!(cx.update(|cx| view.read(cx).files.entries.len()), 1);
 }
+#[gpui_kit::test]
+fn activity_renders_authoritative_operations(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    let (handle, view) = open_security(cx, &core);
+    let request_id = RequestId::parse_str("11111111-1111-4111-8111-111111111111").expect("id");
+    cx.update(|cx| {
+        view.update(cx, |this, _| {
+            this.remote_operations = vec![protocol::OperationSummary {
+                request_id,
+                kind: protocol::OperationKind::DownloadFile,
+                state: protocol::OperationState::Running,
+                progress: Progress { completed: 3, total: Some(10), unit: ProgressUnit::Bytes },
+            }];
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-1", cx);
+        window.render_frame(cx);
+        assert!(window.try_find(format!("activity-{request_id}")).is_some());
+        assert_eq!(window.find(format!("activity-state-{request_id}")).value(), Some("Running"));
+    })
+    .expect("window");
+}
+
 #[gpui_kit::test]
 fn the_lock_event_closes_the_recovery_dialog_without_a_render(cx: &mut TestAppContext) {
     let core = FakeCore::new();

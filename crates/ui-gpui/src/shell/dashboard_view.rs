@@ -6,44 +6,94 @@ impl Workspace {
     pub(crate) fn render_activity(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let now = self.ports.clock().now().unwrap_or(Timestamp { unix_ms: 0 });
         let mut activity = v_flex().gap_2();
-        for operation in self.operations.iter().rev() {
-            let request_id = operation.request_id;
-            let mut row = h_flex()
-                .id(format!("activity-{request_id}"))
-                .test_support()
-                .gap_3()
-                .items_center()
-                .child(Label::new(operation.label.clone()))
-                .child(
-                    Label::new(operation.state.label()).id(format!("activity-state-{request_id}")),
-                )
-                .child(
-                    Label::new(super::transfers::progress_text(operation.progress.as_ref()))
-                        .id(format!("activity-progress-{request_id}")),
-                )
-                .child(
-                    Label::new(format!(
-                        "Started {} ago",
-                        crate::state::sync::duration_label(now.unix_ms - operation.started.unix_ms)
-                    ))
-                    .id(format!("activity-started-{request_id}")),
+        if !self.remote_operations.is_empty() {
+            for operation in &self.remote_operations {
+                let request_id = operation.request_id;
+                let active = matches!(
+                    operation.state,
+                    protocol::OperationState::Pending | protocol::OperationState::Running
                 );
-            if let Some(failure) = operation.failure {
-                row = row.child(Label::new(failure).id(format!("activity-error-{request_id}")));
-            }
-            if operation.is_active() && operation.is_transfer() {
-                row = row.child(
-                    Button::new(format!("activity-cancel-{request_id}"))
-                        .outline()
-                        .label("Cancel")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.cancel_operation(request_id, cx);
-                        })),
+                let transfer = matches!(
+                    operation.kind,
+                    protocol::OperationKind::UploadFiles | protocol::OperationKind::DownloadFile
                 );
+                let failure = self
+                    .operations
+                    .iter()
+                    .find(|local| local.request_id == request_id)
+                    .and_then(|local| local.failure);
+                let mut row = h_flex()
+                    .id(format!("activity-{request_id}"))
+                    .test_support()
+                    .gap_3()
+                    .items_center()
+                    .child(Label::new(kind_label(operation.kind)))
+                    .child(
+                        Label::new(state_label(operation.state))
+                            .id(format!("activity-state-{request_id}")),
+                    )
+                    .child(
+                        Label::new(super::transfers::progress_text(Some(&operation.progress)))
+                            .id(format!("activity-progress-{request_id}")),
+                    );
+                if let Some(failure) = failure {
+                    row = row.child(Label::new(failure).id(format!("activity-error-{request_id}")));
+                }
+                if active && transfer {
+                    row = row.child(
+                        Button::new(format!("activity-cancel-{request_id}"))
+                            .outline()
+                            .label("Cancel")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.cancel_operation(request_id, cx);
+                            })),
+                    );
+                }
+                activity = activity.child(row);
             }
-            activity = activity.child(row);
+        } else {
+            for operation in self.operations.iter().rev() {
+                let request_id = operation.request_id;
+                let mut row = h_flex()
+                    .id(format!("activity-{request_id}"))
+                    .test_support()
+                    .gap_3()
+                    .items_center()
+                    .child(Label::new(operation.label.clone()))
+                    .child(
+                        Label::new(operation.state.label())
+                            .id(format!("activity-state-{request_id}")),
+                    )
+                    .child(
+                        Label::new(super::transfers::progress_text(operation.progress.as_ref()))
+                            .id(format!("activity-progress-{request_id}")),
+                    )
+                    .child(
+                        Label::new(format!(
+                            "Started {} ago",
+                            crate::state::sync::duration_label(
+                                now.unix_ms - operation.started.unix_ms
+                            )
+                        ))
+                        .id(format!("activity-started-{request_id}")),
+                    );
+                if let Some(failure) = operation.failure {
+                    row = row.child(Label::new(failure).id(format!("activity-error-{request_id}")));
+                }
+                if operation.is_active() && operation.is_transfer() {
+                    row = row.child(
+                        Button::new(format!("activity-cancel-{request_id}"))
+                            .outline()
+                            .label("Cancel")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.cancel_operation(request_id, cx);
+                            })),
+                    );
+                }
+                activity = activity.child(row);
+            }
         }
-        if self.operations.is_empty() {
+        if self.remote_operations.is_empty() && self.operations.is_empty() {
             activity =
                 activity.child(Label::new("No operations in this session.").id("activity-empty"));
         }
@@ -211,5 +261,39 @@ impl Workspace {
             .border_color(cx.theme().border)
             .child(Label::new(title))
             .child(Label::new(value).id(id))
+    }
+}
+
+fn state_label(state: protocol::OperationState) -> &'static str {
+    match state {
+        protocol::OperationState::Pending => "Pending",
+        protocol::OperationState::Running => "Running",
+        protocol::OperationState::Completed => "Completed",
+        protocol::OperationState::Failed => "Failed",
+        protocol::OperationState::Cancelled => "Cancelled",
+    }
+}
+
+fn kind_label(kind: protocol::OperationKind) -> &'static str {
+    match kind {
+        protocol::OperationKind::ConnectAccount => "Connect account",
+        protocol::OperationKind::DisconnectAccount => "Disconnect account",
+        protocol::OperationKind::RemoveAccount => "Remove account",
+        protocol::OperationKind::CreateVault => "Create vault",
+        protocol::OperationKind::UnlockVault => "Unlock vault",
+        protocol::OperationKind::UnlockWithRecoveryKey => "Unlock with recovery key",
+        protocol::OperationKind::ChangePassword => "Change password",
+        protocol::OperationKind::RegenerateRecoveryKeys => "Regenerate recovery keys",
+        protocol::OperationKind::ConfirmRecoveryKeysSaved => "Confirm recovery keys",
+        protocol::OperationKind::AcknowledgeRecoveryKeys => "Acknowledge recovery keys",
+        protocol::OperationKind::RotateVaultKey => "Rotate vault key",
+        protocol::OperationKind::UploadFiles => "Upload",
+        protocol::OperationKind::DownloadFile => "Download",
+        protocol::OperationKind::CreateFolder => "Create folder",
+        protocol::OperationKind::Rename => "Rename",
+        protocol::OperationKind::Move => "Move",
+        protocol::OperationKind::Delete => "Delete",
+        protocol::OperationKind::SetEncryptionDefault => "Set encryption default",
+        protocol::OperationKind::CancelOperation => "Cancel operation",
     }
 }

@@ -52,8 +52,9 @@ impl Workspace {
             let stats = boot::query(&bus, protocol::Query::GetStorageStats).await;
             let recovery = boot::query(&bus, protocol::Query::GetRecoveryStatus).await;
             let settings = boot::query(&bus, protocol::Query::GetSettings).await;
+            let operations = boot::query(&bus, protocol::Query::GetOperations).await;
             let _ = this.update(cx, |this, cx| {
-                this.apply_dashboard(generation, stats, recovery, settings, cx);
+                this.apply_dashboard(generation, stats, recovery, settings, operations, cx);
             });
         });
         self.push_task(task);
@@ -65,6 +66,7 @@ impl Workspace {
         stats: Result<protocol::QueryResult, Failure>,
         recovery: Result<protocol::QueryResult, Failure>,
         settings: Result<protocol::QueryResult, Failure>,
+        operations: Result<protocol::QueryResult, Failure>,
         cx: &mut Context<Self>,
     ) {
         if generation != self.data_generation {
@@ -82,6 +84,13 @@ impl Workspace {
         match recovery {
             Ok(protocol::QueryResult::RecoveryStatus(report)) => {
                 self.dashboard.copies = Some((report.copies_present, report.copies_total));
+            }
+            Ok(_) => failure = failure.or_else(|| Some(unexpected())),
+            Err(error) => failure = failure.or(Some(error)),
+        }
+        match operations {
+            Ok(protocol::QueryResult::Operations(list)) => {
+                self.remote_operations = list.operations;
             }
             Ok(_) => failure = failure.or_else(|| Some(unexpected())),
             Err(error) => failure = failure.or(Some(error)),
