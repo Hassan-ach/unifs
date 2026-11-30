@@ -1,5 +1,6 @@
 use super::prelude::*;
 use super::Workspace;
+use gpui_kit::component::dialog::DialogFooter;
 
 impl Workspace {
     /// Activity destination: authoritative operations only.
@@ -49,6 +50,25 @@ impl Workspace {
                             })),
                     );
                 }
+                let kind = kind_label(operation.kind);
+                let state = state_label(operation.state);
+                let progress = super::transfers::progress_text(Some(&operation.progress));
+                row = row.child(
+                    Button::new(format!("activity-details-{request_id}"))
+                        .ghost()
+                        .label("View details")
+                        .on_click(move |_, window, cx| {
+                            open_operation_details(
+                                request_id,
+                                kind,
+                                state,
+                                progress.clone(),
+                                failure,
+                                window,
+                                cx,
+                            );
+                        }),
+                );
                 activity = activity.child(row);
             }
         } else {
@@ -97,11 +117,14 @@ impl Workspace {
             activity =
                 activity.child(Label::new("No operations in this session.").id("activity-empty"));
         }
-        let mut view = v_flex()
-            .gap_4()
-            .p_6()
-            .child(Label::new("Activity").id("activity-title"))
-            .child(activity);
+        let mut view = v_flex().gap_4().p_6().child(Label::new("Activity").id("activity-title"));
+        if let Some(failure) = self.activity_failure.as_ref() {
+            view = view.child(div().id("activity-failure").test_support().child(Alert::error(
+                "activity-failure-alert",
+                SharedString::from(failure.message()),
+            )));
+        }
+        view = view.child(activity);
         if self.dashboard.stats.is_some() {
             view = view.child(div().id("activity-loaded").test_support());
         }
@@ -310,4 +333,36 @@ fn kind_label(kind: protocol::OperationKind) -> &'static str {
         protocol::OperationKind::SetEncryptionDefault => "Set encryption default",
         protocol::OperationKind::CancelOperation => "Cancel operation",
     }
+}
+
+pub(crate) fn open_operation_details(
+    request_id: RequestId,
+    kind: &str,
+    state: &str,
+    progress: String,
+    failure: Option<&'static str>,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) {
+    let kind = kind.to_owned();
+    let state = state.to_owned();
+    window.open_dialog(cx, move |dialog, _, _| {
+        let mut content = v_flex()
+            .gap_2()
+            .child(Label::new(format!("Request {request_id}")).id("operation-detail-request"))
+            .child(Label::new(format!("Kind: {kind}")).id("operation-detail-kind"))
+            .child(Label::new(format!("State: {state}")).id("operation-detail-state"))
+            .child(Label::new(format!("Progress: {progress}")).id("operation-detail-progress"));
+        if let Some(failure) = failure {
+            content = content.child(Label::new(failure).id("operation-detail-failure"));
+        }
+        dialog.title("Operation details").child(content).footer(
+            DialogFooter::new().child(
+                Button::new("operation-details-close")
+                    .primary()
+                    .label("Close")
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+            ),
+        )
+    });
 }

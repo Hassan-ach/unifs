@@ -162,3 +162,122 @@ fn the_shell_renders_the_title_bar(cx: &mut TestAppContext) {
     })
     .expect("window");
 }
+
+#[gpui_kit::test]
+fn a_remote_operation_can_be_cancelled_without_a_local_row(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(&core);
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "activity-loaded");
+    let request_id = RequestId::parse_str("77777777-7777-4777-8777-777777777777").expect("id");
+    cx.update(|cx| {
+        view.update(cx, |this, _| {
+            this.remote_operations = vec![protocol::OperationSummary {
+                request_id,
+                kind: protocol::OperationKind::DownloadFile,
+                state: protocol::OperationState::Running,
+                progress: Progress { completed: 1, total: Some(4), unit: ProgressUnit::Items },
+            }];
+        });
+    });
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::OperationCancelled {
+            target_request_id: request_id,
+        }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(format!("activity-cancel-{request_id}"), cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    match core.commands().last().map(|entry| entry.1.clone()) {
+        Some(Command::CancelOperation { target_request_id }) => {
+            assert_eq!(target_request_id, request_id);
+        }
+        other => panic!("unexpected command {other:?}"),
+    }
+}
+
+#[gpui_kit::test]
+fn a_failed_cancel_reports_the_catalog_message_in_activity(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(&core);
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "activity-loaded");
+    let request_id = RequestId::parse_str("88888888-8888-4888-8888-888888888888").expect("id");
+    cx.update(|cx| {
+        view.update(cx, |this, _| {
+            this.remote_operations = vec![protocol::OperationSummary {
+                request_id,
+                kind: protocol::OperationKind::UploadFiles,
+                state: protocol::OperationState::Running,
+                progress: Progress { completed: 1, total: Some(2), unit: ProgressUnit::Items },
+            }];
+        });
+    });
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Failed(ErrorDto::new(
+            ErrorCode::new("app.operation.finished").expect("code"),
+            types::ErrorKind::NotFound,
+            ErrorContext::new(),
+        )),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(format!("activity-cancel-{request_id}"), cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("activity-failure").is_some());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn operation_details_show_the_request_fields(cx: &mut TestAppContext) {
+    let (handle, view) = open_workspace(cx);
+    let request_id = RequestId::parse_str("99999999-9999-4999-8999-999999999999").expect("id");
+    cx.update(|cx| {
+        view.update(cx, |this, _| {
+            this.remote_operations = vec![protocol::OperationSummary {
+                request_id,
+                kind: protocol::OperationKind::DownloadFile,
+                state: protocol::OperationState::Failed,
+                progress: Progress { completed: 2, total: Some(4), unit: ProgressUnit::Items },
+            }];
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(format!("activity-details-{request_id}"), cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("operation-detail-request").value(),
+            Some(format!("Request {request_id}").as_str())
+        );
+        assert!(window
+            .find("operation-detail-kind")
+            .value()
+            .is_some_and(|value| value.contains("Download")));
+        assert!(window
+            .find("operation-detail-state")
+            .value()
+            .is_some_and(|value| value.contains("Failed")));
+    })
+    .expect("window");
+}

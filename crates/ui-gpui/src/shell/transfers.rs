@@ -327,12 +327,24 @@ impl Workspace {
     }
 
     pub(crate) fn cancel_operation(&mut self, request_id: RequestId, cx: &mut Context<Self>) {
-        let active = self.operations.iter().any(|operation| {
+        let local_active = self.operations.iter().any(|operation| {
             operation.request_id == request_id && operation.is_active() && operation.is_transfer()
         });
-        if !active {
+        let remote_active = self.remote_operations.iter().any(|operation| {
+            operation.request_id == request_id
+                && matches!(
+                    operation.state,
+                    protocol::OperationState::Pending | protocol::OperationState::Running
+                )
+                && matches!(
+                    operation.kind,
+                    protocol::OperationKind::UploadFiles | protocol::OperationKind::DownloadFile
+                )
+        });
+        if !local_active && !remote_active {
             return;
         }
+        self.activity_failure = None;
         self.submit(
             Command::CancelOperation { target_request_id: request_id },
             Intent::CancelOperation(request_id),

@@ -307,9 +307,17 @@ impl Workspace {
                         self.show_notice(false, &message, cx);
                     }
                     (
-                        Some(Intent::CancelOperation(_)),
+                        Some(Intent::CancelOperation(target)),
                         CommandResult::OperationCancelled { .. },
-                    ) => {}
+                    ) => {
+                        if let Some(operation) = self
+                            .remote_operations
+                            .iter_mut()
+                            .find(|operation| operation.request_id == target)
+                        {
+                            operation.state = protocol::OperationState::Cancelled;
+                        }
+                    }
                     (Some(Intent::Upload | Intent::Download(_)), _) => {
                         let failure = Failure::protocol(ProtocolError::RequestStreamClosed);
                         if let Some(upload) = self.upload.as_mut() {
@@ -459,7 +467,16 @@ impl Workspace {
                             }
                         }
                     }
-                    Some(Intent::CancelOperation(_)) => {}
+                    Some(Intent::CancelOperation(target)) => {
+                        self.activity_failure = Some(Failure::Bus(Box::new(error)));
+                        if let Some(operation) = self
+                            .remote_operations
+                            .iter_mut()
+                            .find(|operation| operation.request_id == target)
+                        {
+                            operation.state = protocol::OperationState::Failed;
+                        }
+                    }
                     Some(Intent::ChangePassword) => {
                         if error.code.as_str() == "app.vault.invalid_password" {
                             self.security.submitting = false;

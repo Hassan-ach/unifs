@@ -156,3 +156,12 @@ user types the exact display identifier; a mismatch keeps the account and shows
 an error, and the panel is reused on the interrupted-onboarding surface. Master
 removal is allowed with a high-risk warning that it removes the vault entry
 point for every device.
+
+## 2026-11-30 — W9 operation details and cancellation
+
+**Decision:** Activity rows show View details, which opens the authoritative
+fields by `RequestId` (kind, state, progress, retained failure). Cancel is
+enabled for an active upload/download even when no local UI record exists,
+because the authoritative list is the source of truth. A failed cancel keeps
+the catalog message in Activity instead of discarding it; a successful cancel
+marks the authoritative row Cancelled.
