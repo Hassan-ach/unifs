@@ -10,6 +10,7 @@ pub mod ports;
 pub mod recovery_keys;
 pub mod shell;
 pub mod state;
+pub mod theme;
 pub mod unlock;
 
 pub use error::Error;
@@ -26,6 +27,7 @@ pub fn run(core: CoreHandle, ports: UiPorts) {
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(
         move |cx: &mut gpui_kit::App| {
             gpui_kit::init(cx);
+            theme::apply(cx);
             let _ = gpui_kit::open_window(window_options(), cx, move |window, cx| {
                 cx.new(|cx| Workspace::new(core, ports, window, cx))
             });
