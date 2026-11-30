@@ -69,6 +69,7 @@ use prelude::*;
 pub struct Workspace {
     bus: Bus,
     ports: UiPorts,
+    window_handle: gpui_kit::AnyWindowHandle,
     boot: BootModel,
     onboarding: Onboarding,
     create: Option<CreateVault>,
@@ -141,6 +142,7 @@ impl Workspace {
         let mut workspace = Self {
             bus: Bus::new(core, Arc::clone(ports.identifiers())),
             ports,
+            window_handle: window.window_handle(),
             boot: BootModel::default(),
             onboarding: Onboarding::default(),
             create: None,
@@ -282,10 +284,6 @@ impl Render for Workspace {
                 self.recovery_dialog_open = false;
                 window.close_dialog(cx);
             }
-        }
-        if self.recovery.is_some() && !self.recovery_dialog_open {
-            self.recovery_dialog_open = true;
-            self.open_recovery_dialog(window, cx);
         }
         let surface = self.boot.surface();
         if matches!(surface, BootSurface::Unlock) && self.unlock_focus_pending {

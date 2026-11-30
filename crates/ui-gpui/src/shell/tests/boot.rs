@@ -540,3 +540,26 @@ fn a_password_mismatch_keeps_the_create_form_without_submitting(cx: &mut TestApp
     })
     .expect("window");
 }
+
+#[gpui_kit::test]
+fn rendering_a_workspace_does_not_open_the_recovery_dialog(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "destination-title");
+
+    // Simulate the state an event handler would set, without running that handler.
+    cx.update(|cx| {
+        view.update(cx, |this, _| {
+            this.recovery = Some(crate::recovery_keys::RecoveryKeys::new(recovery_keys()));
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find("recovery-confirm").is_none(),
+                "render must not open the recovery dialog"
+            );
+        })
+        .expect("window");
+    });
+}

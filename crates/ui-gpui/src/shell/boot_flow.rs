@@ -258,6 +258,26 @@ impl Workspace {
         cx.notify();
     }
 
+    pub(crate) fn present_recovery_keys(
+        &mut self,
+        keys: protocol::RecoveryKeySet,
+        cx: &mut Context<Self>,
+    ) {
+        let dialog_keys = keys.clone();
+        self.recovery = Some(RecoveryKeys::new(keys));
+        self.recovery_close_requested = false;
+        self.recovery_dialog_open = false;
+        let confirming = false;
+        let failure = None;
+        let this = cx.entity().downgrade();
+        let window_handle = self.window_handle;
+        self.recovery_dialog_open = cx
+            .update_window(window_handle, |_, window, cx| {
+                build_recovery_dialog(window, cx, dialog_keys, confirming, failure, this.clone());
+            })
+            .is_ok();
+    }
+
     pub(crate) fn open_recovery_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(recovery) = self.recovery.as_ref() else {
             return;
@@ -266,44 +286,55 @@ impl Workspace {
         let confirming = recovery.is_confirming();
         let failure = recovery.failure().map(|failure| failure.message());
         let this = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, _window, _cx| {
-            let mut content = v_flex().gap_3().child(Alert::warning(
-                "recovery-warning",
-                "Save these five keys now. They will not be shown again.",
-            ));
-            for (index, key) in keys.keys().iter().enumerate() {
-                content = content.child(
-                    gpui_kit::component::h_flex()
-                        .gap_2()
-                        .child(Label::new(format!("Key {}", index + 1)))
-                        .child(
-                            Clipboard::new(("recovery-copy", index))
-                                .value(key.expose_secret().to_owned()),
-                        ),
-                );
-            }
-            if let Some(message) = failure {
-                content =
-                    content.child(Alert::error("recovery-error", SharedString::from(message)));
-            }
-            let confirm = Button::new("recovery-confirm")
-                .primary()
-                .label("I saved the keys")
-                .loading(confirming)
-                .disabled(confirming)
-                .on_click({
-                    let this = this.clone();
-                    move |_, _, cx| {
-                        let _ = this.update(cx, |this, cx| this.confirm_recovery_keys(cx));
-                    }
-                });
-            dialog
-                .title("Save your recovery keys")
-                .overlay_closable(false)
-                .keyboard(false)
-                .close_button(false)
-                .child(content)
-                .footer(gpui_kit::component::dialog::DialogFooter::new().gap_2().child(confirm))
-        });
+        build_recovery_dialog(window, cx, keys, confirming, failure, this);
+        self.recovery_dialog_open = true;
     }
+}
+
+fn build_recovery_dialog(
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+    keys: protocol::RecoveryKeySet,
+    confirming: bool,
+    failure: Option<&'static str>,
+    this: gpui_kit::WeakEntity<Workspace>,
+) {
+    window.open_dialog(cx, move |dialog, _window, _cx| {
+        let mut content = v_flex().gap_3().child(Alert::warning(
+            "recovery-warning",
+            "Save these five keys now. They will not be shown again.",
+        ));
+        for (index, key) in keys.keys().iter().enumerate() {
+            content = content.child(
+                gpui_kit::component::h_flex()
+                    .gap_2()
+                    .child(Label::new(format!("Key {}", index + 1)))
+                    .child(
+                        Clipboard::new(("recovery-copy", index))
+                            .value(key.expose_secret().to_owned()),
+                    ),
+            );
+        }
+        if let Some(message) = failure {
+            content = content.child(Alert::error("recovery-error", SharedString::from(message)));
+        }
+        let confirm = Button::new("recovery-confirm")
+            .primary()
+            .label("I saved the keys")
+            .loading(confirming)
+            .disabled(confirming)
+            .on_click({
+                let this = this.clone();
+                move |_, _, cx| {
+                    let _ = this.update(cx, |this, cx| this.confirm_recovery_keys(cx));
+                }
+            });
+        dialog
+            .title("Save your recovery keys")
+            .overlay_closable(false)
+            .keyboard(false)
+            .close_button(false)
+            .child(content)
+            .footer(gpui_kit::component::dialog::DialogFooter::new().gap_2().child(confirm))
+    });
 }

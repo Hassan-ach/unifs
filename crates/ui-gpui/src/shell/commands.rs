@@ -123,9 +123,10 @@ impl Workspace {
                         self.session_vault = Some(vault_id);
                         self.create = None;
                         self.boot.set_session(protocol::SessionState::Unlocked);
-                        self.recovery = recovery_keys.map(RecoveryKeys::new);
-                        self.recovery_close_requested = false;
-                        if self.recovery.is_none() {
+                        if let Some(keys) = recovery_keys {
+                            self.present_recovery_keys(keys, cx);
+                        } else {
+                            self.recovery = None;
                             self.recovery_dialog_open = false;
                         }
                     }
@@ -167,9 +168,7 @@ impl Workspace {
                         self.unlock.failure = None;
                         self.unlock_clear_pending = true;
                         if let Some(keys) = recovery_keys {
-                            self.recovery = Some(RecoveryKeys::new(keys));
-                            self.recovery_close_requested = false;
-                            self.recovery_dialog_open = false;
+                            self.present_recovery_keys(keys, cx);
                         }
                         self.boot.set_session(protocol::SessionState::Unlocked);
                     }
@@ -191,9 +190,10 @@ impl Workspace {
                         self.envelope_revision = Some(envelope_revision);
                         self.session_method = Some(method);
                         self.recovery_unlock = None;
-                        self.recovery = recovery_keys.map(RecoveryKeys::new);
-                        self.recovery_close_requested = false;
-                        if self.recovery.is_none() {
+                        if let Some(keys) = recovery_keys {
+                            self.present_recovery_keys(keys, cx);
+                        } else {
+                            self.recovery = None;
                             self.recovery_dialog_open = false;
                         }
                         self.boot.set_session(protocol::SessionState::Unlocked);
@@ -304,9 +304,7 @@ impl Workspace {
                         CommandResult::RecoveryKeysRegenerated { keys },
                     ) => {
                         self.finish_security("Recovery keys regenerated.");
-                        self.recovery = Some(RecoveryKeys::new(keys));
-                        self.recovery_close_requested = false;
-                        self.recovery_dialog_open = false;
+                        self.present_recovery_keys(keys, cx);
                     }
                     (
                         Some(Intent::RotateVaultKey),
@@ -315,9 +313,7 @@ impl Workspace {
                         self.envelope_revision = Some(envelope_revision);
                         self.finish_security("Vault key rotated.");
                         if let Some(keys) = recovery_keys {
-                            self.recovery = Some(RecoveryKeys::new(keys));
-                            self.recovery_close_requested = false;
-                            self.recovery_dialog_open = false;
+                            self.present_recovery_keys(keys, cx);
                         }
                     }
                     (
