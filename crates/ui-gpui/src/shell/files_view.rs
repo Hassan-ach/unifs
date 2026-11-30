@@ -284,6 +284,7 @@ impl Workspace {
         } else {
             view = view.child(DataTable::new(&self.files_table));
         }
+        view = view.child(self.render_flagged_summary());
         view.into_any_element()
     }
 }

@@ -151,7 +151,7 @@ fn an_unlocked_session_enters_the_workspace_with_no_unlock_event(cx: &mut TestAp
     wait_for_surface(cx, &core, handle, "destination-title");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("destination-title").value(), Some("Dashboard"));
+        assert_eq!(window.find("destination-title").value(), Some("Activity"));
     })
     .expect("window");
 }
@@ -583,7 +583,7 @@ fn a_welcome_screen_ignores_file_actions(cx: &mut TestAppContext) {
     .expect("window");
     cx.run_until_parked();
     assert!(
-        cx.update(|cx| view.read(cx).destination == Destination::Dashboard),
+        cx.update(|cx| view.read(cx).destination == Destination::Activity),
         "file actions must be gated by the boot surface"
     );
 }

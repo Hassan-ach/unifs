@@ -258,9 +258,9 @@ fn open_files_view(
     script_dashboard(core);
     core.script_query(listing);
     let (handle, view) = open_with_ports(cx, core, ports_with_dialogs(dialogs));
-    wait_for_surface(cx, core, handle, "dashboard-stat-accounts");
+    wait_for_surface(cx, core, handle, "activity-loaded");
     cx.update_window(handle, |_, window, cx| {
-        window.click("0-1", cx);
+        window.click("0-0", cx);
     })
     .expect("window");
     (handle, view)
@@ -272,7 +272,7 @@ fn open_security(
     script_boot(core, SessionState::Unlocked, vec![account()]);
     script_dashboard(core);
     let (handle, view) = open(cx, core);
-    wait_for_surface(cx, core, handle, "dashboard-stat-accounts");
+    wait_for_surface(cx, core, handle, "activity-loaded");
     cx.update_window(handle, |_, window, cx| {
         window.click("0-3", cx);
     })

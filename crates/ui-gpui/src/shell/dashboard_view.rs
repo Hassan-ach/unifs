@@ -2,142 +2,8 @@ use super::prelude::*;
 use super::Workspace;
 
 impl Workspace {
-    pub(crate) fn render_dashboard(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let mut view = v_flex().gap_4().p_6();
-        if self.dashboard.stats.is_none() && self.dashboard.failure.is_none() {
-            return view
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(Spinner::new())
-                        .child(Label::new("Loading dashboard")),
-                )
-                .into_any_element();
-        }
-        if let Some(failure) = self.dashboard.failure.as_ref() {
-            view =
-                view.child(Alert::error("dashboard-error", SharedString::from(failure.message())));
-        }
-        let accounts = self.boot.accounts().map_or(0, |accounts| accounts.len());
-        let used = self.dashboard.stats.as_ref().map_or_else(
-            || "-".to_owned(),
-            |stats| dashboard::format_bytes(stats.used_capacity_bytes),
-        );
-        let available = self
-            .dashboard
-            .stats
-            .as_ref()
-            .map_or_else(|| "-".to_owned(), |stats| dashboard::format_bytes(stats.available_bytes));
-        let copies = self
-            .dashboard
-            .copies
-            .or(self.recovery_present)
-            .map_or_else(|| "-".to_owned(), |(present, total)| format!("{present} of {total}"));
-        let encryption = self
-            .dashboard
-            .encryption
-            .map_or("-", |mode| match mode {
-                EncryptionMode::Plain => "Plain",
-                EncryptionMode::Encrypted => "Encrypted",
-            })
-            .to_owned();
-        view = view.child(
-            h_flex()
-                .gap_3()
-                .flex_wrap()
-                .child(self.tile(cx, "dashboard-stat-accounts", "Accounts", accounts.to_string()))
-                .child(self.tile(cx, "dashboard-stat-used", "Used", used))
-                .child(self.tile(cx, "dashboard-stat-available", "Available", available))
-                .child(self.tile(cx, "dashboard-stat-recovery", "Recovery copies", copies))
-                .child(self.tile(
-                    cx,
-                    "dashboard-stat-encryption",
-                    "Default protection",
-                    encryption,
-                )),
-        );
-        let recovery_incomplete = self
-            .dashboard
-            .copies
-            .or(self.recovery_present)
-            .is_some_and(|(present, total)| present < total);
-        if recovery_incomplete || self.recovery.is_some() {
-            view = view.child(
-                Button::new("dashboard-security-link")
-                    .outline()
-                    .label("Review recovery in Security")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.select(super::Destination::Security, cx);
-                    })),
-            );
-        }
-        if let Some(stats) = self.dashboard.stats.as_ref() {
-            let mut rows = v_flex().gap_2();
-            for (index, usage) in stats.accounts.iter().enumerate() {
-                let role = self
-                    .boot
-                    .accounts()
-                    .and_then(|accounts| {
-                        accounts.iter().find(|account| account.account_id == usage.account_id)
-                    })
-                    .map_or_else(|| "-".to_owned(), |account| format!("{:?}", account.role));
-                let capacity = usage.total_capacity_bytes.map_or_else(
-                    || dashboard::format_bytes(usage.used_capacity_bytes),
-                    |total| {
-                        format!(
-                            "{} of {}",
-                            dashboard::format_bytes(usage.used_capacity_bytes),
-                            dashboard::format_bytes(total)
-                        )
-                    },
-                );
-                rows = rows.child(
-                    h_flex()
-                        .id(("account-usage", index))
-                        .gap_3()
-                        .px_3()
-                        .py_2()
-                        .rounded(cx.theme().radius)
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .child(Label::new(usage.account_id.to_string()))
-                        .child(Label::new(role))
-                        .child(Label::new(capacity))
-                        .child(Label::new(format!(
-                            "{} reserved",
-                            dashboard::format_bytes(usage.reserved_bytes)
-                        ))),
-                );
-            }
-            if stats.accounts.is_empty() {
-                rows = rows.child(Label::new("No accounts are connected.").id("dashboard-empty"));
-            }
-            view =
-                view.child(Label::new("Per-account usage").id("dashboard-usage-title")).child(rows);
-        }
-        let mut flagged = v_flex().gap_2();
-        for (node_id, reason) in &self.dashboard.flagged {
-            flagged = flagged.child(
-                h_flex()
-                    .id(format!("flagged-{node_id}"))
-                    .test_support()
-                    .gap_3()
-                    .child(Label::new(node_id.to_string()))
-                    .child(
-                        Label::new(dashboard::flag_label(*reason))
-                            .id(format!("flagged-reason-{node_id}")),
-                    ),
-            );
-        }
-        if self.dashboard.flagged.is_empty() {
-            flagged = flagged.child(
-                Label::new(
-                    "No files were flagged in this session. Flags appear when a file is found changed at upload or access time.",
-                )
-                .id("dashboard-flagged-empty"),
-            );
-        }
+    /// Activity destination: authoritative operations only.
+    pub(crate) fn render_activity(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let now = self.ports.clock().now().unwrap_or(Timestamp { unix_ms: 0 });
         let mut activity = v_flex().gap_2();
         for operation in self.operations.iter().rev() {
@@ -178,14 +44,155 @@ impl Workspace {
             activity = activity.child(row);
         }
         if self.operations.is_empty() {
-            activity = activity
-                .child(Label::new("No operations in this session.").id("dashboard-activity-empty"));
+            activity =
+                activity.child(Label::new("No operations in this session.").id("activity-empty"));
         }
-        view.child(Label::new("Flagged files").id("dashboard-flagged-title"))
-            .child(flagged)
-            .child(Label::new("Activity").id("dashboard-activity-title"))
-            .child(activity)
-            .into_any_element()
+        let mut view = v_flex()
+            .gap_4()
+            .p_6()
+            .child(Label::new("Activity").id("activity-title"))
+            .child(activity);
+        if self.dashboard.stats.is_some() {
+            view = view.child(div().id("activity-loaded").test_support());
+        }
+        view.into_any_element()
+    }
+
+    /// Storage summary for the Accounts destination.
+    pub(crate) fn render_storage_summary(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let mut view = v_flex().gap_3();
+        if let Some(failure) = self.dashboard.failure.as_ref() {
+            view =
+                view.child(Alert::error("accounts-error", SharedString::from(failure.message())));
+        }
+        let accounts = self.boot.accounts().map_or(0, |accounts| accounts.len());
+        let used = self.dashboard.stats.as_ref().map_or_else(
+            || "-".to_owned(),
+            |stats| dashboard::format_bytes(stats.used_capacity_bytes),
+        );
+        let available = self
+            .dashboard
+            .stats
+            .as_ref()
+            .map_or_else(|| "-".to_owned(), |stats| dashboard::format_bytes(stats.available_bytes));
+        view = view.child(
+            h_flex()
+                .gap_3()
+                .flex_wrap()
+                .child(self.tile(cx, "accounts-stat-accounts", "Accounts", accounts.to_string()))
+                .child(self.tile(cx, "accounts-stat-used", "Used", used))
+                .child(self.tile(cx, "accounts-stat-available", "Available", available)),
+        );
+        if let Some(stats) = self.dashboard.stats.as_ref() {
+            let mut rows = v_flex().gap_2();
+            for (index, usage) in stats.accounts.iter().enumerate() {
+                let role = self
+                    .boot
+                    .accounts()
+                    .and_then(|accounts| {
+                        accounts.iter().find(|account| account.account_id == usage.account_id)
+                    })
+                    .map_or_else(|| "-".to_owned(), |account| format!("{:?}", account.role));
+                let capacity = usage.total_capacity_bytes.map_or_else(
+                    || dashboard::format_bytes(usage.used_capacity_bytes),
+                    |total| {
+                        format!(
+                            "{} of {}",
+                            dashboard::format_bytes(usage.used_capacity_bytes),
+                            dashboard::format_bytes(total)
+                        )
+                    },
+                );
+                rows = rows.child(
+                    h_flex()
+                        .id(("account-usage", index))
+                        .gap_3()
+                        .px_3()
+                        .py_2()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .child(Label::new(usage.account_id.to_string()))
+                        .child(Label::new(role))
+                        .child(Label::new(capacity))
+                        .child(Label::new(format!(
+                            "{} reserved",
+                            dashboard::format_bytes(usage.reserved_bytes)
+                        ))),
+                );
+            }
+            if stats.accounts.is_empty() {
+                rows = rows.child(Label::new("No accounts are connected.").id("accounts-empty"));
+            }
+            view =
+                view.child(Label::new("Per-account usage").id("accounts-usage-title")).child(rows);
+        }
+        let recovery_incomplete = self
+            .dashboard
+            .copies
+            .or(self.recovery_present)
+            .is_some_and(|(present, total)| present < total);
+        if recovery_incomplete || self.recovery.is_some() {
+            view = view.child(
+                Button::new("accounts-security-link")
+                    .outline()
+                    .label("Review recovery in Security")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.select(super::Destination::Security, cx);
+                    })),
+            );
+        }
+        view.into_any_element()
+    }
+
+    /// Recovery copies and default protection for the Security destination.
+    pub(crate) fn render_recovery_summary(&self) -> impl IntoElement {
+        let copies = self
+            .dashboard
+            .copies
+            .or(self.recovery_present)
+            .map_or_else(|| "-".to_owned(), |(present, total)| format!("{present} of {total}"));
+        let encryption = self
+            .dashboard
+            .encryption
+            .map_or("-", |mode| match mode {
+                EncryptionMode::Plain => "Plain",
+                EncryptionMode::Encrypted => "Encrypted",
+            })
+            .to_owned();
+        v_flex()
+            .gap_1()
+            .child(Label::new(format!("Recovery copies present: {copies}")).id("security-copies"))
+            .child(
+                Label::new(format!("Default protection: {encryption}")).id("security-encryption"),
+            )
+    }
+
+    /// Session-only flagged files, shown on the Drive destination.
+    pub(crate) fn render_flagged_summary(&self) -> impl IntoElement {
+        let mut flagged = v_flex().gap_2().p_4();
+        for (node_id, reason) in &self.dashboard.flagged {
+            flagged = flagged.child(
+                h_flex()
+                    .id(format!("flagged-{node_id}"))
+                    .test_support()
+                    .gap_3()
+                    .child(Label::new(node_id.to_string()))
+                    .child(
+                        Label::new(dashboard::flag_label(*reason))
+                            .id(format!("flagged-reason-{node_id}")),
+                    ),
+            );
+        }
+        if self.dashboard.flagged.is_empty() {
+            flagged = flagged.child(
+                Label::new(
+                    "No files were flagged in this session. Flags appear when a file is found changed at upload or access time.",
+                )
+                .id("drive-flagged-empty"),
+            );
+        }
+        v_flex().gap_2().child(Label::new("Flagged files").id("drive-flagged-title")).child(flagged)
     }
 
     pub(crate) fn tile(

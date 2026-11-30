@@ -4,8 +4,8 @@ gpui_kit::actions!(
     unifs_ui,
     [
         Quit,
-        ShowDashboard,
-        ShowFiles,
+        ShowActivity,
+        ShowDrive,
         ShowAccounts,
         ShowSecurity,
         ShowSettings,
@@ -27,8 +27,8 @@ pub(crate) fn menus() -> Vec<Menu> {
         ]),
         Menu::new("Edit").items([MenuItem::action("Search", Search)]),
         Menu::new("View").items([
-            MenuItem::action("Dashboard", ShowDashboard),
-            MenuItem::action("Files", ShowFiles),
+            MenuItem::action("Activity", ShowActivity),
+            MenuItem::action("Drive", ShowDrive),
             MenuItem::action("Accounts", ShowAccounts),
             MenuItem::action("Security", ShowSecurity),
             MenuItem::action("Settings", ShowSettings),

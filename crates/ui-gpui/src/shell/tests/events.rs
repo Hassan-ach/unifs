@@ -35,10 +35,10 @@ fn the_dashboard_lists_operations_with_a_cancel_action(cx: &mut TestAppContext) 
     let upload_id = core.commands().first().expect("command").0;
 
     cx.update_window(handle, |_, window, cx| {
-        window.click("0-0", cx);
+        window.click("0-1", cx);
     })
     .expect("window");
-    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    wait_for_surface(cx, &core, handle, "activity-title");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find(format!("activity-{upload_id}")).is_some());
@@ -280,7 +280,7 @@ fn ctrl_f_selects_files_and_focuses_the_search_field(cx: &mut TestAppContext) {
         entries: Vec::new(),
     })));
     let (handle, _view) = open(cx, &core);
-    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    wait_for_surface(cx, &core, handle, "destination-title");
     cx.update_window(handle, |_, window, cx| {
         window.press("ctrl-f", cx);
     })
@@ -385,7 +385,7 @@ fn lock_and_unlock_events_switch_the_surface_live(cx: &mut TestAppContext) {
     script_boot(&core, SessionState::Unlocked, vec![account()]);
     script_dashboard(&core);
     let (handle, _view) = open(cx, &core);
-    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    wait_for_surface(cx, &core, handle, "destination-title");
 
     core.send_event(GlobalEvent::VaultLocked);
     wait_for_surface(cx, &core, handle, "boot-unlock");

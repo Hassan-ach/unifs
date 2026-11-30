@@ -196,6 +196,7 @@ impl Workspace {
                     .child(actions),
             );
         }
+        view = view.child(self.render_storage_summary(cx));
         view.into_any_element()
     }
 }

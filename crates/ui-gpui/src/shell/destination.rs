@@ -3,8 +3,8 @@ use types::{EncryptionMode, RequestId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Destination {
-    Dashboard,
-    Files,
+    Drive,
+    Activity,
     Accounts,
     Security,
     Settings,
@@ -13,8 +13,8 @@ pub(crate) enum Destination {
 impl Destination {
     pub(crate) fn title(self) -> &'static str {
         match self {
-            Self::Dashboard => "Dashboard",
-            Self::Files => "Files",
+            Self::Drive => "Drive",
+            Self::Activity => "Activity",
             Self::Accounts => "Accounts",
             Self::Security => "Security",
             Self::Settings => "Settings",
@@ -23,8 +23,8 @@ impl Destination {
 
     pub(crate) fn icon(self) -> IconName {
         match self {
-            Self::Dashboard => IconName::LayoutDashboard,
-            Self::Files => IconName::FolderClosed,
+            Self::Drive => IconName::FolderClosed,
+            Self::Activity => IconName::LayoutDashboard,
             Self::Accounts => IconName::Users,
             Self::Security => IconName::ShieldCheck,
             Self::Settings => IconName::Settings,

@@ -148,7 +148,7 @@ impl Workspace {
             recovery_dialog_open: false,
             unlock,
             recovery_unlock: None,
-            destination: Destination::Dashboard,
+            destination: Destination::Activity,
             sync: SyncModel::default(),
             recovery_present: None,
             dashboard: Dashboard::default(),
@@ -193,7 +193,7 @@ impl Workspace {
 
     pub(crate) fn select(&mut self, destination: Destination, cx: &mut Context<Self>) {
         self.destination = destination;
-        if destination == Destination::Files {
+        if destination == Destination::Drive {
             self.ensure_files(cx);
         }
         cx.notify();
@@ -201,8 +201,8 @@ impl Workspace {
 
     pub(crate) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let menu = SidebarMenu::new()
-            .child(self.render_nav_item(Destination::Dashboard, cx))
-            .child(self.render_nav_item(Destination::Files, cx))
+            .child(self.render_nav_item(Destination::Drive, cx))
+            .child(self.render_nav_item(Destination::Activity, cx))
             .child(self.render_nav_item(Destination::Accounts, cx))
             .child(self.render_nav_item(Destination::Security, cx))
             .child(self.render_nav_item(Destination::Settings, cx));
@@ -259,8 +259,8 @@ impl Workspace {
 
     pub(crate) fn render_destination(&self, cx: &mut Context<Self>) -> impl IntoElement {
         match self.destination {
-            Destination::Dashboard => self.render_dashboard(cx).into_any_element(),
-            Destination::Files => self.render_files(cx),
+            Destination::Activity => self.render_activity(cx).into_any_element(),
+            Destination::Drive => self.render_files(cx),
             Destination::Accounts => self.render_accounts(cx),
             Destination::Security => self.render_security(cx),
             Destination::Settings => self.render_settings(cx),
@@ -306,14 +306,14 @@ impl Render for Workspace {
             .size_full()
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_this, _: &Quit, _, cx| cx.quit()))
-            .on_action(cx.listener(move |this, _: &ShowDashboard, _, cx| {
+            .on_action(cx.listener(move |this, _: &ShowActivity, _, cx| {
                 if workspace_ready {
-                    this.select(Destination::Dashboard, cx);
+                    this.select(Destination::Activity, cx);
                 }
             }))
-            .on_action(cx.listener(move |this, _: &ShowFiles, _, cx| {
+            .on_action(cx.listener(move |this, _: &ShowDrive, _, cx| {
                 if workspace_ready {
-                    this.select(Destination::Files, cx);
+                    this.select(Destination::Drive, cx);
                 }
             }))
             .on_action(cx.listener(move |this, _: &ShowAccounts, _, cx| {
@@ -335,7 +335,7 @@ impl Render for Workspace {
                 if !workspace_ready {
                     return;
                 }
-                this.select(Destination::Files, cx);
+                this.select(Destination::Drive, cx);
                 let handle = this.search.read(cx).focus_handle(cx);
                 window.focus(&handle, cx);
             }))
@@ -343,7 +343,7 @@ impl Render for Workspace {
                 if !workspace_ready {
                     return;
                 }
-                this.select(Destination::Files, cx);
+                this.select(Destination::Drive, cx);
                 this.begin_new_folder(window, cx);
             }))
             .on_action(cx.listener(move |this, _: &RenameSelected, window, cx| {

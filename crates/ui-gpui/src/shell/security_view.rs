@@ -157,6 +157,7 @@ impl Workspace {
     pub(crate) fn render_security(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let mut view =
             v_flex().gap_3().p_4().size_full().child(Label::new("Security").id("security-title"));
+        view = view.child(self.render_recovery_summary());
         if self.recovery.is_some() {
             view = view.child(
                 div()

@@ -93,7 +93,7 @@ impl Workspace {
                 self.mutation = None;
                 self.security = Security::default();
                 self.close_recovery_dialog(cx);
-                self.destination = Destination::Dashboard;
+                self.destination = Destination::Drive;
             }
             GlobalEvent::SyncStateChanged(payload) => {
                 if let Ok(now) = self.ports.clock().now() {

@@ -6,11 +6,11 @@ fn the_sidebar_switches_between_destinations(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::Unlocked, vec![account()]);
     let (handle, _view) = open(cx, &core);
-    wait_for_surface(cx, &core, handle, "destination-title");
+    wait_for_surface(cx, &core, handle, "activity-title");
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click("0-1", cx);
+        window.click("0-0", cx);
     })
     .expect("window");
     wait_for_surface(cx, &core, handle, "files-search");
@@ -21,33 +21,44 @@ fn the_sidebar_switches_between_destinations(cx: &mut TestAppContext) {
     .expect("window");
 }
 #[gpui_kit::test]
-fn the_dashboard_shows_stats_recovery_and_encryption(cx: &mut TestAppContext) {
+fn accounts_shows_storage_and_security_shows_recovery(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::Unlocked, vec![account()]);
     script_dashboard(&core);
     let (handle, _view) = open(cx, &core);
-    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    wait_for_surface(cx, &core, handle, "activity-loaded");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-2", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "accounts-title");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("dashboard-stat-accounts").value(), Some("1"));
-        assert_eq!(window.find("dashboard-stat-used").value(), Some("1.0 KiB"));
-        assert_eq!(window.find("dashboard-stat-available").value(), Some("3.0 KiB"));
-        assert_eq!(window.find("dashboard-stat-recovery").value(), Some("3 of 5"));
-        assert_eq!(window.find("dashboard-stat-encryption").value(), Some("Encrypted"));
-        assert!(window.try_find("dashboard-flagged-empty").is_some());
-        assert!(window.try_find("dashboard-security-link").is_some());
-        window.click("dashboard-security-link", cx);
+        assert_eq!(window.find("accounts-stat-accounts").value(), Some("1"));
+        assert_eq!(window.find("accounts-stat-used").value(), Some("1.0 KiB"));
+        assert_eq!(window.find("accounts-stat-available").value(), Some("3.0 KiB"));
+        assert!(window.try_find("accounts-security-link").is_some());
+        window.click("accounts-security-link", cx);
     })
     .expect("window");
     wait_for_surface(cx, &core, handle, "security-title");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("security-copies").value(), Some("Recovery copies present: 3 of 5"));
+        assert_eq!(
+            window.find("security-encryption").value(),
+            Some("Default protection: Encrypted")
+        );
+    })
+    .expect("window");
 }
 #[gpui_kit::test]
-fn a_flagged_file_event_reaches_the_dashboard(cx: &mut TestAppContext) {
+fn a_flagged_file_event_reaches_drive(cx: &mut TestAppContext) {
     let core = FakeCore::new();
     script_boot(&core, SessionState::Unlocked, vec![account()]);
     script_dashboard(&core);
     let (handle, view) = open(cx, &core);
-    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    wait_for_surface(cx, &core, handle, "activity-loaded");
 
     let file_id = types::NodeId::parse_str("22222222-2222-4222-8222-222222222222").expect("node");
     core.send_event(GlobalEvent::FileFlagged(protocol::FileFlagged {
@@ -58,8 +69,13 @@ fn a_flagged_file_event_reaches_the_dashboard(cx: &mut TestAppContext) {
     let flagged = cx.update(|cx| view.read(cx).dashboard.flagged.clone());
     assert_eq!(flagged, vec![(file_id, FlagReason::ProviderChecksumMismatch)]);
     cx.update_window(handle, |_, window, cx| {
+        window.click("0-0", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("dashboard-flagged-empty").is_none());
+        assert!(window.try_find("drive-flagged-empty").is_none());
         assert_eq!(
             window.find(format!("flagged-reason-{file_id}")).value(),
             Some("Checksum mismatch")
@@ -82,9 +98,9 @@ fn the_files_listing_shows_rows_and_navigates_into_a_folder(cx: &mut TestAppCont
         ],
     })));
     let (handle, view) = open(cx, &core);
-    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    wait_for_surface(cx, &core, handle, "activity-loaded");
     cx.update_window(handle, |_, window, cx| {
-        window.click("0-1", cx);
+        window.click("0-0", cx);
     })
     .expect("window");
     wait_for_files(cx, &core, handle, &view, 2);
@@ -122,9 +138,9 @@ fn searching_from_the_files_screen_shows_the_result_set(cx: &mut TestAppContext)
         entries: Vec::new(),
     })));
     let (handle, _view) = open(cx, &core);
-    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    wait_for_surface(cx, &core, handle, "activity-loaded");
     cx.update_window(handle, |_, window, cx| {
-        window.click("0-1", cx);
+        window.click("0-0", cx);
     })
     .expect("window");
     wait_for_value(cx, &core, handle, "files-breadcrumb", "My files");
@@ -160,9 +176,9 @@ fn a_stale_folder_reply_does_not_replace_newer_entries(cx: &mut TestAppContext) 
         entries: vec![node(file_id, "Report.txt", NodeKind::File)],
     })));
     let (handle, view) = open(cx, &core);
-    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    wait_for_surface(cx, &core, handle, "activity-loaded");
     cx.update_window(handle, |_, window, cx| {
-        window.click("0-1", cx);
+        window.click("0-0", cx);
     })
     .expect("window");
     wait_for_files(cx, &core, handle, &view, 1);
@@ -199,9 +215,9 @@ fn a_non_transfer_operation_does_not_offer_cancel(cx: &mut TestAppContext) {
         entries: Vec::new(),
     })));
     let (handle, _view) = open(cx, &core);
-    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    wait_for_surface(cx, &core, handle, "activity-loaded");
     cx.update_window(handle, |_, window, cx| {
-        window.click("0-1", cx);
+        window.click("0-0", cx);
     })
     .expect("window");
     wait_for_value(cx, &core, handle, "files-breadcrumb", "My files");
@@ -248,9 +264,9 @@ fn creating_a_folder_submits_the_parent_and_name(cx: &mut TestAppContext) {
     })));
     let folder_id = NodeId::parse_str("44444444-4444-4444-8444-444444444444").expect("folder");
     let (handle, view) = open(cx, &core);
-    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    wait_for_surface(cx, &core, handle, "activity-loaded");
     cx.update_window(handle, |_, window, cx| {
-        window.click("0-1", cx);
+        window.click("0-0", cx);
     })
     .expect("window");
     wait_for_value(cx, &core, handle, "files-breadcrumb", "My files");
@@ -312,9 +328,9 @@ fn renaming_the_selected_row_prefills_and_submits_the_name(cx: &mut TestAppConte
         entries: vec![node(file_id, "Report.txt", NodeKind::File)],
     })));
     let (handle, view) = open(cx, &core);
-    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    wait_for_surface(cx, &core, handle, "activity-loaded");
     cx.update_window(handle, |_, window, cx| {
-        window.click("0-1", cx);
+        window.click("0-0", cx);
     })
     .expect("window");
     wait_for_files(cx, &core, handle, &view, 1);
@@ -382,9 +398,9 @@ fn deleting_the_selected_row_requires_naming_it_first(cx: &mut TestAppContext) {
         entries: vec![node(file_id, "Report.txt", NodeKind::File)],
     })));
     let (handle, view) = open(cx, &core);
-    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    wait_for_surface(cx, &core, handle, "activity-loaded");
     cx.update_window(handle, |_, window, cx| {
-        window.click("0-1", cx);
+        window.click("0-0", cx);
     })
     .expect("window");
     wait_for_files(cx, &core, handle, &view, 1);
@@ -442,9 +458,9 @@ fn moving_the_selected_row_uses_a_lazy_folder_picker(cx: &mut TestAppContext) {
     };
     core.script_query(root_listing());
     let (handle, view) = open(cx, &core);
-    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    wait_for_surface(cx, &core, handle, "activity-loaded");
     cx.update_window(handle, |_, window, cx| {
-        window.click("0-1", cx);
+        window.click("0-0", cx);
     })
     .expect("window");
     wait_for_files(cx, &core, handle, &view, 2);

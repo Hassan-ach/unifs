@@ -6,7 +6,7 @@ fn the_settings_screen_shows_session_info_and_sets_encryption(cx: &mut TestAppCo
     script_boot(&core, SessionState::Unlocked, vec![account()]);
     script_dashboard(&core);
     let (handle, view) = open(cx, &core);
-    wait_for_surface(cx, &core, handle, "dashboard-stat-accounts");
+    wait_for_surface(cx, &core, handle, "destination-title");
     cx.update_window(handle, |_, window, cx| {
         window.click("0-4", cx);
     })
