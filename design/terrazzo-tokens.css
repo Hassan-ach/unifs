@@ -1,0 +1,112 @@
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: terrazzo (off-white) · redesign: full · scope: app · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R5 V4 · weakest: execution across 67 honest states; shared components and geometry checks */
+/* Hallmark · waive 1 · exported PNG previews use local stand-in faces; target families name the static assets bundled in W1a */
+/* Hallmark · dismissed 41 · primaryInk pairs with primary, not surface */
+/* Theme · Light */
+:root {
+  --color-canvas: #F5F1EB;
+  --color-window: #FEFDFB;
+  --color-sidebar: #E9E4DC;
+  --color-surface: #FEFDFB;
+  --color-surface2: #E9E4DC;
+  --color-input: #FEFDFB;
+  --color-foreground: #0F0D0B;
+  --color-muted: #5C5753;
+  --color-border: #C5C0B8;
+  --color-borderstrong: #757068;
+  --color-controlborder: #757068;
+  --color-primary: #0F0D0B;
+  --color-primaryhover: #292624;
+  --color-primaryink: #F5F1EB;
+  --color-selection: #F6DBCF;
+  --color-focus: #AA3606;
+  --color-success: #315C49;
+  --color-successbg: #E4ECE6;
+  --color-warning: #A33A17;
+  --color-warningforeground: #A33A17;
+  --color-warningbg: #F6DBCF;
+  --color-danger: #8F332B;
+  --color-dangerbg: #F3DEDA;
+  --color-info: #4A4842;
+  --color-infobg: #E9E4DC;
+  --color-overlay: rgba(15, 13, 11, 0.60);
+  --color-shadow: #DBD5CC;
+  --number-space2: 2px;
+  --number-space4: 4px;
+  --number-space8: 8px;
+  --number-space12: 12px;
+  --number-space16: 16px;
+  --number-space24: 24px;
+  --number-space32: 32px;
+  --number-space40: 40px;
+  --number-radiussm: 0px;
+  --number-radiusmd: 0px;
+  --number-radiuslg: 0px;
+  --number-radiusxl: 0px;
+  --number-controlh: 32px;
+  --number-controlhlg: 40px;
+  --number-typebody: 14px;
+  --number-typelabel: 12px;
+  --number-typetitle: 20px;
+  --number-typedisplay: 30px;
+  --string-font: "Onest";
+  --string-mono: "JetBrains Mono";
+  --string-display: "Syne";
+  --font-display: "Syne";
+  --font-body: "Onest";
+  --font-outlier: "JetBrains Mono";
+}
+/* Theme · Dark */
+[data-theme="Dark"] {
+  --color-canvas: #0B0907;
+  --color-window: #14110F;
+  --color-sidebar: #100D0B;
+  --color-surface: #1B1714;
+  --color-surface2: #24201C;
+  --color-input: #171411;
+  --color-foreground: #F5F1EA;
+  --color-muted: #B8B0A6;
+  --color-border: #4A443D;
+  --color-borderstrong: #827A70;
+  --color-controlborder: #827A70;
+  --color-primary: #F5F1EA;
+  --color-primaryhover: #E9E4DC;
+  --color-primaryink: #0F0D0B;
+  --color-selection: #4A241A;
+  --color-focus: #DF7752;
+  --color-success: #9FC0A8;
+  --color-successbg: #1E2C23;
+  --color-warning: #EF8A66;
+  --color-warningforeground: #EF8A66;
+  --color-warningbg: #4A241A;
+  --color-danger: #F1A397;
+  --color-dangerbg: #3A211E;
+  --color-info: #D8D0C5;
+  --color-infobg: #2B2722;
+  --color-overlay: rgba(0, 0, 0, 0.60);
+  --color-shadow: #0B0907;
+  --number-space2: 2px;
+  --number-space4: 4px;
+  --number-space8: 8px;
+  --number-space12: 12px;
+  --number-space16: 16px;
+  --number-space24: 24px;
+  --number-space32: 32px;
+  --number-space40: 40px;
+  --number-radiussm: 0px;
+  --number-radiusmd: 0px;
+  --number-radiuslg: 0px;
+  --number-radiusxl: 0px;
+  --number-controlh: 32px;
+  --number-controlhlg: 40px;
+  --number-typebody: 14px;
+  --number-typelabel: 12px;
+  --number-typetitle: 20px;
+  --number-typedisplay: 30px;
+  --string-font: "Onest";
+  --string-mono: "JetBrains Mono";
+  --string-display: "Syne";
+  --font-display: "Syne";
+  --font-body: "Onest";
+  --font-outlier: "JetBrains Mono";
+}
