@@ -1,0 +1,235 @@
+use super::*;
+
+#[tokio::test]
+async fn disconnect_and_reconnect_preserve_vault_records() {
+    let harness = common::build_harness();
+    let first = harness.submit_and_wait(connect_command()).await;
+    let account_id = match common::completed(&first) {
+        CommandResult::AccountConnected { account } => account.account_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.submit_and_wait(create_command()).await;
+    let events = harness.submit_and_wait(Command::DisconnectAccount { account_id }).await;
+    assert!(matches!(common::completed(&events), CommandResult::AccountDisconnected { .. }));
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    assert_eq!(accounts[0].account_id, account_id);
+    assert_eq!(accounts[0].status, types::AccountStatus::Disconnected);
+    let events = harness.submit_and_wait(reconnect_command(account_id)).await;
+    match common::completed(&events) {
+        CommandResult::AccountConnected { account } => {
+            assert_eq!(account.account_id, account_id);
+            assert_eq!(account.status, types::AccountStatus::Active);
+        }
+        other => panic!("unexpected result {other:?}"),
+    }
+}
+#[tokio::test]
+async fn an_unused_secondary_account_can_be_removed() {
+    let harness = common::build_harness();
+    let first = harness.submit_and_wait(connect_command()).await;
+    let master = match common::completed(&first) {
+        CommandResult::AccountConnected { account } => account.account_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let second = harness.submit_and_wait(connect_command()).await;
+    let removable = match common::completed(&second) {
+        CommandResult::AccountConnected { account } => account.account_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.submit_and_wait(create_command()).await;
+    let events = harness.submit_and_wait(Command::RemoveAccount { account_id: removable }).await;
+    assert!(matches!(common::completed(&events), CommandResult::AccountRemoved { .. }));
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    assert_eq!(accounts.len(), 1);
+    assert_eq!(accounts[0].account_id, master);
+}
+#[test]
+fn builder_rejects_incomplete_or_invalid_configuration() {
+    let harness = common::build_harness();
+    let _ = harness;
+    assert_eq!(
+        app::UnifsAppBuilder::new().with_bus_capacity(0, 1, 1).build().err().unwrap().code(),
+        "app.config.bus"
+    );
+    assert_eq!(
+        app::UnifsAppBuilder::new()
+            .with_gdrive(provider_gdrive::GDriveConfig::new("", ""))
+            .build()
+            .err()
+            .unwrap()
+            .code(),
+        "app.config.gdrive"
+    );
+}
+#[tokio::test]
+async fn cancelling_a_queued_operation_stops_it_before_it_runs() {
+    let harness = ready_harness().await;
+    harness.files.put("/in/large.bin", &vec![7u8; 100_000]);
+    harness.files.put("/in/queued.bin", b"queued");
+    let first = harness.submit(Command::UploadFiles {
+        parent_id: root_id(),
+        paths: vec![PathBuf::from("/in/large.bin")],
+        encryption: None,
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    let queued_id = harness.request_id();
+    let second = harness.submit_with_id(
+        queued_id,
+        Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/queued.bin")],
+            encryption: None,
+        },
+    );
+    let cancelled =
+        harness.submit_and_wait(Command::CancelOperation { target_request_id: queued_id }).await;
+    assert!(matches!(common::completed(&cancelled), CommandResult::OperationCancelled { .. }));
+    let first_events = harness.wait(first).await;
+    assert!(matches!(common::completed(&first_events), CommandResult::UploadCompleted { .. }));
+    let second_events = harness.wait(second).await;
+    assert_eq!(common::failed(&second_events).code.as_str(), "app.operation.cancelled");
+    let cancelled_state = match harness.query(Query::GetOperations).await {
+        QueryReply::Ok(QueryResult::Operations(list)) => list
+            .operations
+            .into_iter()
+            .find(|operation| operation.request_id == queued_id)
+            .map(|operation| operation.state),
+        other => panic!("unexpected reply {other:?}"),
+    };
+    assert_eq!(cancelled_state, Some(protocol::OperationState::Cancelled));
+}
+#[tokio::test]
+async fn interrupted_delete_resumes_after_database_restart() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.files.put("/in/restart.txt", b"delete me after restart");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/restart.txt")],
+            encryption: None,
+        })
+        .await;
+    let file = match common::completed(&upload) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    let credentials = harness
+        .credstore
+        .load(&CredentialSlot::oauth_account(vault_id, accounts[0].account_id))
+        .unwrap()
+        .unwrap();
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "delete_object", "provider.transient", None)
+        .unwrap();
+    let failed = harness.submit_and_wait(Command::Delete { node_id: file }).await;
+    assert_eq!(common::failed(&failed).kind, types::ErrorKind::Transient);
+    let restarted = harness.restart(path.clone(), 0);
+    drop(harness);
+    let unlocked = restarted.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+    let report = restarted.app.recover_interrupted().await.unwrap();
+    assert_eq!(report.deletes_resumed, 1);
+    match restarted.query(Query::ListFolder { parent_id: root_id() }).await {
+        QueryReply::Ok(QueryResult::FolderListing(listing)) => assert!(listing.entries.is_empty()),
+        other => panic!("unexpected reply {other:?}"),
+    }
+    drop(restarted);
+    let database = db::Database::open(&path).unwrap();
+    let journals = database.journal_entries(Some(db::JournalKind::Delete)).unwrap();
+    assert!(journals.iter().all(|entry| entry.state == db::JournalState::Applied));
+}
+#[tokio::test]
+async fn interrupted_upload_journal_rolls_back_after_database_restart() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.files.put("/in/source.txt", b"a durable upload source");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/source.txt")],
+            encryption: None,
+        })
+        .await;
+    let file = match common::completed(&upload) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let restarted = harness.restart(path.clone(), 0);
+    drop(harness);
+    let interrupted_file = NodeId::from_uuid(Uuid::new_v4());
+    let operation = storage::OperationId::from_bytes([31u8; 16]);
+    let request_id = RequestId::from_uuid(Uuid::from_bytes(*operation.as_bytes()));
+    let now = Timestamp { unix_ms: common::START_MS + 10 };
+    let part_id;
+    let part_account;
+    {
+        let mut database = db::Database::open(&path).unwrap();
+        let parts = database.parts(file).unwrap();
+        let part = parts[0].clone();
+        part_id = part.provider_object_id.clone();
+        part_account = part.account_id;
+        let plan = storage::PlacementPlan {
+            stored_size: part.byte_length,
+            parts: vec![storage::PartPlan {
+                part_index: part.part_index,
+                byte_offset: part.byte_offset,
+                byte_length: part.byte_length,
+                account_id: part.account_id,
+            }],
+        };
+        let mut journal = storage::UploadJournal::start(operation, interrupted_file, &plan, now);
+        journal.state = storage::UploadState::Uploading;
+        journal.parts[0].provider_object_id = Some(part.provider_object_id.clone());
+        journal.parts[0].confirmed_offset = part.byte_length;
+        journal.parts[0].provider_hash = part.provider_hash.clone();
+        journal.parts[0].app_hash = part.app_hash.clone();
+        journal.parts[0].provider_modified_at = Some(part.provider_modified_at.clone());
+        journal.parts[0].status = types::PartStatus::Verified;
+        let record = storage::JournalRecord::Upload(journal);
+        let payload = app::encode_storage_journal(&record).unwrap();
+        database.append_journal(request_id, db::JournalKind::Upload, &payload, now).unwrap();
+        database.reserve(request_id, part.account_id, part.byte_length).unwrap();
+    }
+    let unlocked = restarted.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+    let report = restarted.app.recover_interrupted().await.unwrap();
+    assert_eq!(report.uploads_rolled_back, 1);
+    let again = restarted.app.recover_interrupted().await.unwrap();
+    assert_eq!(again.uploads_rolled_back, 0);
+    let database = db::Database::open(&path).unwrap();
+    assert!(database.reservations().unwrap().is_empty());
+    let entry = database.journal_entry(request_id).unwrap().unwrap();
+    assert_eq!(entry.state, db::JournalState::Applied);
+    drop(database);
+    let credentials = restarted
+        .credstore
+        .load(&CredentialSlot::oauth_account(vault_id, part_account))
+        .unwrap()
+        .unwrap();
+    let provider = restarted.factory.restore(credentials.as_bytes()).unwrap();
+    provider.stat(&part_id).await.expect("a committed part must survive the rollback");
+}

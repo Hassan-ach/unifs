@@ -1,0 +1,336 @@
+use super::*;
+
+#[tokio::test]
+async fn account_connection_uses_the_auth_host_and_credential_store() {
+    let harness = common::build_harness();
+    let events = harness.submit_and_wait(connect_command()).await;
+    match common::completed(&events) {
+        CommandResult::AccountConnected { account } => {
+            assert_eq!(account.provider, ProviderId::Gdrive);
+            assert_eq!(account.status, types::AccountStatus::Active);
+        }
+        other => panic!("unexpected result {other:?}"),
+    }
+    assert!(harness.credstore.probe().is_ok());
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    assert_eq!(accounts.len(), 1);
+    assert_eq!(accounts[0].status, types::AccountStatus::Active);
+    assert_eq!(accounts[0].role, types::AccountRole::Secondary);
+}
+#[tokio::test]
+async fn a_connected_account_is_pending_again_after_restart() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 1);
+    let connected = harness.submit_and_wait(connect_command()).await;
+    let account_id = match common::completed(&connected) {
+        protocol::CommandResult::AccountConnected { account } => account.account_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let before = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    assert_eq!(before.len(), 1);
+
+    let restarted = harness.restart(path, 1);
+    let after = match restarted.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].account_id, account_id);
+    match restarted.query(Query::GetSessionState).await {
+        QueryReply::Ok(QueryResult::SessionState(report)) => {
+            assert_eq!(report.state, SessionState::NoVault);
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+    let created = restarted.submit_and_wait(create_command()).await;
+    assert!(matches!(common::completed(&created), protocol::CommandResult::VaultCreated { .. }));
+}
+#[tokio::test]
+async fn restarting_before_vault_creation_keeps_master_selection_deterministic() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 1);
+    for _ in 0..2 {
+        let connected = harness.submit_and_wait(connect_command()).await;
+        assert!(matches!(
+            common::completed(&connected),
+            protocol::CommandResult::AccountConnected { .. }
+        ));
+    }
+
+    let restarted = harness.restart(path.clone(), 1);
+    let created = restarted.submit_and_wait(create_command()).await;
+    assert!(matches!(common::completed(&created), protocol::CommandResult::VaultCreated { .. }));
+
+    let accounts = match restarted.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    let master = accounts
+        .iter()
+        .find(|account| account.role == types::AccountRole::Master)
+        .expect("master account");
+    let stored = db::Database::open(&path).unwrap().accounts().unwrap();
+    assert_eq!(master.account_id, stored[0].account_id);
+}
+#[tokio::test]
+async fn vault_creation_persists_the_vault_and_recovery_set() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    let events = harness.submit_and_wait(create_command()).await;
+    match common::completed(&events) {
+        CommandResult::VaultCreated { encryption_default, recovery_keys, .. } => {
+            assert_eq!(*encryption_default, EncryptionMode::Plain);
+            assert!(recovery_keys
+                .as_ref()
+                .is_some_and(|keys| { keys.keys().iter().all(|key| !key.is_empty()) }));
+        }
+        other => panic!("unexpected result {other:?}"),
+    }
+    match harness.query(Query::GetRecoveryStatus).await {
+        QueryReply::Ok(QueryResult::RecoveryStatus(status)) => {
+            assert_eq!(status.copies_total, 5);
+            assert_eq!(status.copies_present, 5);
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    assert_eq!(accounts.len(), 1);
+    assert_eq!(accounts[0].role, types::AccountRole::Master);
+}
+#[tokio::test]
+async fn a_second_vault_creation_is_rejected() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let events = harness.submit_and_wait(create_command()).await;
+    let error = common::failed(&events);
+    assert_eq!(error.code.as_str(), "app.vault.exists");
+    assert_eq!(error.kind, types::ErrorKind::Conflict);
+}
+#[tokio::test]
+async fn unlock_accepts_the_password_and_rejects_a_wrong_one() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let events = harness.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    match common::completed(&events) {
+        CommandResult::VaultUnlocked { method, .. } => assert_eq!(*method, UnlockMethod::Password),
+        other => panic!("unexpected result {other:?}"),
+    }
+    let events = harness.submit_and_wait(unlock_command("wrong password")).await;
+    let error = common::failed(&events);
+    assert_eq!(error.code.as_str(), "app.vault.invalid_password");
+    assert_eq!(error.kind, types::ErrorKind::UserActionRequired);
+}
+#[tokio::test]
+async fn a_used_recovery_key_cannot_open_the_vault_again() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let key = match common::completed(&created) {
+        CommandResult::VaultCreated { recovery_keys, .. } => {
+            recovery_keys.as_ref().expect("the initial recovery set").keys()[0]
+                .expose_secret()
+                .to_owned()
+        }
+        other => panic!("unexpected result {other:?}"),
+    };
+    let first = harness
+        .submit_and_wait(Command::UnlockWithRecoveryKey {
+            recovery_key: SecretString::new(key.clone()),
+            new_password: SecretString::new(common::NEW_PASSWORD),
+        })
+        .await;
+    assert!(matches!(common::completed(&first), CommandResult::VaultUnlocked { .. }));
+    let confirmed = harness.submit_and_wait(Command::ConfirmRecoveryKeysSaved).await;
+    assert!(matches!(common::completed(&confirmed), CommandResult::RecoveryKeysConfirmed));
+    let second = harness
+        .submit_and_wait(Command::UnlockWithRecoveryKey {
+            recovery_key: SecretString::new(key),
+            new_password: SecretString::new(common::NEW_PASSWORD),
+        })
+        .await;
+    assert_eq!(common::failed(&second).code.as_str(), "app.recovery.copy_missing");
+}
+#[tokio::test]
+async fn a_regenerated_set_invalidates_the_previous_recovery_keys() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let old_key = match common::completed(&created) {
+        CommandResult::VaultCreated { recovery_keys, .. } => {
+            recovery_keys.as_ref().expect("the initial recovery set").keys()[0]
+                .expose_secret()
+                .to_owned()
+        }
+        other => panic!("unexpected result {other:?}"),
+    };
+    let regenerated = harness
+        .submit_and_wait(Command::RegenerateRecoveryKeys {
+            password: SecretString::new(common::PASSWORD),
+        })
+        .await;
+    assert!(matches!(
+        common::completed(&regenerated),
+        CommandResult::RecoveryKeysRegenerated { .. }
+    ));
+    let confirmed = harness.submit_and_wait(Command::ConfirmRecoveryKeysSaved).await;
+    assert!(matches!(common::completed(&confirmed), CommandResult::RecoveryKeysConfirmed));
+    let attempt = harness
+        .submit_and_wait(Command::UnlockWithRecoveryKey {
+            recovery_key: SecretString::new(old_key),
+            new_password: SecretString::new(common::NEW_PASSWORD),
+        })
+        .await;
+    assert_eq!(common::failed(&attempt).code.as_str(), "app.recovery.copy_missing");
+}
+#[tokio::test]
+async fn a_failed_recovery_upload_keeps_the_old_set_usable() {
+    use credstore::CredentialSlot;
+    let harness = common::build_harness();
+    let connected = harness.submit_and_wait(connect_command()).await;
+    let account_id = match common::completed(&connected) {
+        CommandResult::AccountConnected { account } => account.account_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let created = harness.submit_and_wait(create_command()).await;
+    let (vault_id, old_key) = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, recovery_keys, .. } => (
+            *vault_id,
+            recovery_keys.as_ref().expect("the initial set").keys()[0].expose_secret().to_owned(),
+        ),
+        other => panic!("unexpected result {other:?}"),
+    };
+    let slot = CredentialSlot::oauth_account(vault_id, account_id);
+    let credentials = harness.credstore.load(&slot).unwrap().unwrap();
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "begin_upload", "provider.object_name.invalid", None)
+        .unwrap();
+    let regenerated = harness
+        .submit_and_wait(Command::RegenerateRecoveryKeys {
+            password: SecretString::new(common::PASSWORD),
+        })
+        .await;
+    assert_eq!(common::failed(&regenerated).code.as_str(), "provider.object_name.invalid");
+
+    let confirmed = harness.submit_and_wait(Command::ConfirmRecoveryKeysSaved).await;
+    assert_eq!(common::failed(&confirmed).code.as_str(), "app.operation.not_found");
+
+    let unlocked = harness
+        .submit_and_wait(Command::UnlockWithRecoveryKey {
+            recovery_key: SecretString::new(old_key),
+            new_password: SecretString::new(common::NEW_PASSWORD),
+        })
+        .await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+}
+#[tokio::test]
+async fn confirming_recovery_keys_without_a_pending_set_fails() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let events = harness.submit_and_wait(Command::ConfirmRecoveryKeysSaved).await;
+    assert_eq!(common::failed(&events).code.as_str(), "app.operation.not_found");
+}
+#[tokio::test]
+async fn password_change_replaces_the_envelope_wrap_only() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let events = harness
+        .submit_and_wait(Command::ChangePassword {
+            current_password: SecretString::new(common::PASSWORD),
+            new_password: SecretString::new(common::NEW_PASSWORD),
+        })
+        .await;
+    match common::completed(&events) {
+        CommandResult::PasswordChanged { envelope_revision } => assert_eq!(envelope_revision.0, 2),
+        other => panic!("unexpected result {other:?}"),
+    }
+    let old = harness.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    assert_eq!(common::failed(&old).code.as_str(), "app.vault.invalid_password");
+    let new = harness.submit_and_wait(unlock_command(common::NEW_PASSWORD)).await;
+    assert!(matches!(common::completed(&new), CommandResult::VaultUnlocked { .. }));
+}
+#[tokio::test]
+async fn recovery_keys_are_returned_once_and_open_the_vault() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let events = harness
+        .submit_and_wait(Command::RegenerateRecoveryKeys {
+            password: SecretString::new(common::PASSWORD),
+        })
+        .await;
+    let keys = match common::completed(&events) {
+        CommandResult::RecoveryKeysRegenerated { keys } => keys.clone(),
+        other => panic!("unexpected result {other:?}"),
+    };
+    assert!(!keys.keys()[0].expose_secret().is_empty());
+    assert!(!format!("{keys:?}").contains(keys.keys()[0].expose_secret()));
+    let confirmed = harness.submit_and_wait(Command::ConfirmRecoveryKeysSaved).await;
+    assert!(matches!(common::completed(&confirmed), CommandResult::RecoveryKeysConfirmed));
+    let recovery = keys.keys()[0].expose_secret().to_owned();
+    let events = harness
+        .submit_and_wait(Command::UnlockWithRecoveryKey {
+            recovery_key: SecretString::new(recovery),
+            new_password: SecretString::new(common::NEW_PASSWORD),
+        })
+        .await;
+    match common::completed(&events) {
+        CommandResult::VaultUnlocked { method, recovery_keys, .. } => {
+            assert_eq!(*method, UnlockMethod::RecoveryKey);
+            assert!(recovery_keys
+                .as_ref()
+                .is_some_and(|keys| { keys.keys().iter().all(|key| !key.is_empty()) }));
+        }
+        other => panic!("unexpected result {other:?}"),
+    }
+    match harness.query(Query::GetRecoveryStatus).await {
+        QueryReply::Ok(QueryResult::RecoveryStatus(status)) => {
+            assert_eq!(status.copies_present, 5);
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+}
+#[tokio::test]
+async fn vault_key_rotation_advances_the_key_and_envelope_versions() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let events = harness
+        .submit_and_wait(Command::RotateVaultKey { password: SecretString::new(common::PASSWORD) })
+        .await;
+    match common::completed(&events) {
+        CommandResult::VaultKeyRotated { key_version, envelope_revision, recovery_keys } => {
+            assert_eq!(key_version.0, 2);
+            assert_eq!(envelope_revision.0, 3);
+            assert!(recovery_keys
+                .as_ref()
+                .is_some_and(|keys| { keys.keys().iter().all(|key| !key.is_empty()) }));
+        }
+        other => panic!("unexpected result {other:?}"),
+    }
+    let second = harness
+        .submit_and_wait(Command::RotateVaultKey { password: SecretString::new(common::PASSWORD) })
+        .await;
+    match common::completed(&second) {
+        CommandResult::VaultKeyRotated { key_version, recovery_keys, .. } => {
+            assert_eq!(key_version.0, 3);
+            assert!(recovery_keys.is_some());
+        }
+        other => panic!("unexpected result {other:?}"),
+    }
+    let events = harness.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    assert!(matches!(common::completed(&events), CommandResult::VaultUnlocked { .. }));
+}
