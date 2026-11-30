@@ -142,8 +142,7 @@ impl Workspace {
                         if let Some(keys) = recovery_keys {
                             self.present_recovery_keys(keys, true, cx);
                         } else {
-                            self.recovery = None;
-                            self.recovery_dialog_open = false;
+                            self.drop_ui_key_copies(cx);
                         }
                     }
                     (Some(Intent::CreateVault), _) => {
@@ -161,8 +160,7 @@ impl Workspace {
                         if let Some(recovery) = self.recovery.as_mut() {
                             recovery.finish();
                         }
-                        self.recovery = None;
-                        self.close_recovery_dialog(cx);
+                        self.drop_ui_key_copies(cx);
                         self.boot.set_session(protocol::SessionState::Unlocked);
                     }
                     (Some(Intent::ConfirmRecoveryKeys | Intent::AcknowledgeRecoveryKeys), _) => {
@@ -213,8 +211,7 @@ impl Workspace {
                         if let Some(keys) = recovery_keys {
                             self.present_recovery_keys(keys, false, cx);
                         } else {
-                            self.recovery = None;
-                            self.recovery_dialog_open = false;
+                            self.drop_ui_key_copies(cx);
                         }
                         self.boot.set_session(protocol::SessionState::Unlocked);
                     }

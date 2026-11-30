@@ -5,6 +5,7 @@ mod accounts_view;
 mod actions;
 mod boot_flow;
 mod boot_render;
+mod close;
 mod commands;
 mod dashboard_view;
 mod destination;
@@ -76,6 +77,7 @@ pub struct Workspace {
     create: Option<CreateVault>,
     recovery: Option<RecoveryKeys>,
     recovery_dialog_open: bool,
+    close_warning_open: bool,
     unlock: Unlock,
     recovery_unlock: Option<RecoveryUnlock>,
     destination: Destination,
@@ -152,6 +154,7 @@ impl Workspace {
             create: None,
             recovery: None,
             recovery_dialog_open: false,
+            close_warning_open: false,
             unlock,
             recovery_unlock: None,
             destination: Destination::Activity,
@@ -187,6 +190,10 @@ impl Workspace {
         workspace.start_boot(cx);
         workspace.start_events(cx);
         workspace.focus_workspace(cx);
+        let this = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            this.update(cx, |this, cx| this.request_close(window, cx)).unwrap_or(true)
+        });
         workspace
     }
 
@@ -330,7 +337,7 @@ impl Render for Workspace {
         div()
             .size_full()
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(|_this, _: &Quit, _, cx| cx.quit()))
+            .on_action(cx.listener(|this, _: &Quit, window, cx| this.request_quit(window, cx)))
             .on_action(cx.listener(move |this, _: &ShowActivity, _, cx| {
                 if workspace_ready {
                     this.select(Destination::Activity, cx);

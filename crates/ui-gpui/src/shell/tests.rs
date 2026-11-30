@@ -286,6 +286,7 @@ fn open_security(
 }
 
 mod boot;
+mod close;
 mod events;
 mod files;
 mod settings;

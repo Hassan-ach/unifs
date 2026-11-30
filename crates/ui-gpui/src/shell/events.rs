@@ -88,17 +88,13 @@ impl Workspace {
             GlobalEvent::VaultLocked => {
                 self.next_data_generation();
                 self.boot.set_session(protocol::SessionState::Locked);
-                self.clear_unlock_input(cx);
+                self.drop_ui_key_copies(cx);
                 self.focus_unlock_input(cx);
                 self.unlock.field_error = None;
                 self.unlock.failure = None;
-                self.recovery = None;
-                self.create = None;
-                self.recovery_unlock = None;
                 self.move_picker = None;
                 self.mutation = None;
                 self.security = Security::default();
-                self.close_recovery_dialog(cx);
                 self.destination = Destination::Drive;
             }
             GlobalEvent::SyncStateChanged(payload) => {
