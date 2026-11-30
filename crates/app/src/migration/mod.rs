@@ -1,165 +1,24 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use provider_api::{CancelFlag, MimeType, ObjectName, ProviderObjectId, StorageProvider};
+use provider_api::{CancelFlag, ObjectName, StorageProvider};
 use storage::{
-    plan_migration, HasherFactory, JournalStore, MigrationPart, MigrationSegment, RelocationEvent,
-    RelocationJournal, RelocationKind, Reservation, ReservationStore,
+    plan_migration, HasherFactory, JournalStore, MigrationPart, RelocationEvent, RelocationJournal,
+    RelocationKind, Reservation, ReservationStore,
 };
-use types::{
-    AccountId, CloudObjectName, NodeId, PartIndex, PartRecord, PartStatus, RequestId, VaultOp,
-};
+use types::{AccountId, NodeId, PartRecord, RequestId, VaultOp};
 
 use crate::commit::{commit_ops, now};
 use crate::error::AppError;
 use crate::state::CoreState;
 use crate::storage_adapters::{account_spaces, DbStoragePorts};
 
-const MIGRATION_TAG: u8 = 4;
+mod naming;
+mod segment_upload;
 
-fn transaction(request_id: RequestId, file_id: NodeId) -> storage::OperationId {
-    crate::ids::operation_id(request_id, file_id, MIGRATION_TAG)
-}
-
-pub(crate) fn object_name(
-    operation: storage::OperationId,
-    index: u32,
-) -> Result<CloudObjectName, AppError> {
-    let mut bytes = *operation.as_bytes();
-    let mixed = (u64::from(index)).to_le_bytes();
-    for (slot, byte) in bytes.iter_mut().take(8).zip(mixed.iter()) {
-        *slot ^= byte;
-    }
-    Ok(CloudObjectName::from_bytes(bytes))
-}
-
-struct SegmentUpload<'a> {
-    segment: &'a MigrationSegment,
-    session: Box<dyn provider_api::UploadSession>,
-    piece: u64,
-    buffer: Vec<u8>,
-    sent: u64,
-    md5: storage::Md5Hasher,
-    app: Box<dyn storage::StoredHasher>,
-    cancel: &'a CancelFlag,
-    cloud_name: CloudObjectName,
-}
-
-impl<'a> SegmentUpload<'a> {
-    async fn begin(
-        destination: &dyn StorageProvider,
-        segment: &'a MigrationSegment,
-        name: ObjectName,
-        cloud_name: CloudObjectName,
-        piece_size: u32,
-        cancel: &'a CancelFlag,
-    ) -> Result<Self, AppError> {
-        let location = destination.ensure_location(provider_api::LocationKind::Data).await?;
-        let capabilities = destination.capabilities()?;
-        let mime = MimeType::from_bytes(b"application/octet-stream").map_err(AppError::Provider)?;
-        let session =
-            destination.begin_upload(&location, &name, segment.byte_length, &mime).await?;
-        let alignment = capabilities.piece_alignment.max(1);
-        let piece = (u64::from(piece_size) / alignment).max(1) * alignment;
-        Ok(Self {
-            segment,
-            session,
-            piece,
-            buffer: Vec::new(),
-            sent: 0,
-            md5: storage::Md5Hasher::new(),
-            app: storage::Blake3HasherFactory.hasher(),
-            cancel,
-            cloud_name,
-        })
-    }
-
-    async fn push(&mut self, bytes: &[u8]) -> Result<(), AppError> {
-        self.md5.update(bytes);
-        self.app.update(bytes);
-        self.buffer.extend_from_slice(bytes);
-        while u64::try_from(self.buffer.len()).unwrap_or(u64::MAX) >= self.piece {
-            let length = usize::try_from(self.piece)
-                .map_err(|_| AppError::Storage(storage::Error::InvalidLayout))?;
-            self.send(length).await?;
-        }
-        Ok(())
-    }
-
-    async fn send(&mut self, length: usize) -> Result<(), AppError> {
-        if self.cancel.is_cancelled() {
-            return Err(AppError::OperationCancelled);
-        }
-        let piece =
-            self.buffer.get(..length).ok_or(AppError::Storage(storage::Error::InvalidLayout))?;
-        let confirmed = self.session.send_piece(self.sent, piece, self.cancel).await?;
-        let expected = self
-            .sent
-            .checked_add(u64::try_from(length).unwrap_or(u64::MAX))
-            .ok_or(AppError::Storage(storage::Error::InvalidLayout))?;
-        if confirmed != expected {
-            return Err(AppError::Storage(storage::Error::OffsetMismatch {
-                expected,
-                actual: confirmed,
-            }));
-        }
-        self.sent = confirmed;
-        self.buffer.drain(..length);
-        Ok(())
-    }
-
-    async fn finish(mut self) -> Result<PartRecord, AppError> {
-        let pending = self.buffer.len();
-        if pending > 0 {
-            self.send(pending).await?;
-        }
-        if self.sent != self.segment.byte_length {
-            return Err(AppError::Storage(storage::Error::DownloadShort {
-                expected: self.segment.byte_length,
-                actual: self.sent,
-            }));
-        }
-        let info = self.session.finish().await?;
-        if info.size != self.segment.byte_length {
-            return Err(AppError::Storage(storage::Error::ProviderSizeMismatch {
-                expected: self.segment.byte_length,
-                actual: info.size,
-            }));
-        }
-        let expected_md5 = self.md5.finish();
-        if let Some(checksum) = &info.checksum {
-            if checksum != &expected_md5 {
-                return Err(AppError::Storage(storage::Error::ChecksumMismatch));
-            }
-        }
-        let provider_object_id =
-            ProviderObjectId::parse_bytes(&info.provider_object_id).map_err(AppError::Types)?;
-        let app_hash = self.app.finish();
-        Ok(PartRecord {
-            file_id: self.segment.file_id,
-            part_index: PartIndex(0),
-            byte_offset: self.segment.byte_offset,
-            byte_length: self.segment.byte_length,
-            account_id: self.segment.account_id,
-            provider_object_id,
-            cloud_object_name: self.cloud_name,
-            provider_hash: info.checksum,
-            app_hash: Some(app_hash),
-            provider_modified_at: info.modified_at,
-            status: PartStatus::Verified,
-        })
-    }
-}
-
-fn merge_parts(kept: &[PartRecord], migrated: &[PartRecord]) -> Result<Vec<PartRecord>, AppError> {
-    let mut parts: Vec<PartRecord> = kept.to_vec();
-    parts.extend_from_slice(migrated);
-    parts.sort_by_key(|part| (part.byte_offset, part.account_id));
-    for (index, part) in parts.iter_mut().enumerate() {
-        part.part_index = PartIndex(u32::try_from(index).map_err(|_| AppError::InvalidErrorCode)?);
-    }
-    Ok(parts)
-}
+pub(crate) use naming::object_name;
+use naming::{merge_parts, transaction};
+use segment_upload::SegmentUpload;
 
 pub(crate) async fn remove_secondary(
     state: &mut CoreState,
