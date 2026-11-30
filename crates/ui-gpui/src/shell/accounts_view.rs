@@ -32,6 +32,7 @@ impl Workspace {
 
     pub(crate) fn connect_more(&mut self, cx: &mut Context<Self>) {
         self.accounts_failure = None;
+        self.accounts_notice = None;
         self.submit(
             Command::ConnectAccount { provider: self.ports.provider(), reconnect_account_id: None },
             Intent::ConnectMoreAccount,
@@ -133,20 +134,34 @@ impl Workspace {
 
     pub(crate) fn render_accounts(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let accounts = self.boot.accounts().unwrap_or(&[]);
+        let mut actions = h_flex().gap_2().child(
+            Button::new("accounts-connect")
+                .label("Connect account")
+                .loading(self.onboarding.is_connecting())
+                .disabled(self.onboarding.is_connecting())
+                .on_click(cx.listener(|this, _, _, cx| this.connect_more(cx))),
+        );
+        if self.connect_request.is_some() {
+            actions = actions.child(
+                Button::new("accounts-cancel-connect")
+                    .outline()
+                    .label("Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_connect(cx))),
+            );
+        }
         let mut view = v_flex().gap_3().p_4().size_full().child(
             h_flex()
                 .justify_between()
                 .items_center()
                 .child(Label::new("Accounts").id("accounts-title"))
-                .child(
-                    Button::new("accounts-connect")
-                        .label("Connect account")
-                        .on_click(cx.listener(|this, _, _, cx| this.connect_more(cx))),
-                ),
+                .child(actions),
         );
         if let Some(failure) = self.accounts_failure.as_ref() {
             view =
                 view.child(Alert::error("accounts-error", SharedString::from(failure.message())));
+        }
+        if let Some(notice) = self.accounts_notice {
+            view = view.child(Label::new(notice).id("accounts-notice"));
         }
         if accounts.is_empty() {
             view = view.child(Label::new("No accounts are connected.").id("accounts-empty"));

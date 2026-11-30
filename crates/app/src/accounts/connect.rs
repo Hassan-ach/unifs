@@ -22,10 +22,19 @@ async fn authorize(
     let Some(factory) = state.factory.as_ref() else {
         return Err(AppError::GdriveNotConfigured);
     };
-    let host = ConnectHost::new(Arc::clone(&state.browser), cancel, Arc::clone(&state.clock));
+    let host =
+        ConnectHost::new(Arc::clone(&state.browser), cancel.clone(), Arc::clone(&state.clock));
     let account = factory.authorize(&host).await?;
+    // A cancel can land after the provider has finished authorizing but before
+    // the new credential and account are committed. Do not store either.
+    if cancel.is_cancelled() {
+        return Err(AppError::OperationCancelled);
+    }
     let (display, credentials, provider) = connected(account);
     let info = provider.account_info().await?;
+    if cancel.is_cancelled() {
+        return Err(AppError::OperationCancelled);
+    }
     Ok((display, credentials, provider, info))
 }
 
@@ -62,7 +71,10 @@ pub(crate) async fn connect(
 }
 
 async fn connect_new(state: &mut CoreState, cancel: CancelFlag) -> Result<CommandResult, AppError> {
-    let (display, credentials, _, info) = authorize(state, cancel).await?;
+    let (display, credentials, _, info) = authorize(state, cancel.clone()).await?;
+    if cancel.is_cancelled() {
+        return Err(AppError::OperationCancelled);
+    }
     let duplicate = state
         .accounts
         .values()
@@ -189,7 +201,10 @@ async fn reconnect(
             (slot, true)
         }
     };
-    let (display, credentials, _, info) = authorize(state, cancel).await?;
+    let (display, credentials, _, info) = authorize(state, cancel.clone()).await?;
+    if cancel.is_cancelled() {
+        return Err(AppError::OperationCancelled);
+    }
     let duplicate = state.db.accounts()?.iter().any(|record| {
         record.account_id != account_id
             && same_display_identifier(&record.display_identifier, &display)

@@ -44,23 +44,35 @@ impl Workspace {
 
     pub(crate) fn render_first_use(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let connecting = self.onboarding.is_connecting();
+        let mut actions = h_flex().gap_2().child(
+            Button::new("boot-connect")
+                .primary()
+                .label("Connect account")
+                .loading(connecting)
+                .disabled(connecting)
+                .on_click(cx.listener(|this, _, _, cx| this.connect_account(cx))),
+        );
+        if self.connect_request.is_some() {
+            actions = actions.child(
+                Button::new("boot-cancel-connect")
+                    .outline()
+                    .label("Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_connect(cx))),
+            );
+        }
         let mut view = centered()
             .child(Label::new("Welcome to Unifs").id("boot-first-use"))
             .child(
                 Label::new("Connect a storage account to create your encrypted vault.")
                     .id("boot-first-use-detail"),
             )
-            .child(
-                Button::new("boot-connect")
-                    .primary()
-                    .label("Connect account")
-                    .loading(connecting)
-                    .disabled(connecting)
-                    .on_click(cx.listener(|this, _, _, cx| this.connect_account(cx))),
-            );
+            .child(actions);
         if let Some(failure) = self.onboarding.failure() {
             view =
                 view.child(Alert::error("onboarding-error", SharedString::from(failure.message())));
+        }
+        if let Some(notice) = self.onboarding.notice() {
+            view = view.child(Label::new(notice).id("onboarding-notice"));
         }
         view
     }
@@ -72,17 +84,34 @@ impl Workspace {
                 Label::new("A storage account is connected, but no vault is ready yet.")
                     .id("boot-interrupted-detail"),
             )
-            .child(div().flex().gap_2().child(
-                Button::new("boot-create").primary().label("Create a new vault").on_click(
-                    cx.listener(|this, _, window, cx| {
-                        this.begin_create(window, cx);
-                    }),
-                ),
-            ))
+            .child({
+                let mut actions = h_flex().gap_2().child(
+                    Button::new("boot-create").primary().label("Create a new vault").on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.begin_create(window, cx);
+                        }),
+                    ),
+                );
+                if self.connect_request.is_some() {
+                    actions = actions.child(
+                        Button::new("boot-cancel-connect")
+                            .outline()
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel_connect(cx))),
+                    );
+                }
+                actions
+            })
             .child(self.render_boot_accounts(cx));
         if let Some(failure) = self.onboarding.failure() {
             view =
                 view.child(Alert::error("onboarding-error", SharedString::from(failure.message())));
+        }
+        if let Some(notice) = self.onboarding.notice() {
+            view = view.child(Label::new(notice).id("onboarding-notice"));
+        }
+        if let Some(notice) = self.accounts_notice {
+            view = view.child(Label::new(notice).id("onboarding-notice"));
         }
         if let Some(failure) = self.accounts_failure.as_ref() {
             view = view

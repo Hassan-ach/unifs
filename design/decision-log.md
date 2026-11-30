@@ -214,3 +214,24 @@ view-owned rows with stable `AccountId`/`RequestId` ids, while `RegisterRow`
 owns the shared ruled-row structure. Transfer progress and cancel remain in the
 existing operation rows. This keeps one owner per kit surface and avoids a
 second row implementation that could drift from the table.
+
+## 2026-11-30 — W0f correction: OAuth connect cancellation
+
+**Correction:** the earlier W0f note said OAuth cancellation was unimplemented
+because the backend cancel path was transfer-only. That was wrong: every
+command gets a `CancelFlag`, and `ConnectAccount` passes it into the provider
+authorization. The real gap was UI-only.
+
+**Decision:** the waiting surface that started a connect now offers Cancel
+(first use, interrupted onboarding, and Accounts connect/reconnect). Cancelling
+sends `CancelOperation` for that connect request, hides the control, and the
+cancelled terminal clears the wait with the neutral copy "Connection cancelled.
+Try again." instead of an error. Activity still offers Cancel only for
+upload/download.
+
+**Decision:** `authorize` now re-checks the cancel flag after the provider
+returns and after account-info lookup, and both `connect_new` and `reconnect`
+check it immediately after `authorize`, before storing credentials or
+committing the account. This closes the window where a cancel landed after the
+provider finished but before the account was stored. The regression test uses
+a factory that raises the flag at the end of `authorize`.

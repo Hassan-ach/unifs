@@ -27,11 +27,17 @@ impl Workspace {
                 });
                 self.push_task(task);
                 self.record_operation(request_id, &recorded);
+                if matches!(intent, Intent::ConnectAccount | Intent::ConnectMoreAccount) {
+                    self.connect_request = Some(request_id);
+                }
                 Some(request_id)
             }
             Err(failure) => {
                 match intent {
-                    Intent::ConnectAccount => self.onboarding.fail(failure),
+                    Intent::ConnectAccount => {
+                        self.connect_request = None;
+                        self.onboarding.fail(failure);
+                    }
                     Intent::CreateVault => {
                         if let Some(form) = self.create.as_mut() {
                             form.submitting = false;
@@ -53,9 +59,11 @@ impl Workspace {
                             form.failure = Some(failure);
                         }
                     }
-                    Intent::ConnectMoreAccount
-                    | Intent::DisconnectAccount(_)
-                    | Intent::RemoveAccount(_) => {
+                    Intent::ConnectMoreAccount => {
+                        self.connect_request = None;
+                        self.accounts_failure = Some(failure);
+                    }
+                    Intent::DisconnectAccount(_) | Intent::RemoveAccount(_) => {
                         self.accounts_failure = Some(failure);
                     }
                     Intent::SetEncryption(_) => {
@@ -133,10 +141,12 @@ impl Workspace {
                 }
                 match (intent, result) {
                     (Some(Intent::ConnectAccount), CommandResult::AccountConnected { .. }) => {
+                        self.connect_request = None;
                         self.onboarding.finish();
                         self.start_boot(cx);
                     }
                     (Some(Intent::ConnectAccount), _) => {
+                        self.connect_request = None;
                         self.onboarding.finish();
                         self.onboarding.fail(Failure::protocol(ProtocolError::RequestStreamClosed));
                     }
@@ -230,8 +240,13 @@ impl Workspace {
                                 Some(Failure::protocol(ProtocolError::RequestStreamClosed));
                         }
                     }
-                    (Some(Intent::ConnectMoreAccount), CommandResult::AccountConnected { .. })
-                    | (
+                    (Some(Intent::ConnectMoreAccount), CommandResult::AccountConnected { .. }) => {
+                        self.connect_request = None;
+                        self.accounts_notice = None;
+                        self.onboarding.finish();
+                        self.start_boot(cx);
+                    }
+                    (
                         Some(Intent::DisconnectAccount(_)),
                         CommandResult::AccountDisconnected { .. },
                     )
@@ -400,7 +415,12 @@ impl Workspace {
                 }
                 match intent {
                     Some(Intent::ConnectAccount) => {
-                        self.onboarding.fail(Failure::Bus(Box::new(error)))
+                        self.connect_request = None;
+                        if error.code.as_str() == "app.operation.cancelled" {
+                            self.onboarding.cancelled();
+                        } else {
+                            self.onboarding.fail(Failure::Bus(Box::new(error)));
+                        }
                     }
                     Some(Intent::CreateVault) => {
                         if let Some(form) = self.create.as_mut() {
@@ -431,11 +451,16 @@ impl Workspace {
                             }
                         }
                     }
-                    Some(
-                        Intent::ConnectMoreAccount
-                        | Intent::DisconnectAccount(_)
-                        | Intent::RemoveAccount(_),
-                    ) => {
+                    Some(Intent::ConnectMoreAccount) => {
+                        self.connect_request = None;
+                        self.onboarding.finish();
+                        if error.code.as_str() == "app.operation.cancelled" {
+                            self.accounts_notice = Some("Connection cancelled. Try again.");
+                        } else {
+                            self.accounts_failure = Some(Failure::Bus(Box::new(error)));
+                        }
+                    }
+                    Some(Intent::DisconnectAccount(_) | Intent::RemoveAccount(_)) => {
                         self.accounts_failure = Some(Failure::Bus(Box::new(error)));
                     }
                     Some(Intent::SetEncryption(_)) => {

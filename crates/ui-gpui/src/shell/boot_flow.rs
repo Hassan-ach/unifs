@@ -107,6 +107,18 @@ impl Workspace {
         cx.notify();
     }
 
+    pub(crate) fn cancel_connect(&mut self, cx: &mut Context<Self>) {
+        let Some(target_request_id) = self.connect_request.take() else {
+            return;
+        };
+        self.submit(
+            Command::CancelOperation { target_request_id },
+            Intent::CancelOperation(target_request_id),
+            cx,
+        );
+        cx.notify();
+    }
+
     pub(crate) fn connect_account(&mut self, cx: &mut Context<Self>) {
         if self.onboarding.is_connecting() {
             return;

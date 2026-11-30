@@ -304,3 +304,66 @@ fn settings_shows_environment_paths_and_copy_controls(cx: &mut TestAppContext) {
     })
     .expect("window");
 }
+
+#[gpui_kit::test]
+fn the_accounts_connect_wait_can_be_cancelled(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    script_dashboard(&core);
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "activity-loaded");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-2", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "accounts-title");
+    core.script_command_partial(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Failed(ErrorDto::new(
+            ErrorCode::new("app.operation.cancelled").expect("code"),
+            ErrorKind::UserActionRequired,
+            ErrorContext::new(),
+        )),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("accounts-connect", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "accounts-cancel-connect");
+    let connect_id = core.commands().first().expect("connect command").0;
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::OperationCancelled {
+            target_request_id: connect_id,
+        }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("accounts-cancel-connect", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    match &core.commands().last().expect("cancel command").1 {
+        Command::CancelOperation { target_request_id } => {
+            assert_eq!(*target_request_id, connect_id);
+        }
+        other => panic!("unexpected command {other:?}"),
+    }
+    core.release_terminal();
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| view.read(cx).onboarding.is_connecting()));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("accounts-notice").value(),
+            Some("Connection cancelled. Try again.")
+        );
+        assert!(window.try_find("accounts-cancel-connect").is_none());
+        assert_ne!(window.find("accounts-connect").disabled(), Some(true));
+        assert!(window.try_find("accounts-error").is_none());
+    })
+    .expect("window");
+}

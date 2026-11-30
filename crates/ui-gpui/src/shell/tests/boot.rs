@@ -635,3 +635,123 @@ fn rendering_a_workspace_does_not_open_the_recovery_dialog(cx: &mut TestAppConte
         .expect("window");
     });
 }
+
+fn cancelled_connect_error() -> ErrorDto {
+    ErrorDto::new(
+        ErrorCode::new("app.operation.cancelled").expect("code"),
+        ErrorKind::UserActionRequired,
+        ErrorContext::new(),
+    )
+}
+
+#[gpui_kit::test]
+fn the_first_use_connect_wait_can_be_cancelled(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::NoVault, Vec::new());
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-first-use");
+    core.script_command_partial(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Failed(cancelled_connect_error()),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("boot-connect", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "boot-cancel-connect");
+    let connect_id = core.commands().first().expect("connect command").0;
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::OperationCancelled {
+            target_request_id: connect_id,
+        }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("boot-cancel-connect", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    match &core.commands().last().expect("cancel command").1 {
+        Command::CancelOperation { target_request_id } => {
+            assert_eq!(*target_request_id, connect_id);
+        }
+        other => panic!("unexpected command {other:?}"),
+    }
+    core.release_terminal();
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| view.read(cx).onboarding.is_connecting()));
+    assert_eq!(
+        cx.update(|cx| view.read(cx).onboarding.notice()),
+        Some("Connection cancelled. Try again.")
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("onboarding-notice").value(),
+            Some("Connection cancelled. Try again.")
+        );
+        assert!(window.try_find("boot-cancel-connect").is_none());
+        assert_ne!(window.find("boot-connect").disabled(), Some(true));
+        assert!(window.try_find("onboarding-error").is_none());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn the_interrupted_onboarding_reconnect_wait_can_be_cancelled(cx: &mut TestAppContext) {
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::NoVault, vec![account()]);
+    let (handle, view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "boot-interrupted");
+    let account_id = account().account_id;
+    core.script_command_partial(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Failed(cancelled_connect_error()),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(format!("boot-reconnect-{account_id}"), cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "boot-cancel-connect");
+    let connect_id = core.commands().first().expect("connect command").0;
+    core.script_command(vec![
+        RequestEvent::Accepted,
+        RequestEvent::Completed(CommandResult::OperationCancelled {
+            target_request_id: connect_id,
+        }),
+    ]);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("boot-cancel-connect", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    cx.run_until_parked();
+    match &core.commands().last().expect("cancel command").1 {
+        Command::CancelOperation { target_request_id } => {
+            assert_eq!(*target_request_id, connect_id);
+        }
+        other => panic!("unexpected command {other:?}"),
+    }
+    core.release_terminal();
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| view.read(cx).onboarding.is_connecting()));
+    assert_eq!(
+        cx.update(|cx| view.read(cx).accounts_notice),
+        Some("Connection cancelled. Try again.")
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("onboarding-notice").value(),
+            Some("Connection cancelled. Try again.")
+        );
+    })
+    .expect("window");
+}

@@ -9,6 +9,7 @@ use crate::state::Failure;
 pub struct Onboarding {
     connecting: bool,
     failure: Option<Failure>,
+    notice: Option<&'static str>,
 }
 
 impl Onboarding {
@@ -20,18 +21,31 @@ impl Onboarding {
         self.failure.as_ref()
     }
 
+    pub fn notice(&self) -> Option<&'static str> {
+        self.notice
+    }
+
     pub fn begin_connect(&mut self) {
         self.connecting = true;
         self.failure = None;
+        self.notice = None;
     }
 
     pub fn finish(&mut self) {
         self.connecting = false;
+        self.notice = None;
     }
 
     pub fn fail(&mut self, failure: Failure) {
         self.connecting = false;
         self.failure = Some(failure);
+        self.notice = None;
+    }
+
+    pub fn cancelled(&mut self) {
+        self.connecting = false;
+        self.failure = None;
+        self.notice = Some("Connection cancelled. Try again.");
     }
 
     pub fn clear_failure(&mut self) {
