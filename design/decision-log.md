@@ -205,3 +205,12 @@ checklist because headless tests do not render system fonts.
 
 **W10 status:** UI-complete, not a release candidate. Keyring and
 provider-delete release gates remain outside this plan.
+
+## 2026-11-30 — W3 row ownership
+
+**Decision:** FileRow stays table-delegate output because kit `DataTable` owns
+row rendering and forking it is forbidden. AccountRow and OperationRow stay
+view-owned rows with stable `AccountId`/`RequestId` ids, while `RegisterRow`
+owns the shared ruled-row structure. Transfer progress and cancel remain in the
+existing operation rows. This keeps one owner per kit surface and avoids a
+second row implementation that could drift from the table.
