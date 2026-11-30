@@ -67,6 +67,23 @@ fn every_engine_namespace_has_a_message_and_unknown_names_do_not() {
 }
 
 #[test]
+fn a_parts_lookup_matches_the_error_dto_lookup() {
+    for code in KNOWN_CODES {
+        for kind in [ErrorKind::Transient, ErrorKind::Bug] {
+            assert_eq!(
+                message_for_parts(code, kind),
+                message_for(&dto(code, kind)),
+                "parts lookup diverged for {code}"
+            );
+        }
+    }
+    assert_eq!(
+        message_for_parts("future.code", ErrorKind::Conflict),
+        kind_message(ErrorKind::Conflict)
+    );
+}
+
+#[test]
 fn an_unknown_code_falls_back_to_the_kind_message() {
     let error = dto("future.code.from_a_newer_core", ErrorKind::QuotaExceeded);
     assert_eq!(message_for(&error), kind_message(ErrorKind::QuotaExceeded));

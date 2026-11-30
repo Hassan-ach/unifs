@@ -60,6 +60,7 @@ const KNOWN_CODES: &[&str] = &[
     "app.error.code_invalid",
     "ui.identifiers.exhausted",
     "ui.dialogs.failed",
+    "ui.window.open",
     "provider.quota_exceeded",
     "provider.daily_limit",
     "ui.clock.failed",
@@ -81,9 +82,13 @@ const ENGINE_NAMESPACES: &[&str] = &[
 ];
 
 pub fn message_for(error: &ErrorDto) -> &'static str {
-    message_for_code(error.code.as_str())
-        .or_else(|| namespace_message(error.code.as_str()))
-        .unwrap_or_else(|| kind_message(error.kind))
+    message_for_parts(error.code.as_str(), error.kind)
+}
+
+/// The same lookup as [`message_for`] for callers that have a code and kind
+/// rather than a protocol error, such as startup failures.
+pub fn message_for_parts(code: &str, kind: ErrorKind) -> &'static str {
+    message_for_code(code).or_else(|| namespace_message(code)).unwrap_or_else(|| kind_message(kind))
 }
 
 pub fn message_for_code(code: &str) -> Option<&'static str> {
@@ -198,6 +203,9 @@ pub fn message_for_code(code: &str) -> Option<&'static str> {
             "The app could not create a request identifier. Try again."
         }
         "ui.dialogs.failed" => "The file chooser could not be opened. Try again.",
+        "ui.window.open" => {
+            "The app window could not be opened. Check the display server and start the app again."
+        }
         "provider.quota_exceeded" => {
             "The Google account is full. Free space in Google Drive or connect another account."
         }

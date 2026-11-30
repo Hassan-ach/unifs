@@ -11,15 +11,10 @@ mod profile;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui_kit::component::label::Label;
-use gpui_kit::component::v_flex;
-use gpui_kit::{
-    point, px, size, AppContext as _, Bounds, Context, IntoElement, ParentElement, Render, Styled,
-    Window, WindowBounds, WindowOptions,
-};
+use gpui_kit::{point, px, size, AppContext as _, Bounds, WindowBounds, WindowOptions};
 use ports::{DesktopClock, DesktopDialogs, DesktopIdentifiers};
 use tracing_subscriber::EnvFilter;
-use ui_gpui::{EnvironmentInfo, UiPorts};
+use ui_gpui::{fatal, EnvironmentInfo, StartupOutcome, UiPorts};
 
 #[derive(Debug)]
 struct DataPaths {
@@ -32,23 +27,14 @@ struct StartupFailure {
     detail: String,
 }
 
-struct StartupErrorView {
-    detail: String,
+fn startup_failure(error: &app::AppError) -> StartupFailure {
+    StartupFailure { detail: fatal::detail_for(error.code(), error.kind()) }
 }
 
-impl Render for StartupErrorView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .size_full()
-            .p_8()
-            .gap_4()
-            .child(Label::new("Unifs cannot start"))
-            .child(Label::new(self.detail.clone()).id("startup-failure"))
-            .child(
-                gpui_kit::component::button::Button::new("startup-exit")
-                    .label("Close")
-                    .on_click(|_, _, cx| cx.quit()),
-            )
+fn exit_code(outcome: &StartupOutcome) -> i32 {
+    match outcome {
+        StartupOutcome::Started => 0,
+        StartupOutcome::Fatal { .. } => 1,
     }
 }
 
@@ -91,10 +77,12 @@ fn show_startup_failure(failure: StartupFailure) -> ! {
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         let detail = failure.detail.clone();
-        let _ = gpui_kit::open_window(window_options(), cx, move |_window, cx| {
+        if let Err(error) = gpui_kit::open_window(window_options(), cx, move |_window, cx| {
             let detail = detail.clone();
-            cx.new(|_| StartupErrorView { detail })
-        });
+            cx.new(|_| ui_gpui::FatalSurface::new(detail))
+        }) {
+            tracing::error!(error = %error, "fatal window could not be created");
+        }
     });
     std::process::exit(1)
 }
@@ -149,13 +137,7 @@ fn main() {
     builder = builder.with_database_path(Some(paths.database)).with_cache_dir(paths.cache);
     let app = match builder.build() {
         Ok(app) => app,
-        Err(error) => show_startup_failure(StartupFailure {
-            detail: format!(
-                "The core could not start: {}.\nData directory: {}",
-                error.code(),
-                data.display()
-            ),
-        }),
+        Err(error) => show_startup_failure(startup_failure(&error)),
     };
     let ports = UiPorts::new(
         Arc::new(DesktopIdentifiers::new()),
@@ -164,7 +146,25 @@ fn main() {
         UI_PROVIDER,
     )
     .with_environment(environment);
-    ui_gpui::run(app.handle(), ports);
+    let outcome = Arc::new(std::sync::Mutex::new(StartupOutcome::Started));
+    let sink = {
+        let outcome = Arc::clone(&outcome);
+        move |value| match outcome.lock() {
+            Ok(mut slot) => *slot = value,
+            Err(error) => tracing::error!(error = %error, "startup outcome lock poisoned"),
+        }
+    };
+    ui_gpui::run_with_outcome(app.handle(), ports, sink);
+    let exit = match outcome.lock() {
+        Ok(outcome) => exit_code(&outcome),
+        Err(error) => {
+            tracing::error!(error = %error, "startup outcome lock poisoned");
+            1
+        }
+    };
+    if exit != 0 {
+        std::process::exit(exit);
+    }
 }
 
 #[cfg(test)]

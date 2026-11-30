@@ -266,3 +266,23 @@ fn a_relaunched_local_connect_keeps_the_interrupted_onboarding_surface() {
     drop(relaunched);
     let _ = std::fs::remove_dir_all(base);
 }
+
+#[test]
+fn a_startup_error_uses_the_catalog_and_hides_paths() {
+    let failure = startup_failure(&app::AppError::MissingProvider);
+    assert!(failure.detail.contains("No storage provider is configured."), "{}", failure.detail);
+    assert!(failure.detail.contains("Error code: app.config.provider"), "{}", failure.detail);
+    assert!(!failure.detail.contains('/'), "{}", failure.detail);
+}
+
+#[test]
+fn only_a_started_ui_exits_with_success() {
+    assert_eq!(exit_code(&StartupOutcome::Started), 0);
+    assert_eq!(
+        exit_code(&StartupOutcome::Fatal {
+            code: fatal::WINDOW_CODE.to_owned(),
+            kind: types::ErrorKind::Bug,
+        }),
+        1
+    );
+}
