@@ -3,7 +3,11 @@
 
 mod common;
 
-include!("support/bootstrap.rs");
+include!("support/bootstrap_imports.rs");
+include!("support/bootstrap_factories.rs");
+include!("support/bootstrap_credstores.rs");
+include!("support/bootstrap_providers.rs");
+include!("support/bootstrap_harness.rs");
 
 #[tokio::test]
 async fn a_rotated_credential_still_updates_the_vault_slot_after_creation() {

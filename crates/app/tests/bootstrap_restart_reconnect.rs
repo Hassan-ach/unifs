@@ -3,7 +3,11 @@
 
 mod common;
 
-include!("support/bootstrap.rs");
+include!("support/bootstrap_imports.rs");
+include!("support/bootstrap_factories.rs");
+include!("support/bootstrap_credstores.rs");
+include!("support/bootstrap_providers.rs");
+include!("support/bootstrap_harness.rs");
 
 #[tokio::test]
 async fn a_transient_vault_restore_fault_does_not_clobber_the_vault_credential() {

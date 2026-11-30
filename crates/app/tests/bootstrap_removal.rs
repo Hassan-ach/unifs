@@ -3,7 +3,11 @@
 
 mod common;
 
-include!("support/bootstrap.rs");
+include!("support/bootstrap_imports.rs");
+include!("support/bootstrap_factories.rs");
+include!("support/bootstrap_credstores.rs");
+include!("support/bootstrap_providers.rs");
+include!("support/bootstrap_harness.rs");
 
 #[tokio::test]
 async fn an_interrupted_account_can_be_removed_before_the_vault_exists() {
