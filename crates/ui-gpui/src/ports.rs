@@ -25,12 +25,32 @@ pub trait Clock: Send + Sync {
     fn now(&self) -> Result<Timestamp, Error>;
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnvironmentInfo {
+    pub config_path: PathBuf,
+    pub data_dir: PathBuf,
+    pub cache_dir: PathBuf,
+    pub gdrive_configured: bool,
+}
+
+impl EnvironmentInfo {
+    pub fn new(
+        config_path: PathBuf,
+        data_dir: PathBuf,
+        cache_dir: PathBuf,
+        gdrive_configured: bool,
+    ) -> Self {
+        Self { config_path, data_dir, cache_dir, gdrive_configured }
+    }
+}
+
 #[derive(Clone)]
 pub struct UiPorts {
     identifiers: Arc<dyn IdentifierSource>,
     dialogs: Arc<dyn FileDialogs>,
     clock: Arc<dyn Clock>,
     provider: ProviderId,
+    environment: Option<EnvironmentInfo>,
 }
 
 impl UiPorts {
@@ -40,7 +60,17 @@ impl UiPorts {
         clock: Arc<dyn Clock>,
         provider: ProviderId,
     ) -> Self {
-        Self { identifiers, dialogs, clock, provider }
+        Self { identifiers, dialogs, clock, provider, environment: None }
+    }
+
+    #[must_use]
+    pub fn with_environment(mut self, environment: EnvironmentInfo) -> Self {
+        self.environment = Some(environment);
+        self
+    }
+
+    pub fn environment(&self) -> Option<&EnvironmentInfo> {
+        self.environment.as_ref()
     }
 
     pub fn provider(&self) -> ProviderId {
@@ -62,4 +92,29 @@ impl UiPorts {
 
 pub fn suggested_file_name(path: &Path) -> String {
     path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{FakeClock, FakeDialogs, FakeIdentifiers};
+    use types::ProviderId;
+
+    #[test]
+    fn environment_is_carried_through_the_ports() {
+        let environment = EnvironmentInfo::new(
+            PathBuf::from("/tmp/config.toml"),
+            PathBuf::from("/tmp/data"),
+            PathBuf::from("/tmp/cache"),
+            true,
+        );
+        let ports = UiPorts::new(
+            Arc::new(FakeIdentifiers::sequence()),
+            Arc::new(FakeDialogs::new()),
+            Arc::new(FakeClock::new(1)),
+            ProviderId::Gdrive,
+        )
+        .with_environment(environment.clone());
+        assert_eq!(ports.environment(), Some(&environment));
+    }
 }

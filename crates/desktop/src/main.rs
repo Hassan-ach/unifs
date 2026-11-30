@@ -19,7 +19,7 @@ use gpui_kit::{
 };
 use ports::{DesktopClock, DesktopDialogs, DesktopIdentifiers};
 use tracing_subscriber::EnvFilter;
-use ui_gpui::UiPorts;
+use ui_gpui::{EnvironmentInfo, UiPorts};
 
 #[derive(Debug)]
 struct DataPaths {
@@ -131,6 +131,7 @@ fn main() {
         );
         builder = installed;
     }
+    let gdrive_configured = loaded.gdrive.is_some();
     #[cfg(not(feature = "dev-local-provider"))]
     match loaded.gdrive {
         Some(drive) => builder = builder.with_gdrive(drive),
@@ -139,6 +140,12 @@ fn main() {
             "Google Drive is not configured; set gdrive.client_id and gdrive.client_secret"
         ),
     }
+    let environment = EnvironmentInfo::new(
+        profile.config_path(),
+        data.clone(),
+        paths.cache.clone(),
+        gdrive_configured,
+    );
     builder = builder.with_database_path(Some(paths.database)).with_cache_dir(paths.cache);
     let app = match builder.build() {
         Ok(app) => app,
@@ -155,7 +162,8 @@ fn main() {
         Arc::new(DesktopDialogs),
         Arc::new(DesktopClock),
         UI_PROVIDER,
-    );
+    )
+    .with_environment(environment);
     ui_gpui::run(app.handle(), ports);
 }
 

@@ -16,7 +16,7 @@ pub mod theme;
 pub mod unlock;
 
 pub use error::Error;
-pub use ports::{Clock, DialogFuture, FileDialogs, IdentifierSource, UiPorts};
+pub use ports::{Clock, DialogFuture, EnvironmentInfo, FileDialogs, IdentifierSource, UiPorts};
 pub use shell::Workspace;
 
 use gpui_kit::{point, px, size, AppContext as _, Bounds, WindowBounds, WindowOptions};
