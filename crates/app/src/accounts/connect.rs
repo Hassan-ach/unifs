@@ -316,7 +316,7 @@ async fn reconnect(
             if let Some((stale, previous_stale)) = stale_bootstrap {
                 rollback_reconnect_credential(state, &stale, previous_stale);
             }
-            rollback_reconnect_runtime(state, account_id, previous_runtime);
+            rollback_reconnect_runtime(&mut state.accounts, account_id, previous_runtime);
             if bootstrap {
                 state.pending.remove(&account_id);
                 if let Some(pending) = previous_pending {

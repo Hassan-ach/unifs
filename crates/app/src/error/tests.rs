@@ -40,6 +40,7 @@ fn application_errors_have_stable_codes_and_kinds() {
     check(AppError::AccountExists, "app.account.exists", Conflict);
     check(AppError::CredentialMissing, "app.account.credential_missing", UserActionRequired);
     check(AppError::AccountNotDisconnected, "app.account.not_disconnected", Conflict);
+    check(AppError::MasterDisconnectForbidden, "app.account.master_disconnect_forbidden", Conflict);
     check(
         AppError::MasterMoveUnavailable,
         "app.account.master_move_unavailable",

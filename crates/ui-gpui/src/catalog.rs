@@ -109,6 +109,9 @@ pub fn message_for_code(code: &str) -> Option<&'static str> {
             "This account needs to be connected again before the vault can continue."
         }
         "app.account.not_disconnected" => "Only a disconnected account can be removed.",
+        "app.account.master_disconnect_forbidden" => {
+            "The master account cannot be disconnected. Remove it to move the vault to another account."
+        }
         "app.account.master_move_unavailable" => {
             "The vault cannot move because no other account can take it."
         }

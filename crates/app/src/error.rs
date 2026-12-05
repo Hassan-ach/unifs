@@ -75,6 +75,8 @@ pub enum AppError {
     CredentialMissing,
     #[error("app.account.not_disconnected")]
     AccountNotDisconnected,
+    #[error("app.account.master_disconnect_forbidden")]
+    MasterDisconnectForbidden,
     #[error("app.account.master_move_unavailable")]
     MasterMoveUnavailable,
     #[error("app.operation.in_progress")]
@@ -151,6 +153,7 @@ impl AppError {
             Self::AccountExists => "app.account.exists",
             Self::CredentialMissing => "app.account.credential_missing",
             Self::AccountNotDisconnected => "app.account.not_disconnected",
+            Self::MasterDisconnectForbidden => "app.account.master_disconnect_forbidden",
             Self::MasterMoveUnavailable => "app.account.master_move_unavailable",
             Self::OperationInProgress => "app.operation.in_progress",
             Self::UnsupportedProvider => "app.provider.unsupported",
@@ -212,6 +215,7 @@ impl AppError {
             | Self::EnvelopeConflict
             | Self::AccountExists
             | Self::AccountNotDisconnected
+            | Self::MasterDisconnectForbidden
             | Self::OperationFinished
             | Self::OperationInProgress
             | Self::RebaseConflict

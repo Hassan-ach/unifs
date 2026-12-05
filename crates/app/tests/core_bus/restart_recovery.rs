@@ -3,20 +3,22 @@ use super::*;
 #[tokio::test]
 async fn disconnect_and_reconnect_preserve_vault_records() {
     let harness = common::build_harness();
-    let first = harness.submit_and_wait(connect_command()).await;
-    let account_id = match common::completed(&first) {
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let second = harness.submit_and_wait(connect_command()).await;
+    let account_id = match common::completed(&second) {
         CommandResult::AccountConnected { account } => account.account_id,
         other => panic!("unexpected result {other:?}"),
     };
-    harness.submit_and_wait(create_command()).await;
     let events = harness.submit_and_wait(Command::DisconnectAccount { account_id }).await;
     assert!(matches!(common::completed(&events), CommandResult::AccountDisconnected { .. }));
     let accounts = match harness.query(Query::ListAccounts).await {
         QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
         other => panic!("unexpected reply {other:?}"),
     };
-    assert_eq!(accounts[0].account_id, account_id);
-    assert_eq!(accounts[0].status, types::AccountStatus::Disconnected);
+    let account =
+        accounts.iter().find(|account| account.account_id == account_id).expect("account");
+    assert_eq!(account.status, types::AccountStatus::Disconnected);
     let events = harness.submit_and_wait(reconnect_command(account_id)).await;
     match common::completed(&events) {
         CommandResult::AccountConnected { account } => {

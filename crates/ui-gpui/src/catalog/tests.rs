@@ -36,6 +36,7 @@ const KNOWN_CODES: &[&str] = &[
     "app.account.exists",
     "app.account.credential_missing",
     "app.account.not_disconnected",
+    "app.account.master_disconnect_forbidden",
     "app.account.master_move_unavailable",
     "app.operation.in_progress",
     "app.operation.not_found",

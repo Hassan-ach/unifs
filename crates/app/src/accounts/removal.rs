@@ -19,6 +19,9 @@ pub(crate) async fn disconnect(
 ) -> Result<CommandResult, AppError> {
     state.session_state()?;
     let record = state.db.account(account_id)?.ok_or(AppError::AccountNotFound)?;
+    if record.role == AccountRole::Master {
+        return Err(AppError::MasterDisconnectForbidden);
+    }
     let vault_id = state.vault_id.ok_or(AppError::VaultNotFound)?;
     let patch = AccountRecordPatch {
         status: Some(AccountStatus::Disconnected),

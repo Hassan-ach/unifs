@@ -210,6 +210,8 @@ async fn three_account_setup(
 
 #[path = "core_bus/account_migration.rs"]
 mod account_migration;
+#[path = "core_bus/account_roles.rs"]
+mod account_roles;
 #[path = "core_bus/builder_edges.rs"]
 mod builder_edges;
 #[path = "core_bus/core_queries.rs"]

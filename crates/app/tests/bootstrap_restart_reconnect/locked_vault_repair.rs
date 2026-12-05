@@ -201,18 +201,23 @@ async fn a_vaulted_reconnect_cannot_resurrect_a_stale_bootstrap_credential() {
         Arc::clone(&credstore) as Arc<dyn CredStore>,
     );
     let connected = submit(&first_handle, connect_command()).await;
-    let account_id = match common::completed(&connected) {
+    let master_id = match common::completed(&connected) {
         CommandResult::AccountConnected { account } => account.account_id,
         other => panic!("unexpected result {other:?}"),
     };
     let bootstrap = db::Database::open(&path).unwrap().bootstrap_vault_id().unwrap().unwrap();
     let original = credstore
-        .load(&CredentialSlot::oauth_account(bootstrap, account_id))
+        .load(&CredentialSlot::oauth_account(bootstrap, master_id))
         .unwrap()
         .expect("bootstrap credential");
     let created = submit(&first_handle, create_command()).await;
     let vault = match common::completed(&created) {
         CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let connected_secondary = submit(&first_handle, connect_command()).await;
+    let account_id = match common::completed(&connected_secondary) {
+        CommandResult::AccountConnected { account } => account.account_id,
         other => panic!("unexpected result {other:?}"),
     };
     credstore.store(&CredentialSlot::oauth_account(bootstrap, account_id), &original).unwrap();
@@ -249,6 +254,7 @@ async fn a_vaulted_reconnect_cannot_resurrect_a_stale_bootstrap_credential() {
         .expect("vault credential");
     assert_ne!(current.as_bytes(), original.as_bytes());
     credstore.delete(&CredentialSlot::oauth_account(vault, account_id)).unwrap();
+    credstore.delete(&CredentialSlot::oauth_account(vault, master_id)).unwrap();
     drop(second_handle);
     drop(second_app);
 
@@ -259,8 +265,13 @@ async fn a_vaulted_reconnect_cannot_resurrect_a_stale_bootstrap_credential() {
     );
     match query(&third_handle, Query::ListAccounts).await {
         QueryReply::Ok(QueryResult::Accounts(list)) => {
-            assert_eq!(list.accounts.len(), 1);
-            assert_eq!(list.accounts[0].display_identifier, "user-1-changed@mock.local");
+            assert_eq!(list.accounts.len(), 2);
+            let account = list
+                .accounts
+                .iter()
+                .find(|account| account.account_id == account_id)
+                .expect("account");
+            assert_eq!(account.display_identifier, "user-1-changed@mock.local");
         }
         other => panic!("unexpected reply {other:?}"),
     }

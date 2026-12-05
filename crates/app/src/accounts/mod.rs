@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use credstore::{CredentialSlot, SecretBytes};
@@ -10,7 +11,7 @@ use types::{normalize_nfc, AccountId, AccountRecord};
 
 use crate::error::AppError;
 use crate::ports::Browser;
-use crate::state::{CoreState, LocationIds};
+use crate::state::{AccountRuntime, CoreState, LocationIds};
 
 mod connect;
 mod removal;
@@ -164,11 +165,11 @@ fn snapshot_runtime(state: &CoreState, account_id: AccountId) -> Option<RuntimeS
 }
 
 fn rollback_reconnect_runtime(
-    state: &mut CoreState,
+    accounts: &mut BTreeMap<AccountId, AccountRuntime>,
     account_id: AccountId,
     previous: Option<RuntimeSnapshot>,
 ) {
-    if let Some(runtime) = state.accounts.get_mut(&account_id) {
+    if let Some(runtime) = accounts.get_mut(&account_id) {
         let (provider, locations, record) =
             previous.unwrap_or((None, LocationIds::default(), None));
         runtime.provider = provider;

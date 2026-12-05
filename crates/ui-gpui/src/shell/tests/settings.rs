@@ -49,8 +49,11 @@ fn the_settings_screen_shows_session_info_and_sets_encryption(cx: &mut TestAppCo
 }
 #[gpui_kit::test]
 fn the_accounts_screen_lists_connects_and_disconnects(cx: &mut TestAppContext) {
+    let mut secondary = account();
+    secondary.role = AccountRole::Secondary;
+    let account_id = secondary.account_id;
     let core = FakeCore::new();
-    script_boot(&core, SessionState::Unlocked, vec![account()]);
+    script_boot(&core, SessionState::Unlocked, vec![secondary]);
     let (handle, view) = open(cx, &core);
     wait_for_surface(cx, &core, handle, "destination-title");
     cx.update_window(handle, |_, window, cx| {
@@ -58,7 +61,6 @@ fn the_accounts_screen_lists_connects_and_disconnects(cx: &mut TestAppContext) {
     })
     .expect("window");
     wait_for_surface(cx, &core, handle, "accounts-title");
-    let account_id = account().account_id;
     assert_eq!(cx.update(|cx| view.read(cx).boot.accounts().map(|a| a.len())), Some(1));
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -117,6 +119,41 @@ fn a_disconnected_account_can_be_removed_after_naming_it(cx: &mut TestAppContext
     })
     .expect("window");
     wait_for_surface(cx, &core, handle, "account-remove-input");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("account-remove-input", cx);
+        window.input("person@example.com", cx);
+        window.click("account-remove-submit", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    core.pump();
+    assert_eq!(
+        core.commands().last().map(|entry| entry.1.kind()),
+        Some(protocol::CommandKind::RemoveAccount)
+    );
+}
+#[gpui_kit::test]
+fn an_active_master_is_removed_instead_of_disconnected(cx: &mut TestAppContext) {
+    let master = account();
+    let account_id = master.account_id;
+    let core = FakeCore::new();
+    script_boot(&core, SessionState::Unlocked, vec![master]);
+    let (handle, _view) = open(cx, &core);
+    wait_for_surface(cx, &core, handle, "destination-title");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("0-2", cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "accounts-title");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(format!("account-disconnect-{account_id}")).is_none());
+        assert!(window.try_find(format!("account-remove-{account_id}")).is_some());
+        window.click(format!("account-remove-{account_id}"), cx);
+    })
+    .expect("window");
+    wait_for_surface(cx, &core, handle, "account-remove-master-warning");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.click("account-remove-input", cx);

@@ -181,6 +181,10 @@ impl Workspace {
                             })
                         }),
                 );
+            }
+            if account.status == types::AccountStatus::Disconnected
+                || account.role == types::AccountRole::Master
+            {
                 actions = actions.child(
                     Button::new(format!("account-remove-{account_id}"))
                         .danger()
