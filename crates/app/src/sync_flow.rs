@@ -68,9 +68,8 @@ pub(crate) async fn poll_once(state: &mut CoreState) -> Result<(), AppError> {
                 emit(state, protocol::SyncState::Idle, Some(state.applied.applied_through()));
             }
             PollAction::Apply { revision, name } => {
-                let candidate = candidates
-                    .iter()
-                    .find(|candidate| candidate.name == name)
+                let candidate = sync::select_revision_winner(&candidates, revision)
+                    .filter(|candidate| candidate.name == name)
                     .ok_or(AppError::VaultCorrupt)?;
                 let bytes = store.download(&candidate.object).await?;
                 let header = ContainerHeader::decode(&bytes)?;
@@ -130,3 +129,6 @@ pub(crate) async fn poll_once(state: &mut CoreState) -> Result<(), AppError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
