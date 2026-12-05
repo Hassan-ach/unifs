@@ -233,3 +233,40 @@ async fn interrupted_upload_journal_rolls_back_after_database_restart() {
     let provider = restarted.factory.restore(credentials.as_bytes()).unwrap();
     provider.stat(&part_id).await.expect("a committed part must survive the rollback");
 }
+
+#[tokio::test]
+async fn deleting_folder_records_distinct_delete_journals() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let folder = match common::completed(
+        &harness
+            .submit_and_wait(Command::CreateFolder {
+                parent_id: root_id(),
+                name: "batch".to_owned(),
+            })
+            .await,
+    ) {
+        CommandResult::FolderCreated { folder } => folder.node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.files.put("/in/first.txt", b"first file contents");
+    harness.files.put("/in/second.txt", b"second file contents");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: folder,
+            paths: vec![PathBuf::from("/in/first.txt"), PathBuf::from("/in/second.txt")],
+            encryption: None,
+        })
+        .await;
+    assert!(matches!(common::completed(&upload), CommandResult::UploadCompleted { .. }));
+    let deleted = harness.submit_and_wait(Command::Delete { node_id: folder }).await;
+    assert!(matches!(common::completed(&deleted), CommandResult::Deleted { .. }));
+    drop(harness);
+
+    let database = db::Database::open(&path).unwrap();
+    let journals = database.journal_entries(Some(db::JournalKind::Delete)).unwrap();
+    assert_eq!(journals.len(), 2);
+    assert_ne!(journals[0].operation_id, journals[1].operation_id);
+}

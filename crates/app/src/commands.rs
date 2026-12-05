@@ -89,7 +89,7 @@ pub(crate) async fn execute(
         Command::Move { node_id, new_parent_id } => {
             files::move_node(state, *node_id, *new_parent_id).await
         }
-        Command::Delete { node_id } => files::delete(state, *node_id).await,
+        Command::Delete { node_id } => files::delete(state, request_id, *node_id).await,
         Command::SetEncryptionDefault { mode } => files::set_encryption_default(state, *mode).await,
         Command::CancelOperation { target_request_id } => {
             state.operations.cancel(*target_request_id)?;

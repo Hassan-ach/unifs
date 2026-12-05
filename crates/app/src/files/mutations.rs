@@ -82,6 +82,7 @@ pub(crate) async fn move_node(
 
 pub(crate) async fn delete(
     state: &mut CoreState,
+    request_id: types::RequestId,
     node_id: NodeId,
 ) -> Result<CommandResult, AppError> {
     state.session_state()?;
@@ -132,11 +133,7 @@ pub(crate) async fn delete(
         let progress = storage::NoProgress;
         let retry = CancelRetry { cancel: CancelFlag::new() };
         let request = DeleteRequest {
-            operation_id: crate::ids::operation_id(
-                types::RequestId::from_uuid(id.as_uuid()),
-                *id,
-                3,
-            ),
+            operation_id: crate::ids::operation_id(request_id, *id, 3),
             file_id: *id,
             parts: locations,
             retry_policy: RetryPolicy::from(&state.config),
