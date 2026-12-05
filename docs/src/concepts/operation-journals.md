@@ -1,0 +1,159 @@
+# Operation journals
+
+## What it is
+
+A journal is a durable state machine for one operation that touches both a provider and local state. Unifs keeps four storage journals — upload, download, delete and relocation — and a second family for key operations: password change, vault-key rotation, recovery-set replacement and Master move. Each journal records what was planned, how far the operation got, and the identifiers needed to finish or undo it after a restart.
+
+## Why the project uses it
+
+An upload, a delete or a migration spans three systems that cannot share a transaction: cloud objects, the vault change record and the SQLite projection. Between writing a part and committing the vault, the process can die. Without a journal the next start cannot tell whether an object is garbage, whether a vault commit landed, or whether a reservation is still real.
+
+The journal makes that decidable. Steps are ordered so that every crash point has one answer: before the vault commit, undo the provider work; after it, finish the local projection; during it, look for the change record by name and decide. The same rows also prevent a retry from starting over and keep reservations honest.
+
+## How it works in Unifs
+
+### The four storage journals
+
+| Journal | States | Crash decision |
+| --- | --- | --- |
+| [`UploadJournal`](../api/storage/struct.UploadJournal.html) | `Planned`, `Reserved`, `Uploading`, `PartsVerified`, `VaultCommitInFlight`, `VaultCommitted`, `Complete`, `RolledBack` | Roll back before the vault commit; resume the commit in flight; roll forward after it |
+| [`DownloadJournal`](../api/storage/struct.DownloadJournal.html) | `Planned`, `PartsChecked`, `Streaming`, `Verified`, `Done`, `Flagged` | Resume while unfinished; nothing once done or flagged |
+| [`DeleteJournal`](../api/storage/struct.DeleteJournal.html) | `Planned`, `MarkedDeleting`, `PartsDeleted`, `NodeRemoved`, `Done` | Nothing before marking; roll forward after it |
+| [`RelocationJournal`](../api/storage/struct.RelocationJournal.html) | `Planned`, `Reserved`, `Copied`, `Verified`, `Committed`, `OldDeleted`, `Done`, `RolledBack` | Roll back before the commit; roll forward after it |
+
+### The upload state machine
+
+The upload journal advances from a planned part through piece upload to a completed vault commit.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Planned
+    Planned --> Reserved: reserve
+    Reserved --> Uploading: begin_part
+    Uploading --> Uploading: piece_sent
+    Uploading --> Uploading: begin_part / part_finished
+    Uploading --> PartsVerified: parts_verified
+    Reserved --> PartsVerified: parts_verified with no parts
+    PartsVerified --> VaultCommitInFlight: vault_commit_started
+    VaultCommitInFlight --> VaultCommitted: vault_committed
+    VaultCommitted --> Complete: finish
+    Planned --> RolledBack: rollback
+    Reserved --> RolledBack: rollback
+    Uploading --> RolledBack: rollback
+    PartsVerified --> RolledBack: rollback
+    VaultCommitInFlight --> RolledBack: rollback
+```
+
+`apply(event, now)` is a pure function from the current state and one event to a state change and an effect such as `Reserve`, `UploadPart { part_index }`, `VerifyParts`, `CommitVault`, `ResolveVaultCommit`, `DeleteParts` or `ReleaseReservations`. An event that does not belong to the state returns `storage.journal.invalid_transition` with both the state and the event token. The journal never performs I/O; the pipeline runs the effect and saves the journal.
+
+Two details matter for recovery:
+
+- `BeginPart` records the provider session token and the cloud object name. A part's token and `confirmed_offset` are therefore durable even though the pipeline does not currently resume them.
+- `VaultCommitStarted { record }` records the change-record name before the vault record object is uploaded. That name is the only way to find out later whether the commit landed.
+
+A part can only be begun if it is the next unfinished part (`next_unfinished`). This is what forces parts to run one at a time and in plan order.
+
+### Persistence
+
+Storage journals are stored in the SQLite `journal` table ([db](../crates/db.md)):
+
+| Column | Content |
+| --- | --- |
+| `operation_id` | 16-byte [`OperationId`](../api/storage/struct.OperationId.html), primary key |
+| `kind` | `upload`, `delete`, `migration` (plus non-storage kinds used by key operations) |
+| `state` | `pending`, `applied` or `failed` |
+| `payload` | CBOR-encoded [`JournalRecord`](../api/storage/enum.JournalRecord.html) |
+| `created_at`, `updated_at` | Milliseconds; `updated_at` never moves backwards |
+
+The payload codec is `app::journal_codec`: a CBOR enum variant name, then one struct per journal kind. States are encoded as small integers (for example upload `planned = 0`, `uploading = 2`, `vault_commit_in_flight = 7`), not as their names. Key journals use a different payload: a struct with a state string and two lists of lookup ids.
+
+`DbStoragePorts` implements [`JournalStore`](../api/storage/trait.JournalStore.html) (`crates/app/src/storage_adapters/db_ports.rs`):
+
+- An operation id and a request id are the same 16 bytes, mapped by `from_bytes` in both directions.
+- Only upload, delete and migration journals are persisted. A download journal is silently dropped on save and never listed.
+- A new operation appends a row in `pending`. An existing `pending` row is updated.
+- A terminal state (`Complete` or `RolledBack` for upload and relocation, `Done` for delete) marks the row `applied`. An upload in `Complete` is deleted immediately after that; the other applied rows remain.
+- A row that is not `pending` is never modified again. A late save returns `Ok` and changes nothing.
+
+The operation id is derived, not random, in `app`: the node id XOR the request id, with the first byte XORed by a tag (`1` upload, `2` download, `3` delete, `4` migration). Repeating the same command with the same request id therefore targets the same journal row.
+
+### The vault commit handshake
+
+The upload pipeline stops at `PartsVerified`, and the journal is the handshake between `storage` and `app`:
+
+1. `storage` reaches `PartsVerified` and calls the commit sink with `StorageChange::Upload`.
+2. `app` builds the change record with the part list and the node patch, and calls `begin_vault_commit` with the record name. The journal moves to `VaultCommitInFlight`.
+3. `app` uploads the change-record object and applies the record locally.
+4. `app` calls `finish_upload`: `VaultCommitted`, release reservations, `Finish`, `Complete`. The row is deleted.
+
+If step 3 or 4 fails, the journal names the record and stays in `VaultCommitInFlight` or `VaultCommitted`. Recovery can then ask whether that record is the winner at its revision.
+
+### Recovery
+
+`UnifsApp::recover_interrupted` runs one pass ([app](../crates/app.md)):
+
+1. Delete reservations whose journal row is missing or not pending.
+2. Read all journal rows in `created_at` order.
+3. For an applied upload in `VaultCommitted` or `Complete`: roll forward — rebuild the part list from the journal, set the node to `Complete`, leave the journal applied.
+4. For a pending entry that cannot be decoded: release its reservations and mark it `failed`.
+5. For a pending upload in `VaultCommitInFlight`: look for the change record named in the journal. If it is the revision winner, apply it and finish. If it lost, delete that object and roll back. If it is absent, roll back.
+6. For any other pending upload: roll back. Delete every part object that the projection does not reference, release the reservations, mark the journal applied, and delete the node if it is still `Pending`.
+7. For a pending delete: resume the delete from its saved state, then remove the node and finish.
+8. For a pending migration: if any destination object name is already referenced by the projection, the commit landed, so release reservations and mark it applied. Otherwise delete the copied objects and release.
+
+The sequence is idempotent: a second pass finds no pending work and returns zero counts. A `RecoveryReport` reports how many reservations, uploads, deletes and relocations were handled.
+
+### Key journals
+
+Key operations use the same table and a different payload:
+
+| Kind | States written by `app` |
+| --- | --- |
+| `password_change` | `started`, `new_envelope_uploaded`, `done` |
+| `vault_key_rotation` | `started`, `dual_key_envelope_uploaded`, `new_snapshot_written`, `old_key_objects_removed`, `single_key_envelope_uploaded`, `rotation_finished`, `recovery_set_replaced`, `done` |
+| `recovery_set_replacement` | `generated`, `new_copies_uploaded`, `user_confirmed`, `old_copies_deleted`, `done` |
+| `master_account_move` | `started:<target account>`, `copied`, `roles_committed`, `done` |
+
+The state machine itself lives in `crypto` as [`PasswordChangeJournal`](../api/crypto/struct.PasswordChangeJournal.html), [`RotationJournal`](../api/crypto/struct.RotationJournal.html) and [`RecoveryReplacementJournal`](../api/crypto/struct.RecoveryReplacementJournal.html): they validate transitions and return the next effect. `app` persists the state string and the recovery lookup ids, then calls `finish_key_journal` to write `done` and mark the row applied.
+
+Key journals are not processed by `recover_interrupted`. They are resumed by explicit `UnifsApp` methods (`resume_password_change`, `resume_rotation`, `rollback_recovery_replacement`) that look up the pending row and continue from its state. A Master move has no resume method: a pending one blocks a new move with `app.operation.in_progress`. A pending recovery-set replacement blocks a new regeneration the same way.
+
+## Where it lives in the code
+
+| Area | Path |
+| --- | --- |
+| Journal types, transitions, crash decisions | `crates/storage/src/journal/` ([storage](../crates/storage.md)) |
+| Journal store port | `crates/storage/src/journal/mod.rs` |
+| CBOR codec for storage and key journals | `crates/app/src/journal_codec/` ([app](../crates/app.md)) |
+| SQLite implementation of both ports | `crates/app/src/storage_adapters/db_ports.rs` |
+| Recovery pass | `crates/app/src/recovery/` |
+| Vault commit handshake | `crates/app/src/commit.rs`, `crates/storage/src/upload/control.rs` |
+| Journal table and queries | `crates/db/src/database/journal.rs`, `crates/db/src/schema.rs` ([db](../crates/db.md)) |
+| Reservation clean-up | `crates/db/src/control.rs`, `crates/app/src/state/startup.rs` |
+| Key journal state machines | `crates/crypto/src/journal.rs` ([crypto](../crates/crypto.md)) |
+| Key journal persistence | `crates/app/src/state/keys.rs` |
+| Operation id derivation | `crates/app/src/ids.rs` |
+
+## Rules and invariants
+
+- A journal changes state only through `apply`. Every illegal event is rejected, never ignored.
+- The journal is saved after every state change and after every confirmed piece. A saved `confirmed_offset` is the last offset the provider accepted.
+- A row that is `applied` or `failed` is immutable. Only `pending` rows are updated.
+- The operation id is stable for one command, so a retry writes the same row instead of a second one.
+- A reservation can only exist for a pending journal row, and is released before the operation reaches a terminal save.
+- The vault commit record name is written before the record object is uploaded.
+- The journal row is the source of truth over the projection. Recovery trusts the journal to decide whether provider objects are garbage.
+- Recovery is idempotent and never deletes an object that the projection references.
+- Key journals end with `done` and an applied row; their `lookup_ids` survive so a pending replacement can be rolled back.
+
+## Limitations and trade-offs
+
+- **Nothing calls recovery automatically.** `recover_interrupted` is a public method on `UnifsApp` (`crates/app/src/builder/app.rs:30`); `desktop` and `ui-gpui` never call it. After a crash the pending rows and orphan objects stay until a host runs the pass. Reservations are the exception: `CoreState::new` releases orphaned ones at startup.
+- **Downloads are not durable.** A download journal drives the in-memory state machine but is dropped by the store, so an interrupted download is retried from the beginning by the next command.
+- **Interrupted uploads are rolled back, not resumed.** The token and confirmed offset are persisted and `resume_part` exists, but recovery deletes the partial objects and the caller re-uploads the file. No production path calls `resume_part` or `remaining_upload_parts`.
+- **Rollback errors are swallowed.** The storage rollback uses `let _ =` for deletion, release and save; `app` logs failed cleanups with `tracing::warn!`. A `RolledBack` or applied journal therefore does not prove the provider objects are gone.
+- **The migration journal is written in bursts.** Copies are made first; `Reserved`, `Copied` and `Verified` are applied and saved together afterwards. A crash during copying is handled by probing destination object names, not by the journal state.
+- **`after_crash` and `resume` are unused by the app.** Every journal exposes them and tests pin them, but recovery matches the concrete states itself.
+- **A journal row is rewritten per piece.** Piece-level durability costs one SQLite update per confirmed piece, which is a lot of writes for a large file.
+- **Applied delete and migration rows accumulate.** Only a completed upload deletes its row.
+- **Key journals wait for the user.** They are never resumed by the startup pass; an interrupted rotation or password change needs the matching resume method and the password.
