@@ -334,3 +334,61 @@ async fn vault_key_rotation_advances_the_key_and_envelope_versions() {
     let events = harness.submit_and_wait(unlock_command(common::PASSWORD)).await;
     assert!(matches!(common::completed(&events), CommandResult::VaultUnlocked { .. }));
 }
+
+#[tokio::test]
+async fn rotation_with_invalid_password_preserves_recovery_acknowledged() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let ack = harness.submit_and_wait(Command::AcknowledgeRecoveryKeys).await;
+    assert!(matches!(common::completed(&ack), CommandResult::RecoveryKeysAcknowledged));
+    match harness.query(Query::GetRecoveryStatus).await {
+        QueryReply::Ok(QueryResult::RecoveryStatus(status)) => assert!(status.acknowledged),
+        other => panic!("unexpected reply {other:?}"),
+    }
+
+    let failed = harness
+        .submit_and_wait(Command::RotateVaultKey { password: SecretString::new("wrong-password") })
+        .await;
+    assert_eq!(common::failed(&failed).code.as_str(), "app.vault.invalid_password");
+
+    match harness.query(Query::GetRecoveryStatus).await {
+        QueryReply::Ok(QueryResult::RecoveryStatus(status)) => assert!(status.acknowledged),
+        other => panic!("unexpected reply {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn rotation_persists_started_journal_before_committing_rotation_started() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    let credentials = harness
+        .credstore
+        .load(&CredentialSlot::oauth_account(vault_id, accounts[0].account_id))
+        .unwrap()
+        .unwrap();
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "begin_upload", "provider.transient", None)
+        .unwrap();
+
+    let failed = harness
+        .submit_and_wait(Command::RotateVaultKey { password: SecretString::new(common::PASSWORD) })
+        .await;
+    assert_eq!(common::failed(&failed).kind, types::ErrorKind::Transient);
+    drop(harness);
+
+    let database = db::Database::open(&path).unwrap();
+    let entries = database.journal_entries(Some(db::JournalKind::VaultKeyRotation)).unwrap();
+    assert!(!entries.is_empty(), "started key journal should be persisted before commit_ops");
+}

@@ -145,9 +145,6 @@ pub(crate) async fn rotate_inner(
     resume_lookups: &[String],
 ) -> Result<CommandResult, AppError> {
     let vault_id = state.session_state()?.vault_id();
-    // Persist "not acknowledged" before the first prune/upload so a crash
-    // between them still prompts the user after relaunch.
-    state.db.set_recovery_acknowledged(vault_id, false)?;
     let step = rotation_step(resume_state);
     let store = load_store(state).await?;
     let envelopes = store.envelopes().await?;
@@ -160,6 +157,9 @@ pub(crate) async fn rotate_inner(
     };
     let current_revision = opened.revision();
     let keys = opened.into_keys();
+    // Persist "not acknowledged" after password verification and before the
+    // first prune/upload so a crash between them still prompts after relaunch.
+    state.db.set_recovery_acknowledged(vault_id, false)?;
     let device_id = state.device_id;
     let current_version = keys
         .vault_keys()
@@ -178,6 +178,7 @@ pub(crate) async fn rotate_inner(
             subject_account_id: None,
             note: None,
         };
+        state.persist_key_journal(request_id, db::JournalKind::VaultKeyRotation, "started", &[])?;
         crate::commit::commit_ops(
             state,
             vec![
@@ -187,7 +188,6 @@ pub(crate) async fn rotate_inner(
         )
         .await?;
         crate::commit::after_commit(state).await;
-        state.persist_key_journal(request_id, db::JournalKind::VaultKeyRotation, "started", &[])?;
         Some(summary.op_id)
     } else if step <= 5 {
         let existing = state
