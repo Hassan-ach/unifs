@@ -292,7 +292,7 @@ Run the crate's tests with:
 cargo nextest run -p provider-local
 ```
 
-The crate has 27 integration test files under `crates/provider-local/tests` and unit tests inside `src/object_store/tests.rs` and `src/persist/tests.rs`.
+The crate has 27 integration test files under `crates/provider-local/tests` and unit tests inside `crates/provider-local/src/object_store/tests.rs` and `crates/provider-local/src/persist/tests.rs`.
 
 Shared helpers live in `crates/provider-local/tests/common/mod.rs`:
 

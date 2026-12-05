@@ -201,7 +201,7 @@ Coverage by area: `placement.rs` fixes best-fit, tie-breaks, split order, migrat
 
 Run them with:
 
-```
+```sh
 cargo nextest run -p storage
 ```
 

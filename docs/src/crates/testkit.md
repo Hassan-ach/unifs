@@ -172,7 +172,7 @@ Fixtures: `crates/testkit/tests/fixtures/checksum_vectors.txt` holds the empty a
 
 Run:
 
-```
+```sh
 cargo nextest run -p testkit
 cargo nextest run -p testkit --features test-util
 ```

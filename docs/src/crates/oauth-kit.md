@@ -189,7 +189,7 @@ Run the crate tests with `cargo nextest run -p oauth-kit`.
 - `tests/timeout_and_cancel.rs` covers timeout bounds, cancellation before and during the wait, and listener closure.
 - `tests/default_loopback_adapter.rs` uses a real multi-thread runtime, real sockets and client threads for success, timeout, partial EOF, cancellation, port refusal and runtime rejection.
 - `tests/browser_launcher.rs` covers the launcher port and session closure after a failed open.
-- `src/base64url/tests.rs` covers the unpadded base64url encoder against `tests/fixtures/base64url_vectors.txt`.
+- `crates/oauth-kit/src/base64url/tests.rs` covers the unpadded base64url encoder against `tests/fixtures/base64url_vectors.txt`.
 - `tests/security_and_dependency_gate.rs` checks redaction, no unsafe, the pinned dependency list, dev-only `test-util` and the absence of logging crates via `cargo tree --locked`.
 
 Helpers are local fakes: `ConstantRng` and `FailingRng`, `FixedClock`, `NormalClock`, `MaxClock`, `RecordingLauncher`, `ScriptedPort` and `SharedPort`.

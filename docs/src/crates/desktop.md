@@ -184,7 +184,7 @@ All desktop tests are unit tests inside the binary crate; there is no `tests/` d
 
 The tests need no window: the UI-facing parts are reached through `ui_gpui::boot::decide` and the port traits. Run:
 
-```
+```sh
 cargo nextest run -p desktop
 cargo nextest run -p desktop --features dev-local-provider
 ```

@@ -30,7 +30,7 @@ The Key Envelope holds exactly one File Key with a version. For an encrypted upl
 
 The per-file key is:
 
-```
+```text
 HKDF-SHA256(
   ikm  = File Key,
   salt = FileId wire bytes,
@@ -173,7 +173,7 @@ The format lives in [crypto](../crates/crypto.md), the transfer pipelines in [st
 | `crates/provider-gdrive/src/download.rs` | Download body that caps each chunk to the remaining window. |
 | `crates/provider-gdrive/src/provider/mod.rs` | `Range` header, `200` fallback, `content-range` check. |
 
-`provider-gdrive/src/range.rs` parses the `bytes=0-N` header on a `308` upload response to learn the confirmed upload offset. It is unrelated to read ranges.
+`crates/provider-gdrive/src/range.rs` parses the `bytes=0-N` header on a `308` upload response to learn the confirmed upload offset. It is unrelated to read ranges.
 
 Rustdoc entry points: [`EncryptionMode`](../api/types/enum.EncryptionMode.html), [`derive_file_key`](../api/crypto/fn.derive_file_key.html), [`ContainerHeader`](../api/crypto/struct.ContainerHeader.html), [`ContainerEncoder`](../api/crypto/struct.ContainerEncoder.html), [`ContainerDecoder`](../api/crypto/struct.ContainerDecoder.html), [`segments_covering`](../api/crypto/fn.segments_covering.html), [`stored_range_for_segments`](../api/crypto/fn.stored_range_for_segments.html), [`read_plaintext_range_stored`](../api/crypto/fn.read_plaintext_range_stored.html), [`ObjectProfile`](../api/storage/struct.ObjectProfile.html), [`ContainerTransform`](../api/storage/struct.ContainerTransform.html), [`upload_stream`](../api/storage/fn.upload_stream.html), [`download_to`](../api/storage/fn.download_to.html), [`verify_part_metadata`](../api/storage/fn.verify_part_metadata.html), [`encode_snapshot`](../api/vault/fn.encode_snapshot.html), and [`decode_snapshot`](../api/vault/fn.decode_snapshot.html).
 

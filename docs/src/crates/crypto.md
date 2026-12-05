@@ -245,7 +245,7 @@ The only test doubles are RNG ports: `support::test_util::FixedSeedRng` for dete
 
 Run the crate tests with:
 
-```
+```sh
 cargo nextest run -p crypto
 ```
 

@@ -202,7 +202,7 @@ Tunable constants live in code: window `1280×800` with minimum `1024×700`, fat
 
 Pure logic is tested without a window: the boot decision, the error catalog, kind and namespace fallbacks, sync labels and durations, byte formatting, layout scaling, the UI state setters, font embedding, and the palette contrast floors (4.5:1 for text, 3:1 for control borders).
 
-Screen behavior uses `#[gpui_kit::test]` with `TestAppContext`. `src/testing.rs` provides `FakeCore`, `FakeIdentifiers`, `FakeDialogs`, `FakeMetadata` and `FakeClock`:
+Screen behavior uses `#[gpui_kit::test]` with `TestAppContext`. `crates/ui-gpui/src/testing.rs` provides `FakeCore`, `FakeIdentifiers`, `FakeDialogs`, `FakeMetadata` and `FakeClock`:
 
 - `FakeCore` builds a real `CoreHandle` over async channels, scripts query replies and command event scripts, can hold a terminal event to keep a request in flight, and exposes the received commands and queries. `pump` drains the channels; tests call it together with `run_until_parked`.
 - `FakeIdentifiers` can hand out fixed ids, generate a sequence, or be exhausted.
@@ -212,7 +212,7 @@ Tests render a frame and assert on element ids and text through `try_find` / `fi
 
 Run the crate's tests with:
 
-```
+```sh
 cargo nextest run -p ui-gpui
 ```
 

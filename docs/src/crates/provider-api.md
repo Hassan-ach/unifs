@@ -254,7 +254,7 @@ The crate has 11 integration test files under `crates/provider-api/tests`. They 
 - Table tests. `tests/piece_rule.rs`, `tests/quota_mapping.rs`, `tests/earliest_and_find_order.rs` and `tests/error_catalog.rs` read pipe-separated fixtures from `tests/fixtures/` and compare against known answers. `piece_rule.rs` also asserts the row count so a fixture cannot silently shrink.
 - Property tests. `tests/piece_rule_properties.rs` uses `proptest` to check that every accepted piece satisfies its invariants and that the reported detail is the first failing check.
 - Trait surface. `tests/trait_surface.rs` implements every trait with stubs and polls the boxed futures with `Waker::noop`. The stubs must resolve on the first poll; the helper does not drive a waker.
-- Source invariants. `tests/error_catalog.rs` includes `src/error.rs` as text and asserts that `Error` is not a public enum, that context builders stay private, and that no location kind is stored in an error.
+- Source invariants. `tests/error_catalog.rs` includes `crates/provider-api/src/error.rs` as text and asserts that `Error` is not a public enum, that context builders stay private, and that no location kind is stored in an error.
 
 ## Gotchas
 

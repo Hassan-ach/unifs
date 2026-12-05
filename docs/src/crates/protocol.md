@@ -209,7 +209,7 @@ Helpers live in `crates/protocol/tests/common/mod.rs`: `round_trip` encodes, dec
 
 No mocks are needed — the channels are the real implementation. Run:
 
-```
+```sh
 cargo nextest run -p protocol
 ```
 

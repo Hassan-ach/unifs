@@ -42,7 +42,7 @@ Cancelling the dialog submits nothing. Any core client can submit the same comma
 
 15. **protocol → ui-gpui.** The UI reports the downloaded size or the catalog message. Success writes no vault revision.
 
-`Command::DownloadFile` always passes `range: None`. The storage window path and provider range reads are not reached by this command. `provider-gdrive/src/range.rs` parses the `308` response of an upload session; it is not a read-range parser.
+`Command::DownloadFile` always passes `range: None`. The storage window path and provider range reads are not reached by this command. `crates/provider-gdrive/src/range.rs` parses the `308` response of an upload session; it is not a read-range parser.
 
 ### Provider checksum and app hash
 

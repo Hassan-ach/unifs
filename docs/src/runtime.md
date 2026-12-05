@@ -64,7 +64,7 @@ flowchart TB
 | Sync poll | `spawn_blocking`, `crates/app/src/sync_task.rs:33-42` | Takes `CoreState` and runs `sync_flow::poll_once` | poll returns or panics |
 | Provider HTTP | `reqwest` futures created in `provider-gdrive` | Executed by whichever future polls them; the IO driver comes from the runtime | response read or connection error |
 
-`cx.spawn` runs on GPUI's foreground executor, not on the tokio runtime (`gpui-pre` `App::spawn`, `src/app.rs:2556-2565`); UI tasks therefore await bus channels on the main thread without blocking it. The workspace never polls with `try_next_event` or `try_receive`: each `CommandHandle`, each `QueryHandle` and the global event receiver is driven by a task that awaits `recv`, and the executor resumes it when a message arrives. The command worker is a plain OS thread, so a panic in it is not contained by tokio. Every provider call is a `ProviderFuture` (`crates/provider-api/src/traits.rs:14`) awaited by the command worker, the sync poll thread, or a caller that already holds the state lock such as `UnifsApp::scan_orphans` (`crates/app/src/builder/app.rs:73-106`).
+`cx.spawn` runs on GPUI's foreground executor, not on the tokio runtime (the `App::spawn` implementation in the external `gpui-pre` crate); UI tasks therefore await bus channels on the main thread without blocking it. The workspace never polls with `try_next_event` or `try_receive`: each `CommandHandle`, each `QueryHandle` and the global event receiver is driven by a task that awaits `recv`, and the executor resumes it when a message arrives. The command worker is a plain OS thread, so a panic in it is not contained by tokio. Every provider call is a `ProviderFuture` (`crates/provider-api/src/traits.rs:14`) awaited by the command worker, the sync poll thread, or a caller that already holds the state lock such as `UnifsApp::scan_orphans` (`crates/app/src/builder/app.rs:73-106`).
 
 ### Locks
 
@@ -82,33 +82,33 @@ flowchart TB
 
 | Channel | Type | Capacity | Producer behaviour | Consumer |
 | --- | --- | --- | --- | --- |
-| Command | `async_channel::bounded` | 64 (`crates/app/src/builder/mod.rs:48,203`) | `CoreHandle::submit` uses `try_send`; full returns `ProtocolError::CommandBusFull` (`protocol/bus.rs:187-191`) | Dispatch ingress |
-| Query | `async_channel::bounded` | 64 (`crates/app/src/builder/mod.rs:49,204`) | `try_send`; full returns `QueryBusFull` (`protocol/bus.rs:197-201`) | Dispatch ingress |
+| Command | `async_channel::bounded` | 64 (`crates/app/src/builder/mod.rs:48,203`) | `CoreHandle::submit` uses `try_send`; full returns `ProtocolError::CommandBusFull` (`crates/protocol/src/bus.rs:187-191`) | Dispatch ingress |
+| Query | `async_channel::bounded` | 64 (`crates/app/src/builder/mod.rs:49,204`) | `try_send`; full returns `QueryBusFull` (`crates/protocol/src/bus.rs:197-201`) | Dispatch ingress |
 | Command worker hand-off | `async_channel::bounded` | Ingress capacity, i.e. 64 (`crates/app/src/dispatch.rs:37-39,50-51`) | Ingress `send(..).await`; a full channel stalls the ingress loop | Command worker |
-| Per-request events | `async_channel::unbounded` | Unbounded (`protocol/bus.rs:185`) | `RequestEventSender::send` is `try_send` and only fails once the handle is dropped (`protocol/bus.rs:23-25`) | `CommandHandle` receiver |
-| Query reply | `async_channel::bounded` | 1 (`protocol/bus.rs:195`) | `QueryReplySender::reply/fail` use `try_send` and ignore a closed receiver (`crates/app/src/dispatch.rs:273`) | `QueryHandle` receiver |
+| Per-request events | `async_channel::unbounded` | Unbounded (`crates/protocol/src/bus.rs:185`) | `RequestEventSender::send` is `try_send` and only fails once the handle is dropped (`crates/protocol/src/bus.rs:23-25`) | `CommandHandle` receiver |
+| Query reply | `async_channel::bounded` | 1 (`crates/protocol/src/bus.rs:195`) | `QueryReplySender::reply/fail` use `try_send` and ignore a closed receiver (`crates/app/src/dispatch.rs:273`) | `QueryHandle` receiver |
 | Global events | `async_broadcast`, overflow on | 256 (`crates/app/src/builder/mod.rs:50,205-206`) | `try_broadcast`, result ignored | Every `CoreHandle` clone's event receiver |
 | Shutdown | `tokio::sync::watch` | 1 value (`crates/app/src/builder/mod.rs:251`) | `UnifsApp::shutdown` sends `true`; receivers also see channel close | Dispatch task, command worker, sync task |
 | Operation terminal | `tokio::sync::watch` | 1 value per operation (`crates/app/src/ops.rs:93`) | `finish` uses `send_replace` (`crates/app/src/ops.rs:186`) | Replay task via `wait_terminal` |
 
 Backpressure is asymmetric. `submit` and `query` never block the caller; the UI gets `CommandBusFull`/`QueryBusFull`, retries once and then surfaces the error (`crates/ui-gpui/src/state/bus.rs:86-116`). The ingress loop does block: while it awaits room in the worker hand-off it polls neither commands nor queries (`crates/app/src/dispatch.rs:103`), so a saturated worker delays query replies as well. Because the ingress loop keeps draining the command channel into the worker channel, the worst-case backlog is 64 queued in the worker channel plus 64 in the command channel plus the running command. Per-request event streams are unbounded, so a command flow can never be blocked by a slow reader; only its memory grows.
 
-Global events are best effort: overflow evicts the oldest message, and the next `recv` returns `RecvError::Overflowed`/`ProtocolError::EventStreamOverflowed { skipped }` (`protocol/bus.rs:209-211`). The UI treats overflow as "state may be stale", re-runs boot and reloads the session and account lists (`crates/ui-gpui/src/shell/events.rs:15-27`, `crates/ui-gpui/src/shell/transfers.rs:440-443`); a closed event stream is latched and rendered as a banner (`crates/ui-gpui/src/shell/transfers.rs:445-448`).
+Global events are best effort: overflow evicts the oldest message, and the next `recv` returns `RecvError::Overflowed`/`ProtocolError::EventStreamOverflowed { skipped }` (`crates/protocol/src/bus.rs:209-211`). The UI treats overflow as "state may be stale", re-runs boot and reloads the session and account lists (`crates/ui-gpui/src/shell/events.rs:15-27`, `crates/ui-gpui/src/shell/transfers.rs:440-443`); a closed event stream is latched and rendered as a banner (`crates/ui-gpui/src/shell/transfers.rs:445-448`).
 
 ### Closing behaviour
 
 | Closed end | Observed by | Result |
 | --- | --- | --- |
-| Command channel | `CoreHandle::submit` | `protocol.bus.command.closed` (`protocol/bus.rs:190`, `crates/protocol/src/error.rs:233`) |
-| Query channel | `CoreHandle::query` | `protocol.bus.query.closed` (`protocol/bus.rs:200`, `crates/protocol/src/error.rs:235`) |
-| Per-request event channel | `RequestEventSender::send` | `protocol.bus.request_stream.closed`, ignored by every flow (`protocol/bus.rs:23-25`) |
-| Query reply channel | `QueryHandle` receiver, or the ignored sender | `protocol.bus.query.stream_closed`; the UI maps it to an unexpected reply (`protocol/bus.rs:113-115`, `crates/ui-gpui/src/boot.rs:90-100`) |
-| Global event channel | event loop / `try_next_event` | `protocol.bus.event_stream.closed`; the UI latches the banner (`protocol/bus.rs:208`, `crates/ui-gpui/src/shell/transfers.rs:445-448`) |
+| Command channel | `CoreHandle::submit` | `protocol.bus.command.closed` (`crates/protocol/src/bus.rs:190`, `crates/protocol/src/error.rs:233`) |
+| Query channel | `CoreHandle::query` | `protocol.bus.query.closed` (`crates/protocol/src/bus.rs:200`, `crates/protocol/src/error.rs:235`) |
+| Per-request event channel | `RequestEventSender::send` | `protocol.bus.request_stream.closed`, ignored by every flow (`crates/protocol/src/bus.rs:23-25`) |
+| Query reply channel | `QueryHandle` receiver, or the ignored sender | `protocol.bus.query.stream_closed`; the UI maps it to an unexpected reply (`crates/protocol/src/bus.rs:113-115`, `crates/ui-gpui/src/boot.rs:90-100`) |
+| Global event channel | event loop / `try_next_event` | `protocol.bus.event_stream.closed`; the UI latches the banner (`crates/protocol/src/bus.rs:208`, `crates/ui-gpui/src/shell/transfers.rs:445-448`) |
 | Operation watch | `wait_terminal` | current value is `None`, so the replay task sends `request_stream.closed` (`crates/app/src/ops.rs:261-272`, `crates/app/src/dispatch.rs:170-174`) |
 
 ## Command execution
 
-1. `Bus::submit` assigns a `RequestId` from the `IdentifierSource` port, wraps the command in a `CommandEnvelope`, creates the unbounded event channel and calls `CoreHandle::submit` (`crates/ui-gpui/src/state/bus.rs:72-102`, `protocol/bus.rs:183-192`). The UI then spawns a reader task for that handle (`crates/ui-gpui/src/shell/commands.rs:12-33`).
+1. `Bus::submit` assigns a `RequestId` from the `IdentifierSource` port, wraps the command in a `CommandEnvelope`, creates the unbounded event channel and calls `CoreHandle::submit` (`crates/ui-gpui/src/state/bus.rs:72-102`, `crates/protocol/src/bus.rs:183-192`). The UI then spawns a reader task for that handle (`crates/ui-gpui/src/shell/commands.rs:12-33`).
 2. The ingress loop takes the request and registers it (`crates/app/src/dispatch.rs:92-95`). `OperationRegistry::register` returns `New`, or `Replay` for a request id it already tracks, or `Replay` with `Failed(app.operation.finished)` when a mutating request id is already recorded in the database (`crates/app/src/ops.rs:65-130`).
 3. `CancelOperation` with a `New` registration is executed inline by the ingress loop, never queued (`crates/app/src/dispatch.rs:98-105,132-157`). `Replay` goes to its own task, so a slow replay does not hold the loop (`crates/app/src/dispatch.rs:107-109,159-176`). Everything else is sent to the command worker.
 4. The worker sends `RequestEvent::Accepted`, checks the cancel flag once before starting, marks the operation running and emits a `SyncStateChanged` for mutating kinds (`crates/app/src/dispatch.rs:178-205`).
@@ -164,7 +164,7 @@ Cancellation reaches the running command only through the `CancelFlag` checkpoin
 
 ## Queries
 
-`CoreHandle::query` creates a one-slot reply channel and returns a `QueryHandle` immediately (`protocol/bus.rs:194-202`). The ingress loop hands each envelope to `spawn_blocking`, which runs `handle_query` under `runtime.block_on` (`crates/app/src/dispatch.rs:115-127`). Queries are therefore concurrent and unordered; nothing serializes them except the locks they take.
+`CoreHandle::query` creates a one-slot reply channel and returns a `QueryHandle` immediately (`crates/protocol/src/bus.rs:194-202`). The ingress loop hands each envelope to `spawn_blocking`, which runs `handle_query` under `runtime.block_on` (`crates/app/src/dispatch.rs:115-127`). Queries are therefore concurrent and unordered; nothing serializes them except the locks they take.
 
 Two paths exist:
 
@@ -192,7 +192,7 @@ Consequences that follow directly from this shape:
 
 ## Cancellation and shutdown
 
-`CancelOperation { target_request_id }` is a command like any other for the UI, but the ingress loop executes it immediately: it sends `Accepted`, calls `OperationRegistry::cancel`, and finishes itself with `Completed(OperationCancelled { target_request_id })` or `Failed` carrying `app.operation.not_found` / `app.operation.finished` (`crates/app/src/dispatch.rs:132-157`, `crates/app/src/ops.rs:202-216`). `cancel` sets the target's `CancelFlag` (`Arc<AtomicBool>`, `provider-api/src/traits.rs:16-35`) and marks its state `Cancelled`; it never sends an event to the target's stream.
+`CancelOperation { target_request_id }` is a command like any other for the UI, but the ingress loop executes it immediately: it sends `Accepted`, calls `OperationRegistry::cancel`, and finishes itself with `Completed(OperationCancelled { target_request_id })` or `Failed` carrying `app.operation.not_found` / `app.operation.finished` (`crates/app/src/dispatch.rs:132-157`, `crates/app/src/ops.rs:202-216`). `cancel` sets the target's `CancelFlag` (`Arc<AtomicBool>`, `crates/provider-api/src/traits.rs:16-35`) and marks its state `Cancelled`; it never sends an event to the target's stream.
 
 The target observes the flag at its own checkpoints and returns `AppError::OperationCancelled`; `finish` sees the `Cancelled` state and canonicalises the terminal to `Failed(app.operation.cancelled)` even if the flow reported another error (`crates/app/src/ops.rs:156-173`). A target that already finished makes the cancel command fail with `app.operation.finished`; an unknown id fails with `app.operation.not_found`.
 
@@ -255,7 +255,7 @@ sequenceDiagram
 - The registry prune only removes terminal entries, so more than 512 live operations keep the map above `MAX_OPERATIONS` (`crates/app/src/ops.rs:110-124`).
 - If the worker hand-off send fails because the worker thread is gone, the ingress loop breaks after the operation was registered (`crates/app/src/dispatch.rs:95-104`); that `RequestId` keeps a registered operation with no terminal, and its caller receives no events at all.
 - The UI keeps at most 64 task handles and drops the oldest first (`crates/ui-gpui/src/shell/mod.rs:241-248`); dropping a GPUI task cancels its future, so the boot task and the event loop, pushed first at startup (`crates/ui-gpui/src/shell/mod.rs:206-207`), are the first evicted once enough tasks have been pushed.
-- Every `CoreHandle` clone clones the broadcast receiver (`protocol/bus.rs:163-177`), and the handle held by `Workspace` itself (`crates/ui-gpui/src/shell/mod.rs:74`) is never read. A queued message is only removed once every receiver has consumed it, so after enough events the 256-slot queue stays full; each later send then evicts the oldest event and the reader task receives `Overflowed` instead of it (`protocol/bus.rs:204-213`, `crates/ui-gpui/src/shell/events.rs:15-27`).
+- Every `CoreHandle` clone clones the broadcast receiver (`crates/protocol/src/bus.rs:163-177`), and the handle held by `Workspace` itself (`crates/ui-gpui/src/shell/mod.rs:74`) is never read. A queued message is only removed once every receiver has consumed it, so after enough events the 256-slot queue stays full; each later send then evicts the oldest event and the reader task receives `Overflowed` instead of it (`crates/protocol/src/bus.rs:204-213`, `crates/ui-gpui/src/shell/events.rs:15-27`).
 - `refresh_after_unauthorized` holds the account's token mutex across the refresh HTTP request (`crates/provider-gdrive/src/auth.rs:143-165`), so concurrent calls on one account wait for the refresh rather than refreshing in parallel.
 
 ## Related pages

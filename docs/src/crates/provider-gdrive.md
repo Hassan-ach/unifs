@@ -245,6 +245,6 @@ cargo nextest run -p provider-gdrive
 - The escalation counters are in memory and per provider instance. A restart or a new restored provider starts at zero, and the 30-minute streak must elapse again.
 - The upload token is a bearer capability until Drive expires the session. The origin check limits where the provider will send it, but the token itself is not encrypted.
 - Cancellation after the code exchange drops the tokens without revoking the grant, so a canceled authorization can leave a live Google grant.
-- The source lint gate reads only the top level of `src`; `src/provider/mod.rs` and `src/provider/http.rs` are not scanned for comments or panicking helpers.
+- The source lint gate reads only the top level of `src`; `crates/provider-gdrive/src/provider/mod.rs` and `crates/provider-gdrive/src/provider/http.rs` are not scanned for comments or panicking helpers.
 - `GDriveConfig` has public fields and a redacted `Debug`, but cloning it copies the client secret.
 
