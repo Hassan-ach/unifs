@@ -97,3 +97,36 @@ async fn password_at_launch_keeps_the_key_blob_out_of_the_credential_store() {
     assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
     assert!(harness.credstore.load(&slot).expect("credential store read").is_none());
 }
+
+#[tokio::test]
+async fn query_context_syncs_after_unlock() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let slot = CredentialSlot::vault_keys(vault_id);
+    harness.credstore.delete(&slot).unwrap();
+    let restarted = harness.restart(path, 0);
+    drop(harness);
+
+    match restarted.query(Query::GetSessionState).await {
+        QueryReply::Ok(QueryResult::SessionState(state)) => {
+            assert_eq!(state.state, SessionState::Locked);
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+
+    let unlocked = restarted.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+
+    match restarted.query(Query::GetSessionState).await {
+        QueryReply::Ok(QueryResult::SessionState(state)) => {
+            assert_eq!(state.state, SessionState::Unlocked);
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+}

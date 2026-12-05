@@ -216,10 +216,10 @@ async fn run_command(
     let terminal = operations.finish(request_id, terminal);
     if mutates {
         emit_sync_change(&state, &operations).await;
-        if let Some(context) = &query_context {
-            let guard = state.lock().await;
-            context.sync(&guard);
-        }
+    }
+    if let Some(context) = &query_context {
+        let guard = state.lock().await;
+        context.sync(&guard);
     }
     let _ = events.send(terminal);
     tracing::info!(command = ?kind, "command.finished");
