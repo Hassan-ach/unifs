@@ -62,6 +62,7 @@ fn env(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).map(PathBuf::from)
 }
 
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn non_empty_env(name: &str) -> Option<PathBuf> {
     env(name).filter(|value| !value.as_os_str().is_empty())
 }

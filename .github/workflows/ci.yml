@@ -17,10 +17,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            cargo_exclude: ""
+          - os: macos-latest
+            # gpui-pre-macos uses an unstable std API without a feature gate,
+            # so the gpui-dependent crates cannot build on macOS on any toolchain.
+            cargo_exclude: "--exclude ui-gpui --exclude desktop"
+          - os: windows-latest
+            cargo_exclude: ""
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install Linux system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -40,19 +52,19 @@ jobs:
         uses: taiki-e/install-action@cargo-llvm-cov
 
       - name: cargo llvm-cov
-        run: cargo llvm-cov --workspace --all-targets --features testkit/test-util --lcov --output-path lcov.info
+        run: cargo llvm-cov --workspace --all-targets ${{ matrix.cargo_exclude }} --features testkit/test-util --lcov --output-path lcov.info
 
       - name: cargo clean coverage artifacts
         run: cargo clean --target-dir target/llvm-cov-target
 
       - name: cargo clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets ${{ matrix.cargo_exclude }} -- -D warnings
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
 
       - name: cargo nextest
-        run: cargo nextest run --workspace --all-targets --features testkit/test-util
+        run: cargo nextest run --workspace --all-targets ${{ matrix.cargo_exclude }} --features testkit/test-util
 
       - name: Install cargo-deny
         run: cargo install cargo-deny --locked
