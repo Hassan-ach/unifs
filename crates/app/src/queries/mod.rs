@@ -12,7 +12,7 @@ use protocol::{
 use types::{AccountRecord, EncryptionMode, NodeId, NodeKind, StorageConfig};
 
 use crate::error::AppError;
-use vfs;
+use vfs::Error;
 
 use uuid::Uuid;
 
@@ -103,7 +103,7 @@ fn thumbnail<S: QuerySource>(source: &S, node_id: NodeId) -> Result<QueryResult,
 fn list_folder<S: QuerySource>(source: &S, parent_id: NodeId) -> Result<QueryResult, AppError> {
     let parent = source.with_db(|db| Ok(db.node(parent_id)?))?.ok_or(AppError::NodeNotFound)?;
     if parent.record.kind != NodeKind::Folder {
-        return Err(AppError::Vfs(vfs::Error::ParentNotFolder));
+        return Err(AppError::Vfs(Error::ParentNotFolder));
     }
     if matches!(parent.record.status, types::NodeStatus::Deleting | types::NodeStatus::Pending) {
         return Err(AppError::NodeNotFound);
@@ -151,7 +151,7 @@ fn resolve_path<S: QuerySource>(source: &S, path: &[String]) -> Result<QueryResu
         let parent =
             source.with_db(|db| Ok(db.node(current_id)?))?.ok_or(AppError::NodeNotFound)?;
         if parent.record.kind != NodeKind::Folder {
-            return Err(AppError::Vfs(vfs::Error::ParentNotFolder));
+            return Err(AppError::Vfs(Error::ParentNotFolder));
         }
         if matches!(parent.record.status, types::NodeStatus::Deleting | types::NodeStatus::Pending)
         {
