@@ -1578,43 +1578,42 @@ fn parse_subcommand(
     name: &str,
     args: impl Iterator<Item = String>,
 ) -> Result<CliSubcommand, ParseError> {
-    let remaining: Vec<String> = args.collect();
-    let mut remaining = remaining.into_iter().peekable();
+    let args: Vec<String> = args.collect();
 
-    macro_rules! next_val {
-        ($iter:expr, $flag:expr) => {
-            $iter.next().ok_or_else(|| ParseError(format!("missing value for {}", $flag)))?
-        };
+    fn find_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+        for (i, a) in args.iter().enumerate() {
+            if a == flag {
+                return args.get(i + 1).map(|s| s.as_str());
+            }
+        }
+        None
     }
 
-    macro_rules! opt_val {
-        ($iter:expr, $flag:expr) => {
-            if $iter.peek().map_or(false, |a| !a.starts_with("--")) {
-                Some($iter.next().unwrap())
-            } else {
-                None
-            }
-        };
+    fn require_value(args: &[String], flag: &str) -> Result<String, ParseError> {
+        find_value(args, flag)
+            .map(|s| s.to_owned())
+            .ok_or_else(|| ParseError(format!("missing value for {flag}")))
     }
 
     match name {
         "session-state" => Ok(CliSubcommand::SessionState),
         "accounts" => Ok(CliSubcommand::Accounts),
         "folder" => {
-            let parent_id = next_val!(remaining, "--parent-id");
+            let parent_id = require_value(&args, "--parent-id")?;
             Ok(CliSubcommand::Folder { parent_id })
         }
         "file" => {
-            let file_id = next_val!(remaining, "--file-id");
+            let file_id = require_value(&args, "--file-id")?;
             Ok(CliSubcommand::File { file_id })
         }
         "search" => {
-            let text = next_val!(remaining, "--text");
-            let limit = match opt_val!(remaining, "--limit") {
-                Some(s) => match s.parse::<u32>() {
-                    Ok(v) => Some(v),
-                    Err(_) => return Err(ParseError(format!("invalid --limit value: {s}"))),
-                },
+            let text = require_value(&args, "--text")?;
+            let limit = find_value(&args, "--limit").map(|s| {
+                s.parse::<u32>().map_err(|_| ParseError(format!("invalid --limit value: {s}")))
+            });
+            let limit = match limit {
+                Some(Ok(v)) => Some(v),
+                Some(Err(e)) => return Err(e),
                 None => None,
             };
             Ok(CliSubcommand::Search { text, limit })
@@ -1624,38 +1623,38 @@ fn parse_subcommand(
         "recovery-status" => Ok(CliSubcommand::RecoveryStatus),
         "settings" => Ok(CliSubcommand::Settings),
         "connect-account" => {
-            let provider = next_val!(remaining, "--provider");
+            let provider = require_value(&args, "--provider")?;
             Ok(CliSubcommand::ConnectAccount { provider })
         }
         "disconnect-account" => {
-            let account_id = next_val!(remaining, "--account-id");
+            let account_id = require_value(&args, "--account-id")?;
             Ok(CliSubcommand::DisconnectAccount { account_id })
         }
         "remove-account" => {
-            let account_id = next_val!(remaining, "--account-id");
+            let account_id = require_value(&args, "--account-id")?;
             Ok(CliSubcommand::RemoveAccount { account_id })
         }
         "create-vault" => {
-            let password = next_val!(remaining, "--password");
-            let encryption = next_val!(remaining, "--encryption");
+            let password = require_value(&args, "--password")?;
+            let encryption = require_value(&args, "--encryption")?;
             Ok(CliSubcommand::CreateVault { password, encryption })
         }
         "unlock-vault" => {
-            let password = next_val!(remaining, "--password");
+            let password = require_value(&args, "--password")?;
             Ok(CliSubcommand::UnlockVault { password })
         }
         "change-password" => {
-            let current = next_val!(remaining, "--current");
-            let new = next_val!(remaining, "--new");
+            let current = require_value(&args, "--current")?;
+            let new = require_value(&args, "--new")?;
             Ok(CliSubcommand::ChangePassword { current, new })
         }
         "set-encryption-default" => {
-            let mode = next_val!(remaining, "--mode");
+            let mode = require_value(&args, "--mode")?;
             Ok(CliSubcommand::SetEncryptionDefault { mode })
         }
         "upload-files" => {
-            let parent_id = next_val!(remaining, "--parent-id");
-            let paths_arg = next_val!(remaining, "--paths");
+            let parent_id = require_value(&args, "--parent-id")?;
+            let paths_arg = require_value(&args, "--paths")?;
             let paths: Vec<String> = paths_arg
                 .split(',')
                 .map(|s| s.trim().to_owned())
@@ -1667,31 +1666,31 @@ fn parse_subcommand(
             Ok(CliSubcommand::UploadFiles { parent_id, paths })
         }
         "download-file" => {
-            let file_id = next_val!(remaining, "--file-id");
-            let destination = next_val!(remaining, "--destination");
+            let file_id = require_value(&args, "--file-id")?;
+            let destination = require_value(&args, "--destination")?;
             Ok(CliSubcommand::DownloadFile { file_id, destination })
         }
         "create-folder" => {
-            let parent_id = next_val!(remaining, "--parent-id");
-            let name = next_val!(remaining, "--name");
+            let parent_id = require_value(&args, "--parent-id")?;
+            let name = require_value(&args, "--name")?;
             Ok(CliSubcommand::CreateFolder { parent_id, name })
         }
         "rename" => {
-            let node_id = next_val!(remaining, "--node-id");
-            let new_name = next_val!(remaining, "--new-name");
+            let node_id = require_value(&args, "--node-id")?;
+            let new_name = require_value(&args, "--new-name")?;
             Ok(CliSubcommand::Rename { node_id, new_name })
         }
         "move" => {
-            let node_id = next_val!(remaining, "--node-id");
-            let new_parent_id = next_val!(remaining, "--new-parent-id");
+            let node_id = require_value(&args, "--node-id")?;
+            let new_parent_id = require_value(&args, "--new-parent-id")?;
             Ok(CliSubcommand::Move { node_id, new_parent_id })
         }
         "delete" => {
-            let node_id = next_val!(remaining, "--node-id");
+            let node_id = require_value(&args, "--node-id")?;
             Ok(CliSubcommand::Delete { node_id })
         }
         "cancel-operation" => {
-            let target_request_id = next_val!(remaining, "--target-request-id");
+            let target_request_id = require_value(&args, "--target-request-id")?;
             Ok(CliSubcommand::CancelOperation { target_request_id })
         }
         other => Err(ParseError(format!("unknown subcommand: {other}"))),
