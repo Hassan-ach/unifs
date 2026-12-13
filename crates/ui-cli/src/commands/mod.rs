@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[cfg(feature = "local-provider")]
 use std::sync::Arc;
@@ -6,9 +7,10 @@ use std::sync::Arc;
 use app::{load_config, load_config_from, AppError, LoadedConfig, UnifsApp, UnifsAppBuilder};
 #[cfg(feature = "local-provider")]
 use app::{sleep_ms, SystemClock, SystemRng};
-use protocol::CoreHandle;
+use protocol::{CoreHandle, QueryResult, SessionState};
 
 use super::Cli;
+use crate::backend;
 
 mod accounts;
 mod cancel_operation;
@@ -181,6 +183,36 @@ fn run_subcommand(core: &CoreHandle, command: Commands) -> Result<(), String> {
             handle_cancel_operation(core, &target_request_id)
         }
         Commands::Completions { .. } => unreachable!("completions handled in main"),
+    }
+}
+
+/// Ensure the vault is unlocked before running an operation.
+///
+/// Returns a helpful, actionable error message when the vault is locked or
+/// does not exist yet, so the user knows exactly what to run next.
+pub(crate) fn require_unlocked_vault(core: &CoreHandle) -> Result<(), String> {
+    let handle = backend::query_session_state(core).map_err(|e| e.code().to_owned())?;
+    let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
+        return Err("could not check vault state: session-state query timed out.\n\
+             Make sure an account is connected and the vault is unlocked:\n\
+              unifs-cli connect-account local\n\
+              unifs-cli create-vault <password> encrypted\n\
+              unifs-cli unlock-vault <password>"
+            .to_owned());
+    };
+    match result {
+        QueryResult::SessionState(report) => match report.state {
+            SessionState::Unlocked => Ok(()),
+            SessionState::Locked => {
+                Err("the vault is locked. Unlock it first:\n  unifs-cli unlock-vault <password>"
+                    .to_owned())
+            }
+            SessionState::NoVault => Err("no vault exists. Create and unlock one first:\n\
+                  unifs-cli create-vault <password> encrypted\n\
+                  unifs-cli unlock-vault <password>"
+                .to_owned()),
+        },
+        _ => Err("unexpected result while checking vault state".to_owned()),
     }
 }
 

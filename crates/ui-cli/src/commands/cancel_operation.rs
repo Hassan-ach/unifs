@@ -1,4 +1,5 @@
 use crate::backend;
+use crate::commands::require_unlocked_vault;
 use protocol::CommandResult;
 use protocol::CoreHandle;
 use protocol::RequestEvent;
@@ -7,13 +8,17 @@ use types::RequestId;
 
 /// Cancel an in-progress operation.
 pub fn handle(core: &CoreHandle, target_request_id: &str) -> Result<(), String> {
+    require_unlocked_vault(core)?;
     let target_request_id = target_request_id
         .parse::<RequestId>()
         .map_err(|e| format!("invalid --target-request-id: {e}"))?;
     let handle = backend::submit_cancel_operation(core, target_request_id)
         .map_err(|e| e.code().to_owned())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
-        return Err("cancel-operation timed out".to_owned());
+        return Err(
+            "cancel-operation timed out. Make sure the vault is unlocked (run 'unifs-cli session-state' to check)."
+                .to_owned(),
+        );
     };
     print_command_result(event)?;
     Ok(())

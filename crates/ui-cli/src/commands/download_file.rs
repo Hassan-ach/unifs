@@ -1,4 +1,5 @@
 use crate::backend;
+use crate::commands::require_unlocked_vault;
 use crate::commands::resolve::{resolve_file, root_node_id};
 use protocol::CommandResult;
 use protocol::CoreHandle;
@@ -8,11 +9,15 @@ use std::time::Duration;
 
 /// Download a file to a destination.
 pub fn handle(core: &CoreHandle, name: &str, destination: &str) -> Result<(), String> {
+    require_unlocked_vault(core)?;
     let file_id = resolve_file(core, root_node_id(), name)?;
     let handle = backend::submit_download_file(core, file_id, PathBuf::from(destination))
         .map_err(|e| e.code().to_owned())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(30)) else {
-        return Err("download-file timed out".to_owned());
+        return Err(
+            "download-file timed out. Make sure the vault is unlocked (run 'unifs-cli session-state' to check)."
+                .to_owned(),
+        );
     };
     print_command_result(event)?;
     Ok(())

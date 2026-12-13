@@ -1,4 +1,5 @@
 use crate::backend;
+use crate::commands::require_unlocked_vault;
 use crate::commands::resolve::{resolve_folder, root_node_id};
 use protocol::CommandResult;
 use protocol::CoreHandle;
@@ -7,11 +8,15 @@ use std::time::Duration;
 
 /// Create a folder.
 pub fn handle(core: &CoreHandle, parent: &str, name: &str) -> Result<(), String> {
+    require_unlocked_vault(core)?;
     let parent_id = resolve_folder(core, root_node_id(), parent)?;
     let handle = backend::submit_create_folder(core, parent_id, name.to_owned())
         .map_err(|e| e.code().to_owned())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
-        return Err("create-folder timed out".to_owned());
+        return Err(
+            "create-folder timed out. Make sure the vault is unlocked (run 'unifs-cli session-state' to check)."
+                .to_owned(),
+        );
     };
     print_command_result(event)?;
     Ok(())
