@@ -1,14 +1,13 @@
 use crate::backend;
+use crate::commands::resolve::resolve_account;
 use protocol::CommandResult;
 use protocol::CoreHandle;
 use protocol::RequestEvent;
 use std::time::Duration;
-use types::AccountId;
 
 /// Remove an account.
-pub fn handle(core: &CoreHandle, account_id: &str) -> Result<(), String> {
-    let account_id =
-        account_id.parse::<AccountId>().map_err(|e| format!("invalid --account-id: {e}"))?;
+pub fn handle(core: &CoreHandle, identifier: &str) -> Result<(), String> {
+    let account_id = resolve_account(core, identifier)?;
     let handle =
         backend::submit_remove_account(core, account_id).map_err(|e| e.code().to_owned())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {

@@ -1,15 +1,14 @@
 use crate::backend;
+use crate::commands::resolve::{resolve_folder, resolve_node, root_node_id};
 use protocol::CommandResult;
 use protocol::CoreHandle;
 use protocol::RequestEvent;
 use std::time::Duration;
-use types::NodeId;
 
 /// Move a node to a new parent folder.
-pub fn handle(core: &CoreHandle, node_id: &str, new_parent_id: &str) -> Result<(), String> {
-    let node_id = node_id.parse::<NodeId>().map_err(|e| format!("invalid --node-id: {e}"))?;
-    let new_parent_id =
-        new_parent_id.parse::<NodeId>().map_err(|e| format!("invalid --new-parent-id: {e}"))?;
+pub fn handle(core: &CoreHandle, name: &str, new_parent: &str) -> Result<(), String> {
+    let node_id = resolve_node(core, root_node_id(), name)?;
+    let new_parent_id = resolve_folder(core, root_node_id(), new_parent)?;
     let handle =
         backend::submit_move(core, node_id, new_parent_id).map_err(|e| e.code().to_owned())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {

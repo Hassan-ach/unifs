@@ -54,15 +54,15 @@ enum Commands {
     SessionState,
     /// List connected accounts.
     Accounts,
-    /// List the contents of a folder. Omits --parent-id to list the root folder.
+    /// List the contents of a folder. Omits the name to list the root folder.
     Folder {
-        #[arg(long, help = "Parent folder UUID (defaults to root)")]
-        parent_id: Option<String>,
+        #[arg(help = "Folder name (defaults to listing the root folder)")]
+        name: Option<String>,
     },
     /// Get file details.
     File {
-        #[arg(help = "File UUID")]
-        file_id: String,
+        #[arg(help = "File name")]
+        name: String,
     },
     /// Search for files matching text.
     Search {
@@ -86,13 +86,13 @@ enum Commands {
     },
     /// Disconnect an account.
     DisconnectAccount {
-        #[arg(help = "Account UUID")]
-        account_id: String,
+        #[arg(help = "Account display identifier")]
+        identifier: String,
     },
     /// Remove an account.
     RemoveAccount {
-        #[arg(help = "Account UUID")]
-        account_id: String,
+        #[arg(help = "Account display identifier")]
+        identifier: String,
     },
     /// Create a vault.
     CreateVault {
@@ -120,43 +120,43 @@ enum Commands {
     },
     /// Upload files to a folder.
     UploadFiles {
-        #[arg(help = "Parent folder UUID")]
-        parent_id: String,
+        #[arg(help = "Parent folder name")]
+        parent: String,
         #[arg(help = "Comma-separated local file paths")]
         paths: Vec<String>,
     },
     /// Download a file to a destination.
     DownloadFile {
-        #[arg(help = "File UUID")]
-        file_id: String,
+        #[arg(help = "File name")]
+        name: String,
         #[arg(help = "Destination path")]
         destination: String,
     },
     /// Create a folder.
     CreateFolder {
-        #[arg(help = "Parent folder UUID")]
-        parent_id: String,
+        #[arg(help = "Parent folder name")]
+        parent: String,
         #[arg(help = "Folder name")]
         name: String,
     },
     /// Rename a node.
     Rename {
-        #[arg(help = "Node UUID")]
-        node_id: String,
+        #[arg(help = "Node name")]
+        name: String,
         #[arg(help = "New name")]
         new_name: String,
     },
     /// Move a node to a new parent folder.
     Move {
-        #[arg(help = "Node UUID")]
-        node_id: String,
-        #[arg(help = "New parent folder UUID")]
-        new_parent_id: String,
+        #[arg(help = "Node name")]
+        name: String,
+        #[arg(help = "New parent folder name")]
+        new_parent: String,
     },
     /// Delete a node.
     Delete {
-        #[arg(help = "Node UUID")]
-        node_id: String,
+        #[arg(help = "Node name")]
+        name: String,
     },
     /// Cancel an in-progress operation.
     CancelOperation {

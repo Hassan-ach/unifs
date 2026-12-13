@@ -1,13 +1,13 @@
 use crate::backend;
+use crate::commands::resolve::{resolve_node, root_node_id};
 use protocol::CommandResult;
 use protocol::CoreHandle;
 use protocol::RequestEvent;
 use std::time::Duration;
-use types::NodeId;
 
 /// Rename a node.
-pub fn handle(core: &CoreHandle, node_id: &str, new_name: &str) -> Result<(), String> {
-    let node_id = node_id.parse::<NodeId>().map_err(|e| format!("invalid --node-id: {e}"))?;
+pub fn handle(core: &CoreHandle, name: &str, new_name: &str) -> Result<(), String> {
+    let node_id = resolve_node(core, root_node_id(), name)?;
     let handle = backend::submit_rename(core, node_id, new_name.to_owned())
         .map_err(|e| e.code().to_owned())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {

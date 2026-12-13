@@ -1,16 +1,15 @@
 use crate::backend;
+use crate::commands::resolve::{resolve_folder, root_node_id};
 use protocol::CoreHandle;
 use protocol::QueryResult;
 use std::time::Duration;
-use types::NodeId;
-use uuid::Uuid;
 
 /// List the contents of a folder.
-/// Omits --parent-id to list the root folder.
-pub fn handle(core: &CoreHandle, parent_id: Option<String>) -> Result<(), String> {
-    let parent_id = match parent_id {
-        Some(id) => id.parse::<NodeId>().map_err(|e| format!("invalid --parent-id: {e}"))?,
-        None => NodeId::from_uuid(Uuid::nil()),
+/// Omits the name to list the root folder.
+pub fn handle(core: &CoreHandle, name: Option<&str>) -> Result<(), String> {
+    let parent_id = match name {
+        Some(name) => resolve_folder(core, root_node_id(), name)?,
+        None => root_node_id(),
     };
     let handle = backend::query_folder(core, parent_id).map_err(|e| e.code().to_owned())?;
     let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {

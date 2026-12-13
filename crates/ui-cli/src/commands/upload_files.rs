@@ -1,4 +1,5 @@
 use crate::backend;
+use crate::commands::resolve::{resolve_folder, root_node_id};
 use protocol::CommandResult;
 use protocol::CoreHandle;
 use protocol::RequestEvent;
@@ -6,9 +7,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 /// Upload files to a folder.
-pub fn handle(core: &CoreHandle, parent_id: &str, paths: &[String]) -> Result<(), String> {
-    let parent_id =
-        parent_id.parse::<types::NodeId>().map_err(|e| format!("invalid --parent-id: {e}"))?;
+pub fn handle(core: &CoreHandle, parent: &str, paths: &[String]) -> Result<(), String> {
+    let parent_id = resolve_folder(core, root_node_id(), parent)?;
     let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
     let handle =
         backend::submit_upload_files(core, parent_id, paths).map_err(|e| e.code().to_owned())?;

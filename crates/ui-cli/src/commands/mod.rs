@@ -26,6 +26,7 @@ mod operations;
 mod recovery_status;
 mod remove_account;
 mod rename;
+mod resolve;
 mod search;
 mod session_state;
 mod set_encryption_default;
@@ -152,30 +153,30 @@ fn run_subcommand(core: &CoreHandle, command: Commands) -> Result<(), String> {
     match command {
         Commands::SessionState => handle_session_state(core),
         Commands::Accounts => handle_accounts(core),
-        Commands::Folder { parent_id } => handle_folder(core, parent_id),
-        Commands::File { file_id } => handle_file(core, &file_id),
+        Commands::Folder { name } => handle_folder(core, name.as_deref()),
+        Commands::File { name } => handle_file(core, &name),
         Commands::Search { text, limit } => handle_search(core, &text, limit),
         Commands::StorageStats => handle_storage_stats(core),
         Commands::Operations => handle_operations(core),
         Commands::RecoveryStatus => handle_recovery_status(core),
         Commands::Settings => handle_settings(core),
         Commands::ConnectAccount { provider } => handle_connect_account(core, &provider),
-        Commands::DisconnectAccount { account_id } => handle_disconnect_account(core, &account_id),
-        Commands::RemoveAccount { account_id } => handle_remove_account(core, &account_id),
+        Commands::DisconnectAccount { identifier } => handle_disconnect_account(core, &identifier),
+        Commands::RemoveAccount { identifier } => handle_remove_account(core, &identifier),
         Commands::CreateVault { password, encryption } => {
             handle_create_vault(core, &password, &encryption)
         }
         Commands::UnlockVault { password } => handle_unlock_vault(core, &password),
         Commands::ChangePassword { current, new } => handle_change_password(core, &current, &new),
         Commands::SetEncryptionDefault { mode } => handle_set_encryption_default(core, &mode),
-        Commands::UploadFiles { parent_id, paths } => handle_upload_files(core, &parent_id, &paths),
-        Commands::DownloadFile { file_id, destination } => {
-            handle_download_file(core, &file_id, &destination)
+        Commands::UploadFiles { parent, paths } => handle_upload_files(core, &parent, &paths),
+        Commands::DownloadFile { name, destination } => {
+            handle_download_file(core, &name, &destination)
         }
-        Commands::CreateFolder { parent_id, name } => handle_create_folder(core, &parent_id, &name),
-        Commands::Rename { node_id, new_name } => handle_rename(core, &node_id, &new_name),
-        Commands::Move { node_id, new_parent_id } => handle_move(core, &node_id, &new_parent_id),
-        Commands::Delete { node_id } => handle_delete(core, &node_id),
+        Commands::CreateFolder { parent, name } => handle_create_folder(core, &parent, &name),
+        Commands::Rename { name, new_name } => handle_rename(core, &name, &new_name),
+        Commands::Move { name, new_parent } => handle_move(core, &name, &new_parent),
+        Commands::Delete { name } => handle_delete(core, &name),
         Commands::CancelOperation { target_request_id } => {
             handle_cancel_operation(core, &target_request_id)
         }
@@ -221,8 +222,8 @@ fn data_dir() -> PathBuf {
             .or_else(|| {
                 std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
             })
-            .unwrap_or_else(|| std::env::temp_dir().join("unifs-cli"))
-            .join("unifs-cli")
+            .unwrap_or_else(|| std::env::temp_dir().join("unifs"))
+            .join("unifs")
     }
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
@@ -231,8 +232,8 @@ fn data_dir() -> PathBuf {
             .or_else(|| {
                 std::env::var_os("HOME").map(|home| home.join("Library/Application Support"))
             })
-            .unwrap_or_else(|| std::env::temp_dir().join("unifs-cli"))
-            .join("unifs-cli")
+            .unwrap_or_else(|| std::env::temp_dir().join("Unifs"))
+            .join("Unifs")
     }
 }
 

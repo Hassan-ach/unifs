@@ -1,14 +1,14 @@
 use crate::backend;
+use crate::commands::resolve::{resolve_file, root_node_id};
 use protocol::CommandResult;
 use protocol::CoreHandle;
 use protocol::RequestEvent;
 use std::path::PathBuf;
 use std::time::Duration;
-use types::NodeId;
 
 /// Download a file to a destination.
-pub fn handle(core: &CoreHandle, file_id: &str, destination: &str) -> Result<(), String> {
-    let file_id = file_id.parse::<NodeId>().map_err(|e| format!("invalid --file-id: {e}"))?;
+pub fn handle(core: &CoreHandle, name: &str, destination: &str) -> Result<(), String> {
+    let file_id = resolve_file(core, root_node_id(), name)?;
     let handle = backend::submit_download_file(core, file_id, PathBuf::from(destination))
         .map_err(|e| e.code().to_owned())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(30)) else {

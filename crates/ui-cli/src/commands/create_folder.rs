@@ -1,13 +1,13 @@
 use crate::backend;
+use crate::commands::resolve::{resolve_folder, root_node_id};
 use protocol::CommandResult;
 use protocol::CoreHandle;
 use protocol::RequestEvent;
 use std::time::Duration;
-use types::NodeId;
 
 /// Create a folder.
-pub fn handle(core: &CoreHandle, parent_id: &str, name: &str) -> Result<(), String> {
-    let parent_id = parent_id.parse::<NodeId>().map_err(|e| format!("invalid --parent-id: {e}"))?;
+pub fn handle(core: &CoreHandle, parent: &str, name: &str) -> Result<(), String> {
+    let parent_id = resolve_folder(core, root_node_id(), parent)?;
     let handle = backend::submit_create_folder(core, parent_id, name.to_owned())
         .map_err(|e| e.code().to_owned())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {

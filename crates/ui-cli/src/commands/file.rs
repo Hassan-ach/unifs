@@ -1,12 +1,12 @@
 use crate::backend;
+use crate::commands::resolve::{resolve_file, root_node_id};
 use protocol::CoreHandle;
 use protocol::QueryResult;
 use std::time::Duration;
-use types::NodeId;
 
 /// Get file details.
-pub fn handle(core: &CoreHandle, file_id: &str) -> Result<(), String> {
-    let file_id = file_id.parse::<NodeId>().map_err(|e| format!("invalid --file-id: {e}"))?;
+pub fn handle(core: &CoreHandle, name: &str) -> Result<(), String> {
+    let file_id = resolve_file(core, root_node_id(), name)?;
     let handle = backend::query_file(core, file_id).map_err(|e| e.code().to_owned())?;
     let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
         return Err("file query timed out".to_owned());
