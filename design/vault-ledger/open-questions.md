@@ -6,7 +6,7 @@ These are behavior or contract gaps found while inventorying the code and tests.
 
 2. **There is no Open File, preview, share, copy, duplicate, replace, restore or recycle-bin command.** The protocol supports download only (`crates/protocol/src/command.rs:21-28`); delete is permanent (`KNOWN_ISSUES.md:72`). **Recommendation:** primary file action is Download…; no double-click open or provider reveal.
 
-3. **Master removal moves the vault, but not file data.** Removing the master copies vault/recovery objects and switches roles (`crates/app/src/master_move.rs:74-167`), but does not migrate data parts; removal can fail late if the master still owns parts (`crates/app/src/master_move.rs:54-70`; `crates/vault/src/state.rs:290-303`). **Recommendation:** confirmation names the automatic vault move and warns that file parts must be moved/removed first; offer no separate “move master” flow.
+3. **Master removal moves the vault, but not file data.** Removing the master copies vault/recovery objects and switches roles (`crates/app/src/master_move.rs:74-167`), but does not migrate data parts; removal can fail late if the master still owns parts (`crates/app/src/master_move.rs:54-70`; `crates/vault/src/state/apply.rs:77-82`). **Recommendation:** confirmation names the automatic vault move and warns that file parts must be moved/removed first; offer no separate “move master” flow.
 
 4. **Account roles are deterministic, not user-assignable.** First connected account becomes Master, second Backup, later accounts Secondary (`crates/app/src/vault_create.rs:151-170,289-328`). Before vault creation, restart ordering can change which pending account becomes Master (`crates/app/src/state/mod.rs:348-365`). **Recommendation:** roles are read-only; onboarding copy should say the first connected account becomes Master.
 
@@ -18,7 +18,7 @@ These are behavior or contract gaps found while inventorying the code and tests.
 
 8. **Configuration warnings are stderr-only.** Parsing produces warnings (`crates/app/src/config_file.rs:96-188`), but the desktop does not put them on the bus (`KNOWN_ISSUES.md:76`). **Recommendation:** Settings can show the config path and “edited outside Unifs”; do not invent an in-app warning center.
 
-9. **File timestamps exist in records but not in the UI DTO.** `NodeRecord` has timestamps (`crates/types/src/records/mod.rs:126-141`), while `NodeSummary` does not (`crates/protocol/src/dto.rs:11-23`). **Recommendation:** no date column; adding one is a protocol change requiring approval.
+9. **File timestamps exist in records but not in the UI DTO.** `NodeRecord` has timestamps (`crates/types/src/records/node.rs:35-36,127-128`), while `NodeSummary` does not (`crates/protocol/src/dto.rs:11-23`). **Recommendation:** no date column; adding one is a protocol change requiring approval.
 
 10. **Flagged files and specific reasons are session-only.** The reason map is in memory (`crates/app/src/queries/mod.rs:17-27,51-60`; `crates/app/src/state/mod.rs:269-273`), while `Flagged` status persists. **Recommendation:** show current-session reason and refresh after restart; do not label it permanent history.
 
@@ -50,6 +50,6 @@ These are behavior or contract gaps found while inventorying the code and tests.
 
 24. **Rotation documentation and source disagree about old snapshots.** `KNOWN_ISSUES.md:62` says old snapshots remain readable, while rotation deletes old snapshots/change records (`crates/app/src/vault_rotation.rs:280-305`). **Recommendation:** source behavior wins; confirmation copy must say old metadata history is removed, and the known-issue entry needs correction.
 
-25. **Permission-denied provider deletion can be treated as success.** Google Drive maps forbidden permanent delete to not-found and storage treats that as success (`crates/provider-gdrive/src/provider.rs:513-526`; `crates/storage/src/delete.rs:67-79`). **Recommendation:** do not claim provider-side deletion is guaranteed; flag this as release-blocking honesty work.
+25. **Permission-denied provider deletion can be treated as success.** Google Drive maps forbidden permanent delete to not-found and storage treats that as success (`crates/provider-gdrive/src/provider/mod.rs:353-358`; `crates/storage/src/delete.rs:67-79`). **Recommendation:** do not claim provider-side deletion is guaranteed; flag this as release-blocking honesty work.
 
 26. **The local index is not encrypted.** SQLite stores names, identifiers, hashes and journal metadata; thumbnail cache files are plaintext (`crates/db/src/schema.rs:9-17,36-96`; `crates/app/src/commit.rs:60-68`). **Recommendation:** Security/Settings copy should distinguish encrypted provider file bytes from local metadata, without implying the whole device is encrypted.
