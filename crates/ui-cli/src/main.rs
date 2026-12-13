@@ -2,24 +2,170 @@
 
 use std::process::ExitCode;
 
-mod app;
+use clap::Parser;
+
 mod backend;
-mod state;
+mod commands;
+mod completions;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().collect();
-    let core = match app::build_core_from_args(&args) {
-        Ok(core) => core,
-        Err(error) => {
-            eprintln!("unifs: failed to start: {error}");
-            return ExitCode::from(1);
-        }
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(err) => err.exit(),
     };
-    match app::CliApp::new(core).and_then(|app| app.run()) {
+
+    // Shell completions don't need the app core; handle them before building it.
+    if let Some(Commands::Completions { shell }) = &cli.command {
+        completions::generate(shell);
+        return ExitCode::from(0);
+    }
+
+    // Require a subcommand; running with no subcommand is a no-op.
+    if cli.command.is_none() {
+        eprintln!("unifs: no subcommand provided. Run 'unifs-cli --help' for usage.");
+        return ExitCode::from(2);
+    }
+
+    match commands::run_cli(cli) {
         Ok(()) => ExitCode::from(0),
         Err(error) => {
-            eprintln!("unifs: terminal error: {error}");
+            eprintln!("unifs: {error}");
             ExitCode::from(1)
         }
     }
+}
+
+#[derive(Parser, Debug)]
+#[command(name = "unifs-cli", about = "Command-line interface for Unifs.", version = env!("CARGO_PKG_VERSION"))]
+struct Cli {
+    #[arg(short, long, global = true, help = "Path to config.toml")]
+    config: Option<std::path::PathBuf>,
+
+    #[arg(short, long, global = true, help = "Path to the data directory")]
+    data_dir: Option<std::path::PathBuf>,
+
+    #[command(subcommand)]
+    command: Option<Commands>,
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum Commands {
+    /// Query the current vault/session state.
+    SessionState,
+    /// List connected accounts.
+    Accounts,
+    /// List the contents of a folder. Omits --parent-id to list the root folder.
+    Folder {
+        #[arg(long, help = "Parent folder UUID (defaults to root)")]
+        parent_id: Option<String>,
+    },
+    /// Get file details.
+    File {
+        #[arg(help = "File UUID")]
+        file_id: String,
+    },
+    /// Search for files matching text.
+    Search {
+        #[arg(help = "Search text")]
+        text: String,
+        #[arg(short, long, help = "Maximum number of results")]
+        limit: Option<u32>,
+    },
+    /// Get storage statistics.
+    StorageStats,
+    /// List in-progress and completed operations.
+    Operations,
+    /// Get recovery key status.
+    RecoveryStatus,
+    /// Get current settings.
+    Settings,
+    /// Connect an account.
+    ConnectAccount {
+        #[arg(help = "Provider: local or gdrive")]
+        provider: String,
+    },
+    /// Disconnect an account.
+    DisconnectAccount {
+        #[arg(help = "Account UUID")]
+        account_id: String,
+    },
+    /// Remove an account.
+    RemoveAccount {
+        #[arg(help = "Account UUID")]
+        account_id: String,
+    },
+    /// Create a vault.
+    CreateVault {
+        #[arg(help = "Vault password")]
+        password: String,
+        #[arg(help = "Encryption mode: encrypted or plain")]
+        encryption: String,
+    },
+    /// Unlock a vault.
+    UnlockVault {
+        #[arg(help = "Vault password")]
+        password: String,
+    },
+    /// Change the vault password.
+    ChangePassword {
+        #[arg(help = "Current password")]
+        current: String,
+        #[arg(help = "New password")]
+        new: String,
+    },
+    /// Set the default encryption mode.
+    SetEncryptionDefault {
+        #[arg(help = "Encryption mode: encrypted or plain")]
+        mode: String,
+    },
+    /// Upload files to a folder.
+    UploadFiles {
+        #[arg(help = "Parent folder UUID")]
+        parent_id: String,
+        #[arg(help = "Comma-separated local file paths")]
+        paths: Vec<String>,
+    },
+    /// Download a file to a destination.
+    DownloadFile {
+        #[arg(help = "File UUID")]
+        file_id: String,
+        #[arg(help = "Destination path")]
+        destination: String,
+    },
+    /// Create a folder.
+    CreateFolder {
+        #[arg(help = "Parent folder UUID")]
+        parent_id: String,
+        #[arg(help = "Folder name")]
+        name: String,
+    },
+    /// Rename a node.
+    Rename {
+        #[arg(help = "Node UUID")]
+        node_id: String,
+        #[arg(help = "New name")]
+        new_name: String,
+    },
+    /// Move a node to a new parent folder.
+    Move {
+        #[arg(help = "Node UUID")]
+        node_id: String,
+        #[arg(help = "New parent folder UUID")]
+        new_parent_id: String,
+    },
+    /// Delete a node.
+    Delete {
+        #[arg(help = "Node UUID")]
+        node_id: String,
+    },
+    /// Cancel an in-progress operation.
+    CancelOperation {
+        #[arg(help = "Target request UUID")]
+        target_request_id: String,
+    },
+    /// Generate shell completions.
+    Completions {
+        #[arg(help = "Shell: bash, zsh, fish, powershell")]
+        shell: String,
+    },
 }
