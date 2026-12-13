@@ -10,7 +10,7 @@ The crate depends on [support](support.md) for `Clock`, `Rng`, `ErrorKindOf` and
 
 Two crates depend on it:
 
-- [provider-gdrive](provider-gdrive.md) runs the consent flow: it generates PKCE material and state, builds the listener and the authorization URL, opens the browser, and waits for the code (`crates/provider-gdrive/src/factory.rs:61`).
+- [provider-gdrive](provider-gdrive.md) runs the consent flow: it generates PKCE material and state, builds the listener and the authorization URL, opens the browser, and waits for the code (`crates/provider-gdrive/src/factory.rs:72-75`).
 - [app](app.md) imports `BrowserLauncher` and `DefaultBrowserLauncher` for its browser port (`crates/app/src/ports.rs:8`).
 
 The split keeps network and browser effects behind ports. The wait logic is a pure state machine, so tests drive it with scripted ports and no sockets. See [OAuth and PKCE](../concepts/oauth-pkce.md) and [Ports and injection](../concepts/ports-and-injection.md).
@@ -196,7 +196,7 @@ Helpers are local fakes: `ConstantRng` and `FailingRng`, `FixedClock`, `NormalCl
 
 ## Gotchas
 
-- The verifier is exactly 43 characters, not the RFC 7636 range of 43 to 128. `challenge_of` rejects lengths above 43 (`crates/oauth-kit/src/pkce.rs:18`). It is not a general RFC 7636 validator; it checks the shape this crate generates.
+- The verifier is exactly 43 characters, not the RFC 7636 range of 43 to 128. `challenge_of` rejects lengths above 43 (`crates/oauth-kit/src/pkce.rs:21`). It is not a general RFC 7636 validator; it checks the shape this crate generates.
 - The verifier is the base64url text of the random bytes, not the raw bytes. The challenge hashes the text.
 - `states_match` returns false when the expected state is empty, so an empty expected state can never match (`crates/oauth-kit/src/state.rs:17`).
 - `await_callback` takes the session by value. There is no way to wait twice, and `close_session` is just a drop.

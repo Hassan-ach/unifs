@@ -43,7 +43,8 @@ A Cargo workspace of small crates. `app` wires the engines together, `desktop` i
 | Support | `testkit` | Provider contract suite, fixtures, fake clock and RNG |
 | Orchestration | `app` | Runtime, command dispatch, vault flows, sync task, wiring |
 | UI | `ui-gpui` | GPUI interface, bus client only |
-| Binary | `desktop` | Starts the app and hands the core handle to the UI |
+| Binary | `desktop` | Starts the app and hands the core handle to the GUI (`unifs-desktop`) |
+| Binary | `ui-cli` | Command-line interface for the same core (`unifs-cli`, 24 subcommands) |
 
 Crate dependency rules are enforced by `scripts/check-dependency-rules.sh`.
 
@@ -55,16 +56,19 @@ Crate dependency rules are enforced by `scripts/check-dependency-rules.sh`.
 - `cargo-nextest`, `cargo-deny` and `cargo-audit` for the test and gate commands.
 - `mdbook` and `mdbook-mermaid` to build the developer book.
 
-The workspace builds on Linux, macOS and Windows.
+The workspace builds on Linux, macOS and Windows; on macOS the GPUI-dependent `ui-gpui` and `desktop` crates are excluded from CI builds.
 
 ### Build and run
 
 ```sh
 cargo build --workspace
-cargo run -p desktop
+cargo run -p desktop          # GUI (unifs-desktop)
+cargo run -p ui-cli           # CLI (unifs-cli)
 ```
 
 Without Google Drive credentials the app still starts, but connecting an account reports that Google Drive is not configured.
+
+The CLI mirrors the GUI's bus commands (`connect-account`, `upload-files`, `download-file`, `create-vault`, `unlock-vault`, etc.) and supports the `local-provider` feature for development against `provider-local`.
 
 ### Run with the development provider
 
@@ -102,7 +106,7 @@ cargo deny check
 bash scripts/check-dependency-rules.sh
 ```
 
-`cargo audit` and `cargo llvm-cov --workspace --all-targets` are run before merging into `main`. CI runs the same checks on Linux, macOS and Windows (see `.github/workflows/ci.yml`). The `fuzz/` directory holds fuzzing targets excluded from the workspace.
+`cargo audit` and `cargo llvm-cov --workspace --all-targets` are run before merging into `main`. CI runs on Linux, macOS and Windows (see `.github/workflows/ci.yml`); on macOS the GPUI-dependent `ui-gpui` and `desktop` crates are excluded because `gpui-pre-macos` uses an unstable std API without a feature gate. The `fuzz/` directory holds fuzzing targets excluded from the workspace.
 
 ## Documentation
 

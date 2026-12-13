@@ -52,6 +52,10 @@ flowchart LR
 6. A connect command wraps the core browser, the request's `CancelFlag` and the core clock in `ConnectHost`, which implements `AuthHost` for the provider factory.
 7. Command flows borrow the ports from `CoreState`. They pass plain values into engine functions and pass `&mut dyn Rng` only where randomness is required.
 
+### Multiple composition roots
+
+`desktop` is not the only composition root. `crates/ui-cli/src/main.rs` also builds `UnifsApp` through `UnifsAppBuilder`, obtains `CoreHandle`, and submits `Command` values through the same bus protocol. It uses the same ports (clock, RNG, files, browser, credential store) and the same profile selection (`Cloud` or `LocalDevelopment` via the `local-provider` feature). The two UIs differ only in how they render progress and results: `ui-gpui` renders in a GPUI window, while `ui-cli` polls the per-request event stream and prints to stdout/stderr.
+
 ### Retry and cancellation
 
 Retry policy is a value: `RetryPolicy::from(&AppConfig)` copies three configuration keys. `retry_decision` maps an error kind and attempt to `Retry`, `Wait`, `Fail` or `UserActionRequired` without I/O. `jittered_delay` takes the RNG explicitly, so a caller can test the policy without entropy and can report an entropy failure where it occurs.

@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 
 use db::Database;
 use protocol::{
-    CommandKind, OperationKind, OperationState, OperationSummary, Progress, ProgressUnit,
-    RequestEvent,
+    CommandKind, OperationKind, OperationState, OperationSummary, OperationSummaryDetailed,
+    Progress, ProgressUnit, RequestEvent,
 };
 use provider_api::CancelFlag;
 use support::Clock;
@@ -32,6 +32,7 @@ struct Entry {
     terminal: Option<RequestEvent>,
     sender: watch::Sender<Option<RequestEvent>>,
     sequence: u64,
+    label: Option<String>,
 }
 
 struct Inner {
@@ -104,6 +105,7 @@ impl OperationRegistry {
                 terminal: None,
                 sender,
                 sequence,
+                label: None,
             },
         );
         inner.order.push_back(request_id);
@@ -215,6 +217,13 @@ impl OperationRegistry {
         Ok(())
     }
 
+    pub(crate) fn label(&self, request_id: RequestId, label: String) -> Result<(), AppError> {
+        let mut inner = self.inner.lock().map_err(|_| AppError::InvalidErrorCode)?;
+        let entry = inner.entries.get_mut(&request_id).ok_or(AppError::OperationNotFound)?;
+        entry.label = Some(label);
+        Ok(())
+    }
+
     pub(crate) fn operations(&self) -> Vec<OperationSummary> {
         let Ok(inner) = self.inner.lock() else {
             return Vec::new();
@@ -228,6 +237,24 @@ impl OperationRegistry {
                 kind: entry.kind,
                 state: entry.state,
                 progress: entry.progress,
+            })
+            .collect()
+    }
+
+    pub(crate) fn operations_detailed(&self) -> Vec<OperationSummaryDetailed> {
+        let Ok(inner) = self.inner.lock() else {
+            return Vec::new();
+        };
+        let mut ordered: Vec<(&RequestId, &Entry)> = inner.entries.iter().collect();
+        ordered.sort_by_key(|(_, entry)| entry.sequence);
+        ordered
+            .into_iter()
+            .map(|(request_id, entry)| OperationSummaryDetailed {
+                request_id: *request_id,
+                kind: entry.kind,
+                state: entry.state,
+                progress: entry.progress,
+                label: entry.label.clone(),
             })
             .collect()
     }

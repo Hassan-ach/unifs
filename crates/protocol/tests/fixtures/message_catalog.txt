@@ -18,6 +18,7 @@ command.Move
 command.Delete
 command.SetEncryptionDefault
 command.CancelOperation
+command.LabelOperation
 command_result.AccountConnected
 command_result.AccountDisconnected
 command_result.AccountRemoved
@@ -36,8 +37,10 @@ command_result.Moved
 command_result.Deleted
 command_result.EncryptionDefaultSet
 command_result.OperationCancelled
+command_result.OperationLabeled
 query.ListFolder
 query.GetFile
+query.ResolvePath
 query.Search
 query.ListAccounts
 query.GetStorageStats
@@ -46,14 +49,17 @@ query.GetSettings
 query.GetOperations
 query.GetSessionState
 query.GetThumbnail
+query.ListOperationsDetailed
 query_result.FolderListing
 query_result.File
+query_result.ResolvedPath
 query_result.SearchResults
 query_result.AccountList
 query_result.StorageStatsReport
 query_result.RecoveryStatusReport
 query_result.SettingsSnapshot
 query_result.OperationList
+query_result.OperationsDetailed
 query_result.SessionStateReport
 query_result.Thumbnail
 request_event.Accepted

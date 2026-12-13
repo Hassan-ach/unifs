@@ -2,7 +2,7 @@
 
 ## What it is
 
-The bus is the only connection between the user interface and the core. It carries commands from `ui-gpui` to `app`, queries in the same direction with one reply each, and global events in the opposite direction. Every message type and both channel endpoints live in `protocol`; the UI depends on the workspace crates `protocol` and `types`, and on nothing below them.
+The bus is the only connection between the user interface and the core. It carries commands from `ui-gpui` and `ui-cli` to `app`, queries in the same direction with one reply each, and global events in the opposite direction. Every message type and both channel endpoints live in `protocol`; each UI depends on the workspace crates `protocol` and `types`, and on nothing below them.
 
 ## Why the project uses it
 

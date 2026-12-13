@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use types::NodeId;
 
 use crate::dto::{
-    AccountSummary, FileDetail, NodeSummary, OperationList, RecoveryStatusReport,
-    SessionStateReport, SettingsSnapshot, StorageStatsReport,
+    AccountSummary, FileDetail, NodeSummary, OperationList, OperationListDetailed,
+    RecoveryStatusReport, SessionStateReport, SettingsSnapshot, StorageStatsReport,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -11,6 +11,7 @@ use crate::dto::{
 pub enum Query {
     ListFolder { parent_id: NodeId },
     GetFile { file_id: NodeId },
+    ResolvePath { path: Vec<String> },
     Search { text: String, limit: Option<u32> },
     ListAccounts,
     GetStorageStats,
@@ -19,6 +20,7 @@ pub enum Query {
     GetOperations,
     GetSessionState,
     GetThumbnail { node_id: NodeId },
+    ListOperationsDetailed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,16 +48,23 @@ pub struct Thumbnail {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolvedPath {
+    pub node_id: NodeId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "reply", content = "payload")]
 pub enum QueryResult {
     FolderListing(FolderListing),
     File(FileDetail),
+    ResolvedPath(ResolvedPath),
     SearchResults(SearchResults),
     Accounts(AccountList),
     StorageStats(StorageStatsReport),
     RecoveryStatus(RecoveryStatusReport),
     Settings(SettingsSnapshot),
     Operations(OperationList),
+    OperationsDetailed(OperationListDetailed),
     SessionState(SessionStateReport),
     Thumbnail(Thumbnail),
 }

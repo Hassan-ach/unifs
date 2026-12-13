@@ -2,13 +2,13 @@
 
 ## Purpose
 
-`app` is the core runtime of Unifs. It builds the tokio runtime, the bus endpoints, `CoreState` and the background sync task, and it implements every command and query behind the bus. It does not implement crypto, container, placement or vault-format algorithms itself: those live in the engine crates it calls. It is not a UI, not a provider adapter, and not a composition root; `desktop` starts it and `ui-gpui` never links it.
+`app` is the core runtime of Unifs. It builds the tokio runtime, the bus endpoints, `CoreState` and the background sync task, and it implements every command and query behind the bus. It does not implement crypto, container, placement or vault-format algorithms itself: those live in the engine crates it calls. It is not a UI, not a provider adapter, and not a composition root; `desktop` and `ui-cli` start it, and neither `ui-gpui` nor `ui-cli` links it.
 
 ## Position in the workspace
 
 - Depends on every engine crate ([`types`](types.md), [`support`](support.md), [`protocol`](protocol.md), [`provider-api`](provider-api.md), [`oauth-kit`](oauth-kit.md), [`credstore`](credstore.md), [`crypto`](crypto.md), [`vault`](vault.md), [`db`](db.md), [`media`](media.md), [`storage`](storage.md), [`sync`](sync.md), [`vfs`](vfs.md)) and on both provider implementations ([`provider-gdrive`](provider-gdrive.md) as production wiring, [`provider-local`](provider-local.md) used only by integration tests).
 - External dependencies are `tokio` (multi-thread runtime, sync, time), `async-channel` and `async-broadcast` for the bus, `reqwest` with rustls for the GDrive factory, `ciborium` for journal payloads, `serde`, `toml`, `thiserror`, `tracing`, `uuid` and `getrandom`.
-- The only crate that depends on `app` is [`desktop`](desktop.md). [`ui-gpui`](ui-gpui.md) receives a `protocol::CoreHandle` value but declares no dependency on `app`.
+- The only workspace libraries that depend on `app` are [`desktop`](desktop.md) (the GUI binary) and [`ui-cli`](ui-cli.md) (the CLI binary). [`ui-gpui`](ui-gpui.md) receives a `protocol::CoreHandle` value but declares no dependency on `app`.
 - It exists because the dependency rules stop every engine crate from depending on a provider implementation, and stop the UI from depending on the core. `app` is the one place where engines, adapters, providers and ports meet. `scripts/check-dependency-rules.sh` lists `app` outside the `ENGINE` set for exactly this reason.
 
 <!-- dependency-graph -->

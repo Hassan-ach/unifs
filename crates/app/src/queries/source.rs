@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
-use protocol::{FlagReason, SessionState};
+use protocol::{FlagReason, OperationSummaryDetailed, SessionState};
 use types::NodeId;
 
 use crate::error::AppError;
@@ -68,6 +68,10 @@ pub(crate) trait QuerySource {
     ) -> Result<T, AppError>;
 
     fn operations(&self) -> &OperationRegistry;
+
+    fn operations_detailed(&self) -> Vec<OperationSummaryDetailed> {
+        self.operations().operations_detailed()
+    }
 
     fn recovery_present(&self) -> u8;
 

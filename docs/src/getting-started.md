@@ -1,12 +1,32 @@
 # Getting started
 
+```mermaid
+flowchart TB
+    Start(["Start"])
+    Prereq["Install Rust 1.97.1<br/>cargo-nextest, cargo-deny, cargo-audit<br/>mdbook, mdbook-mermaid"]
+    Build["cargo build --workspace"]
+    RunDesktop["cargo run -p desktop<br/>GUI (cloud profile)"]
+    RunCLI["cargo run -p ui-cli<br/>CLI (local-provider feature)"]
+    Config["Copy config.toml.example<br/>to OS config path"]
+    Test["cargo nextest run --workspace"]
+    Gate["cargo fmt, clippy, deny, audit"]
+
+    Start --> Prereq
+    Prereq --> Build
+    Build --> RunDesktop
+    Build --> RunCLI
+    Build --> Config
+    Build --> Test
+    Test --> Gate
+```
+
 ## Prerequisites
 
 - Rust. The workspace pins its toolchain in `rust-toolchain.toml`.
 - `cargo-nextest`, `cargo-deny` and `cargo-audit` for the test and gate commands below.
 - `mdbook` and `mdbook-mermaid` to build this book.
 
-The workspace builds on Linux, macOS and Windows. The credential store uses the OS keyring on those three platforms and an in-memory store elsewhere.
+The workspace builds on Linux, macOS and Windows. On macOS the GPUI-dependent `ui-gpui` and `desktop` crates are excluded from builds because `gpui-pre-macos` uses an unstable std API without a feature gate. The credential store uses the OS keyring on those three platforms and an in-memory store elsewhere.
 
 ## Build
 
@@ -21,6 +41,18 @@ cargo run -p desktop
 ```
 
 This is the cloud profile. It reads `config.toml` for the OS, starts the core and opens the window. Without Google Drive credentials the app still starts, but connecting an account reports that Google Drive is not configured (`crates/desktop/src/main.rs`).
+
+### Run the command-line interface
+
+```sh
+cargo run -p ui-cli
+```
+
+The CLI (`unifs-cli`) drives the same core through the bus protocol. It supports 24 subcommands including `connect-account`, `upload-files`, `download-file`, `create-vault`, `unlock-vault`, `search`, `storage-stats` and `operations`. For development against the local provider, build with the `local-provider` feature:
+
+```sh
+cargo run -p ui-cli --features local-provider
+```
 
 ### Run with the development provider
 

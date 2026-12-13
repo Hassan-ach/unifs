@@ -1,163 +1,138 @@
+<!-- managed by bagent -->
+
 # AGENTS.md
 
-## Project
+Entrypoint for coding agents. Read this file first, then load only the
+files relevant to the current task from `.agents/`.
 
-Unifs is a Rust desktop app that unifies several cloud storage accounts into one encrypted virtual drive (private vault metadata, optional per-file encryption). It is a Cargo workspace of single-purpose crates; the UI is GPUI through gpui-kit; Google Drive is the only provider in v1.
+## Routing
 
-## Current phase
+| When the task is about | Read |
+|---|---|
+| code-review | `.agents/commands/code-review/code-review.md`, `.agents/agents/code-reviewer/code-reviewer.md`, `.agents/agents/commit-reviewer/commit-reviewer.md`, `.agents/skills/conventional-commit-review/SKILL.md`, `.agents/skills/issue-review/SKILL.md` |
+| engineering | `.agents/skills/api-design/SKILL.md`, `.agents/agents/architect/architect.md`, `.agents/agents/build-error-resolver/build-error-resolver.md`, `.agents/skills/codebase-onboarding/SKILL.md`, `.agents/skills/coding-standards/SKILL.md`, `.agents/skills/error-handling/SKILL.md`, `.agents/skills/github-ops/SKILL.md`, `.agents/agents/performance-optimizer/performance-optimizer.md`, `.agents/commands/pr/pr.md`, `.agents/skills/pstack-architect/SKILL.md`, `.agents/skills/pstack-arena/SKILL.md`, `.agents/skills/pstack-automate-me/SKILL.md`, `.agents/skills/pstack-blast-radius/SKILL.md`, `.agents/skills/pstack-bro/SKILL.md`, `.agents/agents/pstack-comment-sicko/comment-sicko.md`, `.agents/skills/pstack-create-verification-skill/SKILL.md`, `.agents/skills/pstack-figure-it-out/SKILL.md`, `.agents/skills/pstack-how/SKILL.md`, `.agents/skills/pstack-interrogate/SKILL.md`, `.agents/rules/pstack-license/LICENSE`, `.agents/skills/pstack-maintain-verification-skill/SKILL.md`, `.agents/skills/pstack-make-bot-ui/SKILL.md`, `.agents/skills/pstack-no-comments/SKILL.md`, `.agents/agents/pstack-poteto-agent/poteto-agent.md`, `.agents/skills/pstack-poteto-mode/SKILL.md`, `.agents/skills/pstack-principle-attack-the-premise/SKILL.md`, `.agents/skills/pstack-principle-boundary-discipline/SKILL.md`, `.agents/skills/pstack-principle-build-the-lever/SKILL.md`, `.agents/skills/pstack-principle-encode-lessons-in-structure/SKILL.md`, `.agents/skills/pstack-principle-exhaust-the-design-space/SKILL.md`, `.agents/skills/pstack-principle-experience-first/SKILL.md`, `.agents/skills/pstack-principle-fix-root-causes/SKILL.md`, `.agents/skills/pstack-principle-foundational-thinking/SKILL.md`, `.agents/skills/pstack-principle-guard-the-context-window/SKILL.md`, `.agents/skills/pstack-principle-laziness-protocol/SKILL.md`, `.agents/skills/pstack-principle-make-operations-idempotent/SKILL.md`, `.agents/skills/pstack-principle-migrate-callers-then-delete-legacy-apis/SKILL.md`, `.agents/skills/pstack-principle-minimize-reader-load/SKILL.md`, `.agents/skills/pstack-principle-model-the-domain/SKILL.md`, `.agents/skills/pstack-principle-never-block-on-the-human/SKILL.md`, `.agents/skills/pstack-principle-outcome-oriented-execution/SKILL.md`, `.agents/skills/pstack-principle-prove-it-works/SKILL.md`, `.agents/skills/pstack-principle-redesign-from-first-principles/SKILL.md`, `.agents/skills/pstack-principle-separate-before-serializing-shared-state/SKILL.md`, `.agents/skills/pstack-principle-sequence-verifiable-units/SKILL.md`, `.agents/skills/pstack-principle-subtract-before-you-add/SKILL.md`, `.agents/skills/pstack-principle-test-behavior-not-implementation/SKILL.md`, `.agents/skills/pstack-principle-type-system-discipline/SKILL.md`, `.agents/skills/pstack-recall/SKILL.md`, `.agents/skills/pstack-reflect/SKILL.md`, `.agents/skills/pstack-setup-pstack/SKILL.md`, `.agents/skills/pstack-show-me-your-work/SKILL.md`, `.agents/skills/pstack-swarm/SKILL.md`, `.agents/skills/pstack-tdd/SKILL.md`, `.agents/skills/pstack-teach/SKILL.md`, `.agents/skills/pstack-technical-writing/SKILL.md`, `.agents/skills/pstack-typescript-best-practices/SKILL.md`, `.agents/skills/pstack-unslop/SKILL.md`, `.agents/skills/pstack-why/SKILL.md`, `.agents/skills/safety-guard/SKILL.md`, `.agents/agents/silent-failure-hunter/silent-failure-hunter.md`, `.agents/skills/verification-loop/SKILL.md` |
+| general/debugging | `.agents/agents/debugging/debugging.md`, `.agents/skills/systematic-debugging/SKILL.md` |
+| general/documentation | `.agents/agents/docs-lookup/docs-lookup.md`, `.agents/commands/update-docs/update-docs.md` |
+| general/git | `.agents/commands/commit/commit.md`, `.agents/skills/git-workflow/SKILL.md` |
+| languages/rust | `.agents/commands/rust-build/rust-build.md`, `.agents/agents/rust-build-resolver/rust-build-resolver.md`, `.agents/skills/rust-patterns/SKILL.md`, `.agents/commands/rust-review/rust-review.md`, `.agents/agents/rust-reviewer/rust-reviewer.md`, `.agents/commands/rust-test/rust-test.md`, `.agents/skills/rust-testing/SKILL.md` |
+| planning | `.agents/commands/plan/plan.md`, `.agents/agents/planner/planner.md` |
+| rules/common | `.agents/rules/common-code-review/code-review.md`, `.agents/rules/common-coding-style/coding-style.md`, `.agents/rules/common-development-workflow/development-workflow.md`, `.agents/rules/common-git-workflow/git-workflow.md`, `.agents/rules/common-performance/performance.md`, `.agents/rules/common-security/security.md`, `.agents/rules/common-testing/testing.md` |
+| security | `.agents/skills/security-review/SKILL.md`, `.agents/agents/security-reviewer/security-reviewer.md` |
+| testing | `.agents/agents/pr-test-analyzer/pr-test-analyzer.md`, `.agents/agents/tdd-guide/tdd-guide.md`, `.agents/skills/tdd-workflow/SKILL.md` |
 
-The first full implementation exists but does not yet work end to end. The work now is manual and end-to-end testing of the real binary, fixing what that finds, and hardening toward a first working release. Slow and correct beats fast. There are no spec documents any more.
+## Rules (always apply)
 
-## Source of truth
+- **common-code-review**: Imported rule from ecc (`.agents/rules/common-code-review/code-review.md`)
+- **common-coding-style**: Imported rule from ecc (`.agents/rules/common-coding-style/coding-style.md`)
+- **common-development-workflow**: Imported rule from ecc (`.agents/rules/common-development-workflow/development-workflow.md`)
+- **common-git-workflow**: Imported rule from ecc (`.agents/rules/common-git-workflow/git-workflow.md`)
+- **common-performance**: Imported rule from ecc (`.agents/rules/common-performance/performance.md`)
+- **common-security**: Imported rule from ecc (`.agents/rules/common-security/security.md`)
+- **common-testing**: Imported rule from ecc (`.agents/rules/common-testing/testing.md`)
+- **pstack-license**: MIT license and copyright notice for the vendored pstack framework content (`.agents/rules/pstack-license/LICENSE`)
 
-In this order:
-
-1. The user's instructions in the current session.
-2. The tests. They define expected behavior; a behavior without a test is not guaranteed.
-3. The code: types, error codes, the bus protocol, and `scripts/check-dependency-rules.sh`.
-4. The original design, preserved at git tag `specs-final` (read with `git show specs-final:<path>`). It is history, not instructions. If code, tests and the old design disagree, report it; never silently restore old behavior.
-
-## Stop and ask
-
-Stop work on that part and report to the user before deciding when:
-
-- expected behavior is unclear, or two sources disagree;
-- a change would touch a contract: bus protocol messages, persisted formats (SQLite schema, vault CBOR, key envelope, encrypted file format), crypto parameters or constructions, error codes, golden files;
-- a fix needs a new dependency, a new crate, or a change to the crate dependency rules;
-- a test would have to be weakened, skipped or deleted.
-
-The report names what you found (file and line), lists options with consequences, and gives a recommendation. Unrelated work may continue while waiting.
-
-## TDD rules
-
-Red → green → refactor. Every behavior starts with a failing test, and you verify it fails for the right reason. Write the minimum code to pass, then refactor with tests green. One behavior at a time; no production code without a failing test.
-
-Every bug fix starts with a regression test that reproduces the bug and fails before the fix. Use the lowest test layer that reproduces it: unit, property, known-answer/golden, integration, crash injection, fuzzing, contract. Behavior-focused test names; typed fixtures. Never weaken, skip or delete a test to green a build.
-
-## Work-unit workflow
-
-A **work unit** is one bug fix or one small feature, reviewable in minutes. If it grows larger, split it and say so.
-
-For each work unit, in order:
-
-1. Announce it: what, why, which crates.
-2. For a bug, reproduce it in a failing test. If it cannot be reproduced in a test, say so and stop.
-3. Build with TDD.
-4. Run the full gate (Commands below).
-5. Present: root cause (for bugs), files changed, tests added, gate results. **Do not commit.**
-6. Wait for user approval; rework and re-run the gate if needed.
-7. After approval only: commit, one work unit per commit, Conventional Commits message describing the change.
-8. Start the next work unit.
-
-Never batch work units in one commit, never commit without approval, never start a new work unit before the previous one is committed.
-
-## Manual and end-to-end testing
-
-- The user runs the real binary. A problem they report is a bug: ask for the steps, the log output and a screenshot if missing, then reproduce it in a test before fixing.
-- Run with logs: `RUST_LOG=info cargo run -p desktop` (stderr; default level `warn`).
-- Config: `~/.config/unifs/config.toml` (template: `config.toml.example`). Data: `~/.local/share/unifs`.
-- Real Google accounts are tested manually by the user only. Never use real credentials in automated tests or CI.
-- When a bug reached the real binary because a mock or fake accepted something the real service rejects, also tighten the mock or contract tests so that class of bug is caught next time.
-
-## Code rules
-
-- Comments and rustdoc are allowed when they explain *why* or document a public API. No comments that restate the code; no references to deleted documents (spec names, section numbers).
-- Crate dependency rules are enforced by `scripts/check-dependency-rules.sh`. `ui-gpui` depends only on `protocol` and `types` and talks to the core only through the bus; only `desktop` wires everything together.
-- gpui-kit: use a kit component wherever one exists; compose missing ones from kit primitives in the UI's `components` module; never fork or patch kit code; style only through kit tokens; verify every API against the pinned version's source, never from memory.
-- Time, randomness, network, filesystem, credential store, browser and file dialogs: injected ports only.
-- Decision logic stays pure.
-- No `unsafe`; no `unwrap` / `expect` / `panic` outside tests.
-- Secrets are never logged and never on the global event broadcast; zeroize after use.
-- Errors map to stable codes and kinds; every new error code gets a UI catalog message.
-- No runtime-specific types in `protocol`.
-- Tunable parameters come from configuration, not hard-coded values in logic.
-- Persisted formats and golden files never change silently. A format change needs user approval first, a migration, and a test that migrates existing data.
-- Coverage stays at or above 85% of lines.
-
-## Commands
-
-From the repository root (toolchain pinned by `rust-toolchain.toml`):
-
-| Check | Command |
-| --- | --- |
-| Build | `cargo build --workspace` |
-| Format | `cargo fmt --all` |
-| Format (CI) | `cargo fmt --all -- --check` |
-| Clippy | `cargo clippy --workspace --all-targets -- -D warnings` |
-| Tests | `cargo nextest run --workspace --all-targets` |
-| Deny | `cargo deny check` |
-| Audit | `cargo audit` |
-| Coverage | `cargo llvm-cov --workspace --all-targets` |
-| Dependency rules | `bash scripts/check-dependency-rules.sh` |
-
-The full gate is: format check, clippy, tests, deny, dependency rules. Run audit and coverage before any merge into `main`.
-
-## Definition of done (work unit)
-
-Test written first and now passing (for a bug, the regression test failed before the fix); full gate green; no unapproved contract, format or dependency change; user approved; committed.
-
-## Rules about the user
-
-- Do not add dependencies without asking. The workspace `Cargo.toml` is the approved list; keep exact pins where they exist (gpui-kit) and commit the lockfile.
-- Never `git push`. Never merge into `main` without approval.
-- Never commit secrets or a real `config.toml`.
-- Never commit without user approval.
-- Do not create new Markdown documentation (architecture, guides, specs) unless asked; that comes after the first working release.
-- `KNOWN_ISSUES.md` lists only active issues and active limitations. Any known issue or limitation discovered in the code must be recorded there, one entry per issue, with current `file:line` locations verified against the source. When an issue is fixed or a limitation is implemented or otherwise resolved, delete its entry; never keep a resolved section or resolved history in that file.
-
-## Tools
-
-These rules apply in any agent environment. Use the commands, skills and subagents below when your environment provides them under these names; when it does not, follow the same practice manually. Nothing in this file depends on a specific tool.
-
-### Working habits
-
-- Use subagents for parallel exploration or independent review, so the main session keeps conclusions rather than file dumps.
-- Keep a visible step list for multi-step work and tick items off as they finish.
-- Plan before coding any change that spans several crates or touches a contract.
-
-### Commands
-
-| Command | What | When |
-| --- | --- | --- |
-| `rust-build` | Rust build diagnostics | Build or linker failures |
-| `rust-test` | Rust test workflows | Adding or debugging tests |
-| `rust-review` | Rust-focused review | After crate changes |
-| `build-fix` | Fix failing builds | CI or local build red |
-| `code-review` | General code review | Before presenting a work unit |
-| `test-coverage` | Coverage guidance | Checking the 85% floor |
-| `security-scan` | Security pass | Crypto, OAuth, credstore, logging changes |
-| `quality-gate` | Pre-merge checklist | Before asking to merge into `main` |
-| `plan` | Implementation planning | Non-trivial bug or multi-crate change |
-| `orch-add-feature` | Feature orchestration | Coordinated multi-crate work |
-| `orch-fix-defect` | Defect workflow | Bugs from manual testing, regressions, integrity issues |
-| `review-security` | Security review flow | Before a release |
+## Installed capabilities
 
 ### Skills
 
-| Skill | What | When |
-| --- | --- | --- |
-| `rust-testing` | Rust test patterns | Unit, property, integration setup |
-| `rust-patterns` | Idiomatic Rust structure | New modules and APIs |
-| `test-collaboration` | Test naming and structure | Writing or reorganizing tests |
-| `module-regression` | Regression notes per module | After behavior changes |
-| `hexagonal-architecture` | Ports and adapters | Engine crates vs `app` and `desktop` wiring |
-| `security-reviewer` workflow via `review-security` | Secret handling, crypto boundaries | Crypto, protocol, credstore |
-| `conventional-commit-review` | Commit message fit | After the user approves a commit |
-| `documentation-lookup` | Up-to-date library docs | Checking a dependency's API |
-| `git-workflow` | Branch and review hygiene | Non-trivial parallel work |
-| `gpui-kit` | Setup, component catalog, GPUI mechanics, Coding Guides | Any UI change |
-| `gpui-kit-design-guides` | Layout, spacing, hierarchy, states, overlays, copy | Any UI change |
+- **api-design** `engineering` → `.agents/skills/api-design/SKILL.md`
+- **codebase-onboarding** `engineering` → `.agents/skills/codebase-onboarding/SKILL.md`
+- **coding-standards** `engineering` → `.agents/skills/coding-standards/SKILL.md`
+- **conventional-commit-review** `code-review` → `.agents/skills/conventional-commit-review/SKILL.md`
+- **error-handling** `engineering` → `.agents/skills/error-handling/SKILL.md`
+- **git-workflow** `general/git` → `.agents/skills/git-workflow/SKILL.md`
+- **github-ops** `engineering` → `.agents/skills/github-ops/SKILL.md`
+- **issue-review** `code-review` → `.agents/skills/issue-review/SKILL.md`
+- **pstack-architect** `engineering` → `.agents/skills/pstack-architect/SKILL.md`
+- **pstack-arena** `engineering` → `.agents/skills/pstack-arena/SKILL.md`
+- **pstack-automate-me** `engineering` → `.agents/skills/pstack-automate-me/SKILL.md`
+- **pstack-blast-radius** `engineering` → `.agents/skills/pstack-blast-radius/SKILL.md`
+- **pstack-bro** `engineering` → `.agents/skills/pstack-bro/SKILL.md`
+- **pstack-create-verification-skill** `engineering` → `.agents/skills/pstack-create-verification-skill/SKILL.md`
+- **pstack-figure-it-out** `engineering` → `.agents/skills/pstack-figure-it-out/SKILL.md`
+- **pstack-how** `engineering` → `.agents/skills/pstack-how/SKILL.md`
+- **pstack-interrogate** `engineering` → `.agents/skills/pstack-interrogate/SKILL.md`
+- **pstack-maintain-verification-skill** `engineering` → `.agents/skills/pstack-maintain-verification-skill/SKILL.md`
+- **pstack-make-bot-ui** `engineering` → `.agents/skills/pstack-make-bot-ui/SKILL.md`
+- **pstack-no-comments** `engineering` → `.agents/skills/pstack-no-comments/SKILL.md`
+- **pstack-poteto-mode** `engineering` → `.agents/skills/pstack-poteto-mode/SKILL.md`
+- **pstack-principle-attack-the-premise** `engineering` → `.agents/skills/pstack-principle-attack-the-premise/SKILL.md`
+- **pstack-principle-boundary-discipline** `engineering` → `.agents/skills/pstack-principle-boundary-discipline/SKILL.md`
+- **pstack-principle-build-the-lever** `engineering` → `.agents/skills/pstack-principle-build-the-lever/SKILL.md`
+- **pstack-principle-encode-lessons-in-structure** `engineering` → `.agents/skills/pstack-principle-encode-lessons-in-structure/SKILL.md`
+- **pstack-principle-exhaust-the-design-space** `engineering` → `.agents/skills/pstack-principle-exhaust-the-design-space/SKILL.md`
+- **pstack-principle-experience-first** `engineering` → `.agents/skills/pstack-principle-experience-first/SKILL.md`
+- **pstack-principle-fix-root-causes** `engineering` → `.agents/skills/pstack-principle-fix-root-causes/SKILL.md`
+- **pstack-principle-foundational-thinking** `engineering` → `.agents/skills/pstack-principle-foundational-thinking/SKILL.md`
+- **pstack-principle-guard-the-context-window** `engineering` → `.agents/skills/pstack-principle-guard-the-context-window/SKILL.md`
+- **pstack-principle-laziness-protocol** `engineering` → `.agents/skills/pstack-principle-laziness-protocol/SKILL.md`
+- **pstack-principle-make-operations-idempotent** `engineering` → `.agents/skills/pstack-principle-make-operations-idempotent/SKILL.md`
+- **pstack-principle-migrate-callers-then-delete-legacy-apis** `engineering` → `.agents/skills/pstack-principle-migrate-callers-then-delete-legacy-apis/SKILL.md`
+- **pstack-principle-minimize-reader-load** `engineering` → `.agents/skills/pstack-principle-minimize-reader-load/SKILL.md`
+- **pstack-principle-model-the-domain** `engineering` → `.agents/skills/pstack-principle-model-the-domain/SKILL.md`
+- **pstack-principle-never-block-on-the-human** `engineering` → `.agents/skills/pstack-principle-never-block-on-the-human/SKILL.md`
+- **pstack-principle-outcome-oriented-execution** `engineering` → `.agents/skills/pstack-principle-outcome-oriented-execution/SKILL.md`
+- **pstack-principle-prove-it-works** `engineering` → `.agents/skills/pstack-principle-prove-it-works/SKILL.md`
+- **pstack-principle-redesign-from-first-principles** `engineering` → `.agents/skills/pstack-principle-redesign-from-first-principles/SKILL.md`
+- **pstack-principle-separate-before-serializing-shared-state** `engineering` → `.agents/skills/pstack-principle-separate-before-serializing-shared-state/SKILL.md`
+- **pstack-principle-sequence-verifiable-units** `engineering` → `.agents/skills/pstack-principle-sequence-verifiable-units/SKILL.md`
+- **pstack-principle-subtract-before-you-add** `engineering` → `.agents/skills/pstack-principle-subtract-before-you-add/SKILL.md`
+- **pstack-principle-test-behavior-not-implementation** `engineering` → `.agents/skills/pstack-principle-test-behavior-not-implementation/SKILL.md`
+- **pstack-principle-type-system-discipline** `engineering` → `.agents/skills/pstack-principle-type-system-discipline/SKILL.md`
+- **pstack-recall** `engineering` → `.agents/skills/pstack-recall/SKILL.md`
+- **pstack-reflect** `engineering` → `.agents/skills/pstack-reflect/SKILL.md`
+- **pstack-setup-pstack** `engineering` → `.agents/skills/pstack-setup-pstack/SKILL.md`
+- **pstack-show-me-your-work** `engineering` → `.agents/skills/pstack-show-me-your-work/SKILL.md`
+- **pstack-swarm** `engineering` → `.agents/skills/pstack-swarm/SKILL.md`
+- **pstack-tdd** `engineering` → `.agents/skills/pstack-tdd/SKILL.md`
+- **pstack-teach** `engineering` → `.agents/skills/pstack-teach/SKILL.md`
+- **pstack-technical-writing** `engineering` → `.agents/skills/pstack-technical-writing/SKILL.md`
+- **pstack-typescript-best-practices** `engineering` → `.agents/skills/pstack-typescript-best-practices/SKILL.md`
+- **pstack-unslop** `engineering` → `.agents/skills/pstack-unslop/SKILL.md`
+- **pstack-why** `engineering` → `.agents/skills/pstack-why/SKILL.md`
+- **rust-patterns** `languages/rust` → `.agents/skills/rust-patterns/SKILL.md`
+- **rust-testing** `languages/rust` → `.agents/skills/rust-testing/SKILL.md`
+- **safety-guard** `engineering` → `.agents/skills/safety-guard/SKILL.md`
+- **security-review** `security` → `.agents/skills/security-review/SKILL.md`
+- **systematic-debugging** `general/debugging` → `.agents/skills/systematic-debugging/SKILL.md`
+- **tdd-workflow** `testing` → `.agents/skills/tdd-workflow/SKILL.md`
+- **verification-loop** `engineering` → `.agents/skills/verification-loop/SKILL.md`
+- **ratatui** `general/ui` → `.agents/fetched/engineering/skills/ratatui/SKILL.md`
 
-### Subagents
+### Agents
 
-| Subagent | What | When |
-| --- | --- | --- |
-| `rust-reviewer` | Rust correctness and lints | **Required** after Rust code changes |
-| `rust-build-resolver` | Minimal compile fixes | Toolchain or workspace build breaks |
-| `tdd-guide` | Tests-first enforcement | Every new behavior or bug fix |
-| `planner` | Step-by-step plans | Multi-step fixes or features |
-| `architect` | Crate boundaries and data flow | Protocol, vault, sync design questions |
-| `code-reviewer` | Quality pass | After each work unit |
-| `security-reviewer` | Threat-oriented review | Auth, crypto, logging, storage |
-| `explore` / `code-explorer` | Codebase search | Tracing bus, journal or provider flows |
-| `build-error-resolver` | Generic build fix | When the failure is not Rust-specific |
+- **architect** `engineering` → `.agents/agents/architect/architect.md`
+- **build-error-resolver** `engineering` → `.agents/agents/build-error-resolver/build-error-resolver.md`
+- **code-reviewer** `code-review` → `.agents/agents/code-reviewer/code-reviewer.md`
+- **commit-reviewer** `code-review` → `.agents/agents/commit-reviewer/commit-reviewer.md`
+- **debugging** `general/debugging` → `.agents/agents/debugging/debugging.md`
+- **docs-lookup** `general/documentation` → `.agents/agents/docs-lookup/docs-lookup.md`
+- **performance-optimizer** `engineering` → `.agents/agents/performance-optimizer/performance-optimizer.md`
+- **planner** `planning` → `.agents/agents/planner/planner.md`
+- **pr-test-analyzer** `testing` → `.agents/agents/pr-test-analyzer/pr-test-analyzer.md`
+- **pstack-comment-sicko** `engineering` → `.agents/agents/pstack-comment-sicko/comment-sicko.md`
+- **pstack-poteto-agent** `engineering` → `.agents/agents/pstack-poteto-agent/poteto-agent.md`
+- **rust-build-resolver** `languages/rust` → `.agents/agents/rust-build-resolver/rust-build-resolver.md`
+- **rust-reviewer** `languages/rust` → `.agents/agents/rust-reviewer/rust-reviewer.md`
+- **security-reviewer** `security` → `.agents/agents/security-reviewer/security-reviewer.md`
+- **silent-failure-hunter** `engineering` → `.agents/agents/silent-failure-hunter/silent-failure-hunter.md`
+- **tdd-guide** `testing` → `.agents/agents/tdd-guide/tdd-guide.md`
+
+### Commands
+
+- **code-review** `code-review` → `.agents/commands/code-review/code-review.md`
+- **commit** `general/git` → `.agents/commands/commit/commit.md`
+- **plan** `planning` → `.agents/commands/plan/plan.md`
+- **pr** `engineering` → `.agents/commands/pr/pr.md`
+- **rust-build** `languages/rust` → `.agents/commands/rust-build/rust-build.md`
+- **rust-review** `languages/rust` → `.agents/commands/rust-review/rust-review.md`
+- **rust-test** `languages/rust` → `.agents/commands/rust-test/rust-test.md`
+- **update-docs** `general/documentation` → `.agents/commands/update-docs/update-docs.md`
+
+## Loading policy
+
+- Load a file only when the task touches its topic; do not preload the whole catalog.
+- Prefer the most specific file: a language resource before a general one.
+- Language resources live under `.agents/skills/<id>/` and apply to files in that language.
+- The `.agents/agents/`, `.agents/commands/`, `.agents/rules/`, `.agents/config.yaml` and `.agents/bagent.lock.json` paths referenced in the routing table and capability lists belong to the **global ECC catalog** (installed at `~/.config/opencode/`), not to files inside this project's `.agents/` directory. This project's `.agents/` contains only `skills/cli-developer/`. Do not look for the other `.agents/` subdirectories locally.
+- `.agents/config.yaml` records the selection; `.agents/bagent.lock.json` pins exact versions.

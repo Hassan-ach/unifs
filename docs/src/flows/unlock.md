@@ -12,7 +12,7 @@ The user types the password and clicks Unlock. An empty password stays in the fo
 
 1. **ui-gpui → protocol** — `submit_unlock` clears the old feedback, sets `submitting`, and submits `Command::UnlockVault { password }` with `Intent::Unlock`. The password travels as `SecretString`. The UI records the returned request id.
 
-2. **protocol → app** — `dispatch::serve` registers the request id, sends `RequestEvent::Accepted`, and marks the operation running. Unlock is not a mutation, so the registry keeps the request in memory only (`crates/app/src/ops.rs:251`). `commands::execute` calls `vault_flow::unlock`.
+2. **protocol → app** — `dispatch::serve` registers the request id, sends `RequestEvent::Accepted`, and marks the operation running. Unlock is not a mutation, so the registry keeps the request in memory only (`crates/app/src/ops.rs:282`). `commands::execute` calls `vault_flow::unlock`.
 
 3. **app → provider-gdrive** — `discover_envelope` picks candidates: the Master account when the vault id is known, otherwise every pending and connected account sorted by id. For each account, `store_for` ensures the Vault and Recovery folders. `VaultStore::envelopes` lists the Vault folder and keeps objects named `envelope-<20 digits>`.
 

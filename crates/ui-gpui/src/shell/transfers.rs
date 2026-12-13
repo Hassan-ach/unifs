@@ -113,6 +113,7 @@ pub(crate) fn label_for(command: &Command) -> String {
         Command::Delete { .. } => "Delete".to_owned(),
         Command::SetEncryptionDefault { .. } => "Set encryption default".to_owned(),
         Command::CancelOperation { .. } => "Cancel operation".to_owned(),
+        Command::LabelOperation { .. } => "Label operation".to_owned(),
     }
 }
 

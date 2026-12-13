@@ -6,6 +6,8 @@
 
 It holds no domain logic. It does not execute commands, answer queries, render the interface, or encode persisted data; every decision belongs to `app` or `ui-gpui`. See [UI and core message bus](../concepts/ui-bus.md) and [Ports and injection](../concepts/ports-and-injection.md).
 
+`ui-cli` is a second composition root that consumes `app` through the same bus protocol; see [ui-cli](ui-cli.md).
+
 The package is named `desktop`, the binary is `unifs-desktop` (`crates/desktop/Cargo.toml:12-14`), and the rustdoc directory is `unifs_desktop`.
 
 ## Position in the workspace

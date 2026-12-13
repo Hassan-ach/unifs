@@ -9,6 +9,8 @@ No files were modified by this audit.
 
 **Known limitation:** a handful of `#[cfg(test)]` helper *items* (not modules) remain in implementation files (e.g. a test-only constructor in `app/src/ops.rs` and test-only imports/re-exports). All test *modules* are out of `src/`.
 
+**Path note:** All `file:line` locations in sections 1–6 describe the tree as it was **before** the refactor splits were applied (pre-split state). Section 7.1 lists the current post-split paths for every split file. Do not use pre-split paths to navigate the current tree.
+
 ---
 
 ## 1. Criteria and vocabulary

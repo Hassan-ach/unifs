@@ -22,8 +22,9 @@ pub use command::{
 };
 pub use dto::{
     AccountSummary, AccountUsage, FileDetail, FlagReason, MediaSummary, NodeSummary, OperationKind,
-    OperationList, OperationState, OperationSummary, Progress, ProgressUnit, RecoveryStatusReport,
-    SessionState, SessionStateReport, SettingsSnapshot, StorageStatsReport, SyncState,
+    OperationList, OperationListDetailed, OperationState, OperationSummary,
+    OperationSummaryDetailed, Progress, ProgressUnit, RecoveryStatusReport, SessionState,
+    SessionStateReport, SettingsSnapshot, StorageStatsReport, SyncState,
 };
 pub use error::{ContextToken, ErrorCode, ErrorContext, ErrorDto, ProtocolError};
 pub use event::{
@@ -31,7 +32,9 @@ pub use event::{
     RequestEvent, SyncStateChanged, VaultUnlockedEvent,
 };
 pub use progress::ProgressCoalescer;
-pub use query::{AccountList, FolderListing, Query, QueryResult, SearchResults, Thumbnail};
+pub use query::{
+    AccountList, FolderListing, Query, QueryResult, ResolvedPath, SearchResults, Thumbnail,
+};
 pub use result::{CommandResult, UnlockMethod};
 pub use secret::{RecoveryKeySet, SecretString};
 pub use version::{ProtocolVersion, PROTOCOL_VERSION};

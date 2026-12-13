@@ -27,6 +27,7 @@ pub enum Command {
     Delete { node_id: NodeId },
     SetEncryptionDefault { mode: EncryptionMode },
     CancelOperation { target_request_id: RequestId },
+    LabelOperation { request_id: RequestId, label: String },
 }
 
 impl Command {
@@ -51,6 +52,7 @@ impl Command {
             Self::Delete { .. } => CommandKind::Delete,
             Self::SetEncryptionDefault { .. } => CommandKind::SetEncryptionDefault,
             Self::CancelOperation { .. } => CommandKind::CancelOperation,
+            Self::LabelOperation { .. } => CommandKind::LabelOperation,
         }
     }
 
@@ -80,6 +82,7 @@ pub enum CommandKind {
     Delete,
     SetEncryptionDefault,
     CancelOperation,
+    LabelOperation,
 }
 
 impl CommandKind {

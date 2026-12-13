@@ -4,13 +4,13 @@ This flow covers the two account actions in the Accounts screen: disconnect, whi
 
 ## Trigger
 
-Disconnect is offered for every account whose status is not `Disconnected` (`crates/ui-gpui/src/shell/accounts_view.rs`). This includes the Master account. The confirmation says that Unifs keeps the account's files but stops using the account until it is reconnected. The command is `Command::DisconnectAccount { account_id }`.
+Disconnect is offered for every account whose status is not `Disconnected` **except the Master account** (`crates/ui-gpui/src/shell/accounts_view.rs`). `accounts::disconnect` returns `AppError::MasterDisconnectForbidden` when asked to disconnect the Master (`crates/app/src/accounts/removal.rs:22-24`). The confirmation says that Unifs keeps the account's files but stops using the account until it is reconnected. The command is `Command::DisconnectAccount { account_id }`.
 
 Remove is offered only for an account whose status is `Disconnected`. The user must type the account's `display_identifier` exactly. A Master account also gets a warning that removing it removes the vault entry point for every device. The command is `Command::RemoveAccount { account_id }`.
 
 The core does not require `Disconnected` for removal. `accounts::remove` accepts an active account over the bus, and the removal tests call it that way. Only the UI hides Remove until a disconnect has happened.
 
-That creates a mismatch. Disconnect drops the runtime provider, and the UI offers Remove only after a disconnect. A disconnected Master, or a disconnected account that still holds parts, therefore has no provider for the Master move or migration to use. It must be reconnected before that removal can succeed.
+That creates a mismatch. Disconnect drops the runtime provider, and the UI offers Remove only after a disconnect. **The Master account cannot be disconnected** (`accounts::disconnect` returns `MasterDisconnectForbidden`), so the disconnected-Master scenario cannot occur. A disconnected account that still holds parts therefore has no provider for migration to use; it must be reconnected before that removal can succeed.
 
 The account role and its stored parts select the removal path. The Master account holds the authoritative vault objects and the Key Envelope. A Secondary account normally holds file parts. The Backup account receives the mirror of the Master Vault after each commit. Exactly one account is Master. No code reassigns Backup when it is removed or promoted; only the Master role moves.
 
@@ -109,8 +109,7 @@ sequenceDiagram
 | Disconnect or remove | Account id is unknown | The command stops before any change. | `app.account.not_found`, “That account is no longer connected.” |
 | Disconnect commit | Vault or database commit fails | No provider revoke and no credential delete; the runtime record is unchanged. | The account alert with the commit error. |
 | Disconnect credential | Credential delete fails | Status and revocation are already done; the credential remains; the runtime record is not updated and no event is sent. | `credstore.unavailable`; after restart the account shows `Disconnected` but its provider cannot be used. |
-| Disconnect revoke | Provider revoke fails | The error is ignored. | Nothing; disconnect completes. |
-| Disconnect Master | The Master account is disconnected | The status commit succeeds and the runtime provider is dropped. Later commits that load the Master Vault store cannot resolve an active Master. | Disconnect reports success; later commits fail with `app.account.not_found`, and the sync task logs the same error. |
+| Disconnect credential | Credential delete fails | Status and revocation are already done; the credential remains; the runtime record is not updated and no event is sent. | `credstore.unavailable`; after restart the account shows `Disconnected` but its provider cannot be used. |
 | No-vault removal | Credential delete fails | The account row and bootstrap vault id stay. | `credstore.unavailable`; the account can be retried. |
 | No-vault removal | Database delete fails | The credential is restored and the row stays. | The database error; the account can be retried. |
 | Master removal | No other active account with a provider | It stops before the journal and before any copy. | `app.account.master_move_unavailable`, “The vault cannot move because no other account can take it.” |
