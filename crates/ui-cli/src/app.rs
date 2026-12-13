@@ -21,16 +21,14 @@ use crossterm::terminal::{
 #[cfg(all(test, feature = "local-provider"))]
 use protocol::{Command, CommandEnvelope, Query, SecretString};
 use protocol::{
-    CommandHandle, CommandKind, CoreHandle, GlobalEvent, QueryHandle, QueryReply, QueryResult,
-    RequestEvent, SessionState,
+    CommandHandle, CommandKind, CommandResult, CoreHandle, GlobalEvent, QueryHandle, QueryReply,
+    QueryResult, RequestEvent, SessionState,
 };
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout};
 use ratatui::prelude::*;
 use ratatui::widgets::{Block, Borders};
-#[cfg(all(test, feature = "local-provider"))]
-use types::RequestId;
-use types::{EncryptionMode, NodeId, ProviderId};
+use types::{AccountId, EncryptionMode, NodeId, ProviderId, RequestId};
 use uuid::Uuid;
 
 #[cfg(feature = "local-provider")]
@@ -1442,6 +1440,62 @@ pub fn build_core() -> Result<CoreHandle, AppError> {
 pub struct CliArgs {
     pub config: Option<PathBuf>,
     pub data_dir: Option<PathBuf>,
+    pub subcommand: Option<CliSubcommand>,
+}
+
+/// A subcommand that maps to a backend operation.
+///
+/// Each variant runs the corresponding [`backend`] function and prints the
+/// result to stdout. Intended for non-interactive use; the TUI uses the same
+/// [`backend`] functions via its event loop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CliSubcommand {
+    /// Query the current vault/session state.
+    SessionState,
+    /// List connected accounts.
+    Accounts,
+    /// List the contents of a folder.
+    Folder { parent_id: String },
+    /// Get file details.
+    File { file_id: String },
+    /// Search for files matching text.
+    Search { text: String, limit: Option<u32> },
+    /// Get storage statistics.
+    StorageStats,
+    /// List in-progress and completed operations.
+    Operations,
+    /// Get recovery key status.
+    RecoveryStatus,
+    /// Get current settings.
+    Settings,
+    /// Connect an account.
+    ConnectAccount { provider: String },
+    /// Disconnect an account.
+    DisconnectAccount { account_id: String },
+    /// Remove an account.
+    RemoveAccount { account_id: String },
+    /// Create a vault.
+    CreateVault { password: String, encryption: String },
+    /// Unlock a vault.
+    UnlockVault { password: String },
+    /// Change the vault password.
+    ChangePassword { current: String, new: String },
+    /// Set the default encryption mode.
+    SetEncryptionDefault { mode: String },
+    /// Upload files to a folder.
+    UploadFiles { parent_id: String, paths: Vec<String> },
+    /// Download a file to a destination.
+    DownloadFile { file_id: String, destination: String },
+    /// Create a folder.
+    CreateFolder { parent_id: String, name: String },
+    /// Rename a node.
+    Rename { node_id: String, new_name: String },
+    /// Move a node to a new parent folder.
+    Move { node_id: String, new_parent_id: String },
+    /// Delete a node.
+    Delete { node_id: String },
+    /// Cancel an in-progress operation.
+    CancelOperation { target_request_id: String },
 }
 
 /// The action to take after parsing the command line.
@@ -1468,6 +1522,10 @@ impl fmt::Display for ParseError {
 /// Parses command-line arguments into a [`CliAction`].
 ///
 /// The first element of `args` is treated as the program name and ignored.
+///
+/// Global flags (`--help`, `--version`, `--config`, `--data-dir`) are parsed
+/// first. The first non-flag argument, if any, is treated as a subcommand
+/// name; the remaining arguments are parsed as subcommand-specific options.
 pub fn parse_args(args: impl Iterator<Item = String>) -> Result<CliAction, ParseError> {
     let mut args = args.peekable();
     // Skip the program name.
@@ -1497,11 +1555,147 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<CliAction, Parse
             other if other.starts_with("--") => {
                 return Err(ParseError(format!("unknown option: {other}")))
             }
-            _ => return Err(ParseError(format!("unexpected argument: {arg}"))),
+            // First non-flag argument is a subcommand name.
+            subcmd => {
+                let subcommand = parse_subcommand(subcmd, args)?;
+                return Ok(CliAction::Run(CliArgs {
+                    config,
+                    data_dir,
+                    subcommand: Some(subcommand),
+                }));
+            }
         }
     }
 
-    Ok(CliAction::Run(CliArgs { config, data_dir }))
+    Ok(CliAction::Run(CliArgs { config, data_dir, subcommand: None }))
+}
+
+/// Parse a subcommand and its options from the remaining arguments.
+///
+/// `name` is the subcommand name; `args` is an iterator over the remaining
+/// arguments (already past the subcommand name).
+fn parse_subcommand(
+    name: &str,
+    args: impl Iterator<Item = String>,
+) -> Result<CliSubcommand, ParseError> {
+    let remaining: Vec<String> = args.collect();
+    let mut remaining = remaining.into_iter().peekable();
+
+    macro_rules! next_val {
+        ($iter:expr, $flag:expr) => {
+            $iter.next().ok_or_else(|| ParseError(format!("missing value for {}", $flag)))?
+        };
+    }
+
+    macro_rules! opt_val {
+        ($iter:expr, $flag:expr) => {
+            if $iter.peek().map_or(false, |a| !a.starts_with("--")) {
+                Some($iter.next().unwrap())
+            } else {
+                None
+            }
+        };
+    }
+
+    match name {
+        "session-state" => Ok(CliSubcommand::SessionState),
+        "accounts" => Ok(CliSubcommand::Accounts),
+        "folder" => {
+            let parent_id = next_val!(remaining, "--parent-id");
+            Ok(CliSubcommand::Folder { parent_id })
+        }
+        "file" => {
+            let file_id = next_val!(remaining, "--file-id");
+            Ok(CliSubcommand::File { file_id })
+        }
+        "search" => {
+            let text = next_val!(remaining, "--text");
+            let limit = match opt_val!(remaining, "--limit") {
+                Some(s) => match s.parse::<u32>() {
+                    Ok(v) => Some(v),
+                    Err(_) => return Err(ParseError(format!("invalid --limit value: {s}"))),
+                },
+                None => None,
+            };
+            Ok(CliSubcommand::Search { text, limit })
+        }
+        "storage-stats" => Ok(CliSubcommand::StorageStats),
+        "operations" => Ok(CliSubcommand::Operations),
+        "recovery-status" => Ok(CliSubcommand::RecoveryStatus),
+        "settings" => Ok(CliSubcommand::Settings),
+        "connect-account" => {
+            let provider = next_val!(remaining, "--provider");
+            Ok(CliSubcommand::ConnectAccount { provider })
+        }
+        "disconnect-account" => {
+            let account_id = next_val!(remaining, "--account-id");
+            Ok(CliSubcommand::DisconnectAccount { account_id })
+        }
+        "remove-account" => {
+            let account_id = next_val!(remaining, "--account-id");
+            Ok(CliSubcommand::RemoveAccount { account_id })
+        }
+        "create-vault" => {
+            let password = next_val!(remaining, "--password");
+            let encryption = next_val!(remaining, "--encryption");
+            Ok(CliSubcommand::CreateVault { password, encryption })
+        }
+        "unlock-vault" => {
+            let password = next_val!(remaining, "--password");
+            Ok(CliSubcommand::UnlockVault { password })
+        }
+        "change-password" => {
+            let current = next_val!(remaining, "--current");
+            let new = next_val!(remaining, "--new");
+            Ok(CliSubcommand::ChangePassword { current, new })
+        }
+        "set-encryption-default" => {
+            let mode = next_val!(remaining, "--mode");
+            Ok(CliSubcommand::SetEncryptionDefault { mode })
+        }
+        "upload-files" => {
+            let parent_id = next_val!(remaining, "--parent-id");
+            let paths_arg = next_val!(remaining, "--paths");
+            let paths: Vec<String> = paths_arg
+                .split(',')
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if paths.is_empty() {
+                return Err(ParseError("--paths must contain at least one path".to_owned()));
+            }
+            Ok(CliSubcommand::UploadFiles { parent_id, paths })
+        }
+        "download-file" => {
+            let file_id = next_val!(remaining, "--file-id");
+            let destination = next_val!(remaining, "--destination");
+            Ok(CliSubcommand::DownloadFile { file_id, destination })
+        }
+        "create-folder" => {
+            let parent_id = next_val!(remaining, "--parent-id");
+            let name = next_val!(remaining, "--name");
+            Ok(CliSubcommand::CreateFolder { parent_id, name })
+        }
+        "rename" => {
+            let node_id = next_val!(remaining, "--node-id");
+            let new_name = next_val!(remaining, "--new-name");
+            Ok(CliSubcommand::Rename { node_id, new_name })
+        }
+        "move" => {
+            let node_id = next_val!(remaining, "--node-id");
+            let new_parent_id = next_val!(remaining, "--new-parent-id");
+            Ok(CliSubcommand::Move { node_id, new_parent_id })
+        }
+        "delete" => {
+            let node_id = next_val!(remaining, "--node-id");
+            Ok(CliSubcommand::Delete { node_id })
+        }
+        "cancel-operation" => {
+            let target_request_id = next_val!(remaining, "--target-request-id");
+            Ok(CliSubcommand::CancelOperation { target_request_id })
+        }
+        other => Err(ParseError(format!("unknown subcommand: {other}"))),
+    }
 }
 
 /// Builds the application core from parsed command-line arguments.
@@ -1509,7 +1703,7 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<CliAction, Parse
 /// Uses the provided config path (or the default config path) and data
 /// directory (or the default data directory).
 pub fn build_core_from_args(args: &[String]) -> Result<CoreHandle, AppError> {
-    match parse_args(args.iter().cloned()) {
+    let cli_args = match parse_args(args.iter().cloned()) {
         Ok(CliAction::Help) => {
             print_help();
             std::process::exit(0);
@@ -1518,26 +1712,712 @@ pub fn build_core_from_args(args: &[String]) -> Result<CoreHandle, AppError> {
             println!("unifs-cli {}", env!("CARGO_PKG_VERSION"));
             std::process::exit(0);
         }
-        Ok(CliAction::Run(cli_args)) => {
-            let loaded = match &cli_args.config {
-                Some(path) => load_config_from(path),
-                None => load_config(),
-            };
-            for warning in &loaded.warnings {
-                tracing::warn!(
-                    path = %warning.path.display(),
-                    code = warning.code,
-                    key = warning.key.unwrap_or("-"),
-                    "configuration warning"
-                );
-            }
-            let data = cli_args.data_dir.unwrap_or_else(data_dir);
-            let app = build_core_from(loaded, data)?;
-            Ok(app.handle())
-        }
+        Ok(CliAction::Run(cli_args)) => cli_args,
         Err(parse_error) => {
             eprintln!("{parse_error}");
             std::process::exit(2);
+        }
+    };
+
+    // If a subcommand is present, run it and exit (non-interactive mode).
+    if let Some(subcommand) = &cli_args.subcommand {
+        run_subcommand(&cli_args, subcommand);
+    }
+
+    let loaded = match &cli_args.config {
+        Some(path) => load_config_from(path),
+        None => load_config(),
+    };
+    for warning in &loaded.warnings {
+        tracing::warn!(
+            path = %warning.path.display(),
+            code = warning.code,
+            key = warning.key.unwrap_or("-"),
+            "configuration warning"
+        );
+    }
+    let data = cli_args.data_dir.clone().unwrap_or_else(data_dir);
+    let app = build_core_from(loaded, data)?;
+    Ok(app.handle())
+}
+
+/// Runs a subcommand against the core and exits with the appropriate code.
+///
+/// This is used for non-interactive CLI mode. It builds the core from the
+/// provided config/data-dir, executes the subcommand through the shared
+/// [`backend`] functions, waits for the terminal result, prints it to stdout,
+/// and calls `std::process::exit`. It never returns.
+fn run_subcommand(cli_args: &CliArgs, subcommand: &CliSubcommand) -> ! {
+    let loaded = match &cli_args.config {
+        Some(path) => load_config_from(path),
+        None => load_config(),
+    };
+    let data = cli_args.data_dir.clone().unwrap_or_else(data_dir);
+    let app = match build_core_from(loaded, data) {
+        Ok(app) => app,
+        Err(error) => {
+            eprintln!("unifs: failed to start: {error}");
+            std::process::exit(1);
+        }
+    };
+    let core = app.handle();
+
+    let result = match subcommand {
+        // ---- Queries ----
+        CliSubcommand::SessionState => {
+            let handle = match backend::query_session_state(&core) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: session-state query timed out");
+                std::process::exit(1);
+            };
+            print_query_result(result)
+        }
+        CliSubcommand::Accounts => {
+            let handle = match backend::query_accounts(&core) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: accounts query timed out");
+                std::process::exit(1);
+            };
+            print_query_result(result)
+        }
+        CliSubcommand::Folder { parent_id } => {
+            let parent_id = match parent_id.parse::<NodeId>() {
+                Ok(id) => id,
+                Err(e) => {
+                    eprintln!("unifs: invalid --parent-id: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let handle = match backend::query_folder(&core, parent_id) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: folder query timed out");
+                std::process::exit(1);
+            };
+            print_query_result(result)
+        }
+        CliSubcommand::File { file_id } => {
+            let file_id = match file_id.parse::<NodeId>() {
+                Ok(id) => id,
+                Err(e) => {
+                    eprintln!("unifs: invalid --file-id: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let handle = match backend::query_file(&core, file_id) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: file query timed out");
+                std::process::exit(1);
+            };
+            print_query_result(result)
+        }
+        CliSubcommand::Search { text, limit } => {
+            let handle = match backend::query_search(&core, text.clone(), *limit) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: search query timed out");
+                std::process::exit(1);
+            };
+            print_query_result(result)
+        }
+        CliSubcommand::StorageStats => {
+            let handle = match backend::query_storage_stats(&core) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: storage-stats query timed out");
+                std::process::exit(1);
+            };
+            print_query_result(result)
+        }
+        CliSubcommand::Operations => {
+            let handle = match backend::query_operations(&core) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: operations query timed out");
+                std::process::exit(1);
+            };
+            print_query_result(result)
+        }
+        CliSubcommand::RecoveryStatus => {
+            let handle = match backend::query_recovery_status(&core) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: recovery-status query timed out");
+                std::process::exit(1);
+            };
+            print_query_result(result)
+        }
+        CliSubcommand::Settings => {
+            let handle = match backend::query_settings(&core) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: settings query timed out");
+                std::process::exit(1);
+            };
+            print_query_result(result)
+        }
+
+        // ---- Commands ----
+        CliSubcommand::ConnectAccount { provider } => {
+            let provider = match ProviderId::try_from(provider.clone()) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("unifs: invalid provider '{provider}': {e}");
+                    std::process::exit(1);
+                }
+            };
+            let handle = match backend::submit_connect_account(&core, provider) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: connect-account timed out");
+                std::process::exit(1);
+            };
+            print_command_result(event)
+        }
+        CliSubcommand::DisconnectAccount { account_id } => {
+            let account_id = match account_id.parse::<AccountId>() {
+                Ok(id) => id,
+                Err(e) => {
+                    eprintln!("unifs: invalid --account-id: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let handle = match backend::submit_disconnect_account(&core, account_id) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: disconnect-account timed out");
+                std::process::exit(1);
+            };
+            print_command_result(event)
+        }
+        CliSubcommand::RemoveAccount { account_id } => {
+            let account_id = match account_id.parse::<AccountId>() {
+                Ok(id) => id,
+                Err(e) => {
+                    eprintln!("unifs: invalid --account-id: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let handle = match backend::submit_remove_account(&core, account_id) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: remove-account timed out");
+                std::process::exit(1);
+            };
+            print_command_result(event)
+        }
+        CliSubcommand::CreateVault { password, encryption } => {
+            let mode = match encryption.as_str() {
+                "encrypted" => EncryptionMode::Encrypted,
+                "plain" => EncryptionMode::Plain,
+                other => {
+                    eprintln!("unifs: invalid --encryption '{other}' (use 'encrypted' or 'plain')");
+                    std::process::exit(1);
+                }
+            };
+            let handle = match backend::submit_create_vault(&core, password.clone(), mode) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: create-vault timed out");
+                std::process::exit(1);
+            };
+            print_command_result(event)
+        }
+        CliSubcommand::UnlockVault { password } => {
+            let handle = match backend::submit_unlock_vault(&core, password.clone()) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: unlock-vault timed out");
+                std::process::exit(1);
+            };
+            print_command_result(event)
+        }
+        CliSubcommand::ChangePassword { current, new } => {
+            let handle = match backend::submit_change_password(&core, current.clone(), new.clone())
+            {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: change-password timed out");
+                std::process::exit(1);
+            };
+            print_command_result(event)
+        }
+        CliSubcommand::SetEncryptionDefault { mode } => {
+            let mode = match mode.as_str() {
+                "encrypted" => EncryptionMode::Encrypted,
+                "plain" => EncryptionMode::Plain,
+                other => {
+                    eprintln!("unifs: invalid --mode '{other}' (use 'encrypted' or 'plain')");
+                    std::process::exit(1);
+                }
+            };
+            let handle = match backend::submit_set_encryption_default(&core, mode) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: set-encryption-default timed out");
+                std::process::exit(1);
+            };
+            print_command_result(event)
+        }
+        CliSubcommand::UploadFiles { parent_id, paths } => {
+            let parent_id = match parent_id.parse::<NodeId>() {
+                Ok(id) => id,
+                Err(e) => {
+                    eprintln!("unifs: invalid --parent-id: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+            let handle = match backend::submit_upload_files(&core, parent_id, paths) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(30))
+            else {
+                eprintln!("unifs: upload-files timed out");
+                std::process::exit(1);
+            };
+            print_command_result(event)
+        }
+        CliSubcommand::DownloadFile { file_id, destination } => {
+            let file_id = match file_id.parse::<NodeId>() {
+                Ok(id) => id,
+                Err(e) => {
+                    eprintln!("unifs: invalid --file-id: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let handle =
+                match backend::submit_download_file(&core, file_id, PathBuf::from(destination)) {
+                    Ok(h) => h,
+                    Err(e) => {
+                        eprintln!("unifs: {e}");
+                        std::process::exit(1);
+                    }
+                };
+            let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(30))
+            else {
+                eprintln!("unifs: download-file timed out");
+                std::process::exit(1);
+            };
+            print_command_result(event)
+        }
+        CliSubcommand::CreateFolder { parent_id, name } => {
+            let parent_id = match parent_id.parse::<NodeId>() {
+                Ok(id) => id,
+                Err(e) => {
+                    eprintln!("unifs: invalid --parent-id: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let handle = match backend::submit_create_folder(&core, parent_id, name.clone()) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: create-folder timed out");
+                std::process::exit(1);
+            };
+            print_command_result(event)
+        }
+        CliSubcommand::Rename { node_id, new_name } => {
+            let node_id = match node_id.parse::<NodeId>() {
+                Ok(id) => id,
+                Err(e) => {
+                    eprintln!("unifs: invalid --node-id: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let handle = match backend::submit_rename(&core, node_id, new_name.clone()) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: rename timed out");
+                std::process::exit(1);
+            };
+            print_command_result(event)
+        }
+        CliSubcommand::Move { node_id, new_parent_id } => {
+            let node_id = match node_id.parse::<NodeId>() {
+                Ok(id) => id,
+                Err(e) => {
+                    eprintln!("unifs: invalid --node-id: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let new_parent_id = match new_parent_id.parse::<NodeId>() {
+                Ok(id) => id,
+                Err(e) => {
+                    eprintln!("unifs: invalid --new-parent-id: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let handle = match backend::submit_move(&core, node_id, new_parent_id) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: move timed out");
+                std::process::exit(1);
+            };
+            print_command_result(event)
+        }
+        CliSubcommand::Delete { node_id } => {
+            let node_id = match node_id.parse::<NodeId>() {
+                Ok(id) => id,
+                Err(e) => {
+                    eprintln!("unifs: invalid --node-id: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let handle = match backend::submit_delete(&core, node_id) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: delete timed out");
+                std::process::exit(1);
+            };
+            print_command_result(event)
+        }
+        CliSubcommand::CancelOperation { target_request_id } => {
+            let target_request_id = match target_request_id.parse::<RequestId>() {
+                Ok(id) => id,
+                Err(e) => {
+                    eprintln!("unifs: invalid --target-request-id: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let handle = match backend::submit_cancel_operation(&core, target_request_id) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("unifs: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10))
+            else {
+                eprintln!("unifs: cancel-operation timed out");
+                std::process::exit(1);
+            };
+            print_command_result(event)
+        }
+    };
+
+    match result {
+        CommandOutcome::Success => std::process::exit(0),
+        CommandOutcome::Failure => std::process::exit(1),
+    }
+}
+
+/// The outcome of a subcommand execution.
+enum CommandOutcome {
+    Success,
+    Failure,
+}
+
+/// Print a query result to stdout and return the outcome.
+fn print_query_result(result: QueryResult) -> CommandOutcome {
+    match result {
+        QueryResult::SessionState(report) => {
+            println!("session-state: {:?}", report.state);
+            CommandOutcome::Success
+        }
+        QueryResult::Accounts(list) => {
+            println!("accounts:");
+            for account in &list.accounts {
+                println!(
+                    "  id={} provider={:?} id={} status={:?} role={:?}",
+                    account.account_id,
+                    account.provider,
+                    account.display_identifier,
+                    account.status,
+                    account.role,
+                );
+            }
+            CommandOutcome::Success
+        }
+        QueryResult::FolderListing(listing) => {
+            println!("folder: parent_id={}", listing.parent_id);
+            if listing.entries.is_empty() {
+                println!("  (empty)");
+            } else {
+                for entry in &listing.entries {
+                    println!(
+                        "  id={} kind={:?} name={} size={:?} encryption={:?} status={:?}",
+                        entry.node_id,
+                        entry.kind,
+                        entry.name,
+                        entry.size_bytes,
+                        entry.encryption_mode,
+                        entry.status,
+                    );
+                }
+            }
+            CommandOutcome::Success
+        }
+        QueryResult::File(detail) => {
+            println!("file: id={}", detail.node.node_id);
+            println!("  name={}", detail.node.name);
+            println!("  kind={:?}", detail.node.kind);
+            println!("  size_bytes={:?}", detail.node.size_bytes);
+            println!("  encryption={:?}", detail.node.encryption_mode);
+            println!("  status={:?}", detail.node.status);
+            println!("  mime_type={:?}", detail.mime_type);
+            CommandOutcome::Success
+        }
+        QueryResult::SearchResults(results) => {
+            println!("search: text=\"{}\"", results.text);
+            println!("  matches={}", results.matches.len());
+            for entry in &results.matches {
+                println!("  id={} kind={:?} name={}", entry.node_id, entry.kind, entry.name);
+            }
+            CommandOutcome::Success
+        }
+        QueryResult::StorageStats(stats) => {
+            println!("storage-stats:");
+            println!("  total_capacity_bytes={}", stats.total_capacity_bytes);
+            println!("  used_capacity_bytes={}", stats.used_capacity_bytes);
+            println!("  available_bytes={}", stats.available_bytes);
+            for account in &stats.accounts {
+                println!(
+                    "  account={} used={} total={:?} reserved={}",
+                    account.account_id,
+                    account.used_capacity_bytes,
+                    account.total_capacity_bytes,
+                    account.reserved_bytes,
+                );
+            }
+            CommandOutcome::Success
+        }
+        QueryResult::Operations(list) => {
+            println!("operations:");
+            if list.operations.is_empty() {
+                println!("  (none)");
+            } else {
+                for op in &list.operations {
+                    println!(
+                        "  id={} kind={:?} state={:?} progress={:?}/{:?}",
+                        op.request_id,
+                        op.kind,
+                        op.state,
+                        op.progress.completed,
+                        op.progress.total.unwrap_or(0),
+                    );
+                }
+            }
+            CommandOutcome::Success
+        }
+        QueryResult::RecoveryStatus(status) => {
+            println!("recovery-status:");
+            println!("  copies_present={}", status.copies_present);
+            println!("  copies_total={}", status.copies_total);
+            println!("  acknowledged={}", status.acknowledged);
+            CommandOutcome::Success
+        }
+        QueryResult::Settings(settings) => {
+            println!("settings:");
+            println!("  encryption_default={:?}", settings.encryption_default);
+            println!("  password_at_launch={}", settings.password_at_launch);
+            CommandOutcome::Success
+        }
+        _ => {
+            eprintln!("unifs: unexpected query result");
+            CommandOutcome::Failure
+        }
+    }
+}
+
+/// Print a command result to stdout and return the outcome.
+fn print_command_result(event: RequestEvent) -> CommandOutcome {
+    match event {
+        RequestEvent::Completed(result) => {
+            match result {
+                CommandResult::AccountConnected { account } => {
+                    println!(
+                        "connect-account: ok id={} provider={:?} id={}",
+                        account.account_id, account.provider, account.display_identifier
+                    );
+                }
+                CommandResult::AccountDisconnected { account_id } => {
+                    println!("disconnect-account: ok id={account_id}");
+                }
+                CommandResult::AccountRemoved { account_id } => {
+                    println!("remove-account: ok id={account_id}");
+                }
+                CommandResult::VaultCreated { vault_id, encryption_default, .. } => {
+                    println!(
+                        "create-vault: ok vault_id={vault_id} encryption={encryption_default:?}"
+                    );
+                }
+                CommandResult::VaultUnlocked { vault_id, method, .. } => {
+                    println!("unlock-vault: ok vault_id={vault_id} method={method:?}");
+                }
+                CommandResult::PasswordChanged { .. } => {
+                    println!("change-password: ok");
+                }
+                CommandResult::EncryptionDefaultSet { mode } => {
+                    println!("set-encryption-default: ok mode={mode:?}");
+                }
+                CommandResult::UploadCompleted { files } => {
+                    println!("upload-files: ok files={}", files.len());
+                    for file in &files {
+                        println!("  id={} name={} kind={:?}", file.node_id, file.name, file.kind);
+                    }
+                }
+                CommandResult::DownloadCompleted { file_id, bytes_written } => {
+                    println!("download-file: ok file_id={file_id} bytes_written={bytes_written}");
+                }
+                CommandResult::FolderCreated { folder } => {
+                    println!(
+                        "create-folder: ok id={} name={} kind={:?}",
+                        folder.node_id, folder.name, folder.kind
+                    );
+                }
+                CommandResult::Renamed { node_id, name } => {
+                    println!("rename: ok id={node_id} new_name={name}");
+                }
+                CommandResult::Moved { node_id, parent_id } => {
+                    println!("move: ok id={node_id} new_parent_id={parent_id}");
+                }
+                CommandResult::Deleted { node_id } => {
+                    println!("delete: ok id={node_id}");
+                }
+                CommandResult::OperationCancelled { target_request_id } => {
+                    println!("cancel-operation: ok target_request_id={target_request_id}");
+                }
+                _ => {
+                    println!("command: completed (unhandled result variant)");
+                }
+            }
+            CommandOutcome::Success
+        }
+        RequestEvent::Failed(error) => {
+            eprintln!("unifs: command failed: code={} kind={:?}", error.code, error.kind);
+            CommandOutcome::Failure
+        }
+        _ => {
+            eprintln!("unifs: unexpected command event");
+            CommandOutcome::Failure
         }
     }
 }
