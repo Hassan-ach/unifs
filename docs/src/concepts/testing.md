@@ -16,6 +16,7 @@ The diagram shows the test layers, the one fake provider shared by the app harne
 flowchart TB
     UNIT["unit tests in crates/*/src"]
     UI["ui-gpui FakeCore and fake ports"]
+    CLI["ui-cli command tests"]
     INT["integration tests in crates/*/tests"]
     APPH["app harness: UnifsAppBuilder"]
     LOCAL["provider-local::MockFactory"]
@@ -28,6 +29,7 @@ flowchart TB
     DEV["dev-local-provider"]
 
     UNIT --> INT
+    CLI --> APPH
     UNIT --> UI
     INT --> APPH
     APPH --> LOCAL

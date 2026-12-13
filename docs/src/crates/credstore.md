@@ -119,7 +119,7 @@ Keyring failures map to three of the crate errors (`crates/credstore/src/keyring
 | `credstore.operation.failed` | `Transient` | `OperationFailed` | Any other keyring failure, or an injected fault. | Retry is reasonable. |
 | `credstore.internal.lock` | `Bug` | `InternalLock` | A poisoned `MemoryCredStore` mutex. | Subsequent memory calls keep failing; this is a bug. |
 
-`AppError::CredStore` forwards both `code()` and `kind()`, so the code reaches the UI unchanged (`crates/app/src/error.rs:127`). The startup probe only checks `is_ok()` and does not surface the error (`crates/app/src/state/startup.rs:156`). A failed `store` in `save_keys` flips `credstore_available` to false; the key blob stays in memory. A failed `delete` only logs a warning.
+`AppError::CredStore` forwards both `code()` and `kind()`, so the code reaches the UI unchanged (`crates/app/src/error.rs:129`). The startup probe only checks `is_ok()` and does not surface the error (`crates/app/src/state/startup.rs:156`). A failed `store` in `save_keys` flips `credstore_available` to false; the key blob stays in memory. A failed `delete` only logs a warning.
 
 ## Configuration and features
 

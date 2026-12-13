@@ -20,6 +20,111 @@ These pages are for developers who build and maintain Unifs. They describe what 
 
 The workspace is a set of single-purpose crates. `app` is the only crate that wires engines together; `desktop` is the composition root and binary. The dependency rules are checked by `scripts/check-dependency-rules.sh`.
 
+```mermaid
+flowchart TB
+    subgraph UI["UI layer"]
+        UI_GPUI["ui-gpui<br/>GPUI interface"]
+        UI_CLI["ui-cli<br/>CLI binary"]
+    end
+    subgraph Binary["Binary layer"]
+        DESKTOP["desktop<br/>Composition root"]
+    end
+    subgraph Orchestration["Orchestration layer"]
+        APP["app<br/>Runtime, command dispatch, vault flows"]
+    end
+    subgraph Adapter["Adapter layer"]
+        OAUTH["oauth-kit"]
+        CREDSTORE["credstore"]
+        GDRIVE["provider-gdrive"]
+        LOCAL["provider-local"]
+    end
+    subgraph Logic["Logic layer"]
+        SYNC["sync"]
+        VAULT["vault"]
+        DB["db"]
+        STORAGE["storage"]
+        MEDIA["media"]
+        VFS["vfs"]
+    end
+    subgraph Crypto["Crypto layer"]
+        CRYPTO["crypto"]
+    end
+    subgraph Contract["Contract layer"]
+        PROTOCOL["protocol"]
+        PROVIDER_API["provider-api"]
+    end
+    subgraph Base["Base layer"]
+        TYPES["types"]
+        SUPPORT["support"]
+    end
+
+    UI_GPUI -->|protocol| PROTOCOL
+    UI_CLI -->|protocol| PROTOCOL
+    DESKTOP --> APP
+    DESKTOP --> UI_GPUI
+    APP --> SYNC
+    APP --> VAULT
+    APP --> DB
+    APP --> STORAGE
+    APP --> MEDIA
+    APP --> VFS
+    APP --> CRYPTO
+    APP --> OAUTH
+    APP --> CREDSTORE
+    APP --> GDRIVE
+    APP --> LOCAL
+    APP --> PROVIDER_API
+    APP --> PROTOCOL
+    SYNC --> VAULT
+    SYNC --> DB
+    SYNC --> STORAGE
+    VAULT --> CRYPTO
+    DB --> TYPES
+    DB --> SUPPORT
+    STORAGE --> PROVIDER_API
+    STORAGE --> CRYPTO
+    STORAGE --> PROTOCOL
+    MEDIA --> TYPES
+    VFS --> TYPES
+    CRYPTO --> TYPES
+    CRYPTO --> SUPPORT
+    PROTOCOL --> TYPES
+    PROTOCOL --> SUPPORT
+    PROVIDER_API --> TYPES
+    PROVIDER_API --> SUPPORT
+    OAUTH --> PROVIDER_API
+    OAUTH --> SUPPORT
+    OAUTH --> TYPES
+    CREDSTORE --> SUPPORT
+    CREDSTORE --> TYPES
+    GDRIVE --> PROVIDER_API
+    GDRIVE --> SUPPORT
+    GDRIVE --> TYPES
+    GDRIVE --> OAUTH
+    LOCAL --> PROVIDER_API
+    LOCAL --> CRYPTO
+    LOCAL --> SUPPORT
+    LOCAL --> TYPES
+
+    classDef base fill:#e1f5e1,stroke:#333;
+    classDef contract fill:#e3f2fd,stroke:#333;
+    classDef crypto fill:#f3e5f5,stroke:#333;
+    classDef logic fill:#fff3e0,stroke:#333;
+    classDef adapter fill:#e0f2f1,stroke:#333;
+    classDef orchestration fill:#ffebee,stroke:#333;
+    classDef ui fill:#fce4ec,stroke:#333;
+    classDef binary fill:#eceff1,stroke:#333;
+
+    class TYPES,SUPPORT base;
+    class PROTOCOL,PROVIDER_API contract;
+    class CRYPTO crypto;
+    class SYNC,VAULT,DB,STORAGE,MEDIA,VFS logic;
+    class OAUTH,CREDSTORE,GDRIVE,LOCAL adapter;
+    class APP orchestration;
+    class UI_GPUI,UI_CLI ui;
+    class DESKTOP binary;
+```
+
 | Layer | Crate | Responsibility |
 | --- | --- | --- |
 | Base | [types](crates/types.md) | IDs, domain records, vault operations, error kinds. No I/O. |
@@ -40,4 +145,5 @@ The workspace is a set of single-purpose crates. `app` is the only crate that wi
 | Support | [testkit](crates/testkit.md) | Provider contract suite, fixtures, fake clock and RNG. Dev-dependency only. |
 | Orchestration | [app](crates/app.md) | Runtime, command dispatch, vault flows, sync task, persistence wiring. |
 | UI | [ui-gpui](crates/ui-gpui.md) | GPUI interface. Talks to the core only through `protocol`. |
-| Binary | [desktop](crates/desktop.md) | Starts the app, passes the `CoreHandle` to the UI. |
+| Binary | [desktop](crates/desktop.md) | Starts the app, passes the `CoreHandle` to the UI (`unifs-desktop`). |
+| Binary | `ui-cli` | Command-line interface for the same core (`unifs-cli`, 24 subcommands; supports the `local-provider` feature for dev builds). |

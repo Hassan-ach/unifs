@@ -73,7 +73,7 @@ flowchart TD
 
 1. `GDriveFactory::authorize` draws a PKCE verifier, its S256 challenge and a state value from the injected `Rng` (`crates/provider-gdrive/src/factory.rs:55`).
 2. It binds a loopback listener through `oauth-kit::default_loopback_port` and `begin_loopback`, using `redirect_path`, `cancel_poll_interval_ms` and the clock from `AuthHost` (`crates/provider-gdrive/src/factory.rs:72`).
-3. It builds the consent URL from `authorization_url` with `client_id`, the loopback `redirect_uri`, `response_type=code`, scope `https://www.googleapis.com/auth/drive.file`, `access_type=offline`, `prompt=consent`, the S256 challenge and the state. `provider_api::validate_browser_url` checks the result before the `AuthHost` opens it (`crates/provider-gdrive/src/factory.rs:98`).
+3. It builds the consent URL from `authorization_url` with `client_id`, the loopback `redirect_uri`, `response_type=code`, scope `https://www.googleapis.com/auth/drive.file`, `access_type=offline`, `prompt=consent`, the S256 challenge and the state. `provider_api::validate_browser_url` checks the result before the `AuthHost` opens it (`crates/provider-gdrive/src/factory.rs:116`).
 4. `await_callback` waits for the redirect, validates the state and returns the authorization code, bounded by `consent_timeout_ms` and the host cancel flag (`crates/provider-gdrive/src/factory.rs:84`).
 5. `exchange_code` posts `grant_type=authorization_code`, the code, redirect URI, client id, client secret and verifier to the token endpoint (`crates/provider-gdrive/src/factory.rs:120`).
 6. After the exchange it checks cancellation, calls `/drive/v3/about` for the display identifier, checks cancellation again, encodes the refresh token, and returns a `ConnectedAccount` with the credential bytes and a live provider seeded with the new access token (`crates/provider-gdrive/src/factory.rs:204`).
@@ -84,7 +84,7 @@ flowchart TD
 
 `Auth` keeps the access token in memory and the refresh token in a `tokio::sync::Mutex`. `access_token` returns the cached token while it has more than 60 seconds left; otherwise it refreshes while holding the lock, so concurrent calls wait for one refresh result (`crates/provider-gdrive/src/auth.rs:140`). `execute` sends a request, and on a 401 refreshes once and retries the request once; a second 401 becomes `provider.auth.expired` (`crates/provider-gdrive/src/auth.rs:116`).
 
-A refresh response can carry a rotated refresh token. The new token is encoded into a `CredentialBlob` and passed to `CredentialUpdate` before it replaces the in-memory token. If the update fails, the refresh fails as transient and the old token stays in state (`crates/provider-gdrive/src/auth.rs:191`).
+A refresh response can carry a rotated refresh token. The new token is encoded into a `CredentialBlob` and passed to `CredentialUpdate` before it replaces the in-memory token. If the update fails, the refresh fails as transient and the old token stays in state (`crates/provider-gdrive/src/auth.rs:198`).
 
 `revoke` posts the current refresh token to the revocation endpoint once, then sets a flag. Every later operation returns `provider.auth.expired`, and a second `revoke` makes no request.
 
