@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 
 use protocol::{
     AccountList, AccountSummary, AccountUsage, FileDetail, FolderListing, MediaSummary,
-    NodeSummary, OperationList, Query, QueryResult, RecoveryStatusReport, ResolvedPath,
-    SearchResults, SessionStateReport, SettingsSnapshot, StorageStatsReport, Thumbnail,
+    NodeSummary, OperationList, OperationListDetailed,
+    Query, QueryResult, RecoveryStatusReport, ResolvedPath, SearchResults, SessionStateReport,
+    SettingsSnapshot, StorageStatsReport, Thumbnail,
 };
 use types::{AccountRecord, EncryptionMode, NodeId, NodeKind, StorageConfig};
 
@@ -84,6 +85,7 @@ pub(crate) fn execute<S: QuerySource>(source: &S, query: &Query) -> Result<Query
             Ok(QueryResult::SessionState(SessionStateReport { state: source.session_state()? }))
         }
         Query::GetThumbnail { node_id } => thumbnail(source, *node_id),
+        Query::ListOperationsDetailed => operations_detailed(source),
     }
 }
 
@@ -242,6 +244,13 @@ fn settings<S: QuerySource>(source: &S) -> Result<QueryResult, AppError> {
     Ok(QueryResult::Settings(SettingsSnapshot {
         encryption_default: config.encryption_default,
         password_at_launch: source.password_at_launch(),
+    }))
+}
+
+fn operations_detailed<S: QuerySource>(source: &S) -> Result<QueryResult, AppError> {
+    let operations = source.operations_detailed();
+    Ok(QueryResult::OperationsDetailed(OperationListDetailed {
+        operations,
     }))
 }
 

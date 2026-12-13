@@ -76,4 +76,7 @@ pub enum CommandResult {
     OperationCancelled {
         target_request_id: RequestId,
     },
+    OperationLabeled {
+        request_id: RequestId,
+    },
 }

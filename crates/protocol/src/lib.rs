@@ -22,8 +22,9 @@ pub use command::{
 };
 pub use dto::{
     AccountSummary, AccountUsage, FileDetail, FlagReason, MediaSummary, NodeSummary, OperationKind,
-    OperationList, OperationState, OperationSummary, Progress, ProgressUnit, RecoveryStatusReport,
-    SessionState, SessionStateReport, SettingsSnapshot, StorageStatsReport, SyncState,
+    OperationList, OperationListDetailed, OperationState, OperationSummary, OperationSummaryDetailed,
+    Progress, ProgressUnit, RecoveryStatusReport, SettingsSnapshot, StorageStatsReport,
+    SessionState, SessionStateReport, SyncState,
 };
 pub use error::{ContextToken, ErrorCode, ErrorContext, ErrorDto, ProtocolError};
 pub use event::{

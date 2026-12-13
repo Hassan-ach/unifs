@@ -95,5 +95,9 @@ pub(crate) async fn execute(
             state.operations.cancel(*target_request_id)?;
             Ok(CommandResult::OperationCancelled { target_request_id: *target_request_id })
         }
+        Command::LabelOperation { request_id, label } => {
+            state.operations.label(*request_id, label.clone())?;
+            Ok(CommandResult::OperationLabeled { request_id: *request_id })
+        }
     }
 }

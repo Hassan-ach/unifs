@@ -156,6 +156,7 @@ pub enum OperationKind {
     Delete,
     SetEncryptionDefault,
     CancelOperation,
+    LabelOperation,
 }
 
 impl From<CommandKind> for OperationKind {
@@ -180,6 +181,7 @@ impl From<CommandKind> for OperationKind {
             CommandKind::Delete => Self::Delete,
             CommandKind::SetEncryptionDefault => Self::SetEncryptionDefault,
             CommandKind::CancelOperation => Self::CancelOperation,
+            CommandKind::LabelOperation => Self::LabelOperation,
         }
     }
 }
@@ -202,8 +204,22 @@ pub struct OperationSummary {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperationSummaryDetailed {
+    pub request_id: RequestId,
+    pub kind: OperationKind,
+    pub state: OperationState,
+    pub progress: Progress,
+    pub label: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OperationList {
     pub operations: Vec<OperationSummary>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperationListDetailed {
+    pub operations: Vec<OperationSummaryDetailed>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

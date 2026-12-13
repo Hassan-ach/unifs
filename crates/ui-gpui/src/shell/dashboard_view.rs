@@ -332,6 +332,7 @@ fn kind_label(kind: protocol::OperationKind) -> &'static str {
         protocol::OperationKind::Delete => "Delete",
         protocol::OperationKind::SetEncryptionDefault => "Set encryption default",
         protocol::OperationKind::CancelOperation => "Cancel operation",
+        protocol::OperationKind::LabelOperation => "Label operation",
     }
 }
 
