@@ -193,7 +193,6 @@ pub fn query_recovery_status(core: &CoreHandle) -> Result<QueryHandle, AppError>
 ///
 /// Intended for CLI subcommand use; the TUI polls handles asynchronously
 /// instead of blocking.
-#[allow(dead_code)]
 pub fn wait_for_command_terminal(
     handle: &CommandHandle,
     timeout: Duration,
@@ -219,7 +218,6 @@ pub fn wait_for_command_terminal(
 ///
 /// Intended for CLI subcommand use; the TUI polls handles asynchronously
 /// instead of blocking.
-#[allow(dead_code)]
 pub fn wait_for_query_result(handle: &QueryHandle, timeout: Duration) -> Option<QueryResult> {
     let start = std::time::Instant::now();
     while start.elapsed() < timeout {
