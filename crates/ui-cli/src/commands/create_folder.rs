@@ -7,9 +7,12 @@ use protocol::RequestEvent;
 use std::time::Duration;
 
 /// Create a folder.
-pub fn handle(core: &CoreHandle, parent: &str, name: &str) -> Result<(), String> {
+pub fn handle(core: &CoreHandle, parent: Option<&str>, name: &str) -> Result<(), String> {
     require_unlocked_vault(core)?;
-    let parent_id = resolve_folder(core, root_node_id(), parent)?;
+    let parent_id = match parent {
+        Some(parent) => resolve_folder(core, root_node_id(), parent)?,
+        None => root_node_id(),
+    };
     let handle = backend::submit_create_folder(core, parent_id, name.to_owned())
         .map_err(|e| e.code().to_owned())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {

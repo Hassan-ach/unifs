@@ -8,9 +8,12 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 /// Upload files to a folder.
-pub fn handle(core: &CoreHandle, parent: &str, paths: &[String]) -> Result<(), String> {
+pub fn handle(core: &CoreHandle, parent: Option<&str>, paths: &[String]) -> Result<(), String> {
     require_unlocked_vault(core)?;
-    let parent_id = resolve_folder(core, root_node_id(), parent)?;
+    let parent_id = match parent {
+        Some(parent) => resolve_folder(core, root_node_id(), parent)?,
+        None => root_node_id(),
+    };
     let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
     let handle =
         backend::submit_upload_files(core, parent_id, paths).map_err(|e| e.code().to_owned())?;

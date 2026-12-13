@@ -120,10 +120,10 @@ enum Commands {
     },
     /// Upload files to a folder.
     UploadFiles {
-        #[arg(help = "Parent folder name")]
-        parent: String,
         #[arg(help = "Comma-separated local file paths")]
         paths: Vec<String>,
+        #[arg(long, help = "Parent folder name (defaults to root)")]
+        parent: Option<String>,
     },
     /// Download a file to a destination.
     DownloadFile {
@@ -134,10 +134,10 @@ enum Commands {
     },
     /// Create a folder.
     CreateFolder {
-        #[arg(help = "Parent folder name")]
-        parent: String,
         #[arg(help = "Folder name")]
         name: String,
+        #[arg(help = "Parent folder name (defaults to root)")]
+        parent: Option<String>,
     },
     /// Rename a node.
     Rename {

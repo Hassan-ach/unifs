@@ -14,11 +14,11 @@ pub fn handle(core: &CoreHandle, provider: &str) -> Result<(), String> {
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
         return Err("connect-account timed out".to_owned());
     };
-    print_command_result(event)?;
+    print_command_result(event, &provider)?;
     Ok(())
 }
 
-fn print_command_result(event: RequestEvent) -> Result<(), String> {
+fn print_command_result(event: RequestEvent, provider: &ProviderId) -> Result<(), String> {
     match event {
         RequestEvent::Completed(result) => match result {
             CommandResult::AccountConnected { account } => {
@@ -32,6 +32,15 @@ fn print_command_result(event: RequestEvent) -> Result<(), String> {
             }
         },
         RequestEvent::Failed(error) => {
+            if error.code.as_str() == "app.provider.unsupported" {
+                return Err(format!(
+                    "the '{provider:?}' provider is not available in this build.\n\
+                     • To use the local provider, rebuild the CLI with:\n\
+                       cargo build -p ui-cli --features local-provider\n\
+                     • To connect Google Drive instead, run:\n\
+                       unifs-cli connect-account gdrive"
+                ));
+            }
             return Err(format!("command failed: code={} kind={:?}", error.code, error.kind));
         }
         _ => {

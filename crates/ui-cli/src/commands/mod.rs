@@ -171,11 +171,15 @@ fn run_subcommand(core: &CoreHandle, command: Commands) -> Result<(), String> {
         Commands::UnlockVault { password } => handle_unlock_vault(core, &password),
         Commands::ChangePassword { current, new } => handle_change_password(core, &current, &new),
         Commands::SetEncryptionDefault { mode } => handle_set_encryption_default(core, &mode),
-        Commands::UploadFiles { parent, paths } => handle_upload_files(core, &parent, &paths),
+        Commands::UploadFiles { parent, paths } => {
+            handle_upload_files(core, parent.as_deref(), &paths)
+        }
         Commands::DownloadFile { name, destination } => {
             handle_download_file(core, &name, &destination)
         }
-        Commands::CreateFolder { parent, name } => handle_create_folder(core, &parent, &name),
+        Commands::CreateFolder { parent, name } => {
+            handle_create_folder(core, parent.as_deref(), &name)
+        }
         Commands::Rename { name, new_name } => handle_rename(core, &name, &new_name),
         Commands::Move { name, new_parent } => handle_move(core, &name, &new_parent),
         Commands::Delete { name } => handle_delete(core, &name),
@@ -223,6 +227,29 @@ pub fn build_core_from(loaded: LoadedConfig, data_dir: PathBuf) -> Result<UnifsA
         .with_config(loaded.config)
         .with_database_path(Some(paths.database))
         .with_cache_dir(paths.cache);
+
+    #[cfg(feature = "local-provider")]
+    {
+        use local::{AppSleeper, TracingReporter};
+        use provider_api::{Clock, ProviderFactory, QuotaState};
+        use provider_local::build_dev_factory_with_reporter;
+        use std::sync::Arc;
+
+        let root = data_dir.join(local::LOCAL_ROOT_NAME);
+        let factory = build_dev_factory_with_reporter(
+            Arc::new(SystemClock) as Arc<dyn Clock>,
+            local::LOCAL_ALIGNMENT,
+            true,
+            QuotaState::Finite { total_bytes: local::LOCAL_TOTAL_BYTES, used_bytes: 0 },
+            root,
+            local::LOCAL_AUTHORIZE_DELAY_MS,
+            Arc::new(AppSleeper),
+            Box::new(SystemRng),
+            Arc::new(TracingReporter),
+        )?;
+        builder = builder.with_provider_factory(Arc::new(factory) as Arc<dyn ProviderFactory>);
+        builder = builder.with_local_database(true);
+    }
 
     if let Some(drive) = loaded.gdrive {
         builder = builder.with_gdrive(drive);
