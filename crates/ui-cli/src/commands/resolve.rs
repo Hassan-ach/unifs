@@ -105,14 +105,12 @@ pub(crate) fn resolve_account(core: &CoreHandle, identifier: &str) -> Result<Acc
 
 /// Resolve a path like ["Photos", "notes.txt"] to a NodeId by traversing
 /// folders from root. Errors when any segment doesn't exist.
-pub(crate) fn resolve_path(
-    core: &CoreHandle,
-    path: &[String],
-) -> Result<NodeId, String> {
+pub(crate) fn resolve_path(core: &CoreHandle, path: &[String]) -> Result<NodeId, String> {
     if path.is_empty() {
         return Ok(root_node_id());
     }
-    let handle = backend::query_resolve_path(core, path.to_vec()).map_err(|e| e.code().to_owned())?;
+    let handle =
+        backend::query_resolve_path(core, path.to_vec()).map_err(|e| e.code().to_owned())?;
     let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
         return Err("path resolution timed out".to_owned());
     };

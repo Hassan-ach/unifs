@@ -217,11 +217,7 @@ impl OperationRegistry {
         Ok(())
     }
 
-    pub(crate) fn label(
-        &self,
-        request_id: RequestId,
-        label: String,
-    ) -> Result<(), AppError> {
+    pub(crate) fn label(&self, request_id: RequestId, label: String) -> Result<(), AppError> {
         let mut inner = self.inner.lock().map_err(|_| AppError::InvalidErrorCode)?;
         let entry = inner.entries.get_mut(&request_id).ok_or(AppError::OperationNotFound)?;
         entry.label = Some(label);

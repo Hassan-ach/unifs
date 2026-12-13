@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 
 use protocol::{
     AccountList, AccountSummary, AccountUsage, FileDetail, FolderListing, MediaSummary,
-    NodeSummary, OperationList, OperationListDetailed,
-    Query, QueryResult, RecoveryStatusReport, ResolvedPath, SearchResults, SessionStateReport,
-    SettingsSnapshot, StorageStatsReport, Thumbnail,
+    NodeSummary, OperationList, OperationListDetailed, Query, QueryResult, RecoveryStatusReport,
+    ResolvedPath, SearchResults, SessionStateReport, SettingsSnapshot, StorageStatsReport,
+    Thumbnail,
 };
 use types::{AccountRecord, EncryptionMode, NodeId, NodeKind, StorageConfig};
 
@@ -148,16 +148,13 @@ fn get_file<S: QuerySource>(source: &S, file_id: NodeId) -> Result<QueryResult, 
 fn resolve_path<S: QuerySource>(source: &S, path: &[String]) -> Result<QueryResult, AppError> {
     let mut current_id = NodeId::from_uuid(Uuid::nil());
     for segment in path {
-        let parent = source
-            .with_db(|db| Ok(db.node(current_id)?))?
-            .ok_or(AppError::NodeNotFound)?;
+        let parent =
+            source.with_db(|db| Ok(db.node(current_id)?))?.ok_or(AppError::NodeNotFound)?;
         if parent.record.kind != NodeKind::Folder {
             return Err(AppError::Vfs(vfs::Error::ParentNotFolder));
         }
-        if matches!(
-            parent.record.status,
-            types::NodeStatus::Deleting | types::NodeStatus::Pending
-        ) {
+        if matches!(parent.record.status, types::NodeStatus::Deleting | types::NodeStatus::Pending)
+        {
             return Err(AppError::NodeNotFound);
         }
         let children = source.with_db(|db| Ok(db.children_of(current_id)?))?;
@@ -249,9 +246,7 @@ fn settings<S: QuerySource>(source: &S) -> Result<QueryResult, AppError> {
 
 fn operations_detailed<S: QuerySource>(source: &S) -> Result<QueryResult, AppError> {
     let operations = source.operations_detailed();
-    Ok(QueryResult::OperationsDetailed(OperationListDetailed {
-        operations,
-    }))
+    Ok(QueryResult::OperationsDetailed(OperationListDetailed { operations }))
 }
 
 #[cfg(test)]
