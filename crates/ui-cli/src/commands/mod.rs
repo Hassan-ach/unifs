@@ -291,7 +291,8 @@ fn data_dir() -> PathBuf {
         std::env::var_os("APPDATA")
             .map(PathBuf::from)
             .or_else(|| {
-                std::env::var_os("HOME").map(|home| home.join("Library/Application Support"))
+                std::env::var_os("HOME")
+                    .map(|home| PathBuf::from(home).join("Library/Application Support"))
             })
             .unwrap_or_else(|| std::env::temp_dir().join("Unifs"))
             .join("Unifs")
