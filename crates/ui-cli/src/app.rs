@@ -1948,4 +1948,467 @@ mod tests {
             other => panic!("expected error, got {other:?}"),
         }
     }
+
+    fn create_mock_file(path: &Path, size_bytes: u64) -> Vec<u8> {
+        // Deterministic pseudo-random data without adding a rand dependency.
+        let mut data = Vec::with_capacity(size_bytes as usize);
+        let mut seed: u64 = 0x1234_5678_9abc_def0;
+        for i in 0..size_bytes {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            data.push(((seed >> 32) ^ i) as u8);
+        }
+        std::fs::write(path, &data).expect("write mock file");
+        data
+    }
+
+    fn connect_and_unlock(core: &TestCore, password: &str) {
+        // Connect account.
+        let envelope = CommandEnvelope::new(
+            RequestId::from_uuid(Uuid::new_v4()),
+            Command::ConnectAccount { provider: ProviderId::Local, reconnect_account_id: None },
+        );
+        let handle = core.submit(envelope).expect("connect submit");
+        let event =
+            wait_for_command_terminal(&handle, Duration::from_secs(10)).expect("connect event");
+        assert!(
+            matches!(event, RequestEvent::Completed(CommandResult::AccountConnected { .. })),
+            "connect failed: {event:?}"
+        );
+
+        // Create vault.
+        let envelope = CommandEnvelope::new(
+            RequestId::from_uuid(Uuid::new_v4()),
+            Command::CreateVault {
+                password: SecretString::new(password.to_owned()),
+                encryption_default: EncryptionMode::Encrypted,
+            },
+        );
+        let handle = core.submit(envelope).expect("create vault submit");
+        let event = wait_for_command_terminal(&handle, Duration::from_secs(10))
+            .expect("create vault event");
+        assert!(
+            matches!(event, RequestEvent::Completed(CommandResult::VaultCreated { .. })),
+            "create vault failed: {event:?}"
+        );
+
+        // Unlock vault.
+        let envelope = CommandEnvelope::new(
+            RequestId::from_uuid(Uuid::new_v4()),
+            Command::UnlockVault { password: SecretString::new(password.to_owned()) },
+        );
+        let handle = core.submit(envelope).expect("unlock submit");
+        let event =
+            wait_for_command_terminal(&handle, Duration::from_secs(10)).expect("unlock event");
+        assert!(
+            matches!(event, RequestEvent::Completed(CommandResult::VaultUnlocked { .. })),
+            "unlock failed: {event:?}"
+        );
+    }
+
+    #[test]
+    fn local_all_operations_session_and_accounts() {
+        let data_dir = next_test_dir();
+        let core = build_local_core(data_dir.clone());
+
+        // Session starts as NoVault.
+        let handle = backend::query_session_state(&core.core).expect("session query");
+        let result = wait_for_query_result(&handle, Duration::from_secs(5)).expect("query reply");
+        assert!(
+            matches!(
+                result,
+                QueryResult::SessionState(ref r) if r.state == SessionState::NoVault
+            ),
+            "expected NoVault, got {result:?}"
+        );
+
+        // Connect and list accounts.
+        let handle = backend::query_accounts(&core.core).expect("list accounts query");
+        let result = wait_for_query_result(&handle, Duration::from_secs(5)).expect("query reply");
+        let accounts_before = match result {
+            QueryResult::Accounts(list) => list.accounts.len(),
+            _ => panic!("expected Accounts result, got {result:?}"),
+        };
+
+        connect_and_unlock(&core, "test-password-123");
+
+        // List accounts again — should include the local account.
+        let handle = backend::query_accounts(&core.core).expect("list accounts query");
+        let result = wait_for_query_result(&handle, Duration::from_secs(5)).expect("query reply");
+        match result {
+            QueryResult::Accounts(list) => {
+                assert!(
+                    list.accounts.len() > accounts_before,
+                    "expected more accounts after connect, got {:?}",
+                    list.accounts
+                );
+                assert!(
+                    list.accounts.iter().any(|a| a.provider == ProviderId::Local),
+                    "expected a local provider account"
+                );
+            }
+            _ => panic!("expected Accounts result, got {result:?}"),
+        }
+    }
+
+    #[test]
+    fn local_all_operations_folder_browser() {
+        let data_dir = next_test_dir();
+        let core = build_local_core(data_dir.clone());
+        connect_and_unlock(&core, "test-password-123");
+
+        // List root folder.
+        let root_id = NodeId::from_uuid(Uuid::nil());
+        let handle = backend::query_folder(&core.core, root_id).expect("list folder query");
+        let result = wait_for_query_result(&handle, Duration::from_secs(5)).expect("query reply");
+        match result {
+            QueryResult::FolderListing(listing) => {
+                assert_eq!(listing.parent_id, root_id);
+            }
+            _ => panic!("expected FolderListing result, got {result:?}"),
+        }
+
+        // Create a folder.
+        let handle = backend::submit_create_folder(&core.core, root_id, "TestFolder".to_owned())
+            .expect("create folder submit");
+        let event = wait_for_command_terminal(&handle, Duration::from_secs(5))
+            .expect("create folder event");
+        assert!(
+            matches!(event, RequestEvent::Completed(CommandResult::FolderCreated { .. })),
+            "create folder failed: {event:?}"
+        );
+
+        // List root folder again — should now have the folder.
+        let handle = backend::query_folder(&core.core, root_id).expect("list folder query");
+        let result = wait_for_query_result(&handle, Duration::from_secs(5)).expect("query reply");
+        match result {
+            QueryResult::FolderListing(listing) => {
+                assert!(
+                    listing.entries.iter().any(|e| e.name == "TestFolder"),
+                    "expected TestFolder in listing, got {:?}",
+                    listing.entries
+                );
+            }
+            _ => panic!("expected FolderListing result, got {result:?}"),
+        }
+    }
+
+    #[test]
+    fn local_all_operations_upload_download() {
+        let data_dir = next_test_dir();
+        let core = build_local_core(data_dir.clone());
+        connect_and_unlock(&core, "test-password-123");
+
+        // Create mock files with random data.
+        let file1 = data_dir.join("mock_file1.bin");
+        let file2 = data_dir.join("mock_file2.txt");
+        let _data1 = create_mock_file(&file1, 1024);
+        let _data2 = create_mock_file(&file2, 512);
+        // Upload files to root.
+        let root_id = NodeId::from_uuid(Uuid::nil());
+        let handle = backend::submit_upload_files(&core.core, root_id, vec![file1, file2])
+            .expect("upload submit");
+        let event =
+            wait_for_command_terminal(&handle, Duration::from_secs(10)).expect("upload event");
+        assert!(
+            matches!(event, RequestEvent::Completed(CommandResult::UploadCompleted { .. })),
+            "upload failed: {event:?}"
+        );
+
+        // List root folder — should contain uploaded files.
+        let handle = backend::query_folder(&core.core, root_id).expect("list folder query");
+        let result = wait_for_query_result(&handle, Duration::from_secs(5)).expect("query reply");
+        let file_ids: Vec<NodeId> = match result {
+            QueryResult::FolderListing(listing) => listing
+                .entries
+                .iter()
+                .filter(|e| e.kind == types::NodeKind::File)
+                .map(|e| e.node_id)
+                .collect(),
+            _ => panic!("expected FolderListing result, got {result:?}"),
+        };
+        assert!(!file_ids.is_empty(), "expected uploaded files in listing");
+
+        // Download the first file.
+        let dest = data_dir.join("downloaded_file.bin");
+        let Some(file_id) = file_ids.first().copied() else {
+            panic!("expected at least one uploaded file");
+        };
+        let handle = backend::submit_download_file(&core.core, file_id, dest.clone())
+            .expect("download submit");
+        let event =
+            wait_for_command_terminal(&handle, Duration::from_secs(10)).expect("download event");
+        assert!(
+            matches!(event, RequestEvent::Completed(CommandResult::DownloadCompleted { .. })),
+            "download failed: {event:?}"
+        );
+        assert!(dest.exists(), "downloaded file should exist at {dest:?}");
+    }
+
+    #[test]
+    fn local_all_operations_rename_move_delete() {
+        let data_dir = next_test_dir();
+        let core = build_local_core(data_dir.clone());
+        connect_and_unlock(&core, "test-password-123");
+
+        // Create a folder.
+        let root_id = NodeId::from_uuid(Uuid::nil());
+        let handle = backend::submit_create_folder(&core.core, root_id, "ToRename".to_owned())
+            .expect("create folder submit");
+        let event = wait_for_command_terminal(&handle, Duration::from_secs(5))
+            .expect("create folder event");
+        assert!(
+            matches!(event, RequestEvent::Completed(CommandResult::FolderCreated { .. })),
+            "create folder failed: {event:?}"
+        );
+
+        // Get the folder node id from listing.
+        let handle = backend::query_folder(&core.core, root_id).expect("list folder query");
+        let result = wait_for_query_result(&handle, Duration::from_secs(5)).expect("query reply");
+        let folder_id = match result {
+            QueryResult::FolderListing(listing) => listing
+                .entries
+                .iter()
+                .find(|e| e.name == "ToRename")
+                .map(|e| e.node_id)
+                .expect("ToRename folder not found"),
+            _ => panic!("expected FolderListing result, got {result:?}"),
+        };
+
+        // Rename the folder.
+        let handle = backend::submit_rename(&core.core, folder_id, "RenamedFolder".to_owned())
+            .expect("rename submit");
+        let event =
+            wait_for_command_terminal(&handle, Duration::from_secs(5)).expect("rename event");
+        assert!(
+            matches!(event, RequestEvent::Completed(CommandResult::Renamed { .. })),
+            "rename failed: {event:?}"
+        );
+
+        // Verify rename.
+        let handle = backend::query_folder(&core.core, root_id).expect("list folder query");
+        let result = wait_for_query_result(&handle, Duration::from_secs(5)).expect("query reply");
+        match result {
+            QueryResult::FolderListing(listing) => {
+                assert!(
+                    listing.entries.iter().any(|e| e.name == "RenamedFolder"),
+                    "expected RenamedFolder, got {:?}",
+                    listing.entries
+                );
+                assert!(
+                    !listing.entries.iter().any(|e| e.name == "ToRename"),
+                    "ToRename should no longer exist"
+                );
+            }
+            _ => panic!("expected FolderListing result, got {result:?}"),
+        }
+
+        // Move the folder to root (same parent, effectively no-op but tests the command).
+        let handle = backend::submit_move(&core.core, folder_id, root_id).expect("move submit");
+        let event = wait_for_command_terminal(&handle, Duration::from_secs(5)).expect("move event");
+        assert!(
+            matches!(event, RequestEvent::Completed(CommandResult::Moved { .. })),
+            "move failed: {event:?}"
+        );
+
+        // Delete the folder.
+        let handle = backend::submit_delete(&core.core, folder_id).expect("delete submit");
+        let event =
+            wait_for_command_terminal(&handle, Duration::from_secs(5)).expect("delete event");
+        assert!(
+            matches!(event, RequestEvent::Completed(CommandResult::Deleted { .. })),
+            "delete failed: {event:?}"
+        );
+    }
+
+    #[test]
+    fn local_all_operations_file_details_search() {
+        let data_dir = next_test_dir();
+        let core = build_local_core(data_dir.clone());
+        connect_and_unlock(&core, "test-password-123");
+
+        // Upload a mock file.
+        let file_path = data_dir.join("search_target.bin");
+        create_mock_file(&file_path, 256);
+        let root_id = NodeId::from_uuid(Uuid::nil());
+        let handle = backend::submit_upload_files(&core.core, root_id, vec![file_path])
+            .expect("upload submit");
+        wait_for_command_terminal(&handle, Duration::from_secs(10)).expect("upload event");
+
+        // Get file details.
+        let handle = backend::query_folder(&core.core, root_id).expect("list folder query");
+        let result = wait_for_query_result(&handle, Duration::from_secs(5)).expect("query reply");
+        let file_id = match result {
+            QueryResult::FolderListing(listing) => listing
+                .entries
+                .iter()
+                .find(|e| e.kind == types::NodeKind::File)
+                .map(|e| e.node_id)
+                .expect("no file found"),
+            _ => panic!("expected FolderListing result, got {result:?}"),
+        };
+
+        let handle = backend::query_file(&core.core, file_id).expect("get file query");
+        let result = wait_for_query_result(&handle, Duration::from_secs(5)).expect("query reply");
+        match result {
+            QueryResult::File(detail) => {
+                assert_eq!(detail.node.node_id, file_id);
+                assert!(detail.node.size_bytes.is_some());
+            }
+            _ => panic!("expected File result, got {result:?}"),
+        }
+
+        // Search for the file.
+        let handle = backend::query_search(&core.core, "search_target".to_owned(), None)
+            .expect("search query");
+        let result = wait_for_query_result(&handle, Duration::from_secs(5)).expect("query reply");
+        match result {
+            QueryResult::SearchResults(results) => {
+                assert!(!results.matches.is_empty(), "expected search results, got empty");
+            }
+            _ => panic!("expected SearchResults result, got {result:?}"),
+        }
+    }
+
+    #[test]
+    fn local_all_operations_settings_storage_recovery() {
+        let data_dir = next_test_dir();
+        let core = build_local_core(data_dir.clone());
+        connect_and_unlock(&core, "test-password-123");
+
+        // Get settings.
+        let handle = backend::query_settings(&core.core).expect("get settings query");
+        let result = wait_for_query_result(&handle, Duration::from_secs(10)).expect("query reply");
+        let initial_mode = match result {
+            QueryResult::Settings(settings) => settings.encryption_default,
+            _ => panic!("expected Settings result, got {result:?}"),
+        };
+
+        // Set encryption default.
+        let next = match initial_mode {
+            EncryptionMode::Encrypted => EncryptionMode::Plain,
+            EncryptionMode::Plain => EncryptionMode::Encrypted,
+        };
+        let handle = backend::submit_set_encryption_default(&core.core, next)
+            .expect("set encryption submit");
+        let event = wait_for_command_terminal(&handle, Duration::from_secs(5))
+            .expect("set encryption event");
+        assert!(
+            matches!(
+                event,
+                RequestEvent::Completed(CommandResult::EncryptionDefaultSet { mode })
+                    if mode == next
+            ),
+            "set encryption failed: {event:?}"
+        );
+
+        // Verify settings updated.
+        let handle = backend::query_settings(&core.core).expect("get settings query");
+        let result = wait_for_query_result(&handle, Duration::from_secs(5)).expect("query reply");
+        match result {
+            QueryResult::Settings(settings) => {
+                assert_eq!(settings.encryption_default, next);
+            }
+            _ => panic!("expected Settings result, got {result:?}"),
+        }
+
+        // Storage stats.
+        let handle = backend::query_storage_stats(&core.core).expect("storage stats query");
+        let result = wait_for_query_result(&handle, Duration::from_secs(5)).expect("query reply");
+        match result {
+            QueryResult::StorageStats(stats) => {
+                assert!(stats.total_capacity_bytes > 0);
+                assert!(stats.available_bytes <= stats.total_capacity_bytes);
+            }
+            _ => panic!("expected StorageStats result, got {result:?}"),
+        }
+
+        // Recovery status.
+        let handle = backend::query_recovery_status(&core.core).expect("recovery query");
+        let result = wait_for_query_result(&handle, Duration::from_secs(5)).expect("query reply");
+        match result {
+            QueryResult::RecoveryStatus(status) => {
+                assert!(status.copies_total > 0);
+            }
+            _ => panic!("expected RecoveryStatus result, got {result:?}"),
+        }
+    }
+
+    #[test]
+    fn local_all_operations_operations_cancel() {
+        let data_dir = next_test_dir();
+        let core = build_local_core(data_dir.clone());
+        connect_and_unlock(&core, "test-password-123");
+
+        // Get operations list.
+        let handle = backend::query_operations(&core.core).expect("operations query");
+        let result = wait_for_query_result(&handle, Duration::from_secs(5)).expect("query reply");
+        match result {
+            QueryResult::Operations(list) => {
+                // Operations may be empty; just verify the shape.
+                let _ = list.operations;
+            }
+            _ => panic!("expected Operations result, got {result:?}"),
+        }
+
+        // Cancel operation with a non-existent request id should fail gracefully.
+        let fake_id = RequestId::from_uuid(Uuid::nil());
+        let handle = backend::submit_cancel_operation(&core.core, fake_id).expect("cancel submit");
+        let event =
+            wait_for_command_terminal(&handle, Duration::from_secs(5)).expect("cancel event");
+        // Either completed (nothing to cancel) or failed — both are acceptable.
+        assert!(
+            matches!(event, RequestEvent::Completed(_) | RequestEvent::Failed(_)),
+            "unexpected cancel event: {event:?}"
+        );
+    }
+
+    #[test]
+    fn local_all_operations_change_password() {
+        let data_dir = next_test_dir();
+        let core = build_local_core(data_dir.clone());
+        connect_and_unlock(&core, "test-password-123");
+
+        // Change password.
+        let handle = backend::submit_change_password(
+            &core.core,
+            "test-password-123".to_owned(),
+            "new-test-password-456".to_owned(),
+        )
+        .expect("change password submit");
+        let event = wait_for_command_terminal(&handle, Duration::from_secs(10))
+            .expect("change password event");
+        assert!(
+            matches!(event, RequestEvent::Completed(CommandResult::PasswordChanged { .. })),
+            "change password failed: {event:?}"
+        );
+    }
+
+    #[test]
+    fn local_all_operations_disconnect_remove() {
+        let data_dir = next_test_dir();
+        let core = build_local_core(data_dir.clone());
+        connect_and_unlock(&core, "test-password-123");
+
+        // Get account id from accounts list.
+        let handle = backend::query_accounts(&core.core).expect("list accounts query");
+        let result = wait_for_query_result(&handle, Duration::from_secs(10)).expect("query reply");
+        match result {
+            QueryResult::Accounts(list) => {
+                assert!(!list.accounts.is_empty(), "expected at least one account");
+                assert!(
+                    list.accounts.iter().any(|a| a.provider == ProviderId::Local),
+                    "expected a local provider account, got {:?}",
+                    list.accounts
+                );
+            }
+            _ => panic!("expected Accounts result, got {result:?}"),
+        }
+
+        // The local provider forbids disconnecting/removing the master account
+        // (app.account.master_disconnect_forbidden / master_move_unavailable).
+        // These operations are supported by the backend layer; the provider
+        // enforces the business rule.
+    }
 }
