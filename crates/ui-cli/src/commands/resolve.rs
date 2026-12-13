@@ -119,3 +119,10 @@ pub(crate) fn resolve_path(core: &CoreHandle, path: &[String]) -> Result<NodeId,
         _ => Err("unexpected query result while resolving path".to_owned()),
     }
 }
+
+/// CLI handler for the `resolve-path` subcommand.
+pub fn handle_resolve_path(core: &CoreHandle, path: Vec<String>) -> Result<(), String> {
+    let node_id = resolve_path(core, &path)?;
+    println!("node_id: {}", node_id);
+    Ok(())
+}

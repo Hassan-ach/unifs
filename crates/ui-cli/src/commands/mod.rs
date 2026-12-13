@@ -54,6 +54,7 @@ use operations::handle as handle_operations;
 use recovery_status::handle as handle_recovery_status;
 use remove_account::handle as handle_remove_account;
 use rename::handle as handle_rename;
+use resolve::handle_resolve_path;
 use search::handle as handle_search;
 use session_state::handle as handle_session_state;
 use set_encryption_default::handle as handle_set_encryption_default;
@@ -182,6 +183,7 @@ fn run_subcommand(core: &CoreHandle, command: Commands) -> Result<(), String> {
         }
         Commands::Rename { name, new_name } => handle_rename(core, &name, &new_name),
         Commands::Move { name, new_parent } => handle_move(core, &name, &new_parent),
+        Commands::ResolvePath { path } => handle_resolve_path(core, path),
         Commands::Delete { name } => handle_delete(core, &name),
         Commands::CancelOperation { target_request_id } => {
             handle_cancel_operation(core, &target_request_id)

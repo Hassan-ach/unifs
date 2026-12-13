@@ -153,6 +153,11 @@ enum Commands {
         #[arg(help = "New parent folder name")]
         new_parent: String,
     },
+    /// Resolve a path like ["Photos", "notes.txt"] to a node ID.
+    ResolvePath {
+        #[arg(help = "Path segments, e.g. Photos notes.txt")]
+        path: Vec<String>,
+    },
     /// Delete a node.
     Delete {
         #[arg(help = "Node name")]
