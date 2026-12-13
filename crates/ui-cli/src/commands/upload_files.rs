@@ -7,6 +7,13 @@ use protocol::RequestEvent;
 use std::path::PathBuf;
 use std::time::Duration;
 
+fn kind_label(kind: types::NodeKind) -> &'static str {
+    match kind {
+        types::NodeKind::File => "file",
+        types::NodeKind::Folder => "folder",
+    }
+}
+
 /// Upload files to a folder.
 pub fn handle(core: &CoreHandle, parent: Option<&str>, paths: &[String]) -> Result<(), String> {
     require_unlocked_vault(core)?;
@@ -31,9 +38,9 @@ fn print_command_result(event: RequestEvent) -> Result<(), String> {
     match event {
         RequestEvent::Completed(result) => match result {
             CommandResult::UploadCompleted { files } => {
-                println!("upload-files: ok files={}", files.len());
+                println!("files: {}", files.len());
                 for file in &files {
-                    println!("  id={} name={} kind={:?}", file.node_id, file.name, file.kind);
+                    println!("  - {} ({})", file.name, kind_label(file.kind));
                 }
             }
             _ => {

@@ -18,8 +18,9 @@ pub fn handle(core: &CoreHandle, password: &str) -> Result<(), String> {
 fn print_command_result(event: RequestEvent) -> Result<(), String> {
     match event {
         RequestEvent::Completed(result) => match result {
-            CommandResult::VaultUnlocked { vault_id, method, .. } => {
-                println!("unlock-vault: ok vault_id={vault_id} method={method:?}");
+            CommandResult::VaultUnlocked { method, .. } => {
+                println!("method: {:?}", method);
+                println!("status: unlocked");
             }
             _ => {
                 eprintln!("unifs: unexpected command result");

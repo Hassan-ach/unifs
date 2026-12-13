@@ -18,14 +18,20 @@ pub fn handle(core: &CoreHandle, provider: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn provider_label(provider: types::ProviderId) -> &'static str {
+    match provider {
+        types::ProviderId::Local => "local",
+        types::ProviderId::Gdrive => "gdrive",
+    }
+}
+
 fn print_command_result(event: RequestEvent, provider: &ProviderId) -> Result<(), String> {
     match event {
         RequestEvent::Completed(result) => match result {
             CommandResult::AccountConnected { account } => {
-                println!(
-                    "connect-account: ok id={} provider={:?} id={}",
-                    account.account_id, account.provider, account.display_identifier
-                );
+                println!("provider: {}", provider_label(account.provider));
+                println!("identifier: {}", account.display_identifier);
+                println!("status: connected");
             }
             _ => {
                 eprintln!("unifs: unexpected command result");

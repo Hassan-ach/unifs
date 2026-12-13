@@ -19,10 +19,19 @@ pub fn handle(core: &CoreHandle, text: &str, limit: Option<u32>) -> Result<(), S
 fn print_query_result(result: QueryResult) -> Result<(), String> {
     match result {
         QueryResult::SearchResults(results) => {
-            println!("search: text=\"{}\"", results.text);
-            println!("  matches={}", results.matches.len());
+            println!("text: \"{}\"", results.text);
+            println!("matches: {}", results.matches.len());
             for entry in &results.matches {
-                println!("  id={} kind={:?} name={}", entry.node_id, entry.kind, entry.name);
+                match entry.kind {
+                    types::NodeKind::Folder => {
+                        println!("  {}/", entry.name);
+                    }
+                    types::NodeKind::File => {
+                        let size =
+                            entry.size_bytes.map(|s| format!(" {} bytes", s)).unwrap_or_default();
+                        println!("  {}{}", entry.name, size);
+                    }
+                }
             }
         }
         _ => {

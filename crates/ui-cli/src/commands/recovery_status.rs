@@ -16,10 +16,9 @@ pub fn handle(core: &CoreHandle) -> Result<(), String> {
 fn print_query_result(result: QueryResult) -> Result<(), String> {
     match result {
         QueryResult::RecoveryStatus(status) => {
-            println!("recovery-status:");
-            println!("  copies_present={}", status.copies_present);
-            println!("  copies_total={}", status.copies_total);
-            println!("  acknowledged={}", status.acknowledged);
+            println!("copies_present: {}", status.copies_present);
+            println!("copies_total: {}", status.copies_total);
+            println!("acknowledged: {}", status.acknowledged);
         }
         _ => {
             eprintln!("unifs: unexpected query result");

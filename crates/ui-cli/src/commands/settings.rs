@@ -15,12 +15,21 @@ pub fn handle(core: &CoreHandle) -> Result<(), String> {
     Ok(())
 }
 
+fn encryption_default_label(mode: types::EncryptionMode) -> &'static str {
+    match mode {
+        types::EncryptionMode::Encrypted => "encrypted",
+        types::EncryptionMode::Plain => "plain",
+    }
+}
+
 fn print_query_result(result: QueryResult) -> Result<(), String> {
     match result {
         QueryResult::Settings(settings) => {
-            println!("settings:");
-            println!("  encryption_default={:?}", settings.encryption_default);
-            println!("  password_at_launch={}", settings.password_at_launch);
+            println!(
+                "encryption_default: {}",
+                encryption_default_label(settings.encryption_default)
+            );
+            println!("password_at_launch: {}", settings.password_at_launch);
         }
         _ => {
             eprintln!("unifs: unexpected query result");

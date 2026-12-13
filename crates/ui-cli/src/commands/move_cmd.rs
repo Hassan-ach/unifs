@@ -19,15 +19,17 @@ pub fn handle(core: &CoreHandle, name: &str, new_parent: &str) -> Result<(), Str
                 .to_owned(),
         );
     };
-    print_command_result(event)?;
+    print_command_result(event, name, new_parent)?;
     Ok(())
 }
 
-fn print_command_result(event: RequestEvent) -> Result<(), String> {
+fn print_command_result(event: RequestEvent, name: &str, new_parent: &str) -> Result<(), String> {
     match event {
         RequestEvent::Completed(result) => match result {
-            CommandResult::Moved { node_id, parent_id } => {
-                println!("move: ok id={node_id} new_parent_id={parent_id}");
+            CommandResult::Moved { node_id: _, parent_id: _ } => {
+                println!("name: {}", name);
+                println!("new_parent: {}", new_parent);
+                println!("status: moved");
             }
             _ => {
                 eprintln!("unifs: unexpected command result");

@@ -27,8 +27,8 @@ pub fn handle(core: &CoreHandle, target_request_id: &str) -> Result<(), String> 
 fn print_command_result(event: RequestEvent) -> Result<(), String> {
     match event {
         RequestEvent::Completed(result) => match result {
-            CommandResult::OperationCancelled { target_request_id } => {
-                println!("cancel-operation: ok target_request_id={target_request_id}");
+            CommandResult::OperationCancelled { .. } => {
+                println!("status: cancelled");
             }
             _ => {
                 eprintln!("unifs: unexpected command result");

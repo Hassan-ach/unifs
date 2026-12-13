@@ -17,15 +17,23 @@ pub fn handle(core: &CoreHandle, mode: &str) -> Result<(), String> {
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
         return Err("set-encryption-default timed out".to_owned());
     };
-    print_command_result(event)?;
+    print_command_result(event, &mode)?;
     Ok(())
 }
 
-fn print_command_result(event: RequestEvent) -> Result<(), String> {
+fn encryption_mode_label(mode: EncryptionMode) -> &'static str {
+    match mode {
+        EncryptionMode::Encrypted => "encrypted",
+        EncryptionMode::Plain => "plain",
+    }
+}
+
+fn print_command_result(event: RequestEvent, mode: &EncryptionMode) -> Result<(), String> {
     match event {
         RequestEvent::Completed(result) => match result {
-            CommandResult::EncryptionDefaultSet { mode } => {
-                println!("set-encryption-default: ok mode={mode:?}");
+            CommandResult::EncryptionDefaultSet { .. } => {
+                println!("encryption_default: {}", encryption_mode_label(*mode));
+                println!("status: set");
             }
             _ => {
                 eprintln!("unifs: unexpected command result");

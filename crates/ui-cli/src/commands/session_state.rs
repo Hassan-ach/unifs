@@ -16,7 +16,7 @@ pub fn handle(core: &CoreHandle) -> Result<(), String> {
 fn print_query_result(result: QueryResult) -> Result<(), String> {
     match result {
         QueryResult::SessionState(report) => {
-            println!("session-state: {:?}", report.state);
+            println!("state: {:?}", report.state);
         }
         _ => {
             eprintln!("unifs: unexpected query result");

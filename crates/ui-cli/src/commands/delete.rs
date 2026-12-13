@@ -17,15 +17,17 @@ pub fn handle(core: &CoreHandle, name: &str) -> Result<(), String> {
                 .to_owned(),
         );
     };
-    print_command_result(event)?;
+    print_command_result(event, name)?;
     Ok(())
 }
 
-fn print_command_result(event: RequestEvent) -> Result<(), String> {
+fn print_command_result(event: RequestEvent, name: &str) -> Result<(), String> {
     match event {
         RequestEvent::Completed(result) => match result {
-            CommandResult::Deleted { node_id } => {
-                println!("delete: ok id={node_id}");
+            CommandResult::Deleted { node_id: _ } => {
+                println!("name: {}", name);
+                println!("kind: node");
+                println!("status: deleted");
             }
             _ => {
                 eprintln!("unifs: unexpected command result");

@@ -21,18 +21,24 @@ pub fn handle(core: &CoreHandle, parent: Option<&str>, name: &str) -> Result<(),
                 .to_owned(),
         );
     };
-    print_command_result(event)?;
+    print_command_result(event, parent, name)?;
     Ok(())
 }
 
-fn print_command_result(event: RequestEvent) -> Result<(), String> {
+fn print_command_result(
+    event: RequestEvent,
+    parent: Option<&str>,
+    _name: &str,
+) -> Result<(), String> {
     match event {
         RequestEvent::Completed(result) => match result {
             CommandResult::FolderCreated { folder } => {
-                println!(
-                    "create-folder: ok id={} name={} kind={:?}",
-                    folder.node_id, folder.name, folder.kind
-                );
+                println!("name: {}", folder.name);
+                println!("kind: folder");
+                match parent {
+                    Some(p) => println!("parent: {}", p),
+                    None => println!("parent: root"),
+                }
             }
             _ => {
                 eprintln!("unifs: unexpected command result");

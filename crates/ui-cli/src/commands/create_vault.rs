@@ -19,15 +19,23 @@ pub fn handle(core: &CoreHandle, password: &str, encryption: &str) -> Result<(),
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
         return Err("create-vault timed out".to_owned());
     };
-    print_command_result(event)?;
+    print_command_result(event, &mode)?;
     Ok(())
 }
 
-fn print_command_result(event: RequestEvent) -> Result<(), String> {
+fn encryption_mode_label(mode: EncryptionMode) -> &'static str {
+    match mode {
+        EncryptionMode::Encrypted => "encrypted",
+        EncryptionMode::Plain => "plain",
+    }
+}
+
+fn print_command_result(event: RequestEvent, mode: &EncryptionMode) -> Result<(), String> {
     match event {
         RequestEvent::Completed(result) => match result {
-            CommandResult::VaultCreated { vault_id, encryption_default, .. } => {
-                println!("create-vault: ok vault_id={vault_id} encryption={encryption_default:?}");
+            CommandResult::VaultCreated { .. } => {
+                println!("encryption: {}", encryption_mode_label(*mode));
+                println!("status: created");
             }
             _ => {
                 eprintln!("unifs: unexpected command result");

@@ -19,7 +19,7 @@ fn print_command_result(event: RequestEvent) -> Result<(), String> {
     match event {
         RequestEvent::Completed(result) => match result {
             CommandResult::PasswordChanged { .. } => {
-                println!("change-password: ok");
+                println!("status: changed");
             }
             _ => {
                 eprintln!("unifs: unexpected command result");

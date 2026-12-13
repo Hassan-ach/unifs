@@ -18,18 +18,19 @@ pub fn handle(core: &CoreHandle) -> Result<(), String> {
 fn print_query_result(result: QueryResult) -> Result<(), String> {
     match result {
         QueryResult::StorageStats(stats) => {
-            println!("storage-stats:");
-            println!("  total_capacity_bytes={}", stats.total_capacity_bytes);
-            println!("  used_capacity_bytes={}", stats.used_capacity_bytes);
-            println!("  available_bytes={}", stats.available_bytes);
-            for account in &stats.accounts {
+            println!("total_capacity_bytes: {}", stats.total_capacity_bytes);
+            println!("used_capacity_bytes: {}", stats.used_capacity_bytes);
+            println!("available_bytes: {}", stats.available_bytes);
+            for (i, account) in stats.accounts.iter().enumerate() {
+                println!("  account {}:", i + 1);
+                println!("    used: {}", account.used_capacity_bytes);
                 println!(
-                    "  account={} used={} total={:?} reserved={}",
-                    account.account_id,
-                    account.used_capacity_bytes,
-                    account.total_capacity_bytes,
-                    account.reserved_bytes,
+                    "    total: {}",
+                    account
+                        .total_capacity_bytes
+                        .map_or_else(|| "unknown".to_owned(), |s| s.to_string())
                 );
+                println!("    reserved: {}", account.reserved_bytes);
             }
         }
         _ => {

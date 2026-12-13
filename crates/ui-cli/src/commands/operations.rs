@@ -18,19 +18,19 @@ pub fn handle(core: &CoreHandle) -> Result<(), String> {
 fn print_query_result(result: QueryResult) -> Result<(), String> {
     match result {
         QueryResult::Operations(list) => {
-            println!("operations:");
             if list.operations.is_empty() {
-                println!("  (none)");
+                println!("(no operations)");
             } else {
                 for op in &list.operations {
+                    println!("id: {}", op.request_id);
+                    println!("  kind: {:?}", op.kind);
+                    println!("  state: {:?}", op.state);
                     println!(
-                        "  id={} kind={:?} state={:?} progress={:?}/{:?}",
-                        op.request_id,
-                        op.kind,
-                        op.state,
+                        "  progress: {}/{}",
                         op.progress.completed,
-                        op.progress.total.unwrap_or(0),
+                        op.progress.total.unwrap_or(0)
                     );
+                    println!();
                 }
             }
         }

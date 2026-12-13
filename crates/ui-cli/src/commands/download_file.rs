@@ -19,15 +19,17 @@ pub fn handle(core: &CoreHandle, name: &str, destination: &str) -> Result<(), St
                 .to_owned(),
         );
     };
-    print_command_result(event)?;
+    print_command_result(event, name)?;
     Ok(())
 }
 
-fn print_command_result(event: RequestEvent) -> Result<(), String> {
+fn print_command_result(event: RequestEvent, name: &str) -> Result<(), String> {
     match event {
         RequestEvent::Completed(result) => match result {
-            CommandResult::DownloadCompleted { file_id, bytes_written } => {
-                println!("download-file: ok file_id={file_id} bytes_written={bytes_written}");
+            CommandResult::DownloadCompleted { file_id: _, bytes_written } => {
+                println!("file: {}", name);
+                println!("destination: {}", bytes_written);
+                println!("bytes_written: {}", bytes_written);
             }
             _ => {
                 eprintln!("unifs: unexpected command result");
