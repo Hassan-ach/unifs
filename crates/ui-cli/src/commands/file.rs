@@ -1,0 +1,34 @@
+use crate::backend;
+use protocol::CoreHandle;
+use protocol::QueryResult;
+use std::time::Duration;
+use types::NodeId;
+
+/// Get file details.
+pub fn handle(core: &CoreHandle, file_id: &str) -> Result<(), String> {
+    let file_id = file_id.parse::<NodeId>().map_err(|e| format!("invalid --file-id: {e}"))?;
+    let handle = backend::query_file(core, file_id).map_err(|e| e.code().to_owned())?;
+    let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
+        return Err("file query timed out".to_owned());
+    };
+    print_query_result(result)?;
+    Ok(())
+}
+
+fn print_query_result(result: QueryResult) -> Result<(), String> {
+    match result {
+        QueryResult::File(detail) => {
+            println!("file: id={}", detail.node.node_id);
+            println!("  name={}", detail.node.name);
+            println!("  kind={:?}", detail.node.kind);
+            println!("  size_bytes={:?}", detail.node.size_bytes);
+            println!("  encryption={:?}", detail.node.encryption_mode);
+            println!("  status={:?}", detail.node.status);
+            println!("  mime_type={:?}", detail.mime_type);
+        }
+        _ => {
+            eprintln!("unifs: unexpected query result");
+        }
+    }
+    Ok(())
+}

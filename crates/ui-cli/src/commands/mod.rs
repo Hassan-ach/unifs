@@ -1,0 +1,254 @@
+use std::path::{Path, PathBuf};
+
+#[cfg(feature = "local-provider")]
+use std::sync::Arc;
+
+use app::{load_config, load_config_from, AppError, LoadedConfig, UnifsApp, UnifsAppBuilder};
+#[cfg(feature = "local-provider")]
+use app::{sleep_ms, SystemClock, SystemRng};
+use protocol::CoreHandle;
+
+use super::Cli;
+
+mod accounts;
+mod cancel_operation;
+mod change_password;
+mod connect_account;
+mod create_folder;
+mod create_vault;
+mod delete;
+mod disconnect_account;
+mod download_file;
+mod file;
+mod folder;
+mod move_cmd;
+mod operations;
+mod recovery_status;
+mod remove_account;
+mod rename;
+mod search;
+mod session_state;
+mod set_encryption_default;
+mod settings;
+mod storage_stats;
+mod unlock_vault;
+mod upload_files;
+
+// Re-export handler functions
+use accounts::handle as handle_accounts;
+use cancel_operation::handle as handle_cancel_operation;
+use change_password::handle as handle_change_password;
+use connect_account::handle as handle_connect_account;
+use create_folder::handle as handle_create_folder;
+use create_vault::handle as handle_create_vault;
+use delete::handle as handle_delete;
+use disconnect_account::handle as handle_disconnect_account;
+use download_file::handle as handle_download_file;
+use file::handle as handle_file;
+use folder::handle as handle_folder;
+use move_cmd::handle as handle_move;
+use operations::handle as handle_operations;
+use recovery_status::handle as handle_recovery_status;
+use remove_account::handle as handle_remove_account;
+use rename::handle as handle_rename;
+use search::handle as handle_search;
+use session_state::handle as handle_session_state;
+use set_encryption_default::handle as handle_set_encryption_default;
+use settings::handle as handle_settings;
+use storage_stats::handle as handle_storage_stats;
+use unlock_vault::handle as handle_unlock_vault;
+use upload_files::handle as handle_upload_files;
+
+#[cfg(feature = "local-provider")]
+#[allow(dead_code)]
+pub(crate) mod local {
+    use super::*;
+    use provider_api::{Clock, ProviderFactory, ProviderFuture, QuotaState};
+    use provider_local::{build_dev_factory_with_reporter, PersistReporter, Sleeper};
+
+    pub(crate) const LOCAL_ALIGNMENT: u64 = 262_144;
+    pub(crate) const LOCAL_TOTAL_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+    pub(crate) const LOCAL_AUTHORIZE_DELAY_MS: u64 = 0;
+    pub(crate) const LOCAL_ROOT_NAME: &str = "local-provider";
+
+    pub(crate) struct AppSleeper;
+
+    impl Sleeper for AppSleeper {
+        fn sleep(&self, millis: u64) -> ProviderFuture<'static, ()> {
+            Box::pin(async move {
+                sleep_ms(millis).await;
+                Ok(())
+            })
+        }
+    }
+
+    pub(crate) struct TracingReporter;
+
+    impl PersistReporter for TracingReporter {
+        fn report(&self, message: &str) {
+            tracing::warn!(detail = message, "local provider state problem");
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn local_provider_root(data: &Path) -> Result<PathBuf, AppError> {
+        Ok(data.join(LOCAL_ROOT_NAME))
+    }
+
+    pub(crate) fn build_core_local(data_dir: PathBuf) -> Result<UnifsApp, AppError> {
+        let loaded = load_config_from(Path::new("/nonexistent-un-cli-test.toml"));
+        let paths = prepare_data_dir(&data_dir)?;
+        let mut builder = UnifsAppBuilder::new()
+            .with_config(loaded.config)
+            .with_database_path(Some(paths.database))
+            .with_cache_dir(paths.cache)
+            .with_local_database(true);
+
+        let root = local_provider_root(&data_dir)?;
+        let factory = build_dev_factory_with_reporter(
+            Arc::new(SystemClock) as Arc<dyn Clock>,
+            LOCAL_ALIGNMENT,
+            true,
+            QuotaState::Finite { total_bytes: LOCAL_TOTAL_BYTES, used_bytes: 0 },
+            root,
+            LOCAL_AUTHORIZE_DELAY_MS,
+            Arc::new(AppSleeper),
+            Box::new(SystemRng),
+            Arc::new(TracingReporter),
+        )?;
+        builder = builder.with_provider_factory(Arc::new(factory) as Arc<dyn ProviderFactory>);
+
+        builder.build()
+    }
+}
+
+/// Run the CLI from clap-parsed arguments.
+pub fn run_cli(cli: Cli) -> Result<(), String> {
+    let loaded = match &cli.config {
+        Some(path) => load_config_from(path),
+        None => load_config(),
+    };
+    for warning in &loaded.warnings {
+        tracing::warn!(
+            path = %warning.path.display(),
+            code = warning.code,
+            key = warning.key.unwrap_or("-"),
+            "configuration warning"
+        );
+    }
+    let data = cli.data_dir.clone().unwrap_or_else(data_dir);
+    let app = build_core_from(loaded, data).map_err(|e| e.code().to_owned())?;
+    let core = app.handle();
+
+    if let Some(command) = cli.command {
+        run_subcommand(&core, command)?;
+    }
+
+    Ok(())
+}
+
+/// Runs a subcommand against the core.
+fn run_subcommand(core: &CoreHandle, command: Commands) -> Result<(), String> {
+    match command {
+        Commands::SessionState => handle_session_state(core),
+        Commands::Accounts => handle_accounts(core),
+        Commands::Folder { parent_id } => handle_folder(core, parent_id),
+        Commands::File { file_id } => handle_file(core, &file_id),
+        Commands::Search { text, limit } => handle_search(core, &text, limit),
+        Commands::StorageStats => handle_storage_stats(core),
+        Commands::Operations => handle_operations(core),
+        Commands::RecoveryStatus => handle_recovery_status(core),
+        Commands::Settings => handle_settings(core),
+        Commands::ConnectAccount { provider } => handle_connect_account(core, &provider),
+        Commands::DisconnectAccount { account_id } => handle_disconnect_account(core, &account_id),
+        Commands::RemoveAccount { account_id } => handle_remove_account(core, &account_id),
+        Commands::CreateVault { password, encryption } => {
+            handle_create_vault(core, &password, &encryption)
+        }
+        Commands::UnlockVault { password } => handle_unlock_vault(core, &password),
+        Commands::ChangePassword { current, new } => handle_change_password(core, &current, &new),
+        Commands::SetEncryptionDefault { mode } => handle_set_encryption_default(core, &mode),
+        Commands::UploadFiles { parent_id, paths } => handle_upload_files(core, &parent_id, &paths),
+        Commands::DownloadFile { file_id, destination } => {
+            handle_download_file(core, &file_id, &destination)
+        }
+        Commands::CreateFolder { parent_id, name } => handle_create_folder(core, &parent_id, &name),
+        Commands::Rename { node_id, new_name } => handle_rename(core, &node_id, &new_name),
+        Commands::Move { node_id, new_parent_id } => handle_move(core, &node_id, &new_parent_id),
+        Commands::Delete { node_id } => handle_delete(core, &node_id),
+        Commands::CancelOperation { target_request_id } => {
+            handle_cancel_operation(core, &target_request_id)
+        }
+        Commands::Completions { .. } => unreachable!("completions handled in main"),
+    }
+}
+
+/// Builds the application core from a loaded config and data directory.
+pub fn build_core_from(loaded: LoadedConfig, data_dir: PathBuf) -> Result<UnifsApp, AppError> {
+    let paths = prepare_data_dir(&data_dir)?;
+    let mut builder = UnifsAppBuilder::new()
+        .with_config(loaded.config)
+        .with_database_path(Some(paths.database))
+        .with_cache_dir(paths.cache);
+
+    if let Some(drive) = loaded.gdrive {
+        builder = builder.with_gdrive(drive);
+    } else {
+        tracing::warn!(
+            path = %data_dir.display(),
+            "Google Drive is not configured; set gdrive.client_id and gdrive.client_secret"
+        );
+    }
+
+    builder.build()
+}
+
+/// Builds the application core for production use.
+#[allow(dead_code)]
+pub fn build_core() -> Result<CoreHandle, AppError> {
+    let loaded = load_config();
+    let data = data_dir();
+    let app = build_core_from(loaded, data)?;
+    Ok(app.handle())
+}
+
+fn data_dir() -> PathBuf {
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|value| !value.as_os_str().is_empty())
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+            })
+            .unwrap_or_else(|| std::env::temp_dir().join("unifs-cli"))
+            .join("unifs-cli")
+    }
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| home.join("Library/Application Support"))
+            })
+            .unwrap_or_else(|| std::env::temp_dir().join("unifs-cli"))
+            .join("unifs-cli")
+    }
+}
+
+fn prepare_data_dir(dir: &Path) -> Result<DataPaths, AppError> {
+    std::fs::create_dir_all(dir).map_err(|_| AppError::PersistenceUnavailable)?;
+    Ok(DataPaths { database: dir.join("unifs.sqlite"), cache: dir.join("cache") })
+}
+
+#[derive(Debug)]
+struct DataPaths {
+    database: PathBuf,
+    cache: PathBuf,
+}
+
+// Commands is imported from crate root for use in run_subcommand
+use crate::Commands;
+
+#[cfg(all(test, feature = "local-provider"))]
+mod tests;
