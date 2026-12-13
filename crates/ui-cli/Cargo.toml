@@ -1,6 +1,6 @@
 [package]
 name = "ui-cli"
-description = "Ratatui terminal user interface for Unifs."
+description = "Command-line interface for Unifs."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -22,8 +22,8 @@ local-provider = ["dep:provider-api", "dep:provider-local"]
 app = { path = "../app" }
 protocol = { path = "../protocol" }
 types = { path = "../types" }
-crossterm = "0.28"
-ratatui = { version = "0.29", features = ["crossterm"] }
+clap = { version = "4.5", features = ["derive"] }
+clap_complete = "4.4"
 tracing = "0.1.41"
 thiserror = "2.0.17"
 uuid = "1.29.3"
