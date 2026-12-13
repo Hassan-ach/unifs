@@ -38,6 +38,7 @@ command_result.EncryptionDefaultSet
 command_result.OperationCancelled
 query.ListFolder
 query.GetFile
+query.ResolvePath
 query.Search
 query.ListAccounts
 query.GetStorageStats
@@ -48,6 +49,7 @@ query.GetSessionState
 query.GetThumbnail
 query_result.FolderListing
 query_result.File
+query_result.ResolvedPath
 query_result.SearchResults
 query_result.AccountList
 query_result.StorageStatsReport

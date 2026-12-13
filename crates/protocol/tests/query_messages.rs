@@ -6,8 +6,8 @@ use common::{decoded, round_trip};
 use protocol::{
     AccountList, AccountSummary, AccountUsage, CommandKind, FileDetail, FlagReason, FolderListing,
     MediaSummary, NodeSummary, OperationKind, OperationList, OperationState, OperationSummary,
-    Progress, ProgressUnit, Query, QueryResult, RecoveryStatusReport, SearchResults, SessionState,
-    SessionStateReport, SettingsSnapshot, StorageStatsReport, Thumbnail,
+    Progress, ProgressUnit, Query, QueryResult, RecoveryStatusReport, ResolvedPath, SearchResults,
+    SessionState, SessionStateReport, SettingsSnapshot, StorageStatsReport, Thumbnail,
 };
 use types::{
     AccountId, AccountRole, AccountStatus, AppHash, EncryptionMode, KeyVersion, NodeId, NodeKind,
@@ -84,6 +84,7 @@ fn query_samples() -> Vec<Query> {
     vec![
         Query::ListFolder { parent_id: parent_id() },
         Query::GetFile { file_id: node_id() },
+        Query::ResolvePath { path: vec!["Photos".to_owned(), "notes.txt".to_owned()] },
         Query::Search { text: "holiday".to_owned(), limit: Some(50) },
         Query::ListAccounts,
         Query::GetStorageStats,
@@ -99,6 +100,7 @@ fn result_samples() -> Vec<QueryResult> {
     vec![
         QueryResult::FolderListing(FolderListing { parent_id: parent_id(), entries: vec![node()] }),
         QueryResult::File(file_detail()),
+        QueryResult::ResolvedPath(ResolvedPath { node_id: node_id() }),
         QueryResult::SearchResults(SearchResults {
             text: "holiday".to_owned(),
             matches: vec![node()],

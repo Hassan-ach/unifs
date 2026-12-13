@@ -161,6 +161,13 @@ pub fn query_folder(core: &CoreHandle, parent_id: NodeId) -> Result<QueryHandle,
     core.query(Query::ListFolder { parent_id }).map_err(map_err)
 }
 
+pub fn query_resolve_path(
+    core: &CoreHandle,
+    path: Vec<String>,
+) -> Result<QueryHandle, AppError> {
+    core.query(Query::ResolvePath { path }).map_err(map_err)
+}
+
 pub fn query_settings(core: &CoreHandle) -> Result<QueryHandle, AppError> {
     core.query(Query::GetSettings).map_err(map_err)
 }

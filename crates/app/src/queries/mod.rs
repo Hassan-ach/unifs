@@ -5,12 +5,15 @@ use std::sync::{Arc, Mutex};
 
 use protocol::{
     AccountList, AccountSummary, AccountUsage, FileDetail, FolderListing, MediaSummary,
-    NodeSummary, OperationList, Query, QueryResult, RecoveryStatusReport, SearchResults,
-    SessionStateReport, SettingsSnapshot, StorageStatsReport, Thumbnail,
+    NodeSummary, OperationList, Query, QueryResult, RecoveryStatusReport, ResolvedPath,
+    SearchResults, SessionStateReport, SettingsSnapshot, StorageStatsReport, Thumbnail,
 };
 use types::{AccountRecord, EncryptionMode, NodeId, NodeKind, StorageConfig};
 
 use crate::error::AppError;
+use vfs;
+
+use uuid::Uuid;
 
 mod source;
 
@@ -64,6 +67,7 @@ pub(crate) fn execute<S: QuerySource>(source: &S, query: &Query) -> Result<Query
     match query {
         Query::ListFolder { parent_id } => list_folder(source, *parent_id),
         Query::GetFile { file_id } => get_file(source, *file_id),
+        Query::ResolvePath { path } => resolve_path(source, path),
         Query::Search { text, limit } => search(source, text, *limit),
         Query::ListAccounts => list_accounts(source),
         Query::GetStorageStats => storage_stats(source),
@@ -137,6 +141,37 @@ fn get_file<S: QuerySource>(source: &S, file_id: NodeId) -> Result<QueryResult, 
         flagged_reason: source.flag_reason(&file_id)?,
         media,
     }))
+}
+
+fn resolve_path<S: QuerySource>(source: &S, path: &[String]) -> Result<QueryResult, AppError> {
+    let mut current_id = NodeId::from_uuid(Uuid::nil());
+    for segment in path {
+        let parent = source
+            .with_db(|db| Ok(db.node(current_id)?))?
+            .ok_or(AppError::NodeNotFound)?;
+        if parent.record.kind != NodeKind::Folder {
+            return Err(AppError::Vfs(vfs::Error::ParentNotFolder));
+        }
+        if matches!(
+            parent.record.status,
+            types::NodeStatus::Deleting | types::NodeStatus::Pending
+        ) {
+            return Err(AppError::NodeNotFound);
+        }
+        let children = source.with_db(|db| Ok(db.children_of(current_id)?))?;
+        let found = children.iter().find(|row| {
+            row.record.name == *segment
+                && !matches!(
+                    row.record.status,
+                    types::NodeStatus::Deleting | types::NodeStatus::Pending
+                )
+        });
+        let Some(child) = found else {
+            return Err(AppError::NodeNotFound);
+        };
+        current_id = child.record.node_id;
+    }
+    Ok(QueryResult::ResolvedPath(ResolvedPath { node_id: current_id }))
 }
 
 fn search<S: QuerySource>(
