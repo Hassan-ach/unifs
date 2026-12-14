@@ -1,0 +1,29 @@
+[package]
+name = "daemon"
+description = "Unifs daemon: native process that owns UnifsApp and serves IPC clients over WebSocket."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "unifsd"
+path = "src/main.rs"
+
+[dependencies]
+app = { path = "../app" }
+credstore = { path = "../credstore" }
+ipc = { path = "../ipc" }
+support = { path = "../support" }
+tokio = { version = "1.54.1", features = ["rt", "macros"] }
+
+[dev-dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.54.1", features = ["rt", "macros", "rt-multi-thread", "time", "sync"] }
+tokio-tungstenite = "0.22"
+futures-util = "0.3"
+protocol = { path = "../protocol" }
