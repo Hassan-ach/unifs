@@ -12,16 +12,14 @@
 
 use std::env;
 
-use async_channel::{Receiver, bounded};
+use async_channel::{bounded, Receiver};
 use futures_util::sink::SinkExt;
 use futures_util::stream::{SplitSink, SplitStream, StreamExt};
 use tokio::net::TcpStream;
-use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::WebSocketStream;
 
-use protocol::{
-    CommandHandle, CoreHandle, CoreToUi, ProtocolError, QueryHandle, UiToCore,
-};
+use protocol::{CommandHandle, CoreHandle, CoreToUi, ProtocolError, QueryHandle, UiToCore};
 use types::RequestId;
 use uuid::Uuid;
 
@@ -100,14 +98,7 @@ impl ClientConnection {
             }
         });
 
-        let conn = Self {
-            ws_tx,
-            ws_rx,
-            handle,
-            event_rx,
-            correlation_id,
-            authenticated: false,
-        };
+        let conn = Self { ws_tx, ws_rx, handle, event_rx, correlation_id, authenticated: false };
         (conn, poller)
     }
 
@@ -206,7 +197,7 @@ impl ClientConnection {
                                 error = %e,
                                 "websocket read error"
                             );
-                            return Err(IpcdError::WebSocket(e.into()));
+                            return Err(IpcdError::WebSocket(e));
                         }
                         None => {
                             tracing::info!(
@@ -265,9 +256,7 @@ impl ClientConnection {
                         correlation = %self.correlation_id,
                         "unauthenticated command rejected"
                     );
-                    return Err(IpcdError::Protocol(
-                        "authentication required".to_owned(),
-                    ));
+                    return Err(IpcdError::Protocol("authentication required".to_owned()));
                 }
             }
         }
@@ -362,9 +351,7 @@ impl ClientConnection {
         if authenticated {
             Ok(vec![CoreToUi::Pong])
         } else {
-            Err(IpcdError::Protocol(
-                "authentication failed: invalid token".to_owned(),
-            ))
+            Err(IpcdError::Protocol("authentication failed: invalid token".to_owned()))
         }
     }
 
@@ -428,9 +415,7 @@ impl ClientConnection {
     }
 
     fn error(error: ProtocolError) -> CoreToUi {
-        CoreToUi::Error {
-            message: protocol_error_to_client_message(&error),
-        }
+        CoreToUi::Error { message: protocol_error_to_client_message(&error) }
     }
 }
 

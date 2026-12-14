@@ -6,9 +6,9 @@ use std::sync::Arc;
 use futures_util::{SinkExt, StreamExt};
 use ipc::Server;
 use protocol::{Query, UiToCore, WireEnvelope};
-use tokio_tungstenite::{connect_async, MaybeTlsStream, tungstenite::Message};
+use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream};
 
-use app::{UnifsAppBuilder, SystemBrowser, SystemClock, SystemFiles, SystemRng};
+use app::{SystemBrowser, SystemClock, SystemFiles, SystemRng, UnifsAppBuilder};
 use credstore::MemoryCredStore;
 use support::{AppConfig, Clock};
 use tokio::net::TcpListener;
@@ -34,9 +34,7 @@ async fn build_test_app() -> app::UnifsApp {
 async fn connect_ws(
     addr: SocketAddr,
 ) -> tokio_tungstenite::WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>> {
-    let (ws, _) = connect_async(format!("ws://{addr}"))
-        .await
-        .expect("connect websocket");
+    let (ws, _) = connect_async(format!("ws://{addr}")).await.expect("connect websocket");
     ws
 }
 
@@ -57,10 +55,8 @@ async fn send_recv_text(
 }
 
 fn auth_envelope(token: &str) -> String {
-    serde_json::to_string(&WireEnvelope::new(UiToCore::Auth {
-        token: token.to_owned(),
-    }))
-    .expect("serialize auth")
+    serde_json::to_string(&WireEnvelope::new(UiToCore::Auth { token: token.to_owned() }))
+        .expect("serialize auth")
 }
 
 fn ping_envelope() -> String {
@@ -102,9 +98,7 @@ async fn authenticate(
 #[tokio::test]
 async fn unauthenticated_ping_is_rejected() {
     let app = build_test_app().await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind tcp listener");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
     let addr = listener.local_addr().expect("local addr");
 
     let server = Server::new(app, listener, 64);
@@ -126,10 +120,7 @@ async fn unauthenticated_ping_is_rejected() {
         serde_json::from_str(&response).expect("deserialize response");
     match envelope.body {
         protocol::CoreToUi::Error { message } => {
-            assert!(
-                message.contains("authentication"),
-                "expected auth error, got: {message}"
-            );
+            assert!(message.contains("authentication"), "expected auth error, got: {message}");
         }
         other => panic!("expected error, got {:?}", other),
     }
@@ -140,9 +131,7 @@ async fn unauthenticated_ping_is_rejected() {
 #[tokio::test]
 async fn authenticated_ping_returns_pong() {
     let app = build_test_app().await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind tcp listener");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
     let addr = listener.local_addr().expect("local addr");
 
     let server = Server::new(app, listener, 64);
@@ -173,9 +162,7 @@ async fn authenticated_ping_returns_pong() {
 #[tokio::test]
 async fn authenticated_get_session_state() {
     let app = build_test_app().await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind tcp listener");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
     let addr = listener.local_addr().expect("local addr");
 
     let server = Server::new(app, listener, 64);
@@ -211,9 +198,7 @@ async fn authenticated_get_session_state() {
 #[tokio::test]
 async fn authenticated_list_accounts() {
     let app = build_test_app().await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind tcp listener");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
     let addr = listener.local_addr().expect("local addr");
 
     let server = Server::new(app, listener, 64);
@@ -256,9 +241,7 @@ async fn invalid_auth_token_is_rejected() {
     std::env::set_var("UNIFS_DAEMON_TOKEN", "correct-token");
 
     let app = build_test_app().await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind tcp listener");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
     let addr = listener.local_addr().expect("local addr");
 
     let server = Server::new(app, listener, 64);

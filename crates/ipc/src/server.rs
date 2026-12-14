@@ -95,10 +95,7 @@ impl Server {
                 drop(active);
 
                 // Remove connection from the set when the task completes.
-                let _guard = ConnectionGuard {
-                    active_connections,
-                    connection_id,
-                };
+                let _guard = ConnectionGuard { active_connections, connection_id };
 
                 match accept_async(stream).await {
                     Ok(ws) => {

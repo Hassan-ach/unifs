@@ -37,10 +37,8 @@ mod tests {
 
     #[test]
     fn serialize_ui_to_core_query() {
-        let envelope = WireEnvelope::new(UiToCore::Query {
-            correlation: 42,
-            query: Query::GetSessionState,
-        });
+        let envelope =
+            WireEnvelope::new(UiToCore::Query { correlation: 42, query: Query::GetSessionState });
         let json = serialize(&envelope).expect("serialize");
         let deserialized = deserialize_ui_to_core(&json).expect("deserialize");
         match deserialized.body {
@@ -61,7 +59,7 @@ mod tests {
 
     #[test]
     fn deserialize_core_to_ui_query_reply() {
-        let json = r#"{"version":1,"body":{"message":"QueryReply","correlation":7,"reply":{"Ok":{"SessionState":{"state":"Locked"}}}}}"#;
+        let json = r#"{"version":1,"body":{"message":"QueryReply","payload":{"correlation":7,"reply":{"Ok":{"reply":"SessionState","payload":{"state":"Locked"}}}}}}"#;
         let deserialized = deserialize_core_to_ui(json).expect("deserialize");
         match deserialized.body {
             CoreToUi::QueryReply { correlation, reply } => {

@@ -31,3 +31,6 @@ config.local.toml
 /.tmp/
 /target-install/
 crates/web/dist/
+
+# ECC/OpenCode harness catalog (not project source)
+.agents/

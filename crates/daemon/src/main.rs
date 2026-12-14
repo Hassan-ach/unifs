@@ -1,8 +1,8 @@
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use app::{UnifsAppBuilder, SystemBrowser, SystemClock, SystemFiles, SystemRng};
+use app::{SystemBrowser, SystemClock, SystemFiles, SystemRng, UnifsAppBuilder};
 use credstore::MemoryCredStore;
 use ipc::Server;
 use support::{AppConfig, Clock};
@@ -18,7 +18,7 @@ fn init_logging() {
         .try_init();
 }
 
-fn build_app(data_dir: Option<PathBuf>) -> app::UnifsApp {
+fn build_app(data_dir: Option<PathBuf>) -> Result<app::UnifsApp, Box<dyn std::error::Error>> {
     let config = AppConfig::defaults();
     let credstore = Arc::new(MemoryCredStore::new());
     let mut builder = UnifsAppBuilder::new()
@@ -35,11 +35,11 @@ fn build_app(data_dir: Option<PathBuf>) -> app::UnifsApp {
         builder = builder.with_cache_dir(dir);
     }
 
-    builder.build().expect("build unifs app")
+    Ok(builder.build()?)
 }
 
 fn default_addr() -> SocketAddr {
-    "127.0.0.1:8765".parse().expect("default socket address")
+    SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), 8765))
 }
 
 fn listen_addr() -> SocketAddr {
@@ -56,7 +56,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind(addr).await?;
     tracing::info!(addr = %addr, "unifsd listening");
 
-    let app = build_app(None);
+    let app = build_app(None)?;
     let server = Server::new(app, listener, 64);
 
     // Graceful shutdown on Ctrl-C.

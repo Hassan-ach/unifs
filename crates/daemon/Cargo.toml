@@ -20,7 +20,7 @@ ipc = { path = "../ipc" }
 support = { path = "../support" }
 tokio = { version = "1.54.1", features = ["rt", "macros", "signal"] }
 tracing = "0.1"
-tracing-subscriber = "0.3"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "ansi"] }
 
 [dev-dependencies]
 serde = { version = "1.0", features = ["derive"] }

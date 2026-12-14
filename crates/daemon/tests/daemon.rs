@@ -8,7 +8,7 @@ use ipc::Server;
 use protocol::{Query, UiToCore, WireEnvelope};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
-use app::{UnifsAppBuilder, SystemBrowser, SystemClock, SystemFiles, SystemRng};
+use app::{SystemBrowser, SystemClock, SystemFiles, SystemRng, UnifsAppBuilder};
 use credstore::MemoryCredStore;
 use support::{AppConfig, Clock};
 use tokio::net::TcpListener;
@@ -31,13 +31,17 @@ async fn build_test_app() -> app::UnifsApp {
     builder.build().expect("build test app")
 }
 
-async fn connect_ws(addr: SocketAddr) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
+async fn connect_ws(
+    addr: SocketAddr,
+) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
     let (ws, _) = connect_async(format!("ws://{addr}")).await.expect("connect websocket");
     ws
 }
 
 async fn send_recv_text(
-    ws: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    ws: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
     text: &str,
 ) -> String {
     ws.send(Message::Text(text.to_owned())).await.expect("send websocket message");
@@ -53,10 +57,8 @@ async fn send_recv_text(
 }
 
 fn auth_envelope(token: &str) -> String {
-    serde_json::to_string(&WireEnvelope::new(UiToCore::Auth {
-        token: token.to_owned(),
-    }))
-    .expect("serialize auth")
+    serde_json::to_string(&WireEnvelope::new(UiToCore::Auth { token: token.to_owned() }))
+        .expect("serialize auth")
 }
 
 fn ping_envelope() -> String {
@@ -73,7 +75,9 @@ fn session_state_envelope() -> String {
 
 /// Helper: authenticate then return the connected WS stream.
 async fn authenticate(
-    ws: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    ws: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
     token: &str,
 ) {
     let auth_json = auth_envelope(token);
