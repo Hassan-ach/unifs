@@ -1,17 +1,3 @@
-//! Per-client WebSocket connection handling for the IPC daemon.
-//!
-//! Each connected client gets a [`ClientConnection`] that reads [`UiToCore`]
-//! messages from the WebSocket, dispatches them through the [`CoreHandle`],
-//! and writes [`CoreToUi`] responses back. A background poller task forwards
-//! global events from the [`CoreHandle`] to the client.
-//!
-//! Security:
-//!   - Incoming messages are size-capped (1 MiB) to prevent memory exhaustion.
-//!   - Error messages sent to clients are sanitized — no internal details leak.
-//!   - All logging uses structured fields with correlation IDs for tracing.
-
-use std::env;
-
 use async_channel::{bounded, Receiver};
 use futures_util::sink::SinkExt;
 use futures_util::stream::{SplitSink, SplitStream, StreamExt};
@@ -27,23 +13,8 @@ use crate::error::IpcdError;
 use crate::framing::{deserialize_ui_to_core, serialize};
 use protocol::WireEnvelope;
 
-/// Maximum size of a single WebSocket text message (1 MiB).
 const MAX_MESSAGE_SIZE: usize = 1_048_576;
 
-/// One client connection to the IPC daemon.
-///
-/// Reads [`UiToCore`] messages from the WebSocket, dispatches them through
-/// the [`CoreHandle`], and writes [`CoreToUi`] responses back. Global events
-/// are polled from the [`CoreHandle`] by a background task and forwarded to
-/// the client over the WebSocket.
-///
-/// Security:
-///   - Clients must authenticate with [`UiToCore::Auth`] before any other
-///     command is accepted. Unauthenticated commands are rejected with an
-///     error and the connection is terminated.
-///   - Incoming messages are size-capped (1 MiB) to prevent memory exhaustion.
-///   - Error messages sent to clients are sanitized — no internal details leak.
-///   - All logging uses structured fields with correlation IDs for tracing.
 pub struct ClientConnection {
     ws_tx: SplitSink<WebSocketStream<TcpStream>, Message>,
     ws_rx: SplitStream<WebSocketStream<TcpStream>>,
@@ -51,30 +22,19 @@ pub struct ClientConnection {
     event_rx: Receiver<CoreToUi>,
     correlation_id: Uuid,
     authenticated: bool,
+    expected_token: Option<String>,
 }
 
 impl ClientConnection {
-    /// Create a new client connection from an already-upgraded WebSocket stream.
-    ///
-    /// Returns the connection and a background [`tokio::task::JoinHandle`]
-    /// that polls the [`CoreHandle`] for global events and forwards them to
-    /// this client's event channel.
     pub fn new(
         ws: WebSocketStream<TcpStream>,
         handle: CoreHandle,
+        expected_token: Option<String>,
     ) -> (Self, tokio::task::JoinHandle<()>) {
         let correlation_id = Uuid::new_v4();
         let (ws_tx, ws_rx) = ws.split();
         let (event_tx, event_rx) = bounded(256);
 
-        // Spawn a task that polls the CoreHandle for global events and
-        // forwards them to this client's event channel. This is the sole
-        // consumer of the handle's event stream, so there is no race with
-        // drain_global_events (which has been removed).
-        //
-        // The poller uses an idle sleep to avoid busy-waiting. With no
-        // events it wakes every 50ms — acceptable for a small number of
-        // clients but should be revisited if client count grows.
         let mut event_handle = handle.clone();
         let event_tx_poller = event_tx.clone();
         let poller_correlation = correlation_id;
@@ -98,15 +58,18 @@ impl ClientConnection {
             }
         });
 
-        let conn = Self { ws_tx, ws_rx, handle, event_rx, correlation_id, authenticated: false };
+        let conn = Self {
+            ws_tx,
+            ws_rx,
+            handle,
+            event_rx,
+            correlation_id,
+            authenticated: false,
+            expected_token,
+        };
         (conn, poller)
     }
 
-    /// Run the connection loop until the client disconnects.
-    ///
-    /// Every inbound message is logged at `debug` with its correlation ID.
-    /// Outbound responses and global events are logged at `trace`.
-    /// Errors are logged at `warn` or `error` depending on severity.
     pub async fn run(mut self) -> Result<(), IpcdError> {
         tracing::info!(
             correlation = %self.correlation_id,
@@ -115,7 +78,6 @@ impl ClientConnection {
 
         loop {
             tokio::select! {
-                // Read inbound messages from the WebSocket.
                 msg = self.ws_rx.next() => {
                     match msg {
                         Some(Ok(Message::Text(text))) => {
@@ -209,7 +171,6 @@ impl ClientConnection {
                         _ => {}
                     }
                 }
-                // Forward global events to the client.
                 event = self.event_rx.recv() => {
                     match event {
                         Ok(event) => {
@@ -235,16 +196,6 @@ impl ClientConnection {
         }
     }
 
-    /// Dispatch a single inbound [`UiToCore`] message into zero or more
-    /// [`CoreToUi`] responses.
-    ///
-    /// Global events are not drained here — they are delivered exclusively
-    /// by the background poller task via [`Self::event_rx`]. This avoids a
-    /// race between two consumers of the same [`CoreHandle`] event stream.
-    ///
-    /// Authentication is enforced: `UiToCore::Auth` is always allowed, but
-    /// any other variant requires `self.authenticated == true`. Unauthenticated
-    /// commands are rejected and the connection is terminated.
     async fn dispatch(&mut self, message: UiToCore) -> Result<Vec<CoreToUi>, IpcdError> {
         match message {
             UiToCore::Auth { token } => {
@@ -308,39 +259,33 @@ impl ClientConnection {
                     }
                 }
             }
-            UiToCore::Auth { .. } => unreachable!("auth handled above"),
+            UiToCore::Auth { .. } => {
+                return Err(IpcdError::Protocol("authentication already handled".to_owned()));
+            }
         };
         Ok(outbound)
     }
 
-    /// Authenticate a client by validating the provided token against the
-    /// `UNIFS_DAEMON_TOKEN` environment variable.
-    ///
-    /// If the environment variable is not set, authentication is disabled
-    /// and any token is accepted (dev mode). If set, the token must match
-    /// exactly.
     async fn handle_auth(&mut self, token: String) -> Result<Vec<CoreToUi>, IpcdError> {
-        let expected = env::var("UNIFS_DAEMON_TOKEN");
-
-        let authenticated = match &expected {
-            Ok(expected_token) if expected_token.as_str() == token => {
+        let authenticated = match &self.expected_token {
+            Some(expected_token) if expected_token.as_str() == token => {
                 tracing::info!(
                     correlation = %self.correlation_id,
                     "client authenticated successfully"
                 );
                 true
             }
-            Ok(_) => {
+            Some(_) => {
                 tracing::warn!(
                     correlation = %self.correlation_id,
                     "client provided invalid auth token"
                 );
                 false
             }
-            Err(_) => {
+            None => {
                 tracing::debug!(
                     correlation = %self.correlation_id,
-                    "UNIFS_DAEMON_TOKEN not set, authentication disabled"
+                    "no expected token configured, authentication disabled"
                 );
                 true
             }
@@ -419,10 +364,6 @@ impl ClientConnection {
     }
 }
 
-/// Convert a [`ProtocolError`] to a client-safe error message.
-///
-/// Protocol error codes are stable identifiers (e.g. "protocol.bus.command.full")
-/// that don't leak internal implementation details, secrets, or stack traces.
 fn protocol_error_to_client_message(error: &ProtocolError) -> String {
     match error {
         ProtocolError::InvalidErrorCode => "invalid error code".to_owned(),
