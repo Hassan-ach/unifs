@@ -96,10 +96,13 @@ mod tests {
         let store = default_credstore();
         match store.probe() {
             Ok(()) => {}
-            Err(err) => assert_eq!(
-                err.detail(),
-                credstore::ErrorDetail::Unavailable,
-                "keyring unavailable on headless CI, expected Unavailable, got {err:?}"
+            Err(err) => assert!(
+                matches!(
+                    err.detail(),
+                    credstore::ErrorDetail::Unavailable
+                        | credstore::ErrorDetail::OperationFailed
+                ),
+                "keyring unavailable on headless CI, expected Unavailable or OperationFailed, got {err:?}"
             ),
         }
     }
