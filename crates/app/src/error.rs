@@ -51,6 +51,8 @@ pub enum AppError {
     InvalidPassword,
     #[error("app.vault.corrupt")]
     VaultCorrupt,
+    #[error("app.vault.too_large")]
+    VaultTooLarge,
     #[error("app.vault.create_failed")]
     VaultCreateFailed,
     #[error("app.envelope.conflict")]
@@ -141,6 +143,7 @@ impl AppError {
             Self::VaultLocked => "app.vault.locked",
             Self::InvalidPassword => "app.vault.invalid_password",
             Self::VaultCorrupt => "app.vault.corrupt",
+            Self::VaultTooLarge => "app.vault.too_large",
             Self::VaultCreateFailed => "app.vault.create_failed",
             Self::EnvelopeConflict => "app.envelope.conflict",
             Self::RecoveryInvalidKey => "app.recovery.invalid_key",
@@ -227,7 +230,7 @@ impl AppError {
             | Self::NodeNotFound
             | Self::NodeNotFile
             | Self::OperationNotFound => ErrorKind::NotFound,
-            Self::VaultCorrupt | Self::FileFlagged => ErrorKind::Integrity,
+            Self::VaultCorrupt | Self::VaultTooLarge | Self::FileFlagged => ErrorKind::Integrity,
             Self::FileRead | Self::FileWrite => ErrorKind::Transient,
         }
     }

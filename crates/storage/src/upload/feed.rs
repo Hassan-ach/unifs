@@ -85,10 +85,13 @@ impl StoredFeed for EncodedFeed<'_> {
     }
 
     fn drain(&mut self) -> Result<(), Error> {
-        while !self.finished {
+        // Probe for leftover data with at most one read instead of consuming
+        // and encoding the entire remaining source. An oversized upload must
+        // fail fast without wasting CPU/disk on the oversized suffix.
+        if !self.finished {
             self.read_more()?;
         }
-        if self.pending.is_empty() {
+        if self.pending.is_empty() && self.finished {
             Ok(())
         } else {
             Err(Error::InvalidLayout)

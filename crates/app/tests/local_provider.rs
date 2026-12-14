@@ -146,7 +146,11 @@ async fn reconnect_refuses_an_account_recorded_for_another_provider() {
     };
     drop(app);
 
-    let relaunched = build_app(Some(path.clone()), mock_factory(), credstore);
+    let relaunched = build_app(
+        Some(path.clone()),
+        Arc::new(LocalIdentityFactory { inner: mock_factory() }),
+        credstore,
+    );
     let relaunch_handle = relaunched.handle();
     let events = submit(&relaunch_handle, connect(ProviderId::Gdrive, Some(account_id))).await;
 

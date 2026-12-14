@@ -28,6 +28,7 @@ fn application_errors_have_stable_codes_and_kinds() {
     check(AppError::VaultLocked, "app.vault.locked", UserActionRequired);
     check(AppError::InvalidPassword, "app.vault.invalid_password", UserActionRequired);
     check(AppError::VaultCorrupt, "app.vault.corrupt", Integrity);
+    check(AppError::VaultTooLarge, "app.vault.too_large", Integrity);
     check(AppError::VaultCreateFailed, "app.vault.create_failed", Bug);
     check(AppError::EnvelopeConflict, "app.envelope.conflict", Conflict);
     check(AppError::RecoveryInvalidKey, "app.recovery.invalid_key", UserActionRequired);

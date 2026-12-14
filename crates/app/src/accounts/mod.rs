@@ -7,7 +7,7 @@ use provider_api::{
     AuthHost, CancelFlag, ConnectedAccount, Credentials, QuotaState, StorageProvider,
 };
 use support::Clock;
-use types::{normalize_nfc, AccountId, AccountRecord};
+use types::{casefold_nfc, AccountId, AccountRecord};
 
 use crate::error::AppError;
 use crate::ports::Browser;
@@ -52,8 +52,8 @@ impl AuthHost for ConnectHost {
 }
 
 fn same_display_identifier(left: &str, right: &str) -> bool {
-    let left = normalize_nfc(&normalize_nfc(left).to_lowercase());
-    let right = normalize_nfc(&normalize_nfc(right).to_lowercase());
+    let left = casefold_nfc(left);
+    let right = casefold_nfc(right);
     left == right
 }
 

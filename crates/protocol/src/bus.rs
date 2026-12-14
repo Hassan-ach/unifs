@@ -66,6 +66,10 @@ pub struct CommandHandle {
 }
 
 impl CommandHandle {
+    pub fn from_receiver(request_id: types::RequestId, receiver: Receiver<RequestEvent>) -> Self {
+        Self { request_id, events: receiver }
+    }
+
     pub fn request_id(&self) -> types::RequestId {
         self.request_id
     }
@@ -147,6 +151,10 @@ pub struct QueryHandle {
 }
 
 impl QueryHandle {
+    pub fn from_receiver(receiver: Receiver<QueryReply>) -> Self {
+        Self { reply: receiver }
+    }
+
     pub fn try_receive(&self) -> Result<Option<QueryReply>, ProtocolError> {
         match self.reply.try_recv() {
             Ok(reply) => Ok(Some(reply)),

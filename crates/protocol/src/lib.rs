@@ -11,6 +11,7 @@ mod query;
 mod result;
 mod secret;
 mod version;
+mod wire;
 
 pub use bus::{
     CommandHandle, CommandRequest, CoreHandle, QueryEnvelope, QueryHandle, QueryReply,
@@ -38,3 +39,4 @@ pub use query::{
 pub use result::{CommandResult, UnlockMethod};
 pub use secret::{RecoveryKeySet, SecretString};
 pub use version::{ProtocolVersion, PROTOCOL_VERSION};
+pub use wire::{CoreToUi, UiToCore, WireEnvelope, WIRE_VERSION};

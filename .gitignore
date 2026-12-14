@@ -4,6 +4,7 @@
 *.pdb
 
 /coverage/
+/reports/
 fuzz/artifacts/
 fuzz/corpus/
 fuzz/target/
@@ -27,3 +28,11 @@ config.local.toml
 .claude/
 .vscode/
 .opencode/
+.agents/
+
+/.tmp/
+/target-install/
+crates/web/dist/
+
+# ECC/OpenCode harness catalog (not project source)
+.agents/

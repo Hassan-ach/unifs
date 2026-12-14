@@ -202,10 +202,10 @@ pub(crate) async fn download_object(
         if chunk.is_empty() {
             return Ok(bytes);
         }
-        bytes.extend_from_slice(&chunk);
-        if bytes.len() > max_bytes {
-            return Err(AppError::VaultCorrupt);
+        if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
+            return Err(AppError::VaultTooLarge);
         }
+        bytes.extend_from_slice(&chunk);
     }
 }
 

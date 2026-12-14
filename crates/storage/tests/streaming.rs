@@ -31,6 +31,55 @@ fn profile(id: FileId, mode: EncryptionMode, size: u64) -> ObjectProfile {
     }
 }
 
+fn upload_stream_result(
+    fixture: &Fixture,
+    file: FileId,
+    operation: OperationId,
+    profile: ObjectProfile,
+    key: Option<&crypto::SecretKey>,
+    source: &mut dyn PlaintextSource,
+    piece_size: u32,
+) -> Result<UploadOutcome, Error> {
+    let journal = MemoryJournal::new();
+    let reservations = MemoryReservations::new();
+    let progress = RecordingProgress::new();
+    let clock = TestClock::new(1_700_000_000_000);
+    let mut rng = TestRng::new(11);
+    let retry = RecordingRetry::new();
+    let hasher = Blake3HasherFactory;
+    let crypto = ContainerTransform;
+    let mime = octet_stream_mime().expect("mime");
+    let providers = storage::Providers::new(vec![(
+        fixture.account_id,
+        fixture.provider.as_ref() as &dyn StorageProvider,
+    )]);
+    block_on(upload_stream(
+        StreamingUploadRequest {
+            operation_id: operation,
+            file_id: file,
+            profile,
+            key,
+            mime: &mime,
+            accounts: fixture.spaces.clone(),
+            piece_size,
+            retry_policy: policy(),
+        },
+        source,
+        UploadPorts {
+            journal: &journal,
+            reservations: &reservations,
+            clock: &clock,
+            rng: &mut rng,
+            hasher: &hasher,
+            crypto: &crypto,
+            commit: &RecordingCommit::new(),
+            progress: &progress,
+            retry: &retry,
+        },
+        &providers,
+    ))
+}
+
 struct ChunkedSource {
     bytes: Vec<u8>,
     position: usize,
@@ -252,6 +301,26 @@ fn a_chunked_source_produces_the_same_object_as_the_buffered_upload() {
         assert_eq!(streamed.parts.len(), buffered.parts.len(), "{mode:?}");
         assert!(source.largest_request <= 8, "{mode:?}");
     }
+}
+
+#[test]
+fn an_oversized_streamed_source_fails_instead_of_draining_the_whole_suffix() {
+    let plaintext: Vec<u8> = (0..37u8).collect();
+    let oversized: Vec<u8> = (0..200u8).collect();
+    let file = file_id("10000000-0000-0000-0000-000000000004");
+    let key = crypto::SecretKey::from_bytes([0x45; 32]);
+    let fixture = fixture(5);
+    let mut source = ChunkedSource::new(&oversized, 5);
+    let result = upload_stream_result(
+        &fixture,
+        file,
+        OperationId::from_bytes([6u8; 16]),
+        profile(file, EncryptionMode::Encrypted, plaintext.len() as u64),
+        Some(&key),
+        &mut source,
+        8,
+    );
+    assert_eq!(result.unwrap_err(), Error::InvalidLayout);
 }
 
 #[test]
