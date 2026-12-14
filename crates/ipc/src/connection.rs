@@ -91,7 +91,7 @@ impl ClientConnection {
                                 let error = IpcdError::InvalidMessage;
                                 let json = serialize(&WireEnvelope::new(
                                     CoreToUi::Error { message: error.client_message() }
-                                )).unwrap_or_else(|_| "{}".to_owned());
+                                ))?;
                                 let _ = self.ws_tx.send(Message::Text(json)).await;
                                 return Err(error);
                             }
@@ -113,7 +113,7 @@ impl ClientConnection {
                                     let error = IpcdError::Serialization(e);
                                     let json = serialize(&WireEnvelope::new(
                                         CoreToUi::Error { message: error.client_message() }
-                                    )).unwrap_or_else(|_| "{}".to_owned());
+                                    ))?;
                                     let _ = self.ws_tx.send(Message::Text(json)).await;
                                     return Err(error);
                                 }
@@ -140,7 +140,7 @@ impl ClientConnection {
                                     );
                                     let json = serialize(&WireEnvelope::new(
                                         CoreToUi::Error { message: e.client_message() }
-                                    )).unwrap_or_else(|_| "{}".to_owned());
+                                    ))?;
                                     let _ = self.ws_tx.send(Message::Text(json)).await;
                                     return Err(e);
                                 }
