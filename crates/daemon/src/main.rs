@@ -3,6 +3,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use app::{SystemBrowser, SystemClock, SystemFiles, SystemRng, UnifsAppBuilder};
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+use credstore::KeyringCredStore;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 use credstore::MemoryCredStore;
 use ipc::Server;
 use support::{AppConfig, Clock};
@@ -18,9 +21,20 @@ fn init_logging() {
         .try_init();
 }
 
+fn default_credstore() -> Arc<dyn credstore::CredStore> {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        Arc::new(KeyringCredStore::new())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        Arc::new(MemoryCredStore::new())
+    }
+}
+
 fn build_app(data_dir: Option<PathBuf>) -> Result<app::UnifsApp, Box<dyn std::error::Error>> {
     let config = AppConfig::defaults();
-    let credstore = Arc::new(MemoryCredStore::new());
+    let credstore = default_credstore();
     let mut builder = UnifsAppBuilder::new()
         .with_config(config)
         .with_database_path(None)
