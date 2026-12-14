@@ -74,10 +74,22 @@ pub(crate) async fn upload_fresh_vault(
     .await;
     if let Err(error) = outcome {
         for object in &vault_objects {
-            let _ = store.delete(object).await;
+            if let Err(delete_error) = store.delete(object).await {
+                tracing::warn!(
+                    error = %error,
+                    delete_error = %delete_error,
+                    "failed to delete vault object after upload failure"
+                );
+            }
         }
         for object in &recovery_objects {
-            let _ = store.delete(object).await;
+            if let Err(delete_error) = store.delete(object).await {
+                tracing::warn!(
+                    error = %error,
+                    delete_error = %delete_error,
+                    "failed to delete recovery object after upload failure"
+                );
+            }
         }
         return Err(error);
     }
@@ -144,10 +156,20 @@ pub(crate) async fn prepare_fresh_vault(
     .await;
     if prepared.is_err() {
         for object in &vault_objects {
-            let _ = store.delete(object).await;
+            if let Err(delete_error) = store.delete(object).await {
+                tracing::warn!(
+                    delete_error = %delete_error,
+                    "failed to delete vault object after create failure"
+                );
+            }
         }
         for object in &recovery_objects {
-            let _ = store.delete(object).await;
+            if let Err(delete_error) = store.delete(object).await {
+                tracing::warn!(
+                    delete_error = %delete_error,
+                    "failed to delete recovery object after create failure"
+                );
+            }
         }
     }
     prepared
