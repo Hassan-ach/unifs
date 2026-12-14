@@ -1,18 +1,48 @@
+use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
+use async_broadcast::{broadcast, Sender as GlobalEventSender};
+use async_channel::{bounded, Receiver};
+use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use protocol::{CoreToUi, UiToCore, WireEnvelope};
+use protocol::{
+    CommandRequest, CoreHandle, CoreToUi, QueryEnvelope, QueryReply, QueryReplySender,
+    RequestEventSender, UiToCore, WireEnvelope,
+};
+use tokio::sync::Mutex;
 use tokio_tungstenite::{
     connect_async_tls_with_config, tungstenite::Message, Connector, MaybeTlsStream,
     WebSocketStream,
 };
+use types::RequestId;
 
 use crate::error::IpcdError;
 use crate::framing::{deserialize_core_to_ui, serialize};
 use crate::tls::client_config;
 
+const COMMAND_CAPACITY: usize = 64;
+const QUERY_CAPACITY: usize = 64;
+const EVENT_CAPACITY: usize = 256;
+
+type WsStream = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+type WsSink = SplitSink<WsStream, Message>;
+type WsReceiver = SplitStream<WsStream>;
+
+struct Pending {
+    queries: HashMap<u64, QueryReplySender>,
+    commands: HashMap<RequestId, RequestEventSender>,
+}
+
+impl Pending {
+    fn new() -> Self {
+        Self { queries: HashMap::new(), commands: HashMap::new() }
+    }
+}
+
 pub struct Client {
-    _ws: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
+    handle: CoreHandle,
 }
 
 impl Client {
@@ -20,25 +50,177 @@ impl Client {
         let tls = client_config()?;
         let connector = Connector::Rustls(tls);
         let url = format!("wss://127.0.0.1:{}", addr.port());
-        let (mut ws, _) =
+        let (ws, _) =
             connect_async_tls_with_config(&url, None, false, Some(connector)).await?;
+        let (mut ws_tx, mut ws_rx) = ws.split();
 
-        if let Some(token) = token {
-            let outbound =
-                serialize(&WireEnvelope::new(UiToCore::Auth { token: token.to_owned() }))?;
-            ws.send(Message::Text(outbound)).await?;
-            wait_for_pong(&mut ws).await?;
-        }
+        let auth_token = token.unwrap_or("");
+        let outbound =
+            serialize(&WireEnvelope::new(UiToCore::Auth { token: auth_token.to_owned() }))?;
+        ws_tx.send(Message::Text(outbound)).await?;
+        wait_for_pong(&mut ws_rx).await?;
 
-        Ok(Self { _ws: ws })
+        let handle = start_bridge(ws_tx, ws_rx);
+        Ok(Self { handle })
+    }
+
+    pub fn handle(&self) -> &CoreHandle {
+        &self.handle
+    }
+
+    pub fn into_handle(self) -> CoreHandle {
+        self.handle
     }
 }
 
-async fn wait_for_pong(
-    ws: &mut WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
-) -> Result<(), IpcdError> {
+fn start_bridge(ws_tx: WsSink, ws_rx: WsReceiver) -> CoreHandle {
+    let (command_tx, command_rx) = bounded(COMMAND_CAPACITY);
+    let (query_tx, query_rx) = bounded(QUERY_CAPACITY);
+    let (mut global_tx, global_rx) = broadcast(EVENT_CAPACITY);
+    global_tx.set_overflow(true);
+    let handle = CoreHandle::new(command_tx, query_tx, global_rx);
+    tokio::spawn(run_bridge(ws_tx, ws_rx, command_rx, query_rx, global_tx));
+    handle
+}
+
+async fn run_bridge(
+    mut ws_tx: WsSink,
+    mut ws_rx: WsReceiver,
+    command_rx: Receiver<CommandRequest>,
+    query_rx: Receiver<QueryEnvelope>,
+    global_tx: GlobalEventSender<protocol::GlobalEvent>,
+) {
+    let pending = Arc::new(Mutex::new(Pending::new()));
+    let next_correlation = AtomicU64::new(1);
+
     loop {
-        match ws.next().await {
+        tokio::select! {
+            command = command_rx.recv() => {
+                match command {
+                    Ok(request) => {
+                        if handle_outbound_command(
+                            &mut ws_tx,
+                            &pending,
+                            &next_correlation,
+                            request,
+                        ).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            query = query_rx.recv() => {
+                match query {
+                    Ok(envelope) => {
+                        if handle_outbound_query(
+                            &mut ws_tx,
+                            &pending,
+                            &next_correlation,
+                            envelope,
+                        ).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            inbound = ws_rx.next() => {
+                match inbound {
+                    Some(Ok(Message::Text(text))) => {
+                        if handle_inbound(&pending, &global_tx, &text).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Err(_)) => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    let _ = ws_tx.close().await;
+    drop(global_tx);
+}
+
+async fn handle_outbound_command(
+    ws_tx: &mut WsSink,
+    pending: &Arc<Mutex<Pending>>,
+    next_correlation: &AtomicU64,
+    request: CommandRequest,
+) -> Result<(), IpcdError> {
+    let (envelope, events) = request.into_parts();
+    let request_id = envelope.request_id();
+    pending.lock().await.commands.insert(request_id, events);
+    let correlation = next_correlation.fetch_add(1, Ordering::Relaxed);
+    let outbound = serialize(&WireEnvelope::new(UiToCore::Submit { correlation, envelope }))?;
+    ws_tx.send(Message::Text(outbound)).await?;
+    Ok(())
+}
+
+async fn handle_outbound_query(
+    ws_tx: &mut WsSink,
+    pending: &Arc<Mutex<Pending>>,
+    next_correlation: &AtomicU64,
+    envelope: QueryEnvelope,
+) -> Result<(), IpcdError> {
+    let (query, reply) = envelope.into_parts();
+    let correlation = next_correlation.fetch_add(1, Ordering::Relaxed);
+    pending.lock().await.queries.insert(correlation, reply);
+    let outbound =
+        serialize(&WireEnvelope::new(UiToCore::Query { correlation, query }))?;
+    ws_tx.send(Message::Text(outbound)).await?;
+    Ok(())
+}
+
+async fn handle_inbound(
+    pending: &Arc<Mutex<Pending>>,
+    global_tx: &GlobalEventSender<protocol::GlobalEvent>,
+    text: &str,
+) -> Result<(), IpcdError> {
+    let envelope = deserialize_core_to_ui(text)?;
+    match envelope.body {
+        CoreToUi::Pong => {}
+        CoreToUi::OpenUrl { .. } => {}
+        CoreToUi::GlobalEvent(event) => {
+            let _ = global_tx.try_broadcast(event);
+        }
+        CoreToUi::QueryReply { correlation, reply } => {
+            let mut map = pending.lock().await;
+            if let Some(sender) = map.queries.remove(&correlation) {
+                deliver_query_reply(sender, reply);
+            }
+        }
+        CoreToUi::RequestEvent { request_id, event } => {
+            let terminal = event.is_terminal();
+            let mut map = pending.lock().await;
+            if let Some(events) = map.commands.get(&request_id) {
+                let _ = events.send(event);
+                if terminal {
+                    map.commands.remove(&request_id);
+                }
+            }
+        }
+        CoreToUi::Error { .. } => {}
+    }
+    Ok(())
+}
+
+fn deliver_query_reply(sender: QueryReplySender, reply: QueryReply) {
+    match reply {
+        QueryReply::Ok(result) => {
+            let _ = sender.reply(result);
+        }
+        QueryReply::Failed(error) => {
+            let _ = sender.fail(error);
+        }
+    }
+}
+
+async fn wait_for_pong(ws_rx: &mut WsReceiver) -> Result<(), IpcdError> {
+    loop {
+        match ws_rx.next().await {
             Some(Ok(Message::Text(text))) => {
                 let envelope = deserialize_core_to_ui(&text)?;
                 match envelope.body {
