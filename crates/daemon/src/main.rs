@@ -94,7 +94,14 @@ mod tests {
     #[test]
     fn default_credstore_returns_a_cred_store() {
         let store = default_credstore();
-        assert!(store.probe().is_ok());
+        match store.probe() {
+            Ok(()) => {}
+            Err(err) => assert_eq!(
+                err.detail(),
+                credstore::ErrorDetail::Unavailable,
+                "keyring unavailable on headless CI, expected Unavailable, got {err:?}"
+            ),
+        }
     }
 
     #[test]
