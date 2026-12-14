@@ -37,7 +37,6 @@ mod storage_stats;
 mod unlock_vault;
 mod upload_files;
 
-// Re-export handler functions
 use accounts::handle as handle_accounts;
 use cancel_operation::handle as handle_cancel_operation;
 use change_password::handle as handle_change_password;
@@ -126,8 +125,8 @@ pub(crate) mod local {
     }
 }
 
-/// Run the CLI from clap-parsed arguments.
 pub fn run_cli(cli: Cli) -> Result<(), String> {
+    let _ = (cli.daemon_listen_addr(), cli.resolved_daemon_token());
     let loaded = match &cli.config {
         Some(path) => load_config_from(path),
         None => load_config(),
@@ -151,7 +150,6 @@ pub fn run_cli(cli: Cli) -> Result<(), String> {
     Ok(())
 }
 
-/// Runs a subcommand against the core.
 fn run_subcommand(core: &CoreHandle, command: Commands) -> Result<(), String> {
     match command {
         Commands::SessionState => handle_session_state(core),
@@ -192,10 +190,6 @@ fn run_subcommand(core: &CoreHandle, command: Commands) -> Result<(), String> {
     }
 }
 
-/// Ensure the vault is unlocked before running an operation.
-///
-/// Returns a helpful, actionable error message when the vault is locked or
-/// does not exist yet, so the user knows exactly what to run next.
 pub(crate) fn require_unlocked_vault(core: &CoreHandle) -> Result<(), String> {
     let handle = backend::query_session_state(core).map_err(|e| e.code().to_owned())?;
     let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
@@ -222,7 +216,6 @@ pub(crate) fn require_unlocked_vault(core: &CoreHandle) -> Result<(), String> {
     }
 }
 
-/// Builds the application core from a loaded config and data directory.
 pub fn build_core_from(loaded: LoadedConfig, data_dir: PathBuf) -> Result<UnifsApp, AppError> {
     let paths = prepare_data_dir(&data_dir)?;
     let mut builder = UnifsAppBuilder::new()
@@ -265,7 +258,6 @@ pub fn build_core_from(loaded: LoadedConfig, data_dir: PathBuf) -> Result<UnifsA
     builder.build()
 }
 
-/// Builds the application core for production use.
 #[allow(dead_code)]
 pub fn build_core() -> Result<CoreHandle, AppError> {
     let loaded = load_config();
@@ -310,7 +302,6 @@ struct DataPaths {
     cache: PathBuf,
 }
 
-// Commands is imported from crate root for use in run_subcommand
 use crate::Commands;
 
 #[cfg(all(test, feature = "local-provider"))]
