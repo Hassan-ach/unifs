@@ -36,68 +36,30 @@ files relevant to the current task from `.agents/`.
 ### Skills
 
 - **api-design** `engineering` → `.agents/skills/api-design/SKILL.md`
+- **backend-patterns** `engineering` → `.agents/skills/backend-patterns/SKILL.md`
 - **codebase-onboarding** `engineering` → `.agents/skills/codebase-onboarding/SKILL.md`
 - **coding-standards** `engineering` → `.agents/skills/coding-standards/SKILL.md`
 - **conventional-commit-review** `code-review` → `.agents/skills/conventional-commit-review/SKILL.md`
+- **delivery-gate** `engineering` → `.agents/skills/delivery-gate/SKILL.md`
+- **e2e-testing** `testing` → `.agents/skills/e2e-testing/SKILL.md`
 - **error-handling** `engineering` → `.agents/skills/error-handling/SKILL.md`
-- **git-workflow** `general/git` → `.agents/skills/git-workflow/SKILL.md`
+- **frontend-patterns** `engineering` → `.agents/skills/frontend-patterns/SKILL.md`
 - **github-ops** `engineering` → `.agents/skills/github-ops/SKILL.md`
+- **git-workflow** `general/git` → `.agents/skills/git-workflow/SKILL.md`
+- **hexagonal-architecture** `engineering` → `.agents/skills/hexagonal-architecture/SKILL.md`
 - **issue-review** `code-review` → `.agents/skills/issue-review/SKILL.md`
-- **pstack-architect** `engineering` → `.agents/skills/pstack-architect/SKILL.md`
-- **pstack-arena** `engineering` → `.agents/skills/pstack-arena/SKILL.md`
-- **pstack-automate-me** `engineering` → `.agents/skills/pstack-automate-me/SKILL.md`
-- **pstack-blast-radius** `engineering` → `.agents/skills/pstack-blast-radius/SKILL.md`
-- **pstack-bro** `engineering` → `.agents/skills/pstack-bro/SKILL.md`
-- **pstack-create-verification-skill** `engineering` → `.agents/skills/pstack-create-verification-skill/SKILL.md`
-- **pstack-figure-it-out** `engineering` → `.agents/skills/pstack-figure-it-out/SKILL.md`
-- **pstack-how** `engineering` → `.agents/skills/pstack-how/SKILL.md`
-- **pstack-interrogate** `engineering` → `.agents/skills/pstack-interrogate/SKILL.md`
-- **pstack-maintain-verification-skill** `engineering` → `.agents/skills/pstack-maintain-verification-skill/SKILL.md`
-- **pstack-make-bot-ui** `engineering` → `.agents/skills/pstack-make-bot-ui/SKILL.md`
-- **pstack-no-comments** `engineering` → `.agents/skills/pstack-no-comments/SKILL.md`
-- **pstack-poteto-mode** `engineering` → `.agents/skills/pstack-poteto-mode/SKILL.md`
-- **pstack-principle-attack-the-premise** `engineering` → `.agents/skills/pstack-principle-attack-the-premise/SKILL.md`
-- **pstack-principle-boundary-discipline** `engineering` → `.agents/skills/pstack-principle-boundary-discipline/SKILL.md`
-- **pstack-principle-build-the-lever** `engineering` → `.agents/skills/pstack-principle-build-the-lever/SKILL.md`
-- **pstack-principle-encode-lessons-in-structure** `engineering` → `.agents/skills/pstack-principle-encode-lessons-in-structure/SKILL.md`
-- **pstack-principle-exhaust-the-design-space** `engineering` → `.agents/skills/pstack-principle-exhaust-the-design-space/SKILL.md`
-- **pstack-principle-experience-first** `engineering` → `.agents/skills/pstack-principle-experience-first/SKILL.md`
-- **pstack-principle-fix-root-causes** `engineering` → `.agents/skills/pstack-principle-fix-root-causes/SKILL.md`
-- **pstack-principle-foundational-thinking** `engineering` → `.agents/skills/pstack-principle-foundational-thinking/SKILL.md`
-- **pstack-principle-guard-the-context-window** `engineering` → `.agents/skills/pstack-principle-guard-the-context-window/SKILL.md`
-- **pstack-principle-laziness-protocol** `engineering` → `.agents/skills/pstack-principle-laziness-protocol/SKILL.md`
-- **pstack-principle-make-operations-idempotent** `engineering` → `.agents/skills/pstack-principle-make-operations-idempotent/SKILL.md`
-- **pstack-principle-migrate-callers-then-delete-legacy-apis** `engineering` → `.agents/skills/pstack-principle-migrate-callers-then-delete-legacy-apis/SKILL.md`
-- **pstack-principle-minimize-reader-load** `engineering` → `.agents/skills/pstack-principle-minimize-reader-load/SKILL.md`
-- **pstack-principle-model-the-domain** `engineering` → `.agents/skills/pstack-principle-model-the-domain/SKILL.md`
-- **pstack-principle-never-block-on-the-human** `engineering` → `.agents/skills/pstack-principle-never-block-on-the-human/SKILL.md`
-- **pstack-principle-outcome-oriented-execution** `engineering` → `.agents/skills/pstack-principle-outcome-oriented-execution/SKILL.md`
-- **pstack-principle-prove-it-works** `engineering` → `.agents/skills/pstack-principle-prove-it-works/SKILL.md`
-- **pstack-principle-redesign-from-first-principles** `engineering` → `.agents/skills/pstack-principle-redesign-from-first-principles/SKILL.md`
-- **pstack-principle-separate-before-serializing-shared-state** `engineering` → `.agents/skills/pstack-principle-separate-before-serializing-shared-state/SKILL.md`
-- **pstack-principle-sequence-verifiable-units** `engineering` → `.agents/skills/pstack-principle-sequence-verifiable-units/SKILL.md`
-- **pstack-principle-subtract-before-you-add** `engineering` → `.agents/skills/pstack-principle-subtract-before-you-add/SKILL.md`
-- **pstack-principle-test-behavior-not-implementation** `engineering` → `.agents/skills/pstack-principle-test-behavior-not-implementation/SKILL.md`
-- **pstack-principle-type-system-discipline** `engineering` → `.agents/skills/pstack-principle-type-system-discipline/SKILL.md`
-- **pstack-recall** `engineering` → `.agents/skills/pstack-recall/SKILL.md`
-- **pstack-reflect** `engineering` → `.agents/skills/pstack-reflect/SKILL.md`
-- **pstack-setup-pstack** `engineering` → `.agents/skills/pstack-setup-pstack/SKILL.md`
-- **pstack-show-me-your-work** `engineering` → `.agents/skills/pstack-show-me-your-work/SKILL.md`
-- **pstack-swarm** `engineering` → `.agents/skills/pstack-swarm/SKILL.md`
-- **pstack-tdd** `engineering` → `.agents/skills/pstack-tdd/SKILL.md`
-- **pstack-teach** `engineering` → `.agents/skills/pstack-teach/SKILL.md`
-- **pstack-technical-writing** `engineering` → `.agents/skills/pstack-technical-writing/SKILL.md`
-- **pstack-typescript-best-practices** `engineering` → `.agents/skills/pstack-typescript-best-practices/SKILL.md`
-- **pstack-unslop** `engineering` → `.agents/skills/pstack-unslop/SKILL.md`
-- **pstack-why** `engineering` → `.agents/skills/pstack-why/SKILL.md`
+- **module-regression** `testing` → `.agents/skills/module-regression/SKILL.md`
+- **planning** `planning` → `.agents/skills/planning/SKILL.md`
 - **rust-patterns** `languages/rust` → `.agents/skills/rust-patterns/SKILL.md`
 - **rust-testing** `languages/rust` → `.agents/skills/rust-testing/SKILL.md`
 - **safety-guard** `engineering` → `.agents/skills/safety-guard/SKILL.md`
 - **security-review** `security` → `.agents/skills/security-review/SKILL.md`
+- **specification** `planning` → `.agents/skills/specification/SKILL.md`
 - **systematic-debugging** `general/debugging` → `.agents/skills/systematic-debugging/SKILL.md`
 - **tdd-workflow** `testing` → `.agents/skills/tdd-workflow/SKILL.md`
+- **test-driven-development** `testing` → `.agents/skills/test-driven-development/SKILL.md`
 - **verification-loop** `engineering` → `.agents/skills/verification-loop/SKILL.md`
-- **ratatui** `general/ui` → `.agents/fetched/engineering/skills/ratatui/SKILL.md`
+- **cli-developer** (pre-existing) → `.agents/skills/cli-developer/SKILL.md`
 
 ### Agents
 
@@ -107,16 +69,16 @@ files relevant to the current task from `.agents/`.
 - **commit-reviewer** `code-review` → `.agents/agents/commit-reviewer/commit-reviewer.md`
 - **debugging** `general/debugging` → `.agents/agents/debugging/debugging.md`
 - **docs-lookup** `general/documentation` → `.agents/agents/docs-lookup/docs-lookup.md`
+- **e2e-runner** `testing` → `.agents/agents/e2e-runner/e2e-runner.md`
 - **performance-optimizer** `engineering` → `.agents/agents/performance-optimizer/performance-optimizer.md`
 - **planner** `planning` → `.agents/agents/planner/planner.md`
 - **pr-test-analyzer** `testing` → `.agents/agents/pr-test-analyzer/pr-test-analyzer.md`
-- **pstack-comment-sicko** `engineering` → `.agents/agents/pstack-comment-sicko/comment-sicko.md`
-- **pstack-poteto-agent** `engineering` → `.agents/agents/pstack-poteto-agent/poteto-agent.md`
 - **rust-build-resolver** `languages/rust` → `.agents/agents/rust-build-resolver/rust-build-resolver.md`
 - **rust-reviewer** `languages/rust` → `.agents/agents/rust-reviewer/rust-reviewer.md`
 - **security-reviewer** `security` → `.agents/agents/security-reviewer/security-reviewer.md`
 - **silent-failure-hunter** `engineering` → `.agents/agents/silent-failure-hunter/silent-failure-hunter.md`
 - **tdd-guide** `testing` → `.agents/agents/tdd-guide/tdd-guide.md`
+- **test-engineering** `testing` → `.agents/agents/test-engineering/test-engineering.md`
 
 ### Commands
 
@@ -124,6 +86,7 @@ files relevant to the current task from `.agents/`.
 - **commit** `general/git` → `.agents/commands/commit/commit.md`
 - **plan** `planning` → `.agents/commands/plan/plan.md`
 - **pr** `engineering` → `.agents/commands/pr/pr.md`
+- **quality-gate** `engineering` → `.agents/commands/quality-gate/quality-gate.md`
 - **rust-build** `languages/rust` → `.agents/commands/rust-build/rust-build.md`
 - **rust-review** `languages/rust` → `.agents/commands/rust-review/rust-review.md`
 - **rust-test** `languages/rust` → `.agents/commands/rust-test/rust-test.md`
@@ -134,5 +97,6 @@ files relevant to the current task from `.agents/`.
 - Load a file only when the task touches its topic; do not preload the whole catalog.
 - Prefer the most specific file: a language resource before a general one.
 - Language resources live under `.agents/skills/<id>/` and apply to files in that language.
-- The `.agents/agents/`, `.agents/commands/`, `.agents/rules/`, `.agents/config.yaml` and `.agents/bagent.lock.json` paths referenced in the routing table and capability lists belong to the **global ECC catalog** (installed at `~/.config/opencode/`), not to files inside this project's `.agents/` directory. This project's `.agents/` contains only `skills/cli-developer/`. Do not look for the other `.agents/` subdirectories locally.
+- The `.agents/agents/`, `.agents/commands/`, `.agents/rules/`, `.agents/skills/`, `.agents/config.yaml` and `.agents/bagent.lock.json` files are the **bagent-managed local catalog** installed into this project's `.agents/` directory. Use these copies; do not rely on the global ECC catalog at `~/.config/opencode/`.
 - `.agents/config.yaml` records the selection; `.agents/bagent.lock.json` pins exact versions.
+- `.agents/` and `.opencode/` are git-ignored (see `.gitignore`).

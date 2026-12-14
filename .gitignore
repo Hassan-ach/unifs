@@ -27,6 +27,7 @@ config.local.toml
 .claude/
 .vscode/
 .opencode/
+.agents/
 
 /.tmp/
 /target-install/
