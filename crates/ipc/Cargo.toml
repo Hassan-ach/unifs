@@ -1,0 +1,29 @@
+[package]
+name = "ipc"
+description = "IPC transport layer for the Unifs daemon: WebSocket server, JSON framing, client connections."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-channel = "2.5.0"
+async-broadcast = "0.7.2"
+futures-util = "0.3"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "sync"] }
+tokio-tungstenite = "0.22"
+tracing = "0.1"
+thiserror = "1.0"
+types = { path = "../types" }
+protocol = { path = "../protocol" }
+app = { path = "../app" }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
+tokio-tungstenite = "0.22"
+futures-util = "0.3"

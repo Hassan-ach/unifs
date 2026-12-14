@@ -1,0 +1,159 @@
+use std::sync::Arc;
+
+use async_broadcast::{Receiver as EventReceiver, Sender as EventSender};
+use futures_util::sink::SinkExt;
+use futures_util::stream::{SplitSink, SplitStream, StreamExt};
+use tokio::net::TcpStream;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+
+use app::UnifsApp;
+use protocol::{
+    CommandHandle, CoreHandle, CoreToUi, GlobalEvent, ProtocolError, QueryHandle, UiToCore,
+};
+use types::RequestId;
+
+use crate::error::IpcdError;
+use crate::framing::{self, deserialize_ui_to_core, serialize};
+use protocol::WireEnvelope;
+
+/// One client connection to the IPC daemon.
+///
+/// Reads [`UiToCore`] messages from the WebSocket, dispatches them through
+/// the [`CoreHandle`], and writes [`CoreToUi`] responses back. Global events
+/// from the [`CoreHandle`] are forwarded to the client.
+pub struct ClientConnection {
+    ws_tx: SplitSink<WebSocketStream<TcpStream>, Message>,
+    ws_rx: SplitStream<WebSocketStream<TcpStream>>,
+    handle: CoreHandle,
+    event_receiver: EventReceiver<GlobalEvent>,
+}
+
+impl ClientConnection {
+    /// Create a new client connection from an already-upgraded WebSocket stream.
+    pub fn new(
+        ws: WebSocketStream<TcpStream>,
+        handle: CoreHandle,
+        event_receiver: EventReceiver<GlobalEvent>,
+    ) -> Self {
+        let (ws_tx, ws_rx) = ws.split();
+        Self {
+            ws_tx,
+            ws_rx,
+            handle,
+            event_receiver,
+        }
+    }
+
+    /// Run the connection loop until the client disconnects.
+    pub async fn run(mut self) -> Result<(), IpcdError> {
+        loop {
+            tokio::select! {
+                // Read inbound messages from the WebSocket.
+                msg = self.ws_rx.next() => {
+                    match msg {
+                        Some(Ok(Message::Text(text))) => {
+                            let envelope = deserialize_ui_to_core(&text)?;
+                            let responses = self.dispatch(envelope.body).await?;
+                            for response in responses {
+                                let json = serialize(&WireEnvelope::new(response))?;
+                                self.ws_tx.send(Message::Text(json)).await.map_err(IpcdError::WebSocket)?;
+                            }
+                        }
+                        Some(Ok(Message::Close(_))) => return Ok(()),
+                        Some(Err(e)) => return Err(IpcdError::WebSocket(e.into())),
+                        None => return Ok(()),
+                        _ => {}
+                    }
+                }
+                // Forward global events to the client.
+                event = self.event_receiver.recv() => {
+                    match event {
+                        Ok(event) => {
+                            let json = serialize(&WireEnvelope::new(CoreToUi::GlobalEvent(event)))?;
+                            self.ws_tx.send(Message::Text(json)).await.map_err(IpcdError::WebSocket)?;
+                        }
+                        Err(_) => return Ok(()),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Dispatch a single inbound [`UiToCore`] message into zero or more
+    /// [`CoreToUi`] responses.
+    async fn dispatch(&mut self, message: UiToCore) -> Result<Vec<CoreToUi>, IpcdError> {
+        let mut outbound = match message {
+            UiToCore::Ping => vec![CoreToUi::Pong],
+            UiToCore::Query { correlation, query } => {
+                match self.handle.query(query) {
+                    Ok(query_handle) => self.finish_query(correlation, query_handle).await?,
+                    Err(error) => vec![Self::error(error)],
+                }
+            }
+            UiToCore::Submit { envelope, .. } => {
+                let request_id = envelope.request_id();
+                match self.handle.submit(envelope) {
+                    Ok(command_handle) => {
+                        self.collect_request_events(request_id, command_handle).await?
+                    }
+                    Err(error) => vec![Self::error(error)],
+                }
+            }
+        };
+        outbound.extend(self.drain_global_events()?);
+        Ok(outbound)
+    }
+
+    async fn finish_query(
+        &self,
+        correlation: u64,
+        query_handle: QueryHandle,
+    ) -> Result<Vec<CoreToUi>, IpcdError> {
+        match query_handle.reply_receiver().recv().await {
+            Ok(reply) => Ok(vec![CoreToUi::QueryReply { correlation, reply }]),
+            Err(_) => Ok(vec![Self::error(ProtocolError::QueryStreamClosed)]),
+        }
+    }
+
+    async fn collect_request_events(
+        &self,
+        request_id: RequestId,
+        command_handle: CommandHandle,
+    ) -> Result<Vec<CoreToUi>, IpcdError> {
+        let mut outbound = Vec::new();
+        let mut receiver = command_handle.event_receiver().clone();
+        loop {
+            let event = match receiver.recv().await {
+                Ok(event) => event,
+                Err(_) => {
+                    outbound.push(Self::error(ProtocolError::RequestStreamClosed));
+                    return Ok(outbound);
+                }
+            };
+            let terminal = event.is_terminal();
+            outbound.push(CoreToUi::RequestEvent { request_id, event });
+            if terminal {
+                return Ok(outbound);
+            }
+        }
+    }
+
+    fn drain_global_events(&mut self) -> Result<Vec<CoreToUi>, IpcdError> {
+        let mut outbound = Vec::new();
+        loop {
+            match self.handle.try_next_event() {
+                Ok(Some(event)) => outbound.push(CoreToUi::GlobalEvent(event)),
+                Ok(None) => return Ok(outbound),
+                Err(error) => {
+                    outbound.push(Self::error(error));
+                    return Ok(outbound);
+                }
+            }
+        }
+    }
+
+    fn error(error: ProtocolError) -> CoreToUi {
+        CoreToUi::Error { message: error.to_string() }
+    }
+}
