@@ -30,6 +30,7 @@ files relevant to the current task from `.agents/`.
 - **common-security**: Imported rule from ecc (`.agents/rules/common-security/security.md`)
 - **common-testing**: Imported rule from ecc (`.agents/rules/common-testing/testing.md`)
 - **pstack-license**: MIT license and copyright notice for the vendored pstack framework content (`.agents/rules/pstack-license/LICENSE`)
+- **no-comments**: No comments whatsoever anywhere in the codebase — no inline comments, no block comments, no doc comments, no explanatory notes, no "on your right" remarks. Code must be self-documenting through naming and structure only. Single exception: a comment is allowed only when it is really important.
 
 ## Installed capabilities
 

@@ -4,6 +4,7 @@
 *.pdb
 
 /coverage/
+/reports/
 fuzz/artifacts/
 fuzz/corpus/
 fuzz/target/

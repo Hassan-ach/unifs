@@ -4,7 +4,7 @@ Every entry below is checked against the current source tree. `KNOWN_ISSUES.md` 
 
 Accepted-by-design limitations are listed separately and are **not** counted as issues.
 
-**Count: 13 open issues** (1 medium maintainability, 12 low).
+**Count: 9 open issues** (1 medium, 8 low).
 
 ---
 
@@ -15,7 +15,6 @@ Accepted-by-design limitations are listed separately and are **not** counted as 
 **1. Implementation functions remain far above a reviewable size**
 
 - `crates/app/src/vault_rotation.rs:140-421` — `rotate_inner` is 282 lines
-- `crates/app/src/vault_create.rs:86-277` — `prepare_fresh_vault` is 193 lines (also carries `#[allow(clippy::too_many_arguments)]` at `:86`)
 - `crates/app/src/vault_recovery.rs:284-369` — `prepare_recovery_unlock` is 86 lines
 - `crates/app/src/vault_recovery.rs:93-172` — `change_password` is 80 lines
 - `crates/app/src/vault_rebuild.rs:138-216` — `prepare_rebuild` is 79 lines
@@ -24,11 +23,7 @@ Impact: these phase implementations are hard to review and reason about; the fil
 
 ### Low
 
-**2. Failed vault object cleanup errors are discarded** — `crates/app/src/vault_create.rs:76,79` (in `upload_fresh_vault`) and `:276,279` (in `prepare_fresh_vault`) use `let _ = store.delete(object).await`. If cleanup fails after a failed vault creation/rebuild, orphaned vault and recovery objects remain with no diagnostic. Log the cleanup error. The cleanup in `crates/app/src/compaction.rs:97,104` correctly uses `?` and is not affected.
-
 **4. Mock state writes on any mutable borrow and blocks other threads during I/O** — `crates/provider-local/src/state.rs:311-316` sets `dirty = true` on every `DerefMut`, so a mutable borrow that changes nothing triggers a full encode-and-rename. `Drop` at `:318-348` performs filesystem I/O while `StateGuard` still owns the `MutexGuard` declared at `:293`. Set `dirty` explicitly at mutation sites, or snapshot and compare before writing.
-
-**5. Display identifier comparison normalizes twice and uses lowercase, not full case folding** — `crates/app/src/accounts/mod.rs:54-56` computes `normalize_nfc(&normalize_nfc(x).to_lowercase())` on both operands. The inner normalization is redundant, and `to_lowercase()` is not full Unicode case folding (for example ß/Σ), so some distinct identifiers may compare differently than intended. The test at `crates/app/src/accounts/tests.rs:126-128` pins the current behavior.
 
 **7. Desktop restart test asserts between in-app cleanup and temp-dir cleanup** — `crates/desktop/src/tests.rs:205-268` runs the final `assert_eq!`: it comes after the in-app `RemoveAccount` cleanup, but before `drop(relaunched)` and `remove_dir_all(base)`. A failed assertion therefore leaks the temporary directory. Move the assertion before `RemoveAccount`, or guard the cleanup.
 
@@ -38,15 +33,11 @@ Impact: these phase implementations are hard to review and reason about; the fil
 
 **10. HTTP-date form of `Retry-After` is ignored** — `crates/provider-gdrive/src/error_map.rs:46-53` parses the header only with `text.trim().parse::<u64>()`; an RFC 7231 HTTP-date value is dropped, so the retry delay is lost. Related: `storageQuotaExceeded` drops retry-after at `:83`.
 
-**11. `drain()` reads and encodes the entire oversized source suffix before failing** — `crates/storage/src/upload/feed.rs:87-96` loops `read_more()` until `finished`; the encoding happens in `read_more` at `:39-66`, one `read_size` chunk per call. `drain` accumulates into `pending` through EOF and only then reports `InvalidLayout`, so work on the whole remaining source is completed before the size failure is surfaced.
+**17. Daemon address parse failure silently falls back to default** — `crates/daemon/src/main.rs` — `listen_addr()` parses `UNIFS_DAEMON_ADDR` but silently falls back to `127.0.0.1:8765` on parse failure. A user who sets an invalid address gets no diagnostic; the daemon binds to the default without warning.
 
-**12. Download appends a chunk before checking `max_bytes`** — `crates/app/src/objects.rs:192-210` extends the buffer at `:205` and checks `bytes.len() > max_bytes` at `:206`, returning `AppError::VaultCorrupt`. With `READ_CHUNK = 8 MiB` (`:15`), the overrun is bounded to 8 MiB but is still avoidable. This is in `app::download_object`; the gdrive body caps `want = remaining.min(max_len)` at `crates/provider-gdrive/src/download.rs:42`.
+**19. Event poller busy-waits at 50ms intervals** — `crates/ipc/src/connection.rs:60-61` — The background event poller sleeps 50ms when no events are available. Acceptable for small client counts but wastes CPU with many concurrent local WebUI connections. Should be revisited to use a wake-on-event mechanism.
 
-**13. Container `split_off` copies the remaining buffer for every complete segment** — `crates/crypto/src/container/streaming.rs:47` (encoder `push`) and `:112,121` (decoder `push`) call `split_off` on each iteration, copying all remaining bytes each time. Work within one push/fill is quadratic in the number of segments. The header `split_off` at `:112` is one-time and unrelated.
-
-**14. Poisoned DB lock in query path reports the wrong error code** — `crates/app/src/queries/source.rs:135` (`QueryContext::with_db`) maps a poisoned lock to `AppError::InvalidErrorCode`, which renders as `app.error.code_invalid` (`crates/app/src/error.rs:174`), while the unavailable-database code is `app.database.unavailable` (`:136`). Other query locks already map correctly at `crates/app/src/queries/source.rs:160,165`; the existing test at `crates/app/src/queries/tests.rs:6-22` covers only `session_state`, not `with_db`. Related: the registry lock at `crates/app/src/ops.rs:71` still maps to `InvalidErrorCode`, while the DB lock at `crates/app/src/ops.rs:80` is correct.
-
-**15. The builder does not check that the database flavor matches the provider identity** — `crates/app/src/builder/mod.rs:110` accepts `with_local_database(true)` with any factory. The dev composition root pairs a Local-identified factory with the local database (`crates/desktop/src/dev_local.rs:72`), but a fresh local DB paired with a Gdrive-identified factory — or a cloud DB with a Local factory — fails later as a generic DB constraint error rather than `app.provider.unsupported`. A build-time guard would make the strict profiles explicit.
+**20. `ConnectionGuard::drop` spins up to 50 times under lock contention** — `crates/ipc/src/server.rs` — The `Drop` implementation retries `try_lock()` up to 50 times with `std::thread::yield_now()` between attempts. Under heavy lock contention this delays task cleanup and keeps connection slots occupied longer than necessary.
 
 ---
 
