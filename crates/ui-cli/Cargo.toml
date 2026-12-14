@@ -35,3 +35,4 @@ provider-api = { path = "../provider-api", optional = true }
 provider-local = { path = "../provider-local", optional = true }
 
 [dev-dependencies]
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
