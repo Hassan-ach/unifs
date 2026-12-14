@@ -132,7 +132,7 @@ impl QuerySource for QueryContext {
         &self,
         read: impl FnOnce(&db::Database) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
-        let guard = self.db.lock().map_err(|_| AppError::InvalidErrorCode)?;
+        let guard = self.db.lock().map_err(|_| AppError::PersistenceUnavailable)?;
         read(&guard)
     }
 
