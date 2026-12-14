@@ -11,7 +11,6 @@ use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream};
 use app::{SystemBrowser, SystemClock, SystemFiles, SystemRng, UnifsAppBuilder};
 use credstore::MemoryCredStore;
 use support::{AppConfig, Clock};
-use tokio::net::TcpListener;
 
 fn test_config() -> AppConfig {
     AppConfig::defaults()
@@ -79,7 +78,6 @@ fn list_accounts_envelope() -> String {
     .expect("serialize query")
 }
 
-/// Helper: authenticate then return the connected WS stream.
 async fn authenticate(
     ws: &mut tokio_tungstenite::WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
     token: &str,
@@ -101,7 +99,7 @@ async fn unauthenticated_ping_is_rejected() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
     let addr = listener.local_addr().expect("local addr");
 
-    let server = Server::new(app, listener, 64);
+    let server = Server::new(app, listener, 64, None);
     let server_handle = tokio::spawn(async move {
         match server.run().await {
             Ok(()) => {}
@@ -113,7 +111,6 @@ async fn unauthenticated_ping_is_rejected() {
 
     let mut ws = connect_ws(addr).await;
 
-    // Send Ping without authenticating first — should fail.
     let ping_json = ping_envelope();
     let response = send_recv_text(&mut ws, &ping_json).await;
     let envelope: WireEnvelope<protocol::CoreToUi> =
@@ -134,7 +131,7 @@ async fn authenticated_ping_returns_pong() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
     let addr = listener.local_addr().expect("local addr");
 
-    let server = Server::new(app, listener, 64);
+    let server = Server::new(app, listener, 64, None);
     let server_handle = tokio::spawn(async move {
         match server.run().await {
             Ok(()) => {}
@@ -146,10 +143,8 @@ async fn authenticated_ping_returns_pong() {
 
     let mut ws = connect_ws(addr).await;
 
-    // Auth first (no UNIFS_DAEMON_TOKEN set, so any token is accepted).
     authenticate(&mut ws, "test-token").await;
 
-    // Now Ping should work.
     let ping_json = ping_envelope();
     let response = send_recv_text(&mut ws, &ping_json).await;
     let envelope: WireEnvelope<protocol::CoreToUi> =
@@ -165,7 +160,7 @@ async fn authenticated_get_session_state() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
     let addr = listener.local_addr().expect("local addr");
 
-    let server = Server::new(app, listener, 64);
+    let server = Server::new(app, listener, 64, None);
     let server_handle = tokio::spawn(async move {
         match server.run().await {
             Ok(()) => {}
@@ -178,7 +173,6 @@ async fn authenticated_get_session_state() {
     let mut ws = connect_ws(addr).await;
     authenticate(&mut ws, "test-token").await;
 
-    // Send GetSessionState query.
     let query_json = session_state_envelope();
     let response = send_recv_text(&mut ws, &query_json).await;
     let envelope: WireEnvelope<protocol::CoreToUi> =
@@ -201,7 +195,7 @@ async fn authenticated_list_accounts() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
     let addr = listener.local_addr().expect("local addr");
 
-    let server = Server::new(app, listener, 64);
+    let server = Server::new(app, listener, 64, None);
     let server_handle = tokio::spawn(async move {
         match server.run().await {
             Ok(()) => {}
@@ -214,7 +208,6 @@ async fn authenticated_list_accounts() {
     let mut ws = connect_ws(addr).await;
     authenticate(&mut ws, "test-token").await;
 
-    // Send ListAccounts query.
     let query_json = list_accounts_envelope();
     let response = send_recv_text(&mut ws, &query_json).await;
     let envelope: WireEnvelope<protocol::CoreToUi> =
@@ -238,13 +231,11 @@ async fn authenticated_list_accounts() {
 
 #[tokio::test]
 async fn invalid_auth_token_is_rejected() {
-    std::env::set_var("UNIFS_DAEMON_TOKEN", "correct-token");
-
     let app = build_test_app().await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
     let addr = listener.local_addr().expect("local addr");
 
-    let server = Server::new(app, listener, 64);
+    let server = Server::new(app, listener, 64, Some("correct-token".to_owned()));
     let server_handle = tokio::spawn(async move {
         match server.run().await {
             Ok(()) => {}
@@ -256,7 +247,6 @@ async fn invalid_auth_token_is_rejected() {
 
     let mut ws = connect_ws(addr).await;
 
-    // Send wrong token — should fail.
     let auth_json = auth_envelope("wrong-token");
     let response = send_recv_text(&mut ws, &auth_json).await;
     let envelope: WireEnvelope<protocol::CoreToUi> =
@@ -270,9 +260,6 @@ async fn invalid_auth_token_is_rejected() {
         }
         other => panic!("expected error, got {:?}", other),
     }
-
-    // Clean up env var.
-    std::env::remove_var("UNIFS_DAEMON_TOKEN");
 
     server_handle.abort();
 }
