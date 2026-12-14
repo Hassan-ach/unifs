@@ -27,3 +27,7 @@ config.local.toml
 .claude/
 .vscode/
 .opencode/
+
+/.tmp/
+/target-install/
+crates/web/dist/
