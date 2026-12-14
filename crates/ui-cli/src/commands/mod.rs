@@ -1,15 +1,6 @@
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-#[cfg(feature = "local-provider")]
-use std::sync::Arc;
-
-#[cfg(feature = "local-provider")]
-use app::load_config_from;
-use app::{load_config, AppError, LoadedConfig, UnifsApp, UnifsAppBuilder};
-#[cfg(feature = "local-provider")]
-use app::{sleep_ms, SystemClock, SystemRng};
 use ipc::{Client, IpcdError};
 use protocol::{CoreHandle, QueryResult, SessionState};
 
@@ -67,9 +58,13 @@ use unlock_vault::handle as handle_unlock_vault;
 use upload_files::handle as handle_upload_files;
 
 #[cfg(feature = "local-provider")]
-#[allow(dead_code)]
 pub(crate) mod local {
-    use super::*;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    use app::{
+        load_config_from, sleep_ms, AppError, SystemClock, SystemRng, UnifsApp, UnifsAppBuilder,
+    };
     use provider_api::{Clock, ProviderFactory, ProviderFuture, QuotaState};
     use provider_local::{build_dev_factory_with_reporter, PersistReporter, Sleeper};
 
@@ -97,9 +92,19 @@ pub(crate) mod local {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn local_provider_root(data: &Path) -> Result<PathBuf, AppError> {
         Ok(data.join(LOCAL_ROOT_NAME))
+    }
+
+    #[derive(Debug)]
+    struct DataPaths {
+        database: PathBuf,
+        cache: PathBuf,
+    }
+
+    fn prepare_data_dir(dir: &Path) -> Result<DataPaths, AppError> {
+        std::fs::create_dir_all(dir).map_err(|_| AppError::PersistenceUnavailable)?;
+        Ok(DataPaths { database: dir.join("unifs.sqlite"), cache: dir.join("cache") })
     }
 
     pub(crate) fn build_core_local(data_dir: PathBuf) -> Result<UnifsApp, AppError> {
@@ -239,92 +244,6 @@ pub(crate) fn require_unlocked_vault(core: &CoreHandle) -> Result<(), String> {
         },
         _ => Err("unexpected result while checking vault state".to_owned()),
     }
-}
-
-pub fn build_core_from(loaded: LoadedConfig, data_dir: PathBuf) -> Result<UnifsApp, AppError> {
-    let paths = prepare_data_dir(&data_dir)?;
-    let mut builder = UnifsAppBuilder::new()
-        .with_config(loaded.config)
-        .with_database_path(Some(paths.database))
-        .with_cache_dir(paths.cache);
-
-    #[cfg(feature = "local-provider")]
-    {
-        use local::{AppSleeper, TracingReporter};
-        use provider_api::{Clock, ProviderFactory, QuotaState};
-        use provider_local::build_dev_factory_with_reporter;
-        use std::sync::Arc;
-
-        let root = data_dir.join(local::LOCAL_ROOT_NAME);
-        let factory = build_dev_factory_with_reporter(
-            Arc::new(SystemClock) as Arc<dyn Clock>,
-            local::LOCAL_ALIGNMENT,
-            true,
-            QuotaState::Finite { total_bytes: local::LOCAL_TOTAL_BYTES, used_bytes: 0 },
-            root,
-            local::LOCAL_AUTHORIZE_DELAY_MS,
-            Arc::new(AppSleeper),
-            Box::new(SystemRng),
-            Arc::new(TracingReporter),
-        )?;
-        builder = builder.with_provider_factory(Arc::new(factory) as Arc<dyn ProviderFactory>);
-        builder = builder.with_local_database(true);
-    }
-
-    if let Some(drive) = loaded.gdrive {
-        builder = builder.with_gdrive(drive);
-    } else {
-        tracing::warn!(
-            path = %data_dir.display(),
-            "Google Drive is not configured; set gdrive.client_id and gdrive.client_secret"
-        );
-    }
-
-    builder.build()
-}
-
-#[allow(dead_code)]
-pub fn build_core() -> Result<CoreHandle, AppError> {
-    let loaded = load_config();
-    let data = data_dir();
-    let app = build_core_from(loaded, data)?;
-    Ok(app.handle())
-}
-
-fn data_dir() -> PathBuf {
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|value| !value.as_os_str().is_empty())
-            .or_else(|| {
-                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
-            })
-            .unwrap_or_else(|| std::env::temp_dir().join("unifs"))
-            .join("unifs")
-    }
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
-    {
-        std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(|home| PathBuf::from(home).join("Library/Application Support"))
-            })
-            .unwrap_or_else(|| std::env::temp_dir().join("Unifs"))
-            .join("Unifs")
-    }
-}
-
-fn prepare_data_dir(dir: &Path) -> Result<DataPaths, AppError> {
-    std::fs::create_dir_all(dir).map_err(|_| AppError::PersistenceUnavailable)?;
-    Ok(DataPaths { database: dir.join("unifs.sqlite"), cache: dir.join("cache") })
-}
-
-#[derive(Debug)]
-struct DataPaths {
-    database: PathBuf,
-    cache: PathBuf,
 }
 
 use crate::Commands;

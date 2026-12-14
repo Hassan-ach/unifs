@@ -8,7 +8,9 @@ use credstore::MemoryCredStore;
 use ipc::{server_config, Client, IpcdError, Server};
 use support::{AppConfig, Clock};
 
-async fn spawn_tls_server(expected_token: Option<String>) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+async fn spawn_tls_server(
+    expected_token: Option<String>,
+) -> (SocketAddr, tokio::task::JoinHandle<()>) {
     let credstore = Arc::new(MemoryCredStore::new());
     let app = UnifsAppBuilder::new()
         .with_config(AppConfig::defaults())
@@ -63,10 +65,7 @@ async fn client_connect_rejects_invalid_token() {
     };
     match err {
         IpcdError::Protocol(message) => {
-            assert!(
-                message.contains("authentication failed"),
-                "unexpected message: {message}"
-            );
+            assert!(message.contains("authentication failed"), "unexpected message: {message}");
         }
         other => panic!("expected protocol error, got {other:?}"),
     }

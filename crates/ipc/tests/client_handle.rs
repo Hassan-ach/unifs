@@ -3,8 +3,7 @@
 mod common;
 
 use protocol::{
-    Command, CommandEnvelope, ErrorCode, Query, QueryReply, QueryResult, RequestEvent,
-    SessionState,
+    Command, CommandEnvelope, ErrorCode, Query, QueryReply, QueryResult, RequestEvent, SessionState,
 };
 use types::{EncryptionMode, RequestId};
 
@@ -54,10 +53,7 @@ async fn bridged_handle_submits_command_and_receives_terminal_event() {
 
     match terminal.expect("terminal event") {
         RequestEvent::Failed(error) => {
-            assert_eq!(
-                error.code,
-                ErrorCode::new("app.vault.locked").expect("error code")
-            );
+            assert_eq!(error.code, ErrorCode::new("app.vault.locked").expect("error code"));
         }
         other => panic!("unexpected terminal event: {other:?}"),
     }

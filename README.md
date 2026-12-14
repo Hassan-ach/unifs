@@ -63,12 +63,18 @@ The workspace builds on Linux, macOS and Windows; on macOS the GPUI-dependent `u
 ```sh
 cargo build --workspace
 cargo run -p desktop          # GUI (unifs-desktop)
+cargo run -p daemon           # Core daemon (unifsd)
 cargo run -p ui-cli           # CLI (unifs-cli)
 ```
 
 Without Google Drive credentials the app still starts, but connecting an account reports that Google Drive is not configured.
 
-The CLI mirrors the GUI's bus commands (`connect-account`, `upload-files`, `download-file`, `create-vault`, `unlock-vault`, etc.) and supports the `local-provider` feature for development against `provider-local`.
+`unifs-cli` does not embed the core: it connects to a running `unifsd` over IPC (WebSocket + TLS) and sends the same bus commands as the GUI (`connect-account`, `upload-files`, `download-file`, `create-vault`, `unlock-vault`, etc.). Start `unifsd` first, then point the CLI at it:
+
+- `--daemon-addr <HOST:PORT>` — listen address (default `127.0.0.1:8765`)
+- `--daemon-token <TOKEN>` — auth token, or set `UNIFS_DAEMON_TOKEN` when the flag is omitted
+
+Global `--config` and `--data-dir` are accepted for compatibility but apply to the daemon, not the CLI process. Integration tests can enable the `local-provider` feature on `ui-cli` to exercise commands against an in-process test daemon with `provider-local`.
 
 ### Run with the development provider
 

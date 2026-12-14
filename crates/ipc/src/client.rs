@@ -13,8 +13,7 @@ use protocol::{
 };
 use tokio::sync::Mutex;
 use tokio_tungstenite::{
-    connect_async_tls_with_config, tungstenite::Message, Connector, MaybeTlsStream,
-    WebSocketStream,
+    connect_async_tls_with_config, tungstenite::Message, Connector, MaybeTlsStream, WebSocketStream,
 };
 use types::RequestId;
 
@@ -50,8 +49,7 @@ impl Client {
         let tls = client_config()?;
         let connector = Connector::Rustls(tls);
         let url = format!("wss://127.0.0.1:{}", addr.port());
-        let (ws, _) =
-            connect_async_tls_with_config(&url, None, false, Some(connector)).await?;
+        let (ws, _) = connect_async_tls_with_config(&url, None, false, Some(connector)).await?;
         let (mut ws_tx, mut ws_rx) = ws.split();
 
         let auth_token = token.unwrap_or("");
@@ -168,8 +166,7 @@ async fn handle_outbound_query(
     let (query, reply) = envelope.into_parts();
     let correlation = next_correlation.fetch_add(1, Ordering::Relaxed);
     pending.lock().await.queries.insert(correlation, reply);
-    let outbound =
-        serialize(&WireEnvelope::new(UiToCore::Query { correlation, query }))?;
+    let outbound = serialize(&WireEnvelope::new(UiToCore::Query { correlation, query }))?;
     ws_tx.send(Message::Text(outbound)).await?;
     Ok(())
 }
