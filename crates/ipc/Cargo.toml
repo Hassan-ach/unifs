@@ -18,7 +18,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "sync"] }
 tokio-rustls = "0.26"
-tokio-tungstenite = "0.22"
+tokio-tungstenite = "0.23"
 tracing = "0.1"
 thiserror = "1.0"
 types = { path = "../types" }
@@ -31,5 +31,5 @@ credstore = { path = "../credstore" }
 support = { path = "../support" }
 tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
 tokio-rustls = "0.26"
-tokio-tungstenite = { version = "0.22", features = ["__rustls-tls"] }
+tokio-tungstenite = { version = "0.23", features = ["__rustls-tls"] }
 futures-util = "0.3"
