@@ -11,6 +11,7 @@ use protocol::{CoreHandle, GlobalEvent};
 use provider_api::ProviderFactory;
 use provider_gdrive::{GDriveConfig, GDriveFactory};
 use support::{AppConfig, Clock, Rng};
+use types::ProviderId;
 
 use crate::dispatch;
 use crate::error::AppError;
@@ -174,23 +175,36 @@ impl UnifsAppBuilder {
             return Err(AppError::InvalidBus);
         }
         let clock: Arc<dyn Clock> = self.clock.unwrap_or_else(|| Arc::new(SystemClock));
-        let factory = match (self.factory, self.gdrive) {
-            (Some(factory), _) => Some(factory),
+        let (factory, provider_identity) = match (self.factory, self.gdrive) {
+            (Some(factory), _) => {
+                let identity = factory.identify();
+                (Some(factory), Some(identity))
+            }
             (None, Some(config)) => {
                 if config.client_id.is_empty() || config.client_secret.is_empty() {
                     return Err(AppError::InvalidGDrive);
                 }
                 let http =
                     reqwest::Client::builder().build().map_err(|_| AppError::InvalidGDrive)?;
-                Some(Arc::new(GDriveFactory::new(
-                    config,
-                    http,
-                    Arc::clone(&clock),
-                    Box::new(SystemRng),
-                )) as Arc<dyn ProviderFactory>)
+                let identity = ProviderId::Gdrive;
+                (
+                    Some(Arc::new(GDriveFactory::new(
+                        config,
+                        http,
+                        Arc::clone(&clock),
+                        Box::new(SystemRng),
+                    )) as Arc<dyn ProviderFactory>),
+                    Some(identity),
+                )
             }
-            (None, None) => None,
+            (None, None) => (None, None),
         };
+        if self.local_database {
+            let is_local = matches!(provider_identity, Some(ProviderId::Local));
+            if !is_local {
+                return Err(AppError::UnsupportedProvider);
+            }
+        }
         let credstore = self.credstore.unwrap_or_else(default_credstore);
         let rng = AppRng::new(self.rng.unwrap_or_else(|| Box::new(SystemRng)));
         let files = self.files.unwrap_or_else(|| Arc::new(SystemFiles));

@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use app::{AppError, UnifsAppBuilder};
 use protocol::ProtocolVersion;
+use provider_api::ProviderFactory;
 use provider_gdrive::GDriveConfig;
 
 #[test]
@@ -126,5 +127,38 @@ fn builder_accepts_the_documented_options() {
         .with_bus_capacity(4, 4, 8)
         .build()
         .expect("the builder accepts every documented option");
+    app.shutdown();
+}
+
+#[test]
+fn builder_rejects_local_database_with_a_gdrive_provider() {
+    let error = match UnifsAppBuilder::new()
+        .with_config(common::test_config())
+        .with_local_database(true)
+        .with_gdrive(GDriveConfig::new("id", "secret"))
+        .build()
+    {
+        Ok(_) => panic!("a local database with a gdrive provider must fail"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), "app.provider.unsupported");
+}
+
+#[test]
+fn builder_allows_cloud_database_with_a_local_provider() {
+    let harness = common::build_harness();
+    let mut app = UnifsAppBuilder::new()
+        .with_config(common::test_config())
+        .with_local_database(false)
+        .with_provider_factory(Arc::clone(&harness.factory) as Arc<dyn ProviderFactory>)
+        .build()
+        .expect("a cloud database with a local provider launches");
+    app.shutdown();
+}
+
+#[test]
+fn builder_accepts_database_without_a_provider() {
+    let mut app =
+        builder_without_a_provider().build().expect("cloud database without a provider launches");
     app.shutdown();
 }
