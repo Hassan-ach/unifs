@@ -82,33 +82,24 @@ mod daemon_connection_tests {
 
     #[test]
     fn default_daemon_addr() {
-        let cli =
-            Cli::try_parse_from(["unifs-cli", "session-state"]).expect("parse session-state");
+        let cli = Cli::try_parse_from(["unifs-cli", "session-state"]).expect("parse session-state");
         assert_eq!(cli.daemon_listen_addr(), DEFAULT_DAEMON_ADDR);
         assert!(cli.resolved_daemon_token().is_none());
     }
 
     #[test]
     fn explicit_daemon_addr_flag() {
-        let cli = Cli::try_parse_from([
-            "unifs-cli",
-            "--daemon-addr",
-            "10.0.0.2:9999",
-            "session-state",
-        ])
-        .expect("parse");
+        let cli =
+            Cli::try_parse_from(["unifs-cli", "--daemon-addr", "10.0.0.2:9999", "session-state"])
+                .expect("parse");
         assert_eq!(cli.daemon_listen_addr(), "10.0.0.2:9999");
     }
 
     #[test]
     fn explicit_daemon_token_flag() {
-        let cli = Cli::try_parse_from([
-            "unifs-cli",
-            "--daemon-token",
-            "secret-flag",
-            "session-state",
-        ])
-        .expect("parse");
+        let cli =
+            Cli::try_parse_from(["unifs-cli", "--daemon-token", "secret-flag", "session-state"])
+                .expect("parse");
         assert_eq!(cli.resolved_daemon_token().as_deref(), Some("secret-flag"));
     }
 
@@ -124,15 +115,10 @@ mod daemon_connection_tests {
 
     #[test]
     fn daemon_token_flag_takes_precedence_over_env() {
-        let cli = Cli::try_parse_from([
-            "unifs-cli",
-            "--daemon-token",
-            "from-flag",
-            "session-state",
-        ])
-        .expect("parse");
-        let token =
-            resolve_daemon_token(&cli.daemon_token, || Some("from-env".into()));
+        let cli =
+            Cli::try_parse_from(["unifs-cli", "--daemon-token", "from-flag", "session-state"])
+                .expect("parse");
+        let token = resolve_daemon_token(&cli.daemon_token, || Some("from-env".into()));
         assert_eq!(token.as_deref(), Some("from-flag"));
     }
 
