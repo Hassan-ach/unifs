@@ -85,9 +85,11 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use protocol::ProtocolVersion;
+
+    use super::*;
 
     #[test]
     fn default_credstore_returns_a_cred_store() {
@@ -104,7 +106,7 @@ mod tests {
     #[tokio::test]
     async fn build_app_creates_a_unifs_app() {
         let mut app = build_app(None).expect("build app");
-        assert_eq!(app.protocol_version(), protocol::ProtocolVersion(1));
+        assert_eq!(app.protocol_version(), ProtocolVersion(1));
         app.shutdown();
     }
 
@@ -112,7 +114,7 @@ mod tests {
     async fn build_app_with_data_dir_creates_a_unifs_app() {
         let tmp = std::env::temp_dir().join(format!("unifs-daemon-test-{}", uuid::Uuid::new_v4()));
         let mut app = build_app(Some(tmp)).expect("build app with data dir");
-        assert_eq!(app.protocol_version(), protocol::ProtocolVersion(1));
+        assert_eq!(app.protocol_version(), ProtocolVersion(1));
         app.shutdown();
     }
 
