@@ -1,12 +1,14 @@
+//! IPC daemon server.
+//!
+//! The [`Server`] owns an [`UnifsApp`], listens for WebSocket connections,
+//! and serves [`UiToCore`]/[`CoreToUi`] messages to each connected client.
+
 use std::net::SocketAddr;
 
-use futures_util::stream::StreamExt;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio_tungstenite::accept_async;
-use tokio_tungstenite::tungstenite::Message;
 
 use app::UnifsApp;
-use protocol::CoreHandle;
 
 use crate::connection::ClientConnection;
 use crate::error::IpcdError;
@@ -15,7 +17,8 @@ use crate::error::IpcdError;
 ///
 /// Owns an [`UnifsApp`], listens for WebSocket connections, and serves
 /// [`UiToCore`]/[`CoreToUi`] messages to each connected client. Global events
-/// are polled from the [`CoreHandle`] and forwarded to each client.
+/// are polled from the [`CoreHandle`] by each client's background poller and
+/// forwarded over the WebSocket.
 pub struct Server {
     app: UnifsApp,
     listener: TcpListener,
@@ -37,8 +40,8 @@ impl Server {
     /// Accepts TCP connections, performs the WebSocket handshake, and spawns
     /// a [`ClientConnection`] for each client. Each client connection polls
     /// the [`CoreHandle`] independently for global events.
-    pub async fn run(mut self) -> Result<(), IpcdError> {
-        let addr = self.local_addr()?;
+    pub async fn run(self) -> Result<(), IpcdError> {
+        let _addr = self.local_addr()?;
 
         // Accept loop.
         loop {
@@ -49,9 +52,19 @@ impl Server {
                 match accept_async(stream).await {
                     Ok(ws) => {
                         let (conn, _poller) = ClientConnection::new(ws, handle);
-                        let _ = conn.run().await;
+                        if let Err(e) = conn.run().await {
+                            tracing::warn!(
+                                peer = %peer_addr,
+                                "client connection error: {e}"
+                            );
+                        }
                     }
-                    Err(_) => {}
+                    Err(e) => {
+                        tracing::warn!(
+                            peer = %peer_addr,
+                            "websocket handshake failed: {e}"
+                        );
+                    }
                 }
             });
         }

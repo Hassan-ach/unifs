@@ -7,6 +7,16 @@ use credstore::MemoryCredStore;
 use ipc::Server;
 use support::{AppConfig, Clock};
 use tokio::net::TcpListener;
+use tracing_subscriber::EnvFilter;
+
+fn init_logging() {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .try_init();
+}
 
 fn build_app(data_dir: Option<PathBuf>) -> app::UnifsApp {
     let config = AppConfig::defaults();
@@ -28,14 +38,40 @@ fn build_app(data_dir: Option<PathBuf>) -> app::UnifsApp {
     builder.build().expect("build unifs app")
 }
 
+fn default_addr() -> SocketAddr {
+    "127.0.0.1:8765".parse().expect("default socket address")
+}
+
+fn listen_addr() -> SocketAddr {
+    std::env::var("UNIFS_DAEMON_ADDR")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_else(default_addr)
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let addr: SocketAddr = "127.0.0.1:8765".parse().expect("parse socket address");
-    let listener = TcpListener::bind(addr).await.expect("bind tcp listener");
+    init_logging();
+    let addr = listen_addr();
+    let listener = TcpListener::bind(addr).await?;
+    tracing::info!(addr = %addr, "unifsd listening");
 
     let app = build_app(None);
     let server = Server::new(app, listener);
-    server.run().await.expect("ipc server");
+
+    // Graceful shutdown on Ctrl-C.
+    let shutdown = tokio::signal::ctrl_c();
+    tokio::pin!(shutdown);
+
+    tokio::select! {
+        result = server.run() => {
+            tracing::error!("ipc server exited: {result:?}");
+            result?;
+        }
+        _ = shutdown => {
+            tracing::info!("shutdown signal received, exiting");
+        }
+    }
 
     Ok(())
 }

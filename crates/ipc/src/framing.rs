@@ -1,4 +1,9 @@
-use serde::{de::DeserializeOwned, Serialize};
+//! JSON wire framing for IPC messages.
+//!
+//! Provides serialization and deserialization for [`WireEnvelope`] payloads
+//! exchanged between the UI and the daemon over WebSocket.
+
+use serde::Serialize;
 
 use protocol::{CoreToUi, UiToCore, WireEnvelope};
 

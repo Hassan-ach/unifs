@@ -1595,6 +1595,8 @@ dependencies = [
  "support",
  "tokio",
  "tokio-tungstenite",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -4145,7 +4147,6 @@ name = "ipc"
 version = "0.1.0"
 dependencies = [
  "app",
- "async-broadcast",
  "async-channel",
  "credstore",
  "futures-util",
@@ -7959,6 +7960,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",

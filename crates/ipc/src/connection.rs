@@ -1,37 +1,45 @@
-use std::sync::Arc;
+//! Per-client WebSocket connection handling for the IPC daemon.
+//!
+//! Each connected client gets a [`ClientConnection`] that reads [`UiToCore`]
+//! messages from the WebSocket, dispatches them through the [`CoreHandle`],
+//! and writes [`CoreToUi`] responses back. A background poller task forwards
+//! global events from the [`CoreHandle`] to the client.
 
-use async_channel::{Receiver, Sender, bounded};
+use async_channel::{Receiver, bounded};
 use futures_util::sink::SinkExt;
 use futures_util::stream::{SplitSink, SplitStream, StreamExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
-use app::UnifsApp;
 use protocol::{
-    CommandHandle, CoreHandle, CoreToUi, GlobalEvent, ProtocolError, QueryHandle, UiToCore,
+    CommandHandle, CoreHandle, CoreToUi, ProtocolError, QueryHandle, UiToCore,
 };
 use types::RequestId;
 
 use crate::error::IpcdError;
-use crate::framing::{self, deserialize_ui_to_core, serialize};
+use crate::framing::{deserialize_ui_to_core, serialize};
 use protocol::WireEnvelope;
 
 /// One client connection to the IPC daemon.
 ///
 /// Reads [`UiToCore`] messages from the WebSocket, dispatches them through
 /// the [`CoreHandle`], and writes [`CoreToUi`] responses back. Global events
-/// are polled from the [`CoreHandle`] and forwarded to the client.
+/// are polled from the [`CoreHandle`] by a background task and forwarded to
+/// the client over the WebSocket.
 pub struct ClientConnection {
     ws_tx: SplitSink<WebSocketStream<TcpStream>, Message>,
     ws_rx: SplitStream<WebSocketStream<TcpStream>>,
     handle: CoreHandle,
-    event_tx: Sender<CoreToUi>,
     event_rx: Receiver<CoreToUi>,
 }
 
 impl ClientConnection {
     /// Create a new client connection from an already-upgraded WebSocket stream.
+    ///
+    /// Returns the connection and a background [`tokio::task::JoinHandle`]
+    /// that polls the [`CoreHandle`] for global events and forwards them to
+    /// this client's event channel.
     pub fn new(
         ws: WebSocketStream<TcpStream>,
         handle: CoreHandle,
@@ -40,7 +48,9 @@ impl ClientConnection {
         let (event_tx, event_rx) = bounded(256);
 
         // Spawn a task that polls the CoreHandle for global events and
-        // forwards them to this client's event channel.
+        // forwards them to this client's event channel. This is the sole
+        // consumer of the handle's event stream, so there is no race with
+        // drain_global_events (which has been removed).
         let mut event_handle = handle.clone();
         let event_tx_poller = event_tx.clone();
         let poller = tokio::spawn(async move {
@@ -63,7 +73,6 @@ impl ClientConnection {
             ws_tx,
             ws_rx,
             handle,
-            event_tx,
             event_rx,
         };
         (conn, poller)
@@ -106,8 +115,12 @@ impl ClientConnection {
 
     /// Dispatch a single inbound [`UiToCore`] message into zero or more
     /// [`CoreToUi`] responses.
+    ///
+    /// Global events are not drained here — they are delivered exclusively
+    /// by the background poller task via [`Self::event_rx`]. This avoids a
+    /// race between two consumers of the same [`CoreHandle`] event stream.
     async fn dispatch(&mut self, message: UiToCore) -> Result<Vec<CoreToUi>, IpcdError> {
-        let mut outbound = match message {
+        let outbound = match message {
             UiToCore::Ping => vec![CoreToUi::Pong],
             UiToCore::Query { correlation, query } => {
                 match self.handle.query(query) {
@@ -125,7 +138,6 @@ impl ClientConnection {
                 }
             }
         };
-        outbound.extend(self.drain_global_events()?);
         Ok(outbound)
     }
 
@@ -159,20 +171,6 @@ impl ClientConnection {
             outbound.push(CoreToUi::RequestEvent { request_id, event });
             if terminal {
                 return Ok(outbound);
-            }
-        }
-    }
-
-    fn drain_global_events(&mut self) -> Result<Vec<CoreToUi>, IpcdError> {
-        let mut outbound = Vec::new();
-        loop {
-            match self.handle.try_next_event() {
-                Ok(Some(event)) => outbound.push(CoreToUi::GlobalEvent(event)),
-                Ok(None) => return Ok(outbound),
-                Err(error) => {
-                    outbound.push(Self::error(error));
-                    return Ok(outbound);
-                }
             }
         }
     }
