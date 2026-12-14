@@ -1,4 +1,5 @@
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+use clap::Parser;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -11,6 +12,16 @@ use ipc::Server;
 use support::{AppConfig, Clock};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
+
+#[derive(Parser, Debug)]
+#[command(name = "unifsd", about = "Unifs local daemon")]
+struct Args {
+    #[arg(long, short = 'a', default_value = "127.0.0.1:8765")]
+    addr: SocketAddr,
+
+    #[arg(long, short = 't')]
+    token: Option<String>,
+}
 
 fn init_logging() {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
@@ -52,27 +63,17 @@ fn build_app(data_dir: Option<PathBuf>) -> Result<app::UnifsApp, Box<dyn std::er
     Ok(builder.build()?)
 }
 
-fn default_addr() -> SocketAddr {
-    SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), 8765))
-}
-
-fn listen_addr() -> SocketAddr {
-    std::env::var("UNIFS_DAEMON_ADDR")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or_else(default_addr)
-}
-
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args = Args::parse();
     init_logging();
-    let addr = listen_addr();
-    let listener = TcpListener::bind(addr).await?;
-    tracing::info!(addr = %addr, "unifsd listening");
+
+    let listener = TcpListener::bind(args.addr).await?;
+    tracing::info!(addr = %args.addr, "unifsd listening");
 
     let app = build_app(None)?;
-    let expected_token = std::env::var("UNIFS_DAEMON_TOKEN").ok();
-    let server = Server::new(app, listener, 64, expected_token);
+    let token = args.token.or_else(|| std::env::var("UNIFS_DAEMON_TOKEN").ok());
+    let server = Server::new(app, listener, 64, token);
 
     let shutdown = tokio::signal::ctrl_c();
     tokio::pin!(shutdown);
