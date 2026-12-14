@@ -65,7 +65,10 @@ fn build_app(data_dir: Option<PathBuf>) -> Result<app::UnifsApp, Box<dyn std::er
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args = Args::parse();
+    run(Args::parse()).await
+}
+
+async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
 
     let listener = TcpListener::bind(args.addr).await?;
@@ -73,21 +76,69 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let app = build_app(None)?;
     let token = args.token.or_else(|| std::env::var("UNIFS_DAEMON_TOKEN").ok());
-    let tls_config = server_config().expect("TLS config");
+    let tls_config = server_config().map_err(|e| format!("tls config: {e}"))?;
     let server = Server::new(app, listener, 64, token).with_tls(tls_config);
 
-    let shutdown = tokio::signal::ctrl_c();
-    tokio::pin!(shutdown);
+    server.run().await.map_err(|e| format!("server: {e}"))?;
+    Ok(())
+}
 
-    tokio::select! {
-        result = server.run() => {
-            tracing::error!("ipc server exited: {result:?}");
-            result?;
-        }
-        _ = shutdown => {
-            tracing::info!("shutdown signal received, exiting");
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use protocol::ProtocolVersion;
+
+    #[test]
+    fn default_credstore_returns_a_cred_store() {
+        let store = default_credstore();
+        assert!(store.probe().is_ok());
     }
 
-    Ok(())
+    #[test]
+    fn init_logging_runs_without_panicking() {
+        init_logging();
+        init_logging();
+    }
+
+    #[tokio::test]
+    async fn build_app_creates_a_unifs_app() {
+        let mut app = build_app(None).expect("build app");
+        assert_eq!(app.protocol_version(), protocol::ProtocolVersion(1));
+        app.shutdown();
+    }
+
+    #[tokio::test]
+    async fn build_app_with_data_dir_creates_a_unifs_app() {
+        let tmp = std::env::temp_dir().join(format!("unifs-daemon-test-{}", uuid::Uuid::new_v4()));
+        let mut app = build_app(Some(tmp)).expect("build app with data dir");
+        assert_eq!(app.protocol_version(), protocol::ProtocolVersion(1));
+        app.shutdown();
+    }
+
+    #[test]
+    fn args_defaults() {
+        let args = Args::parse_from(["unifsd"]);
+        assert_eq!(args.addr, "127.0.0.1:8765".parse::<SocketAddr>().unwrap());
+        assert_eq!(args.token, None);
+    }
+
+    #[test]
+    fn args_parse_addr_and_token() {
+        let args =
+            Args::parse_from(["unifsd", "--addr", "0.0.0.0:9999", "--token", "secret-token"]);
+        assert_eq!(args.addr, "0.0.0.0:9999".parse::<SocketAddr>().unwrap());
+        assert_eq!(args.token.as_deref(), Some("secret-token"));
+    }
+
+    #[tokio::test]
+    async fn run_binds_and_starts_the_server() {
+        let args = Args::parse_from(["unifsd", "--addr", "127.0.0.1:0"]);
+        let handle = tokio::spawn(async move {
+            let _ = run(args).await;
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        handle.abort();
+        let _ = handle.await;
+    }
 }

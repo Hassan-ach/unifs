@@ -30,3 +30,4 @@ tokio = { version = "1.54.1", features = ["rt", "macros", "rt-multi-thread", "ti
 tokio-tungstenite = "0.22"
 futures-util = "0.3"
 protocol = { path = "../protocol" }
+uuid = { version = "1.29.3", features = ["v4"] }

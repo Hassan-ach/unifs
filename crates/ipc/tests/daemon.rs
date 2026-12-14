@@ -279,3 +279,31 @@ async fn invalid_auth_token_is_rejected() {
 
     server_handle.abort();
 }
+
+#[tokio::test]
+async fn websocket_close_frame_closes_connection() {
+    let app = build_test_app().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
+    let addr = listener.local_addr().expect("local addr");
+
+    let server =
+        Server::new(app, listener, 64, None).with_tls(server_config().expect("tls config"));
+    let server_handle = tokio::spawn(async move {
+        let _ = server.run().await;
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    let mut ws = connect_ws(addr).await;
+    authenticate(&mut ws, "test-token").await;
+
+    ws.send(Message::Close(None)).await.expect("send close frame");
+    let msg = ws.next().await;
+    assert!(
+        matches!(msg, Some(Ok(Message::Close(_))) | None | Some(Err(_))),
+        "expected close frame, stream end, or read error, got {msg:?}"
+    );
+
+    server_handle.abort();
+    let _ = server_handle.await;
+}

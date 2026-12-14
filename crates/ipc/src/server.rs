@@ -111,3 +111,55 @@ impl Server {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use app::{SystemBrowser, SystemClock, SystemFiles, SystemRng, UnifsAppBuilder};
+    use credstore::MemoryCredStore;
+    use support::{AppConfig, Clock};
+
+    fn test_app() -> UnifsApp {
+        let builder = UnifsAppBuilder::new()
+            .with_config(AppConfig::defaults())
+            .with_database_path(None)
+            .with_clock(Arc::new(SystemClock) as Arc<dyn Clock>)
+            .with_rng(Box::new(SystemRng))
+            .with_credstore(Arc::new(MemoryCredStore::new()))
+            .with_files(Arc::new(SystemFiles) as Arc<dyn app::LocalFiles>)
+            .with_browser(Arc::new(SystemBrowser::new()) as Arc<dyn app::Browser>)
+            .with_bus_capacity(16, 16, 16);
+        builder.build().expect("build test app")
+    }
+
+    #[tokio::test]
+    async fn server_new_has_no_tls_config() {
+        let app = test_app();
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let server = Server::new(app, listener, 64, None);
+        assert!(server.tls_config.is_none());
+        assert_eq!(server.max_connections, 64);
+        assert_eq!(server.expected_token, None);
+    }
+
+    #[tokio::test]
+    async fn server_with_tls_sets_tls_config() {
+        let app = test_app();
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let config = crate::tls::server_config().expect("tls config");
+        let server = Server::new(app, listener, 32, Some("token".to_owned())).with_tls(config);
+        assert!(server.tls_config.is_some());
+        assert_eq!(server.max_connections, 32);
+        assert_eq!(server.expected_token, Some("token".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn server_local_addr_returns_bound_address() {
+        let app = test_app();
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let server = Server::new(app, listener, 64, None);
+        assert_eq!(server.local_addr().unwrap(), addr);
+    }
+}

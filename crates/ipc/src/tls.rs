@@ -94,3 +94,20 @@ pub fn client_config() -> Result<Arc<ClientConfig>, IpcdError> {
 
     Ok(Arc::new(config))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_config_builds_a_valid_tls_server_config() {
+        let config = server_config().expect("server config builds");
+        assert!(Arc::strong_count(&config) >= 1);
+    }
+
+    #[test]
+    fn client_config_builds_a_valid_tls_client_config() {
+        let config = client_config().expect("client config builds");
+        assert!(Arc::strong_count(&config) >= 1);
+    }
+}
