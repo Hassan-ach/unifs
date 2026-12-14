@@ -9,8 +9,9 @@ use crypto::{
 use protocol::{CommandResult, RecoveryKeySet, SecretString};
 use provider_api::ObjectInfo;
 use types::{
-    AccountId, AccountRole, EncryptionMode, EnvelopeRevision, KeyVersion, NodeId, NodeKind,
-    NodeRecord, NodeStatus, SnapshotPayload, StorageConfig, VaultId, VaultRevision,
+    AccountId, AccountRecord, AccountRole, EncryptionMode, EnvelopeRevision, KeyVersion, NodeId,
+    NodeKind, NodeRecord, NodeStatus, SnapshotPayload, StorageConfig, Timestamp, VaultId,
+    VaultRevision,
 };
 use vault::{EnvelopeObjectName, SnapshotObjectName};
 
@@ -94,42 +95,110 @@ pub(crate) async fn prepare_fresh_vault(
     roles: &BTreeMap<AccountId, AccountRole>,
     rebinds: &mut RebindSession,
 ) -> Result<PreparedCreate, AppError> {
-    let store = {
-        let provider = state.provider(master)?;
-        let vault_location =
-            state.ensure_location(master, provider_api::LocationKind::Vault).await?;
-        let recovery_location =
-            state.ensure_location(master, provider_api::LocationKind::Recovery).await?;
-        VaultStore {
-            provider,
-            vault_location,
-            recovery_location,
-            max_object_bytes: crate::commit::object_limit(state),
-        }
-    };
+    let store = open_fresh_vault_store(state, master).await?;
     ensure_empty_vault_location(&store).await?;
+    let created_at = now(state)?;
+    let (keys, envelope) = generate_envelope(state, password)?;
+    let envelope_name = EnvelopeObjectName::new(EnvelopeRevision(1)).to_string();
+    let recovery = generate_recovery_keys(&mut state.rng)?;
+    let root = root_node_record(created_at);
+    let records = build_account_records(state, master, ordered_pending)?;
+    let config = StorageConfig::new_vault_default(encryption_default);
+    let snapshot = build_snapshot(vault_id, created_at, &records, root, config.clone())?;
+    let snapshot_name = SnapshotObjectName::new(VaultRevision(0));
+    let key = keys.key_for_version(KeyPurpose::Vault, KeyVersion(1))?;
+    let snapshot_bytes = vault::encode_snapshot(
+        &snapshot_name,
+        &snapshot,
+        key,
+        &encode_options(state),
+        &mut state.rng,
+    )?;
+    check_vault_object_size(state, &snapshot_bytes)?;
+    // Persist the device-local "not acknowledged" marker before the first
+    // destructive or externally visible upload, so a crash leaves a prompt.
+    state.db.set_recovery_acknowledged(vault_id, false)?;
+    let (initial_lookups, vault_objects, recovery_objects) = upload_fresh_vault(
+        &store,
+        &envelope_name,
+        &envelope,
+        &keys,
+        &recovery,
+        &mut state.rng,
+        &snapshot_name,
+        &snapshot_bytes,
+    )
+    .await?;
+    let prepared = finalize_create(
+        state,
+        &snapshot,
+        &keys,
+        &recovery,
+        &initial_lookups,
+        created_at,
+        vault_id,
+        ordered_pending,
+        roles,
+        rebinds,
+    )
+    .await;
+    if prepared.is_err() {
+        for object in &vault_objects {
+            let _ = store.delete(object).await;
+        }
+        for object in &recovery_objects {
+            let _ = store.delete(object).await;
+        }
+    }
+    prepared
+}
+
+async fn open_fresh_vault_store(
+    state: &mut CoreState,
+    master: AccountId,
+) -> Result<VaultStore, AppError> {
+    let provider = state.provider(master)?;
+    let vault_location = state.ensure_location(master, provider_api::LocationKind::Vault).await?;
+    let recovery_location =
+        state.ensure_location(master, provider_api::LocationKind::Recovery).await?;
+    Ok(VaultStore {
+        provider,
+        vault_location,
+        recovery_location,
+        max_object_bytes: crate::commit::object_limit(state),
+    })
+}
+
+fn generate_envelope(
+    state: &mut CoreState,
+    password: &[u8],
+) -> Result<(EnvelopeKeys, Vec<u8>), AppError> {
     let vault_key = SecretKey::generate(&mut state.rng)?;
     let file_key = SecretKey::generate(&mut state.rng)?;
     let keys = EnvelopeKeys::new(
         vec![VersionedKey::new(KeyVersion(1), vault_key)],
         vec![VersionedKey::new(KeyVersion(1), file_key)],
     )?;
-    let created_at = now(state)?;
     let policy = argon2_policy(state);
     let limits = argon2_limits(state);
     let envelope =
         seal_envelope(password, EnvelopeRevision(1), &keys, &policy, &limits, &mut state.rng)?;
-    let envelope_name = EnvelopeObjectName::new(EnvelopeRevision(1)).to_string();
+    Ok((keys, envelope))
+}
 
-    let recovery = [
-        RecoveryKey::generate(&mut state.rng)?,
-        RecoveryKey::generate(&mut state.rng)?,
-        RecoveryKey::generate(&mut state.rng)?,
-        RecoveryKey::generate(&mut state.rng)?,
-        RecoveryKey::generate(&mut state.rng)?,
-    ];
+fn generate_recovery_keys(rng: &mut AppRng) -> Result<[RecoveryKey; 5], AppError> {
+    Ok([
+        RecoveryKey::generate(rng)?,
+        RecoveryKey::generate(rng)?,
+        RecoveryKey::generate(rng)?,
+        RecoveryKey::generate(rng)?,
+        RecoveryKey::generate(rng)?,
+    ])
+}
+
+fn root_node_record(created_at: Timestamp) -> NodeRecord {
     let root_id = NodeId::from_uuid(uuid::Uuid::nil());
-    let root = NodeRecord {
+    NodeRecord {
         node_id: root_id,
         parent_id: None,
         kind: NodeKind::Folder,
@@ -146,8 +215,15 @@ pub(crate) async fn prepare_fresh_vault(
         status: NodeStatus::Complete,
         media_metadata: None,
         inline_thumbnail: None,
-    };
+    }
+}
 
+#[allow(clippy::too_many_arguments)]
+fn build_account_records(
+    state: &mut CoreState,
+    master: AccountId,
+    ordered_pending: &[AccountId],
+) -> Result<Vec<AccountRecord>, AppError> {
     let mut records = Vec::new();
     for (index, account_id) in ordered_pending.iter().enumerate() {
         let pending = state.pending.get(account_id).ok_or(AppError::AccountNotFound)?;
@@ -181,105 +257,93 @@ pub(crate) async fn prepare_fresh_vault(
             records.push(record);
         }
     }
-    let config = StorageConfig::new_vault_default(encryption_default);
-    let snapshot = SnapshotPayload {
+    Ok(records)
+}
+
+fn build_snapshot(
+    vault_id: VaultId,
+    created_at: Timestamp,
+    records: &[AccountRecord],
+    root: NodeRecord,
+    config: StorageConfig,
+) -> Result<SnapshotPayload, AppError> {
+    Ok(SnapshotPayload {
         vault_id,
         format_version: types::VaultFormatVersion(1),
         revision: VaultRevision(0),
         vault_key_version: KeyVersion(1),
         created_at,
-        accounts: records,
+        accounts: records.to_vec(),
         nodes: vec![root],
         parts: Vec::new(),
-        storage_config: config.clone(),
+        storage_config: config,
         pending_ops: Vec::new(),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn finalize_create(
+    state: &mut CoreState,
+    snapshot: &SnapshotPayload,
+    keys: &EnvelopeKeys,
+    recovery: &[RecoveryKey; 5],
+    initial_lookups: &[String],
+    created_at: Timestamp,
+    vault_id: VaultId,
+    ordered_pending: &[AccountId],
+    roles: &BTreeMap<AccountId, AccountRole>,
+    rebinds: &mut RebindSession,
+) -> Result<PreparedCreate, AppError> {
+    let snapshot_accounts: BTreeMap<_, _> =
+        snapshot.accounts.iter().map(|record| (record.account_id, record.clone())).collect();
+    let session = VaultSession {
+        state: vault::VaultState::from_snapshot(snapshot.clone())?,
+        envelope_revision: EnvelopeRevision(1),
     };
-    let snapshot_name = SnapshotObjectName::new(VaultRevision(0));
-    let key = keys.key_for_version(KeyPurpose::Vault, KeyVersion(1))?;
-    let snapshot_bytes = vault::encode_snapshot(
-        &snapshot_name,
-        &snapshot,
-        key,
-        &encode_options(state),
-        &mut state.rng,
-    )?;
-    check_vault_object_size(state, &snapshot_bytes)?;
-    // Persist the device-local "not acknowledged" marker before the first
-    // destructive or externally visible upload, so a crash leaves a prompt.
-    state.db.set_recovery_acknowledged(vault_id, false)?;
-    let (initial_lookups, vault_objects, recovery_objects) = upload_fresh_vault(
-        &store,
-        &envelope_name,
-        &envelope,
-        &keys,
-        &recovery,
-        &mut state.rng,
-        &snapshot_name,
-        &snapshot_bytes,
-    )
-    .await?;
-    let finalized: Result<_, AppError> = async {
-        let snapshot_accounts: BTreeMap<_, _> =
-            snapshot.accounts.iter().map(|record| (record.account_id, record.clone())).collect();
-        let session = VaultSession {
-            state: vault::VaultState::from_snapshot(snapshot.clone())?,
-            envelope_revision: EnvelopeRevision(1),
-        };
-        let applied = sync::AppliedLog::new(VaultRevision(0), BTreeMap::new())?;
-        let mut deferred_entries = Vec::new();
-        for account_id in state.deferred.keys() {
-            if let Some(record) = state.db.account(*account_id)? {
-                deferred_entries.push((
-                    *account_id,
-                    AccountRuntime { record, provider: None, locations: LocationIds::default() },
-                ));
-            }
-        }
-        let mut prepared = Vec::new();
-        for account_id in ordered_pending {
-            let role = roles.get(account_id).copied().ok_or(AppError::AccountNotFound)?;
-            prepared.push(rebinds.prepare_finished(
-                state,
+    let applied = sync::AppliedLog::new(VaultRevision(0), BTreeMap::new())?;
+    let mut deferred_entries = Vec::new();
+    for account_id in state.deferred.keys() {
+        if let Some(record) = state.db.account(*account_id)? {
+            deferred_entries.push((
                 *account_id,
-                role,
-                snapshot_accounts.get(account_id),
-            )?);
-        }
-        state.save_keys(&keys)?;
-        let mut sync = state.db.sync_state()?;
-        sync.remote_revision = Some(VaultRevision(0));
-        sync.last_poll = Some(created_at);
-        sync.envelope_revision = Some(EnvelopeRevision(1));
-        state.db.initialize_vault_with_snapshot(
-            vault_id,
-            state.device_id,
-            &config,
-            &snapshot,
-            &initial_lookups,
-            created_at,
-            Some(&sync),
-        )?;
-        state.set_recovery_present(5);
-        Ok(PreparedCreate {
-            recovery_keys: RecoveryKeySet::new(
-                recovery.each_ref().map(|key| SecretString::new(key.encode())),
-            ),
-            prepared,
-            deferred: deferred_entries,
-            session,
-            applied,
-        })
-    }
-    .await;
-    if finalized.is_err() {
-        for object in &vault_objects {
-            let _ = store.delete(object).await;
-        }
-        for object in &recovery_objects {
-            let _ = store.delete(object).await;
+                AccountRuntime { record, provider: None, locations: LocationIds::default() },
+            ));
         }
     }
-    finalized
+    let mut prepared = Vec::new();
+    for account_id in ordered_pending {
+        let role = roles.get(account_id).copied().ok_or(AppError::AccountNotFound)?;
+        prepared.push(rebinds.prepare_finished(
+            state,
+            *account_id,
+            role,
+            snapshot_accounts.get(account_id),
+        )?);
+    }
+    state.save_keys(keys)?;
+    let mut sync = state.db.sync_state()?;
+    sync.remote_revision = Some(VaultRevision(0));
+    sync.last_poll = Some(created_at);
+    sync.envelope_revision = Some(EnvelopeRevision(1));
+    state.db.initialize_vault_with_snapshot(
+        vault_id,
+        state.device_id,
+        &snapshot.storage_config,
+        snapshot,
+        initial_lookups,
+        created_at,
+        Some(&sync),
+    )?;
+    state.set_recovery_present(5);
+    Ok(PreparedCreate {
+        recovery_keys: RecoveryKeySet::new(
+            recovery.each_ref().map(|key| SecretString::new(key.encode())),
+        ),
+        prepared,
+        deferred: deferred_entries,
+        session,
+        applied,
+    })
 }
 
 pub(crate) struct CreateContext {
