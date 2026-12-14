@@ -14,3 +14,4 @@ pub mod framing;
 pub mod server;
 
 pub use error::IpcdError;
+pub use server::Server;

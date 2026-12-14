@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use async_broadcast::{Receiver as EventReceiver, Sender as EventSender};
+use async_channel::{Receiver, Sender, bounded};
 use futures_util::sink::SinkExt;
 use futures_util::stream::{SplitSink, SplitStream, StreamExt};
 use tokio::net::TcpStream;
@@ -21,12 +21,13 @@ use protocol::WireEnvelope;
 ///
 /// Reads [`UiToCore`] messages from the WebSocket, dispatches them through
 /// the [`CoreHandle`], and writes [`CoreToUi`] responses back. Global events
-/// from the [`CoreHandle`] are forwarded to the client.
+/// are polled from the [`CoreHandle`] and forwarded to the client.
 pub struct ClientConnection {
     ws_tx: SplitSink<WebSocketStream<TcpStream>, Message>,
     ws_rx: SplitStream<WebSocketStream<TcpStream>>,
     handle: CoreHandle,
-    event_receiver: EventReceiver<GlobalEvent>,
+    event_tx: Sender<CoreToUi>,
+    event_rx: Receiver<CoreToUi>,
 }
 
 impl ClientConnection {
@@ -34,15 +35,38 @@ impl ClientConnection {
     pub fn new(
         ws: WebSocketStream<TcpStream>,
         handle: CoreHandle,
-        event_receiver: EventReceiver<GlobalEvent>,
-    ) -> Self {
+    ) -> (Self, tokio::task::JoinHandle<()>) {
         let (ws_tx, ws_rx) = ws.split();
-        Self {
+        let (event_tx, event_rx) = bounded(256);
+
+        // Spawn a task that polls the CoreHandle for global events and
+        // forwards them to this client's event channel.
+        let mut event_handle = handle.clone();
+        let event_tx_poller = event_tx.clone();
+        let poller = tokio::spawn(async move {
+            loop {
+                match event_handle.try_next_event() {
+                    Ok(Some(event)) => {
+                        let _ = event_tx_poller.try_send(CoreToUi::GlobalEvent(event));
+                    }
+                    Ok(None) => {
+                        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    }
+                    Err(_) => {
+                        return;
+                    }
+                }
+            }
+        });
+
+        let conn = Self {
             ws_tx,
             ws_rx,
             handle,
-            event_receiver,
-        }
+            event_tx,
+            event_rx,
+        };
+        (conn, poller)
     }
 
     /// Run the connection loop until the client disconnects.
@@ -67,10 +91,10 @@ impl ClientConnection {
                     }
                 }
                 // Forward global events to the client.
-                event = self.event_receiver.recv() => {
+                event = self.event_rx.recv() => {
                     match event {
                         Ok(event) => {
-                            let json = serialize(&WireEnvelope::new(CoreToUi::GlobalEvent(event)))?;
+                            let json = serialize(&WireEnvelope::new(event))?;
                             self.ws_tx.send(Message::Text(json)).await.map_err(IpcdError::WebSocket)?;
                         }
                         Err(_) => return Ok(()),
@@ -122,7 +146,7 @@ impl ClientConnection {
         command_handle: CommandHandle,
     ) -> Result<Vec<CoreToUi>, IpcdError> {
         let mut outbound = Vec::new();
-        let mut receiver = command_handle.event_receiver().clone();
+        let receiver = command_handle.event_receiver();
         loop {
             let event = match receiver.recv().await {
                 Ok(event) => event,
