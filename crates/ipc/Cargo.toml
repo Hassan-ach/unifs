@@ -21,6 +21,7 @@ thiserror = "1.0"
 types = { path = "../types" }
 protocol = { path = "../protocol" }
 app = { path = "../app" }
+uuid = { version = "1.29.3", features = ["v4"] }
 
 [dev-dependencies]
 credstore = { path = "../credstore" }

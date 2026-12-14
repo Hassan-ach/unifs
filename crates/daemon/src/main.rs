@@ -57,7 +57,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(addr = %addr, "unifsd listening");
 
     let app = build_app(None);
-    let server = Server::new(app, listener);
+    let server = Server::new(app, listener, 64);
 
     // Graceful shutdown on Ctrl-C.
     let shutdown = tokio::signal::ctrl_c();
