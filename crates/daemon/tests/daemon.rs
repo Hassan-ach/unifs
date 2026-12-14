@@ -73,7 +73,6 @@ fn session_state_envelope() -> String {
     .expect("serialize query")
 }
 
-/// Helper: authenticate then return the connected WS stream.
 async fn authenticate(
     ws: &mut tokio_tungstenite::WebSocketStream<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
@@ -97,7 +96,7 @@ async fn daemon_ping_returns_pong() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
     let addr = listener.local_addr().expect("local addr");
 
-    let server = Server::new(app, listener, 64);
+    let server = Server::new(app, listener, 64, None);
     let server_handle = tokio::spawn(async move {
         let _ = server.run().await;
     });
@@ -106,7 +105,6 @@ async fn daemon_ping_returns_pong() {
 
     let mut ws = connect_ws(addr).await;
 
-    // Auth first (no UNIFS_DAEMON_TOKEN set, so any token is accepted).
     authenticate(&mut ws, "test-token").await;
 
     let ping_json = ping_envelope();
@@ -124,7 +122,7 @@ async fn daemon_get_session_state() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
     let addr = listener.local_addr().expect("local addr");
 
-    let server = Server::new(app, listener, 64);
+    let server = Server::new(app, listener, 64, None);
     let server_handle = tokio::spawn(async move {
         let _ = server.run().await;
     });

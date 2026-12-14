@@ -1,23 +1,15 @@
-//! JSON wire framing for IPC messages.
-//!
-//! Provides serialization and deserialization for [`WireEnvelope`] payloads
-//! exchanged between the UI and the daemon over WebSocket.
-
 use serde::Serialize;
 
 use protocol::{CoreToUi, UiToCore, WireEnvelope};
 
-/// Serialize a [`WireEnvelope`] into a JSON string.
 pub fn serialize<T: Serialize>(envelope: &WireEnvelope<T>) -> Result<String, serde_json::Error> {
     serde_json::to_string(envelope)
 }
 
-/// Deserialize a JSON string into a [`WireEnvelope<UiToCore>`].
 pub fn deserialize_ui_to_core(json: &str) -> Result<WireEnvelope<UiToCore>, serde_json::Error> {
     serde_json::from_str(json)
 }
 
-/// Deserialize a JSON string into a [`WireEnvelope<CoreToUi>`].
 pub fn deserialize_core_to_ui(json: &str) -> Result<WireEnvelope<CoreToUi>, serde_json::Error> {
     serde_json::from_str(json)
 }

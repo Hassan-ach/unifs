@@ -57,9 +57,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(addr = %addr, "unifsd listening");
 
     let app = build_app(None)?;
-    let server = Server::new(app, listener, 64);
+    let expected_token = std::env::var("UNIFS_DAEMON_TOKEN").ok();
+    let server = Server::new(app, listener, 64, expected_token);
 
-    // Graceful shutdown on Ctrl-C.
     let shutdown = tokio::signal::ctrl_c();
     tokio::pin!(shutdown);
 
