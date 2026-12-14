@@ -15,6 +15,19 @@ use protocol::WireEnvelope;
 
 const MAX_MESSAGE_SIZE: usize = 1_048_576;
 
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let a_bytes = a.as_bytes();
+    let b_bytes = b.as_bytes();
+    if a_bytes.len() != b_bytes.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a_bytes.iter().zip(b_bytes.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 pub struct ClientConnection {
     ws_tx: SplitSink<WebSocketStream<TcpStream>, Message>,
     ws_rx: SplitStream<WebSocketStream<TcpStream>>,
@@ -268,7 +281,7 @@ impl ClientConnection {
 
     async fn handle_auth(&mut self, token: String) -> Result<Vec<CoreToUi>, IpcdError> {
         let authenticated = match &self.expected_token {
-            Some(expected_token) if expected_token.as_str() == token => {
+            Some(expected_token) if constant_time_eq(expected_token, &token) => {
                 tracing::info!(
                     correlation = %self.correlation_id,
                     "client authenticated successfully"
