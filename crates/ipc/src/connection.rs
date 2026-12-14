@@ -1,9 +1,15 @@
+use std::collections::HashSet;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
 use async_channel::{bounded, Receiver};
 use futures_util::sink::SinkExt;
 use futures_util::stream::{SplitSink, SplitStream, StreamExt};
-use tokio::net::TcpStream;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
+use tracing;
 
 use protocol::{CommandHandle, CoreHandle, CoreToUi, ProtocolError, QueryHandle, UiToCore};
 use types::RequestId;
@@ -28,9 +34,9 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
     diff == 0
 }
 
-pub struct ClientConnection {
-    ws_tx: SplitSink<WebSocketStream<TcpStream>, Message>,
-    ws_rx: SplitStream<WebSocketStream<TcpStream>>,
+pub struct ClientConnection<S> {
+    ws_tx: SplitSink<WebSocketStream<S>, Message>,
+    ws_rx: SplitStream<WebSocketStream<S>>,
     handle: CoreHandle,
     event_rx: Receiver<CoreToUi>,
     correlation_id: Uuid,
@@ -38,9 +44,12 @@ pub struct ClientConnection {
     expected_token: Option<String>,
 }
 
-impl ClientConnection {
+impl<S> ClientConnection<S>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     pub fn new(
-        ws: WebSocketStream<TcpStream>,
+        ws: WebSocketStream<S>,
         handle: CoreHandle,
         expected_token: Option<String>,
     ) -> (Self, tokio::task::JoinHandle<()>) {
@@ -392,6 +401,49 @@ fn protocol_error_to_client_message(error: &ProtocolError) -> String {
         ProtocolError::EventStreamClosed => "event stream closed".to_owned(),
         ProtocolError::EventStreamOverflowed { skipped } => {
             format!("event stream overflowed, {skipped} events skipped")
+        }
+    }
+}
+
+pub async fn serve_connection<S>(
+    ws: WebSocketStream<S>,
+    handle: CoreHandle,
+    expected_token: Option<String>,
+    _peer_addr: SocketAddr,
+) -> Result<(), IpcdError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (conn, _poller) = ClientConnection::new(ws, handle, expected_token);
+    conn.run().await
+}
+
+pub struct ConnectionGuard {
+    pub(crate) active_connections: Arc<Mutex<HashSet<uuid::Uuid>>>,
+    pub(crate) connection_id: uuid::Uuid,
+}
+
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        let mut retries = 0;
+        loop {
+            match self.active_connections.try_lock() {
+                Ok(mut active) => {
+                    active.remove(&self.connection_id);
+                    return;
+                }
+                Err(_) => {
+                    retries += 1;
+                    if retries >= 50 {
+                        tracing::warn!(
+                            connection_id = %self.connection_id,
+                            "could not remove connection id from active set under contention"
+                        );
+                        return;
+                    }
+                    std::thread::yield_now();
+                }
+            }
         }
     }
 }

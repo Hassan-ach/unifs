@@ -8,7 +8,7 @@ use app::{SystemBrowser, SystemClock, SystemFiles, SystemRng, UnifsAppBuilder};
 use credstore::KeyringCredStore;
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 use credstore::MemoryCredStore;
-use ipc::Server;
+use ipc::{tls::server_config, Server};
 use support::{AppConfig, Clock};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -73,7 +73,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let app = build_app(None)?;
     let token = args.token.or_else(|| std::env::var("UNIFS_DAEMON_TOKEN").ok());
-    let server = Server::new(app, listener, 64, token);
+    let tls_config = server_config().expect("TLS config");
+    let server = Server::new(app, listener, 64, token).with_tls(tls_config);
 
     let shutdown = tokio::signal::ctrl_c();
     tokio::pin!(shutdown);

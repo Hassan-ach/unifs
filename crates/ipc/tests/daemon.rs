@@ -4,9 +4,11 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use futures_util::{SinkExt, StreamExt};
-use ipc::Server;
+use ipc::{client_config, server_config, Server};
 use protocol::{Query, UiToCore, WireEnvelope};
-use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream};
+use tokio_tungstenite::{
+    connect_async_tls_with_config, tungstenite::Message, Connector, MaybeTlsStream,
+};
 
 use app::{SystemBrowser, SystemClock, SystemFiles, SystemRng, UnifsAppBuilder};
 use credstore::MemoryCredStore;
@@ -33,7 +35,16 @@ async fn build_test_app() -> app::UnifsApp {
 async fn connect_ws(
     addr: SocketAddr,
 ) -> tokio_tungstenite::WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>> {
-    let (ws, _) = connect_async(format!("ws://{addr}")).await.expect("connect websocket");
+    let client_config = client_config().expect("client config");
+    let connector = Connector::Rustls(client_config);
+    let (ws, _) = connect_async_tls_with_config(
+        format!("wss://localhost:{}", addr.port()),
+        None,
+        false,
+        Some(connector),
+    )
+    .await
+    .expect("connect websocket");
     ws
 }
 
@@ -99,7 +110,8 @@ async fn unauthenticated_ping_is_rejected() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
     let addr = listener.local_addr().expect("local addr");
 
-    let server = Server::new(app, listener, 64, None);
+    let server =
+        Server::new(app, listener, 64, None).with_tls(server_config().expect("tls config"));
     let server_handle = tokio::spawn(async move {
         match server.run().await {
             Ok(()) => {}
@@ -131,7 +143,8 @@ async fn authenticated_ping_returns_pong() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
     let addr = listener.local_addr().expect("local addr");
 
-    let server = Server::new(app, listener, 64, None);
+    let server =
+        Server::new(app, listener, 64, None).with_tls(server_config().expect("tls config"));
     let server_handle = tokio::spawn(async move {
         match server.run().await {
             Ok(()) => {}
@@ -160,7 +173,8 @@ async fn authenticated_get_session_state() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
     let addr = listener.local_addr().expect("local addr");
 
-    let server = Server::new(app, listener, 64, None);
+    let server =
+        Server::new(app, listener, 64, None).with_tls(server_config().expect("tls config"));
     let server_handle = tokio::spawn(async move {
         match server.run().await {
             Ok(()) => {}
@@ -195,7 +209,8 @@ async fn authenticated_list_accounts() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
     let addr = listener.local_addr().expect("local addr");
 
-    let server = Server::new(app, listener, 64, None);
+    let server =
+        Server::new(app, listener, 64, None).with_tls(server_config().expect("tls config"));
     let server_handle = tokio::spawn(async move {
         match server.run().await {
             Ok(()) => {}
@@ -235,7 +250,8 @@ async fn invalid_auth_token_is_rejected() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
     let addr = listener.local_addr().expect("local addr");
 
-    let server = Server::new(app, listener, 64, Some("correct-token".to_owned()));
+    let server = Server::new(app, listener, 64, Some("correct-token".to_owned()))
+        .with_tls(server_config().expect("tls config"));
     let server_handle = tokio::spawn(async move {
         match server.run().await {
             Ok(()) => {}
