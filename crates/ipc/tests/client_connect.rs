@@ -15,12 +15,26 @@ async fn client_connect_authenticates_with_valid_token() {
 }
 
 #[tokio::test]
-async fn client_connect_authenticates_when_server_has_no_expected_token() {
+async fn client_connect_rejects_auth_when_no_token_configured() {
     let (socket, server_handle) = common::spawn_server(None).await;
 
-    Client::connect(&socket, Some("any-token")).await.expect("connect");
+    let result = Client::connect(&socket, Some("any-token")).await;
     server_handle.abort();
     let _ = std::fs::remove_file(&socket);
+
+    let err = match result {
+        Err(e) => e,
+        Ok(_) => panic!("expected auth failure when no token configured"),
+    };
+    match err {
+        IpcdError::Protocol(message) => {
+            assert!(
+                message.contains("authentication failed"),
+                "unexpected message: {message}"
+            );
+        }
+        other => panic!("expected protocol error, got {other:?}"),
+    }
 }
 
 #[tokio::test]

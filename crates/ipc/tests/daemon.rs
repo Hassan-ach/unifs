@@ -118,7 +118,8 @@ async fn unauthenticated_ping_is_rejected() {
 #[tokio::test]
 async fn authenticated_ping_returns_pong() {
     let app = build_test_app().await;
-    let (socket, server_handle) = spawn_server(app, None).await;
+    let (socket, server_handle) =
+        spawn_server(app, Some("test-token".to_owned())).await;
     let mut ws = connect_ws(&socket).await;
     authenticate(&mut ws, "test-token").await;
 
@@ -135,7 +136,8 @@ async fn authenticated_ping_returns_pong() {
 #[tokio::test]
 async fn authenticated_get_session_state() {
     let app = build_test_app().await;
-    let (socket, server_handle) = spawn_server(app, None).await;
+    let (socket, server_handle) =
+        spawn_server(app, Some("test-token".to_owned())).await;
     let mut ws = connect_ws(&socket).await;
     authenticate(&mut ws, "test-token").await;
 
@@ -159,7 +161,8 @@ async fn authenticated_get_session_state() {
 #[tokio::test]
 async fn authenticated_list_accounts() {
     let app = build_test_app().await;
-    let (socket, server_handle) = spawn_server(app, None).await;
+    let (socket, server_handle) =
+        spawn_server(app, Some("test-token".to_owned())).await;
     let mut ws = connect_ws(&socket).await;
     authenticate(&mut ws, "test-token").await;
 
@@ -212,7 +215,8 @@ async fn invalid_auth_token_is_rejected() {
 #[tokio::test]
 async fn websocket_close_frame_closes_connection() {
     let app = build_test_app().await;
-    let (socket, server_handle) = spawn_server(app, None).await;
+    let (socket, server_handle) =
+        spawn_server(app, Some("test-token".to_owned())).await;
     let mut ws = connect_ws(&socket).await;
     authenticate(&mut ws, "test-token").await;
 

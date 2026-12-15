@@ -1,10 +1,7 @@
-use std::path::{Path, PathBuf};
-
-use provider_api::ProviderFactory;
+use std::path::Path;
 
 use crate::builder::UnifsAppBuilder;
 use crate::config_file::{load_config, ConfigWarning};
-
 pub struct BootstrapResult {
     pub app: crate::UnifsApp,
     pub token: String,
@@ -78,6 +75,7 @@ pub fn bootstrap_daemon(
     #[cfg(feature = "dev-local-provider")]
     {
         use std::sync::Arc;
+        use provider_api::ProviderFactory;
 
         let root = data_dir.join(LOCAL_ROOT_NAME);
         let factory = build_dev_factory_with_reporter(
