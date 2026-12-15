@@ -1,37 +1,22 @@
-use std::collections::HashSet;
-use std::sync::Arc;
-
 use async_channel::{bounded, Receiver};
 use futures_util::sink::SinkExt;
 use futures_util::stream::{SplitSink, SplitStream, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
-use tracing;
 
-use protocol::{CommandHandle, CoreHandle, CoreToUi, ProtocolError, QueryHandle, UiToCore};
+use protocol::{
+    CommandHandle, CoreHandle, CoreToUi, ProtocolError, QueryHandle, UiToCore, WireEnvelope,
+};
 use types::RequestId;
 use uuid::Uuid;
 
 use crate::error::IpcdError;
 use crate::framing::{deserialize_ui_to_core, serialize};
-use protocol::WireEnvelope;
+
+use super::{constant_time_eq, protocol_error_to_client_message};
 
 const MAX_MESSAGE_SIZE: usize = 1_048_576;
-
-fn constant_time_eq(a: &str, b: &str) -> bool {
-    let a_bytes = a.as_bytes();
-    let b_bytes = b.as_bytes();
-    if a_bytes.len() != b_bytes.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (x, y) in a_bytes.iter().zip(b_bytes.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
-}
 
 pub struct ClientConnection<S> {
     ws_tx: SplitSink<WebSocketStream<S>, Message>,
@@ -385,25 +370,6 @@ where
     }
 }
 
-fn protocol_error_to_client_message(error: &ProtocolError) -> String {
-    match error {
-        ProtocolError::InvalidErrorCode => "invalid error code".to_owned(),
-        ProtocolError::InvalidContextToken => "invalid context token".to_owned(),
-        ProtocolError::InvalidProgressRate => "invalid progress rate".to_owned(),
-        ProtocolError::CommandBusFull => "command bus full".to_owned(),
-        ProtocolError::CommandBusClosed => "command bus closed".to_owned(),
-        ProtocolError::QueryBusFull => "query bus full".to_owned(),
-        ProtocolError::QueryBusClosed => "query bus closed".to_owned(),
-        ProtocolError::QueryReplyClosed => "query reply closed".to_owned(),
-        ProtocolError::QueryStreamClosed => "query stream closed".to_owned(),
-        ProtocolError::RequestStreamClosed => "request stream closed".to_owned(),
-        ProtocolError::EventStreamClosed => "event stream closed".to_owned(),
-        ProtocolError::EventStreamOverflowed { skipped } => {
-            format!("event stream overflowed, {skipped} events skipped")
-        }
-    }
-}
-
 pub async fn serve_connection<S>(
     ws: WebSocketStream<S>,
     handle: CoreHandle,
@@ -414,153 +380,4 @@ where
 {
     let (conn, _poller) = ClientConnection::new(ws, handle, expected_token);
     conn.run().await
-}
-
-pub struct ConnectionGuard {
-    pub(crate) active_connections: Arc<Mutex<HashSet<uuid::Uuid>>>,
-    pub(crate) connection_id: uuid::Uuid,
-}
-
-impl Drop for ConnectionGuard {
-    fn drop(&mut self) {
-        let mut retries = 0;
-        loop {
-            match self.active_connections.try_lock() {
-                Ok(mut active) => {
-                    active.remove(&self.connection_id);
-                    return;
-                }
-                Err(_) => {
-                    retries += 1;
-                    if retries >= 50 {
-                        tracing::warn!(
-                            connection_id = %self.connection_id,
-                            "could not remove connection id from active set under contention"
-                        );
-                        return;
-                    }
-                    std::thread::yield_now();
-                }
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn constant_time_eq_returns_true_for_equal_strings() {
-        assert!(constant_time_eq("hello", "hello"));
-        assert!(constant_time_eq("", ""));
-        assert!(constant_time_eq("a", "a"));
-    }
-
-    #[test]
-    fn constant_time_eq_returns_false_for_different_strings() {
-        assert!(!constant_time_eq("hello", "world"));
-        assert!(!constant_time_eq("abc", "abd"));
-    }
-
-    #[test]
-    fn constant_time_eq_returns_false_for_different_lengths() {
-        assert!(!constant_time_eq("hello", "helloo"));
-        assert!(!constant_time_eq("", "a"));
-        assert!(!constant_time_eq("a", ""));
-    }
-
-    #[test]
-    fn protocol_error_client_messages_match_variants() {
-        assert_eq!(
-            IpcdError::Protocol("command bus full".to_owned()).client_message(),
-            "command bus full"
-        );
-        assert_eq!(
-            IpcdError::Protocol("query bus full".to_owned()).client_message(),
-            "query bus full"
-        );
-        assert_eq!(
-            IpcdError::Protocol("invalid progress rate".to_owned()).client_message(),
-            "invalid progress rate"
-        );
-        assert_eq!(
-            IpcdError::Serialization(
-                serde_json::from_str::<serde_json::Value>("{bad").unwrap_err()
-            )
-            .client_message(),
-            "invalid message format"
-        );
-        assert_eq!(IpcdError::ChannelClosed.client_message(), "service channel closed");
-        assert_eq!(IpcdError::InvalidMessage.client_message(), "invalid message format");
-    }
-
-    #[tokio::test]
-    async fn connection_guard_removes_id_on_drop() {
-        let id = uuid::Uuid::new_v4();
-        let active = Arc::new(Mutex::new(HashSet::new()));
-        active.lock().await.insert(id);
-
-        {
-            let _guard =
-                ConnectionGuard { active_connections: Arc::clone(&active), connection_id: id };
-            assert!(active.lock().await.contains(&id));
-        }
-
-        assert!(!active.lock().await.contains(&id));
-    }
-
-    #[test]
-    fn protocol_error_to_client_message_covers_all_variants() {
-        use protocol::ProtocolError;
-
-        assert_eq!(
-            protocol_error_to_client_message(&ProtocolError::InvalidErrorCode),
-            "invalid error code"
-        );
-        assert_eq!(
-            protocol_error_to_client_message(&ProtocolError::InvalidContextToken),
-            "invalid context token"
-        );
-        assert_eq!(
-            protocol_error_to_client_message(&ProtocolError::InvalidProgressRate),
-            "invalid progress rate"
-        );
-        assert_eq!(
-            protocol_error_to_client_message(&ProtocolError::CommandBusFull),
-            "command bus full"
-        );
-        assert_eq!(
-            protocol_error_to_client_message(&ProtocolError::CommandBusClosed),
-            "command bus closed"
-        );
-        assert_eq!(
-            protocol_error_to_client_message(&ProtocolError::QueryBusFull),
-            "query bus full"
-        );
-        assert_eq!(
-            protocol_error_to_client_message(&ProtocolError::QueryBusClosed),
-            "query bus closed"
-        );
-        assert_eq!(
-            protocol_error_to_client_message(&ProtocolError::QueryReplyClosed),
-            "query reply closed"
-        );
-        assert_eq!(
-            protocol_error_to_client_message(&ProtocolError::QueryStreamClosed),
-            "query stream closed"
-        );
-        assert_eq!(
-            protocol_error_to_client_message(&ProtocolError::RequestStreamClosed),
-            "request stream closed"
-        );
-        assert_eq!(
-            protocol_error_to_client_message(&ProtocolError::EventStreamClosed),
-            "event stream closed"
-        );
-        assert_eq!(
-            protocol_error_to_client_message(&ProtocolError::EventStreamOverflowed { skipped: 3 }),
-            "event stream overflowed, 3 events skipped"
-        );
-    }
 }

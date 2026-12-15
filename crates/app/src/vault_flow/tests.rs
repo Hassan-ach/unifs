@@ -9,6 +9,10 @@ use provider_api::{
 
 use super::*;
 use crate::objects::VaultStore;
+use crate::vault_create::ensure_empty_vault_location;
+use crate::vault_rebind::{restore_skipped_secondary, restore_target_credentials};
+use credstore::CredentialSlot;
+use types::VaultId;
 
 #[derive(Clone)]
 struct StaticListing {
