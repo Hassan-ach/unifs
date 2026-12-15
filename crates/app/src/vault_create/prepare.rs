@@ -145,7 +145,6 @@ fn root_node_record(created_at: Timestamp) -> NodeRecord {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_account_records(
     state: &mut CoreState,
     master: AccountId,

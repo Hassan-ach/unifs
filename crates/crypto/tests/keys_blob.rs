@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use crypto::{decode_keys_blob, encode_keys_blob, EnvelopeKeys, KeyPurpose, SecretKey};
 use types::KeyVersion;

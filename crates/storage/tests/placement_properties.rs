@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+#![allow(clippy::expect_used)]
 
 use proptest::prelude::*;
 use storage::{plan_placement, AccountCapacity, AccountSpace};

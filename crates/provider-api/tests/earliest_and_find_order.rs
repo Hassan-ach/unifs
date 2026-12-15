@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use provider_api::{earliest_objects, validate_find_result, Error, ObjectInfo, ProviderTimestamp};
 

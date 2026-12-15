@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used)]
 
 use crypto::{
     container_stored_size, segment_count, segment_plaintext_len, segments_covering,

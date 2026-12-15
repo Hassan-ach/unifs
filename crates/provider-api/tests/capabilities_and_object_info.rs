@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used)]
 
 use provider_api::{
     validate_capabilities, validate_display_identifier, validate_object_info, Capabilities, Error,

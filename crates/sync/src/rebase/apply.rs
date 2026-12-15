@@ -9,7 +9,6 @@ use crate::name::next_free_name;
 use super::tree::{PlannedNode, RemoteTouch, Tree};
 use super::{config_mask, RebaseConflict, RebaseConflictReason};
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_local(
     index: usize,
     operation: &VaultOp,

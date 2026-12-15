@@ -1,10 +1,4 @@
-#![allow(
-    dead_code,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing
-)]
+#![allow(dead_code, clippy::unwrap_used)]
 
 use provider_api::ObjectInfo;
 use types::{ProviderTimestamp, Timestamp, VaultRevision};

@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code)]
+#![allow(clippy::unwrap_used, dead_code)]
 
 use types::{EncryptionMode, KeyVersion, NodeId, NodeKind, NodeRecord, NodeStatus, Timestamp};
 

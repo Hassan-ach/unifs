@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use crypto::Error;
 use support::ErrorKindOf;
 use types::ErrorKind;

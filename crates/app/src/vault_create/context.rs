@@ -60,7 +60,6 @@ pub(crate) fn prepare_create_context(state: &mut CoreState) -> Result<CreateCont
     Ok(CreateContext { master, ordered_pending, vault_id, roles })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn publish_created(
     state: &mut CoreState,
     vault_id: VaultId,

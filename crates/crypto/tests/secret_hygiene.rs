@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used)]
 
 use crypto::{
     encode_keys_blob, EnvelopeKeys, Error, RecoveryKey, SecretBytes, SecretKey, VersionedKey,

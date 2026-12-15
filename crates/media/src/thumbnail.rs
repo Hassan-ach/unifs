@@ -62,7 +62,6 @@ pub fn render_thumbnail(bytes: &[u8], policy: &ThumbnailPolicy) -> Result<Thumbn
     encode_with_budget(flatten_alpha(image), policy)
 }
 
-#[allow(clippy::field_reassign_with_default)]
 fn decode_limits() -> Limits {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_SOURCE_EDGE);

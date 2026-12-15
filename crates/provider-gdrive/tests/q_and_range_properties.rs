@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
+#![allow(clippy::expect_used)]
 
 use proptest::prelude::*;
 use provider_gdrive::{parse_308_range, q_escape_literal};
