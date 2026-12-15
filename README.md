@@ -98,15 +98,20 @@ RUST_LOG=info cargo run -p daemon
 
 ## Testing and quality gate
 
+CI is split into focused jobs (fmt, daemon, cli, ipc, app, core, providers, security, coverage, dependency-rules). Locally you can run the same checks:
+
 ```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo nextest run --workspace --all-targets
-cargo deny check
-bash scripts/check-dependency-rules.sh
+make fmt-check
+make check-daemon
+make check-cli
+make check-ipc
+make check-app
+make check-core
+make check-providers
+make check-security
 ```
 
-`cargo audit` and `cargo llvm-cov --workspace --all-targets` are run before merging into `main`. CI runs on Linux and macOS (see `.github/workflows/ci.yml`). The `fuzz/` directory holds fuzzing targets excluded from the workspace.
+`make ci` runs the crate jobs in sequence. Coverage (`cargo llvm-cov`) and `cargo audit` run in CI before merging into `main`. Linux and macOS are both tested (see `.github/workflows/ci.yml`). The `fuzz/` directory holds fuzzing targets excluded from the workspace.
 
 ## Documentation
 

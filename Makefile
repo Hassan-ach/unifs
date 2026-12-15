@@ -76,7 +76,7 @@ install-daemon: build-daemon-release ## Install unifsd to $(PREFIX)/bin
 	install -m 0755 "$(DAEMON_BIN_PATH)" "$(DESTDIR)$(PREFIX)/bin/$(DAEMON_BIN)"
 	@echo "Installed $(DAEMON_BIN) to $(DESTDIR)$(PREFIX)/bin/$(DAEMON_BIN)"
 	@echo "Run: $(DAEMON_BIN) --help"
-	@echo "Config: UNIFS_DAEMON_ADDR, UNIFS_DAEMON_TOKEN, RUST_LOG"
+	@echo "Config: UNIFS_SOCKET, UNIFS_DAEMON_TOKEN, RUST_LOG"
 
 uninstall: ## Remove unifsd from PREFIX/bin
 	rm -f "$(DESTDIR)$(PREFIX)/bin/$(DAEMON_BIN)"
@@ -92,28 +92,41 @@ test-all: ## Run all workspace tests
 	$(CARGO) test --workspace
 
 test-daemon: ## Run daemon crate tests
-	$(CARGO) test -p daemon
+	$(CARGO) test -p daemon --all-targets
+
+test-cli: ## Run CLI crate tests
+	$(CARGO) test -p ui-cli --all-targets
 
 test-ipc: ## Run IPC crate tests
-	$(CARGO) test -p ipc
+	$(CARGO) test -p ipc --all-targets
 
-test-protocol: ## Run protocol crate tests
-	$(CARGO) test -p protocol
+test-app: ## Run app crate tests
+	$(CARGO) test -p app --all-targets --features testkit/test-util
+
+test-core: ## Run core library crate tests
+	$(CARGO) test -p types -p protocol -p support -p crypto -p db -p vault -p storage -p sync -p vfs -p media --all-targets
+
+test-providers: ## Run provider crate tests
+	$(CARGO) test -p provider-api -p provider-local -p provider-gdrive -p oauth-kit -p credstore -p testkit --all-targets --features testkit/test-util
 
 # ---------------------------------------------------------------------------
 # Lint / clippy targets
 # ---------------------------------------------------------------------------
 
-clippy: clippy-daemon clippy-ipc clippy-protocol ## Run clippy on all workspace crates (-D warnings)
+clippy: ## Run clippy on the whole workspace
+	$(CARGO) clippy --workspace --all-targets -- -D warnings
 
-clippy-daemon: ## Run clippy on daemon crate
-	$(CARGO) clippy -p daemon -- -D warnings
+clippy-daemon: ## Run clippy on daemon
+	$(CARGO) clippy -p daemon --all-targets -- -D warnings
 
-clippy-ipc: ## Run clippy on ipc crate
-	$(CARGO) clippy -p ipc -- -D warnings
+clippy-cli: ## Run clippy on CLI
+	$(CARGO) clippy -p ui-cli --all-targets -- -D warnings
 
-clippy-protocol: ## Run clippy on protocol crate
-	$(CARGO) clippy -p protocol -- -D warnings
+clippy-ipc: ## Run clippy on IPC
+	$(CARGO) clippy -p ipc --all-targets -- -D warnings
+
+clippy-app: ## Run clippy on app
+	$(CARGO) clippy -p app --all-targets --features testkit/test-util -- -D warnings
 
 # ---------------------------------------------------------------------------
 # Format targets
@@ -123,17 +136,35 @@ fmt: ## Format all workspace code
 	$(CARGO) fmt --all
 
 fmt-check: ## Check formatting without applying changes
-	$(CARGO) fmt --all -- --check
+	bash scripts/ci/fmt.sh
 
 # ---------------------------------------------------------------------------
-# Check targets
+# Check targets (same clippy + tests as CI jobs)
 # ---------------------------------------------------------------------------
 
-check: ## Check all workspace crates compile (no codegen)
+check: ## Compile the workspace without codegen
 	$(CARGO) check --workspace
 
-check-daemon: ## Check daemon crate compiles
-	$(CARGO) check -p daemon
+check-daemon: ## Clippy and test the daemon (CI daemon job)
+	bash scripts/ci/check-crate.sh daemon
+
+check-cli: ## Clippy and test the CLI (CI cli job)
+	bash scripts/ci/check-crate.sh ui-cli
+
+check-ipc: ## Clippy and test IPC (CI ipc job)
+	bash scripts/ci/check-crate.sh ipc
+
+check-app: ## Clippy and test app (CI app job)
+	bash scripts/ci/check-crate.sh --features testkit/test-util app
+
+check-core: ## Clippy and test core libraries (CI core job)
+	bash scripts/ci/check-crate.sh types protocol support crypto db vault storage sync vfs media
+
+check-providers: ## Clippy and test providers (CI providers job)
+	bash scripts/ci/check-crate.sh --features testkit/test-util provider-api provider-local provider-gdrive oauth-kit credstore testkit
+
+check-security: ## cargo deny and cargo audit (CI security job)
+	bash scripts/ci/security.sh
 
 # ---------------------------------------------------------------------------
 # Run targets
@@ -147,7 +178,7 @@ run-daemon-release: build-daemon-release ## Run the unifs daemon (release profil
 
 run-daemon-env: ## Run daemon with example environment variables
 	UNIFS_DAEMON_TOKEN=dev-token \
-	UNIFS_DAEMON_ADDR=127.0.0.1:8765 \
+	UNIFS_SOCKET=/tmp/unifs.sock \
 	RUST_LOG=debug \
 	$(DAEMON_BIN_PATH)
 
@@ -170,13 +201,14 @@ clean-daemon: ## Clean daemon crate artifacts only
 
 dev: fmt-check clippy test build-daemon ## Full dev workflow: fmt, clippy, test, build
 
-ci: fmt-check clippy test-all ## CI workflow: fmt check, clippy, all tests
+ci: fmt-check check-daemon check-cli check-ipc check-app check-core check-providers ## Local stand-in for the split CI jobs
 
 release: build-release ## Build release profile for all crates
 
 .PHONY: all help build build-release build-daemon build-daemon-release \
         install install-daemon uninstall \
-        test test-all test-daemon test-ipc test-protocol \
-        clippy clippy-daemon clippy-ipc clippy-protocol \
+        test test-all test-daemon test-cli test-ipc test-app test-core test-providers \
+        clippy clippy-daemon clippy-cli clippy-ipc clippy-app \
         fmt fmt-check clean run-daemon run-daemon-release run-daemon-env \
-        clean-daemon dev ci release check check-daemon
+        clean-daemon dev ci release check \
+        check-daemon check-cli check-ipc check-app check-core check-providers check-security
