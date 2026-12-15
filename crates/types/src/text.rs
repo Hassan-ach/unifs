@@ -12,11 +12,6 @@ pub fn normalize_nfc(s: &str) -> String {
     s.nfc().collect()
 }
 
-/// Unicode case fold followed by NFC normalization.
-///
-/// Rust's `str::to_casefold` is not stable, so the identifiers that
-/// commonly break simple lowercase comparison (German sharp s and Greek
-/// sigma) are folded explicitly before the rest is lowercased.
 #[must_use]
 pub fn casefold(s: &str) -> String {
     let mut out = String::with_capacity(s.len());

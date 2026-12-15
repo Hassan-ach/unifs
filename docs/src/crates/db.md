@@ -13,7 +13,7 @@ Two flavors share one API: a cloud database (`Database::open`, `Database::open_i
 - Depends on [`types`](types.md) for identifiers, records, `VaultOp`, revisions and `ErrorKind`, and on [`support`](support.md) for the `ErrorKindOf` trait. External dependencies: `rusqlite` (bundled SQLite), `rusqlite_migration`, `serde`, `ciborium`, `thiserror`. `proptest` is a dev-dependency only.
 - [`app`](app.md) is the only crate that depends on it. `app` opens the database in `crates/app/src/builder/mod.rs::open_database`, applies change records in `crates/app/src/commit.rs::apply_record`, and adapts it to the storage ports in `crates/app/src/storage_adapters/db_ports.rs`.
 - [`vault`](vault.md), [`sync`](sync.md) and [`storage`](storage.md) do not depend on `db`. The projection is fed from `vault` and `sync` output by `app`, not by those crates.
-- `scripts/check-dependency-rules.sh` lists `db` in `ENGINE`: it must not depend on [`provider-gdrive`](provider-gdrive.md) or [`provider-local`](provider-local.md), and [`ui-gpui`](ui-gpui.md) must not depend on it.
+- `scripts/check-dependency-rules.sh` lists `db` in `ENGINE`: it must not depend on [`provider-gdrive`](provider-gdrive.md) or [`provider-local`](provider-local.md), and [`ui-gpui`](ui-cli.md) must not depend on it.
 - It exists so that the expensive-to-recompute vault state has one durable, queryable copy with schema enforced by SQLite.
 
 <!-- dependency-graph -->

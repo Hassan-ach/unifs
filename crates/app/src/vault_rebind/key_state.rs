@@ -1,4 +1,3 @@
-//! Credential-rebind helpers shared by vault creation and rebuild.
 use credstore::{CredentialSlot, SecretBytes};
 use types::VaultId;
 

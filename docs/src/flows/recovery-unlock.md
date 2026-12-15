@@ -47,7 +47,7 @@ It shows a recovery unlock, the wrong-key, missing-copy and stale-copy failures,
 ```mermaid
 sequenceDiagram
     participant U as User
-    participant UI as ui-gpui
+    participant UI as ui-cli
     participant A as app
     participant C as crypto
     participant P as provider
@@ -99,7 +99,7 @@ A failure after the envelope is published changes the password even though the c
 ## Links
 
 - Concepts: [Recovery keys](../concepts/recovery-keys.md), [Key hierarchy](../concepts/key-hierarchy.md), [Vault lifecycle](../concepts/vault-lifecycle.md), [Master Vault](../concepts/master-vault.md), [Operation journals](../concepts/operation-journals.md), [UI and core message bus](../concepts/ui-bus.md), [Error model](../concepts/error-model.md).
-- Crates: [ui-gpui](../crates/ui-gpui.md), [protocol](../crates/protocol.md), [app](../crates/app.md), [crypto](../crates/crypto.md), [provider-gdrive](../crates/provider-gdrive.md), [sync](../crates/sync.md), [vault](../crates/vault.md), [db](../crates/db.md), [credstore](../crates/credstore.md).
+- Crates: [ui-gpui](../crates/ui-cli.md), [protocol](../crates/protocol.md), [app](../crates/app.md), [crypto](../crates/crypto.md), [provider-gdrive](../crates/provider-gdrive.md), [sync](../crates/sync.md), [vault](../crates/vault.md), [db](../crates/db.md), [credstore](../crates/credstore.md).
 - Architecture: [Architecture](../architecture.md), [Runtime](../runtime.md), [Data layout](../data-layout.md), [Glossary](../glossary.md).
 - Rustdoc: [`RecoveryKey`](../api/crypto/struct.RecoveryKey.html), [`derive_recovery_lookup`](../api/crypto/fn.derive_recovery_lookup.html), [`open_recovery_copy`](../api/crypto/fn.open_recovery_copy.html), [`seal_recovery_copy`](../api/crypto/fn.seal_recovery_copy.html), [`seal_envelope`](../api/crypto/fn.seal_envelope.html), [`RecoveryReplacementJournal`](../api/crypto/struct.RecoveryReplacementJournal.html), [`RecoveryKeySet`](../api/protocol/struct.RecoveryKeySet.html), [`RecoveryStatusChanged`](../api/protocol/struct.RecoveryStatusChanged.html), [`CommandResult`](../api/protocol/enum.CommandResult.html), [`UnlockMethod`](../api/protocol/enum.UnlockMethod.html), [`Database`](../api/db/struct.Database.html).
 

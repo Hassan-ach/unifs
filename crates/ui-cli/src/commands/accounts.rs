@@ -25,9 +25,8 @@ fn account_role_label(role: types::AccountRole) -> &'static str {
     }
 }
 
-/// List connected accounts.
 pub fn handle(core: &CoreHandle) -> Result<(), String> {
-    let handle = backend::query_accounts(core).map_err(|e| e.code().to_owned())?;
+    let handle = backend::query_accounts(core).map_err(|e| e.to_string())?;
     let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
         return Err("accounts query timed out".to_owned());
     };

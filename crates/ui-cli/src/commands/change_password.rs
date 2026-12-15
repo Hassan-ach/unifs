@@ -4,11 +4,10 @@ use protocol::CoreHandle;
 use protocol::RequestEvent;
 use std::time::Duration;
 
-/// Change the vault password.
 pub fn handle(core: &CoreHandle, current: &str, new: &str) -> Result<(), String> {
     let handle = backend::submit_change_password(core, current.to_owned(), new.to_owned())
-        .map_err(|e| e.code().to_owned())?;
-    let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
+        .map_err(|e| e.to_string())?;
+    let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(60)) else {
         return Err("change-password timed out".to_owned());
     };
     print_command_result(event)?;

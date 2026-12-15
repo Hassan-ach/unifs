@@ -57,6 +57,13 @@ already_unverified() {
   return 1
 }
 
+for i in "${!PACKAGES[@]}"; do
+  if ! tree="$(cargo tree -p "${SPECS[$i]}" --edges normal 2>&1)"; then
+    UNVERIFIED+=("${PACKAGES[$i]}")
+    fail "cannot verify \`${PACKAGES[$i]}\` (cargo tree failed): $tree"
+  fi
+done
+
 has_dependency() {
   local from="$1"
   local to="$2"
@@ -87,7 +94,6 @@ direct_workspace_deps() {
   ' <<<"$METADATA_JSON"
 }
 
-UI_CRATES=(ui-gpui)
 PROVIDER_IMPL=(provider-gdrive provider-local)
 ENGINE=(
   types
@@ -104,32 +110,6 @@ ENGINE=(
   sync
   vfs
 )
-
-for pkg in "${PACKAGES[@]}"; do
-  [[ "$pkg" == "desktop" ]] && continue
-  for ui in "${UI_CRATES[@]}"; do
-    if has_dependency "$pkg" "$ui"; then
-      fail "rule 1 — \`$pkg\` must not depend on \`$ui\` (UI isolation)"
-    fi
-  done
-done
-
-for ui in "${UI_CRATES[@]}"; do
-
-  has_package "$ui" || continue
-  deps=()
-  while IFS= read -r dep; do
-    dep="${dep%$'\r'}"
-    [[ -z "$dep" ]] && continue
-    deps+=("$dep")
-  done < <(direct_workspace_deps "$ui")
-
-  for dep in ${deps[@]+"${deps[@]}"}; do
-    if [[ "$dep" != "protocol" && "$dep" != "types" ]]; then
-      fail "rule 2 — \`$ui\` has forbidden workspace dependency \`$dep\`"
-    fi
-  done
-done
 
 for eng in "${ENGINE[@]}"; do
   has_package "$eng" || continue

@@ -121,13 +121,13 @@ Creation and rotation set the flag to false before their first destructive step.
 | Lookup and copy-key derivation | [`crates/crypto/src/key_schedule.rs`](../crates/crypto.md) |
 | Recovery copy seal and open | [`crates/crypto/src/recovery_copy.rs`](../crates/crypto.md) |
 | Replacement journal and crash decisions | [`crates/crypto/src/journal.rs`](../crates/crypto.md) |
-| Create, regenerate, confirm, recovery unlock | [`crates/app/src/vault_recovery.rs`](../crates/app.md) |
+| Create, regenerate, confirm, recovery unlock | [`crates/app/src/vault_recovery/`](../crates/app.md) |
 | Initial five copies and local lookup list | [`crates/app/src/vault_create.rs`](../crates/app.md) |
 | Unlock command and rebuild | [`crates/app/src/vault_flow.rs`](../crates/app.md) |
 | Object listing and lookup | [`crates/app/src/objects.rs`](../crates/app.md) |
 | Lookup list and acknowledgment table | [`crates/db/src/database/vault_meta.rs`](../crates/db.md) |
 | Protocol command and result types | [`crates/protocol/src/secret.rs`](../crates/protocol.md), [`crates/protocol/src/dto.rs`](../crates/protocol.md) |
-| Dialog state and confirmation intent | [`crates/ui-gpui/src/recovery_keys.rs`](../crates/ui-gpui.md), [`crates/ui-gpui/src/shell/commands.rs`](../crates/ui-gpui.md) |
+| Dialog state and confirmation intent | [`crates/ui-gpui/src/recovery_keys.rs`](../crates/ui-cli.md), [`crates/ui-gpui/src/shell/commands.rs`](../crates/ui-cli.md) |
 
 Rustdoc: [`RecoveryKey`](../api/crypto/struct.RecoveryKey.html), [`derive_recovery_lookup`](../api/crypto/fn.derive_recovery_lookup.html), [`derive_recovery_copy_key`](../api/crypto/fn.derive_recovery_copy_key.html), [`seal_recovery_copy`](../api/crypto/fn.seal_recovery_copy.html), [`open_recovery_copy`](../api/crypto/fn.open_recovery_copy.html), [`recovery_checksum`](../api/crypto/fn.recovery_checksum.html), [`RecoveryKeySet`](../api/protocol/struct.RecoveryKeySet.html), [`RecoveryStatusReport`](../api/protocol/struct.RecoveryStatusReport.html), [`RecoveryReplacementJournal`](../api/crypto/struct.RecoveryReplacementJournal.html).
 

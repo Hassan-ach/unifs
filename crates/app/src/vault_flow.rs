@@ -2,20 +2,12 @@ use crate::error::AppError;
 use crate::objects::VaultStore;
 use crate::state::CoreState;
 use crate::vault_common::emit_recovery;
-#[cfg(test)]
-use crate::vault_create::ensure_empty_vault_location;
 use crate::vault_create::{prepare_create_context, prepare_fresh_vault, publish_created};
 use crate::vault_rebind::RebindSession;
-#[cfg(test)]
-use crate::vault_rebind::{restore_skipped_secondary, restore_target_credentials};
 use crate::vault_rebuild::{begin_rebuild, discover_envelope, prepare_rebuild, publish_rebuilt};
 use crate::vault_recovery::prepare_recovery_unlock;
-#[cfg(test)]
-use credstore::CredentialSlot;
 use crypto::EnvelopeKeys;
 use protocol::{CommandResult, RecoveryKeySet, UnlockMethod};
-#[cfg(test)]
-use types::VaultId;
 use types::{EncryptionMode, EnvelopeRevision};
 
 pub(crate) async fn create(

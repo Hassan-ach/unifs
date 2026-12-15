@@ -1,9 +1,3 @@
-//! Dev-only at-rest storage: one encrypted UNFC container per file object.
-//!
-//! The key is generated on first use and kept in the dev data directory. It is
-//! never the vault key and is never logged. Object writers use atomic rename so
-//! a crash cannot leave a half-written container at the final path.
-
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -135,7 +129,6 @@ impl ObjectStore {
         decrypt_container(&self.key, &stored).map_err(|_| Error::internal())
     }
 
-    /// Decrypts only the segments covering the requested plaintext range.
     pub(crate) fn read_range(
         &self,
         id: &ProviderObjectId,

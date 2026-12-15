@@ -8,7 +8,7 @@ pub(crate) fn build_app(
     let clock = Arc::new(build_manual_clock(crate::common::START_MS).expect("clock"));
     let files = Arc::new(crate::common::MemoryFiles::new());
     let browser = Arc::new(crate::common::RecordingBrowser::new());
-    let mut builder = UnifsAppBuilder::new()
+    let mut builder = UnifsAppBuilder::in_memory()
         .with_config(crate::common::test_config())
         .with_database_path(Some(path))
         .with_clock(Arc::clone(&clock) as Arc<dyn Clock>)

@@ -9,81 +9,171 @@ on:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  RUST_TOOLCHAIN: "1.97.1"
 
 jobs:
-  checks:
-    name: ${{ matrix.os }}
+  fmt:
+    name: fmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: bash scripts/ci/fmt.sh
+
+  daemon:
+    name: daemon (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            cargo_exclude: ""
-          - os: macos-latest
-            # gpui-pre-macos uses an unstable std API without a feature gate,
-            # so the gpui-dependent crates cannot build on macOS on any toolchain.
-            cargo_exclude: "--exclude ui-gpui --exclude desktop"
-          - os: windows-latest
-            cargo_exclude: ""
-
+        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Linux system libraries
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.97.1
-          components: rustfmt, clippy, llvm-tools-preview
-
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
       - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@nextest
+      - run: cargo fetch --locked
+      - run: bash scripts/ci/check-crate.sh daemon
 
-      - name: cargo fetch
-        run: cargo fetch --locked
+  cli:
+    name: cli (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@nextest
+      - run: cargo fetch --locked
+      - run: bash scripts/ci/check-crate.sh ui-cli
 
-      - name: cargo fmt
-        run: cargo fmt --all -- --check
+  ipc:
+    name: ipc (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@nextest
+      - run: cargo fetch --locked
+      - run: bash scripts/ci/check-crate.sh ipc
 
-      - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cargo-llvm-cov
+  app:
+    name: app (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@nextest
+      - run: cargo fetch --locked
+      - run: bash scripts/ci/check-crate.sh --features testkit/test-util app
 
-      - name: cargo llvm-cov
-        run: cargo llvm-cov --workspace --all-targets ${{ matrix.cargo_exclude }} --features testkit/test-util --lcov --output-path lcov.info
+  core:
+    name: core (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@nextest
+      - run: cargo fetch --locked
+      - run: bash scripts/ci/check-crate.sh types protocol support crypto db vault storage sync vfs media
 
-      - name: cargo clean coverage artifacts
-        run: cargo clean --target-dir target/llvm-cov-target
+  providers:
+    name: providers (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@nextest
+      - run: cargo fetch --locked
+      - run: bash scripts/ci/check-crate.sh --features testkit/test-util provider-api provider-local provider-gdrive oauth-kit credstore testkit
 
-      - name: cargo clippy
-        run: cargo clippy --workspace --all-targets ${{ matrix.cargo_exclude }} -- -D warnings
-
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@nextest
-
-      - name: cargo nextest
-        run: cargo nextest run --workspace --all-targets ${{ matrix.cargo_exclude }} --features testkit/test-util
-
+  security:
+    name: security
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fetch --locked
       - name: Install cargo-deny
         run: cargo install cargo-deny --locked
-
-      - name: cargo deny
-        run: cargo deny check
-
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
+      - run: bash scripts/ci/security.sh
 
-      - name: cargo audit
-        run: cargo audit --db "${{ runner.temp }}/cargo-audit-advisory-db"
-
-      - name: Dependency rules
-        run: bash scripts/check-dependency-rules.sh
-
-      - name: Upload coverage artifact
-        if: matrix.os == 'ubuntu-latest'
-        uses: actions/upload-artifact@v4
+  coverage:
+    name: coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - run: cargo fetch --locked
+      - run: cargo llvm-cov --workspace --all-targets --features testkit/test-util --lcov --output-path lcov.info
+      - uses: actions/upload-artifact@v4
         with:
           name: lcov
           path: lcov.info
+
+  dependency-rules:
+    name: dependency-rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fetch --locked
+      - run: bash scripts/check-dependency-rules.sh

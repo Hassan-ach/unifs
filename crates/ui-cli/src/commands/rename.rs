@@ -6,12 +6,11 @@ use protocol::CoreHandle;
 use protocol::RequestEvent;
 use std::time::Duration;
 
-/// Rename a node.
 pub fn handle(core: &CoreHandle, old_name: &str, new_name: &str) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let node_id = resolve_node(core, root_node_id(), old_name)?;
-    let handle = backend::submit_rename(core, node_id, new_name.to_owned())
-        .map_err(|e| e.code().to_owned())?;
+    let handle =
+        backend::submit_rename(core, node_id, new_name.to_owned()).map_err(|e| e.to_string())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
         return Err(
             "rename timed out. Make sure the vault is unlocked (run 'unifs-cli session-state' to check)."

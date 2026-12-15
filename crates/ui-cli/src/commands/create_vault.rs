@@ -5,7 +5,6 @@ use protocol::RequestEvent;
 use std::time::Duration;
 use types::EncryptionMode;
 
-/// Create a vault.
 pub fn handle(core: &CoreHandle, password: &str, encryption: &str) -> Result<(), String> {
     let mode = match encryption {
         "encrypted" => EncryptionMode::Encrypted,
@@ -14,8 +13,8 @@ pub fn handle(core: &CoreHandle, password: &str, encryption: &str) -> Result<(),
             return Err(format!("invalid --encryption '{other}' (use 'encrypted' or 'plain')"))
         }
     };
-    let handle = backend::submit_create_vault(core, password.to_owned(), mode)
-        .map_err(|e| e.code().to_owned())?;
+    let handle =
+        backend::submit_create_vault(core, password.to_owned(), mode).map_err(|e| e.to_string())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
         return Err("create-vault timed out".to_owned());
     };

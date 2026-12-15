@@ -41,7 +41,7 @@ It shows a password unlock, the missing-envelope and wrong-password failures, an
 ```mermaid
 sequenceDiagram
     participant U as User
-    participant UI as ui-gpui
+    participant UI as ui-cli
     participant A as app
     participant C as crypto
     participant P as provider
@@ -97,7 +97,7 @@ A wrong password and a tampered envelope both fail authentication. Only the disc
 ## Links
 
 - Concepts: [UI and core message bus](../concepts/ui-bus.md), [Key hierarchy](../concepts/key-hierarchy.md), [Vault lifecycle](../concepts/vault-lifecycle.md), [Master Vault](../concepts/master-vault.md), [Sync protocol](../concepts/sync-protocol.md), [Local projection](../concepts/local-projection.md), [Integrity verification](../concepts/integrity.md), [Error model](../concepts/error-model.md).
-- Crates: [ui-gpui](../crates/ui-gpui.md), [protocol](../crates/protocol.md), [app](../crates/app.md), [provider-gdrive](../crates/provider-gdrive.md), [crypto](../crates/crypto.md), [sync](../crates/sync.md), [vault](../crates/vault.md), [db](../crates/db.md), [credstore](../crates/credstore.md).
+- Crates: [ui-gpui](../crates/ui-cli.md), [protocol](../crates/protocol.md), [app](../crates/app.md), [provider-gdrive](../crates/provider-gdrive.md), [crypto](../crates/crypto.md), [sync](../crates/sync.md), [vault](../crates/vault.md), [db](../crates/db.md), [credstore](../crates/credstore.md).
 - Architecture: [Architecture](../architecture.md), [Runtime](../runtime.md), [Data layout](../data-layout.md), [Glossary](../glossary.md).
 - Rustdoc: [`Command`](../api/protocol/enum.Command.html), [`CommandResult`](../api/protocol/enum.CommandResult.html), [`UnlockMethod`](../api/protocol/enum.UnlockMethod.html), [`GlobalEvent`](../api/protocol/enum.GlobalEvent.html), [`open_envelope`](../api/crypto/fn.open_envelope.html), [`EnvelopeKeys`](../api/crypto/struct.EnvelopeKeys.html), [`EnvelopeObjectName`](../api/vault/struct.EnvelopeObjectName.html), [`select_envelope`](../api/sync/fn.select_envelope.html), [`select_revision_winner`](../api/sync/fn.select_revision_winner.html), [`replay`](../api/vault/fn.replay.html), [`Database`](../api/db/struct.Database.html).
 

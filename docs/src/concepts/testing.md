@@ -156,7 +156,7 @@ The release guard is `crates/desktop/src/main.rs:3-4`: `dev-local-provider` toge
 | Deterministic clock and RNG | `crates/support/src/test_util.rs` | [support](../crates/support.md) |
 | Fault injection and fake provider | `crates/provider-local/src/faults.rs`, `factory/` | [provider-local](../crates/provider-local.md) |
 | App harness and memory ports | `crates/app/tests/common/mod.rs`, `crates/app/tests/support/` | [app](../crates/app.md) |
-| UI fakes | `crates/ui-gpui/src/testing.rs` | [ui-gpui](../crates/ui-gpui.md) |
+| UI fakes | `crates/ui-gpui/src/testing.rs` | [ui-gpui](../crates/ui-cli.md) |
 | Golden fixtures | `crates/*/tests/fixtures/` | Crate pages |
 | Fuzz targets | `fuzz/fuzz_targets/` | — |
 

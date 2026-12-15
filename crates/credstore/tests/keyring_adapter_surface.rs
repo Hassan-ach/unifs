@@ -1,8 +1,4 @@
-#![cfg(all(
-    feature = "os-keyring",
-    any(target_os = "linux", target_os = "macos", target_os = "windows")
-))]
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg(all(feature = "os-keyring", any(target_os = "linux", target_os = "macos")))]
 
 use std::sync::Arc;
 

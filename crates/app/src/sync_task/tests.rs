@@ -293,14 +293,11 @@ async fn sync_task_does_not_overlap_slow_polls() {
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let task = tokio::spawn(run(state, Handle::current(), shutdown_rx));
 
-    // Wait long enough for multiple 50ms intervals, but less than 2 sequential 250ms polls.
     tokio::time::sleep(Duration::from_millis(180)).await;
     let _ = shutdown_tx.send(true);
     let _ = task.await;
-    // Give any detached/overlapping tasks a moment if they were spawned.
     tokio::time::sleep(Duration::from_millis(60)).await;
 
-    // Each poll_once lists vault_location twice (change_records + snapshots).
     assert_eq!(calls.load(Ordering::SeqCst), 2, "polls must not overlap or queue behind slow poll");
     std::fs::remove_dir_all(&root).ok();
 }

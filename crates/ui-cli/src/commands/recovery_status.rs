@@ -3,9 +3,8 @@ use protocol::CoreHandle;
 use protocol::QueryResult;
 use std::time::Duration;
 
-/// Get recovery key status.
 pub fn handle(core: &CoreHandle) -> Result<(), String> {
-    let handle = backend::query_recovery_status(core).map_err(|e| e.code().to_owned())?;
+    let handle = backend::query_recovery_status(core).map_err(|e| e.to_string())?;
     let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
         return Err("recovery-status query timed out".to_owned());
     };

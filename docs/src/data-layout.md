@@ -43,13 +43,12 @@ flowchart LR
 
 ### Configuration and data directories
 
-`desktop` builds the configuration path and the data directory from the compiled `RuntimeProfile` (`Cloud` or `LocalDevelopment`) and the platform roots in `crates/desktop/src/profile.rs`.
+The daemon uses the configuration path and data directory from `app::config_file` and the platform roots.
 
 | Platform | Cloud config | Cloud data | Dev config | Dev data |
 | --- | --- | --- | --- | --- |
 | Linux and other non-Windows, non-macOS | `$XDG_CONFIG_HOME/unifs/config.toml`, else `~/.config/unifs/config.toml` | `$XDG_DATA_HOME/unifs`, else `~/.local/share/unifs` | `$XDG_CONFIG_HOME/unifs-dev/config.toml` | `$XDG_DATA_HOME/unifs-dev` |
 | macOS | `~/Library/Application Support/Unifs/config.toml` | `~/Library/Application Support/Unifs` | `~/Library/Application Support/UnifsDev/config.toml` | `~/Library/Application Support/UnifsDev` |
-| Windows | `%APPDATA%\Unifs\config.toml` | `%LOCALAPPDATA%\Unifs`, else `%APPDATA%\Unifs` | `%APPDATA%\UnifsDev\config.toml` | `%LOCALAPPDATA%\UnifsDev` |
 
 When the platform root is unavailable, the data directory falls back to `<temp>/unifs` or `<temp>/unifs-dev`, and the config directory to the relative names `unifs` or `unifs-dev`. On macOS the config file and the data directory share `~/Library/Application Support/Unifs`.
 
@@ -96,8 +95,8 @@ The key blob is written after vault creation, rebuild, password change and rotat
 
 | Aspect | Cloud profile | Dev local profile |
 | --- | --- | --- |
-| Data directory name | `unifs` (`Unifs` on macOS and Windows) | `unifs-dev` (`UnifsDev` on macOS and Windows) |
-| Config file | `<config root>/unifs/config.toml` (`Unifs` on macOS and Windows) | `<config root>/unifs-dev/config.toml` (`UnifsDev` on macOS and Windows) |
+| Data directory name | `unifs` (`Unifs` on macOS) | `unifs-dev` (`UnifsDev` on macOS) |
+| Config file | `<config root>/unifs/config.toml` (`Unifs` on macOS) | `<config root>/unifs-dev/config.toml` (`UnifsDev` on macOS) |
 | Selected by | absence of `dev-local-provider` | build feature `dev-local-provider`, refused in release builds |
 | Provider | Google Drive | `provider-local` mock factory |
 | Database flavor | `Database::open`, `accounts.provider = 'gdrive'` | `Database::open_local`, `accounts.provider = 'local'` |

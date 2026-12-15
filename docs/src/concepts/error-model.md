@@ -180,11 +180,11 @@ Startup failures use `catalog::message_for_parts(code, kind)` through `fatal::de
 | `crates/media/src/error.rs` | Format, frame and thumbnail failures | [media](../crates/media.md) |
 | `crates/protocol/src/error.rs` | `ErrorCode`, `ContextToken`, `ErrorContext`, `ErrorDto`, `ProtocolError` | [protocol](../crates/protocol.md) |
 | `crates/app/src/error.rs` | `AppError`, engine forwarding, `to_dto` | [app](../crates/app.md) |
-| `crates/ui-gpui/src/state/bus.rs` | `Failure::Ui` and `Failure::Bus` | [ui-gpui](../crates/ui-gpui.md) |
-| `crates/ui-gpui/src/catalog.rs` | Exact codes, namespaces, kind fallbacks | [ui-gpui](../crates/ui-gpui.md) |
-| `crates/ui-gpui/src/error.rs` | The three UI port errors | [ui-gpui](../crates/ui-gpui.md) |
-| `crates/ui-gpui/src/fatal.rs` | Startup text, code display, fatal window | [ui-gpui](../crates/ui-gpui.md) |
-| `crates/desktop/src/main.rs` | Startup failure rendering and exit status | [desktop](../crates/desktop.md) |
+| `crates/ui-gpui/src/state/bus.rs` | `Failure::Ui` and `Failure::Bus` | [ui-gpui](../crates/ui-cli.md) |
+| `crates/ui-gpui/src/catalog.rs` | Exact codes, namespaces, kind fallbacks | [ui-gpui](../crates/ui-cli.md) |
+| `crates/ui-gpui/src/error.rs` | The three UI port errors | [ui-gpui](../crates/ui-cli.md) |
+| `crates/ui-gpui/src/fatal.rs` | Startup text, code display, fatal window | [ui-gpui](../crates/ui-cli.md) |
+| `crates/desktop/src/main.rs` | Startup failure rendering and exit status | [desktop](../architecture.md) |
 
 Rustdoc: [`ErrorKind`](../api/types/enum.ErrorKind.html), [`ErrorCode`](../api/protocol/struct.ErrorCode.html), [`ErrorContext`](../api/protocol/struct.ErrorContext.html), [`ErrorDto`](../api/protocol/struct.ErrorDto.html), [`ProtocolError`](../api/protocol/enum.ProtocolError.html), [`AppError`](../api/app/enum.AppError.html), [`RetryAction`](../api/support/enum.RetryAction.html), [`message_for`](../api/ui_gpui/catalog/fn.message_for.html), [`message_for_parts`](../api/ui_gpui/catalog/fn.message_for_parts.html), [`FatalSurface`](../api/ui_gpui/fatal/struct.FatalSurface.html).
 

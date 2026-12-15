@@ -4,10 +4,9 @@ use protocol::CoreHandle;
 use protocol::RequestEvent;
 use std::time::Duration;
 
-/// Unlock a vault.
 pub fn handle(core: &CoreHandle, password: &str) -> Result<(), String> {
     let handle =
-        backend::submit_unlock_vault(core, password.to_owned()).map_err(|e| e.code().to_owned())?;
+        backend::submit_unlock_vault(core, password.to_owned()).map_err(|e| e.to_string())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
         return Err("unlock-vault timed out".to_owned());
     };

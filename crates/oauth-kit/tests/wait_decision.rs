@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::panic)]
 
 use oauth_kit::{
     CallbackOutcome, RequestOutcome, Response, SecretValue, WaitEvent, WaitMachine, WaitOutcome,

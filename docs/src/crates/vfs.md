@@ -12,7 +12,7 @@ It does not apply those operations, persist them, allocate node ids or timestamp
 
 [`app`](app.md) is the only crate that depends on `vfs`. Each file command rebuilds a tree from `Database::nodes()` in `crates/app/src/files/mod.rs::tree`, asks the tree for operations, and commits them with `app::commit::commit_ops` (`crates/app/src/files/mutations.rs`). Because the crate has no I/O, a file command can be tested with plain records and a fixed clock.
 
-[`sync`](sync.md) reads records through [`vault`](vault.md) and lists them through [`provider-api`](provider-api.md); [`ui-gpui`](ui-gpui.md) only receives protocol messages.
+[`sync`](sync.md) reads records through [`vault`](vault.md) and lists them through [`provider-api`](provider-api.md); [`ui-gpui`](ui-cli.md) only receives protocol messages.
 
 <!-- dependency-graph -->
 

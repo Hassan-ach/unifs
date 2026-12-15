@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
+#![allow(clippy::expect_used)]
 
 use support::Clock;
 use testkit::{build_manual_clock, clock_advance, clock_set};

@@ -2,13 +2,13 @@
 
 ## Purpose
 
-`app` is the core runtime of Unifs. It builds the tokio runtime, the bus endpoints, `CoreState` and the background sync task, and it implements every command and query behind the bus. It does not implement crypto, container, placement or vault-format algorithms itself: those live in the engine crates it calls. It is not a UI, not a provider adapter, and not a composition root; `desktop` and `ui-cli` start it, and neither `ui-gpui` nor `ui-cli` links it.
+`app` is the core runtime of Unifs. It builds the tokio runtime, the bus endpoints, `CoreState` and the background sync task, and it implements every command and query behind the bus. It does not implement crypto, container, placement or vault-format algorithms itself: those live in the engine crates it calls. It is not a UI, not a provider adapter, and not a composition root; `daemon` starts it.
 
 ## Position in the workspace
 
 - Depends on every engine crate ([`types`](types.md), [`support`](support.md), [`protocol`](protocol.md), [`provider-api`](provider-api.md), [`oauth-kit`](oauth-kit.md), [`credstore`](credstore.md), [`crypto`](crypto.md), [`vault`](vault.md), [`db`](db.md), [`media`](media.md), [`storage`](storage.md), [`sync`](sync.md), [`vfs`](vfs.md)) and on both provider implementations ([`provider-gdrive`](provider-gdrive.md) as production wiring, [`provider-local`](provider-local.md) used only by integration tests).
 - External dependencies are `tokio` (multi-thread runtime, sync, time), `async-channel` and `async-broadcast` for the bus, `reqwest` with rustls for the GDrive factory, `ciborium` for journal payloads, `serde`, `toml`, `thiserror`, `tracing`, `uuid` and `getrandom`.
-- The only workspace libraries that depend on `app` are [`desktop`](desktop.md) (the GUI binary) and [`ui-cli`](ui-cli.md) (the CLI binary). [`ui-gpui`](ui-gpui.md) receives a `protocol::CoreHandle` value but declares no dependency on `app`.
+- Workspace crates that depend on `app` are `daemon`, `ipc`, and the `ui-cli` test harness. The production CLI talks to `app` only through IPC.
 - It exists because the dependency rules stop every engine crate from depending on a provider implementation, and stop the UI from depending on the core. `app` is the one place where engines, adapters, providers and ports meet. `scripts/check-dependency-rules.sh` lists `app` outside the `ENGINE` set for exactly this reason.
 
 <!-- dependency-graph -->
@@ -20,7 +20,7 @@ Direct workspace dependencies and dependents, read from the Cargo manifests.
 ```mermaid
 flowchart LR
     DEPS["workspace dependencies: credstore, crypto, db, media, oauth-kit, protocol, provider-api, provider-gdrive, provider-local, storage, support, sync, types, vault, vfs"] --> app
-    app --> USERS["workspace dependents: desktop"]
+    app --> USERS["workspace dependents: daemon, ipc"]
 
 ```
 
@@ -44,7 +44,7 @@ flowchart LR
 | `config_path`, `load_config`, `load_config_from` | [fn.config_path.html](../api/app/fn.config_path.html), [fn.load_config.html](../api/app/fn.load_config.html), [fn.load_config_from.html](../api/app/fn.load_config_from.html) | Locate, read and validate the configuration file. |
 | `RecoveryReport` | [struct.RecoveryReport.html](../api/app/struct.RecoveryReport.html) | Counts of repairs performed by `UnifsApp::recover_interrupted`. |
 | `encode_storage_journal`, `encode_key_journal_payload` | [fn.encode_storage_journal.html](../api/app/fn.encode_storage_journal.html), [fn.encode_key_journal_payload.html](../api/app/fn.encode_key_journal_payload.html) | Encode journal payloads; used by tests to inject or corrupt journal entries. |
-| `sleep_ms` | [fn.sleep_ms.html](../api/app/fn.sleep_ms.html) | Tokio sleep helper exported for composition roots; `desktop` uses it for the local provider authorize delay. |
+| `sleep_ms` | [fn.sleep_ms.html](../api/app/fn.sleep_ms.html) | Tokio sleep helper exported for composition roots; used for the local provider authorize delay. |
 
 `CoreState`, `OperationRegistry`, `VaultStore`, `QueryContext`, `RebindSession` and every flow module are crate-private. Their behavior reaches the UI only through commands, queries and `GlobalEvent` values.
 
@@ -72,7 +72,7 @@ The dispatch task routes commands, queries and shutdown signals to their owners.
 
 ```mermaid
 graph LR
-    UI[ui-gpui] -- submit --> CC[(command channel)]
+    UI[ui-cli] -- submit --> CC[(command channel)]
     UI -- query --> QC[(query channel)]
     CC --> S[dispatch::serve]
     S -- new command --> W[worker thread]
@@ -375,7 +375,7 @@ Filter by name with a nextest expression, for example `cargo nextest run -p app 
 - **Three variant codes are declared but unused.** `app.config.provider`, `app.vault.create_failed` and `app.recovery.set_incomplete` exist in `AppError` and its catalog test, but no flow in `src/` constructs them.
 - **Mirror and compaction failures are invisible to the command.** `after_commit` discards mirror failures without logging and logs only compaction failures; both return success. The only state exposed is `UnifsApp::backup_behind`.
 - **Shutdown is best-effort.** `UnifsApp::shutdown` signals, aborts the service and sync tasks, and shuts the runtime down in the background without waiting for an in-flight command.
-- **Public recovery and maintenance helpers are not wired into the UI.** `recover_interrupted`, `resume_password_change`, `resume_rotation`, `rollback_recovery_replacement`, `scan_orphans` and `backup_behind` are exercised by `app` tests only; `desktop` and `ui-gpui` do not call them.
+- **Public recovery and maintenance helpers are not wired into the CLI.** `recover_interrupted`, `resume_password_change`, `resume_rotation`, `rollback_recovery_replacement`, `scan_orphans` and `backup_behind` are exercised by `app` tests only.
 - **Database flavor is not checked against provider identity.** `with_local_database(true)` combined with a cloud factory (or the reverse) is accepted at build time and fails later with a generic database error instead of `app.provider.unsupported`.
 - **Duplicate account detection is not full case folding.** `accounts::same_display_identifier` normalizes NFC twice and lowercases; identifiers that differ only under Unicode case folding are treated as distinct.
 - **The vault object limit is enforced with a bounded overshoot.** `download_object` appends a chunk before comparing against `vault.object_limit_bytes`, so a rejected object can add up to the 8 MiB read chunk to memory before returning `app.vault.corrupt`.

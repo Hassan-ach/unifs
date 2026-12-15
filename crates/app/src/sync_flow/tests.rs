@@ -296,7 +296,6 @@ async fn poll_once_applies_select_revision_winner_when_duplicate_names_exist() {
     let winner_stamp = ProviderTimestamp::from_provider_string("2026-01-01T00:00:01Z".to_owned());
     let name_bytes = record_name.to_string().into_bytes();
 
-    // Place the later (losing) object FIRST in list_page() order so slice order disagrees with winner.
     let items = vec![
         ObjectInfo {
             provider_object_id: b"obj-loser".to_vec(),

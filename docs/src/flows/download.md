@@ -73,7 +73,7 @@ The diagram shows the whole-file path: metadata pass, streaming, verification, a
 
 ```mermaid
 sequenceDiagram
-    participant UI as ui-gpui
+    participant UI as ui-cli
     participant Core as app
     participant DB as db
     participant Storage as storage
@@ -125,6 +125,6 @@ A flagged file keeps its parts and its provider objects. Only the node status ch
 
 Concepts: [File encryption](../concepts/file-encryption.md), [Integrity verification](../concepts/integrity.md), [Placement and splitting](../concepts/placement.md), [Provider abstraction](../concepts/provider-abstraction.md), [Transport, retries and quota](../concepts/transport.md), [Operation journals](../concepts/operation-journals.md), [Local projection](../concepts/local-projection.md), [UI and core message bus](../concepts/ui-bus.md).
 
-Crates: [app](../crates/app.md), [storage](../crates/storage.md), [crypto](../crates/crypto.md), [provider-api](../crates/provider-api.md), [provider-gdrive](../crates/provider-gdrive.md), [db](../crates/db.md), [protocol](../crates/protocol.md), [ui-gpui](../crates/ui-gpui.md), [types](../crates/types.md).
+Crates: [app](../crates/app.md), [storage](../crates/storage.md), [crypto](../crates/crypto.md), [provider-api](../crates/provider-api.md), [provider-gdrive](../crates/provider-gdrive.md), [db](../crates/db.md), [protocol](../crates/protocol.md), [ui-gpui](../crates/ui-cli.md), [types](../crates/types.md).
 
 Rustdoc: [`download_to`](../api/storage/fn.download_to.html), [`verify_part_metadata`](../api/storage/fn.verify_part_metadata.html), [`plan_download_ranges`](../api/storage/fn.plan_download_ranges.html), [`DownloadJournal`](../api/storage/struct.DownloadJournal.html), [`DownloadSummary`](../api/storage/struct.DownloadSummary.html), [`FlagReason`](../api/storage/enum.FlagReason.html), [`ContainerDecoder`](../api/crypto/struct.ContainerDecoder.html), [`read_plaintext_range_stored`](../api/crypto/fn.read_plaintext_range_stored.html), [`DownloadBody`](../api/provider_api/trait.DownloadBody.html), [`ObjectInfo`](../api/provider_api/struct.ObjectInfo.html), [`ByteRange`](../api/provider_api/struct.ByteRange.html), [`FileFlagged`](../api/protocol/struct.FileFlagged.html), [`PartRecord`](../api/types/struct.PartRecord.html), [`NodeStatus`](../api/types/enum.NodeStatus.html).

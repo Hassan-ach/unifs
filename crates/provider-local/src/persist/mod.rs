@@ -27,8 +27,6 @@ pub(crate) fn encode(state: &FactoryState) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-/// Dev-profile state: object bytes live in separate encrypted blobs, so only
-/// metadata is written here.
 pub(crate) fn encode_metadata(state: &FactoryState) -> Result<Vec<u8>, Error> {
     let mut out = Vec::new();
     out.extend_from_slice(META_MAGIC);

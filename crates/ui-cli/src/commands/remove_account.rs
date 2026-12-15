@@ -6,12 +6,10 @@ use protocol::CoreHandle;
 use protocol::RequestEvent;
 use std::time::Duration;
 
-/// Remove an account.
 pub fn handle(core: &CoreHandle, identifier: &str) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let account_id = resolve_account(core, identifier)?;
-    let handle =
-        backend::submit_remove_account(core, account_id).map_err(|e| e.code().to_owned())?;
+    let handle = backend::submit_remove_account(core, account_id).map_err(|e| e.to_string())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
         return Err("remove-account timed out".to_owned());
     };

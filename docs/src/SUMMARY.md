@@ -63,8 +63,6 @@
 - [provider-gdrive](crates/provider-gdrive.md)
 - [testkit](crates/testkit.md)
 - [app](crates/app.md)
-- [ui-gpui](crates/ui-gpui.md)
-- [desktop](crates/desktop.md)
 - [ui-cli](crates/ui-cli.md)
 
 # Reference

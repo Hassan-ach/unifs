@@ -14,7 +14,6 @@ fn kind_label(kind: types::NodeKind) -> &'static str {
     }
 }
 
-/// Upload files to a folder.
 pub fn handle(core: &CoreHandle, parent: Option<&str>, paths: &[String]) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let parent_id = match parent {
@@ -22,8 +21,7 @@ pub fn handle(core: &CoreHandle, parent: Option<&str>, paths: &[String]) -> Resu
         None => root_node_id(),
     };
     let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
-    let handle =
-        backend::submit_upload_files(core, parent_id, paths).map_err(|e| e.code().to_owned())?;
+    let handle = backend::submit_upload_files(core, parent_id, paths).map_err(|e| e.to_string())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(30)) else {
         return Err(
             "upload-files timed out. Make sure the vault is unlocked (run 'unifs-cli session-state' to check)."

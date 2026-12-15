@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use oauth_kit::{Error, ErrorDetail};
 use support::Error as SupportError;
 use support::ErrorKindOf;

@@ -18,7 +18,6 @@ Tunables such as piece size, retry backoff, sync interval and Argon2 cost must c
 | --- | --- | --- | --- | --- |
 | Linux | `$XDG_CONFIG_HOME/unifs/config.toml`, else `~/.config/unifs/config.toml` | `$XDG_DATA_HOME/unifs`, else `~/.local/share/unifs` | same roots with `unifs-dev` | same roots with `unifs-dev` |
 | macOS | `~/Library/Application Support/Unifs/config.toml` | `~/Library/Application Support/Unifs` | same root with `UnifsDev` | same root with `UnifsDev` |
-| Windows | `%APPDATA%\Unifs\config.toml` | `%LOCALAPPDATA%\Unifs`, else `%APPDATA%\Unifs` | same root with `UnifsDev` | same root with `UnifsDev` |
 
 If the platform root variable is missing, the data directory falls back to `<temp>/unifs` or `<temp>/unifs-dev`, and the config directory falls back to the relative names `unifs` or `unifs-dev`. `app::config_path()` implements the cloud path; a test pins it equal to `RuntimeProfile::Cloud.config_path()`.
 
@@ -143,8 +142,8 @@ Changes travel as `VaultOp::ConfigChanged` with a `StorageConfigPatch`. The UI c
 | Key table, defaults, ranges, setters | `crates/support/src/config/` | [support](../crates/support.md) |
 | TOML loading, warnings, gdrive and local sections | `crates/app/src/config_file.rs` | [app](../crates/app.md) |
 | Builder settings and bus capacities | `crates/app/src/builder/mod.rs` | [app](../crates/app.md) |
-| Profile directories | `crates/desktop/src/profile.rs` | [desktop](../crates/desktop.md) |
-| Startup path selection and warning logging | `crates/desktop/src/main.rs` | [desktop](../crates/desktop.md) |
+| Profile directories | `crates/desktop/src/profile.rs` | [desktop](../architecture.md) |
+| Startup path selection and warning logging | `crates/desktop/src/main.rs` | [desktop](../architecture.md) |
 | Example file | `config.toml.example` | — |
 | Google Drive client identity | `crates/provider-gdrive/src/config.rs` | [provider-gdrive](../crates/provider-gdrive.md) |
 | Persisted vault configuration | `crates/types/src/config.rs` | [types](../crates/types.md) |

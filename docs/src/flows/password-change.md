@@ -38,7 +38,7 @@ This shows the happy path, a wrong current password, a concurrent envelope write
 sequenceDiagram
     autonumber
     actor U as User
-    participant UI as ui-gpui
+    participant UI as ui-cli
     participant A as app
     participant C as crypto
     participant S as sync
@@ -95,6 +95,6 @@ After a completed change, the old password stops opening the vault with `app.vau
 ## Links
 
 - Concepts: [Vault Key rotation and password change](../concepts/vault-key-rotation.md), [Key hierarchy](../concepts/key-hierarchy.md), [Operation journals](../concepts/operation-journals.md), [UI and core message bus](../concepts/ui-bus.md), [Error model](../concepts/error-model.md), [Sync protocol](../concepts/sync-protocol.md).
-- Crates: [ui-gpui](../crates/ui-gpui.md), [app](../crates/app.md), [crypto](../crates/crypto.md), [sync](../crates/sync.md), [db](../crates/db.md), [protocol](../crates/protocol.md), [provider-gdrive](../crates/provider-gdrive.md).
+- Crates: [ui-gpui](../crates/ui-cli.md), [app](../crates/app.md), [crypto](../crates/crypto.md), [sync](../crates/sync.md), [db](../crates/db.md), [protocol](../crates/protocol.md), [provider-gdrive](../crates/provider-gdrive.md).
 - Architecture: [Architecture](../architecture.md), [Runtime](../runtime.md), [Data layout](../data-layout.md), [Glossary](../glossary.md).
 - Rustdoc: [`Command`](../api/protocol/enum.Command.html), [`CommandResult`](../api/protocol/enum.CommandResult.html), [`PasswordChangeJournal`](../api/crypto/struct.PasswordChangeJournal.html), [`PasswordChangeState`](../api/crypto/enum.PasswordChangeState.html), [`open_envelope`](../api/crypto/fn.open_envelope.html), [`seal_envelope`](../api/crypto/fn.seal_envelope.html), [`select_envelope`](../api/sync/fn.select_envelope.html), [`EnvelopeRevision`](../api/types/struct.EnvelopeRevision.html), [`JournalKind`](../api/db/enum.JournalKind.html), [`UnifsApp`](../api/app/struct.UnifsApp.html).

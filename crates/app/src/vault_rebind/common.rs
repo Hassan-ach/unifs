@@ -1,4 +1,3 @@
-//! Credential-rebind helpers shared by vault creation and rebuild.
 use std::sync::{Arc, Mutex};
 
 use credstore::{CredentialSlot, SecretBytes};

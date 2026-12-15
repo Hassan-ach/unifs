@@ -1,3 +1,5 @@
+mod harness;
+
 mod accounts;
 mod change_password;
 mod disconnect_account;

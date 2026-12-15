@@ -8,7 +8,7 @@ pub enum IpcdError {
     Io(#[from] io::Error),
 
     #[error("WebSocket error: {0}")]
-    WebSocket(#[from] tokio_tungstenite::tungstenite::Error),
+    WebSocket(Box<tokio_tungstenite::tungstenite::Error>),
 
     #[error("serialization error: {0}")]
     Serialization(#[from] serde_json::Error),
@@ -27,9 +27,12 @@ pub enum IpcdError {
 
     #[error("invalid message format")]
     InvalidMessage,
+}
 
-    #[error("TLS error: {0}")]
-    Tls(String),
+impl From<tokio_tungstenite::tungstenite::Error> for IpcdError {
+    fn from(error: tokio_tungstenite::tungstenite::Error) -> Self {
+        Self::WebSocket(Box::new(error))
+    }
 }
 
 impl IpcdError {
@@ -43,28 +46,9 @@ impl IpcdError {
             Self::ChannelClosed => "service channel closed".to_owned(),
             Self::ClientDisconnected => "client disconnected".to_owned(),
             Self::InvalidMessage => "invalid message format".to_owned(),
-            Self::Tls(_) => "TLS error".to_owned(),
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    use std::io;
-
-    #[test]
-    fn client_message_covers_all_variants() {
-        assert_eq!(
-            IpcdError::Io(io::Error::new(io::ErrorKind::NotFound, "missing")).client_message(),
-            "server I/O error"
-        );
-        let ws_err = tokio_tungstenite::tungstenite::Error::Io(io::Error::new(
-            io::ErrorKind::NotFound,
-            "missing",
-        ));
-        assert_eq!(IpcdError::WebSocket(ws_err).client_message(), "connection error");
-        assert_eq!(IpcdError::App("boom".to_owned()).client_message(), "boom");
-    }
-}
+mod tests;

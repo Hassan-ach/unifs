@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+#![allow(clippy::expect_used, clippy::panic)]
 
 mod common;
 
@@ -20,8 +20,6 @@ use testkit::{build_fixed_rng, build_manual_clock};
 use types::{EncryptionMode, ProviderId, RequestId};
 use uuid::Uuid;
 
-/// A factory that behaves like the in-memory mock but advertises the Local
-/// provider identity. Strict profiles pair this identity with a local database.
 struct LocalIdentityFactory {
     inner: Arc<MockFactory>,
 }
@@ -66,7 +64,7 @@ fn build_app(
     factory: Arc<dyn ProviderFactory>,
     credstore: Arc<dyn CredStore>,
 ) -> app::UnifsApp {
-    UnifsAppBuilder::new()
+    UnifsAppBuilder::in_memory()
         .with_config(common::test_config())
         .with_database_path(database)
         .with_local_database(true)

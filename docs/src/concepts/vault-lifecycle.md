@@ -181,10 +181,10 @@ OAuth credentials are stored per vault and account: `CredentialSlot::oauth_accou
 
 | Concern | Path | Crate |
 | --- | --- | --- |
-| Create, unlock and dispatch | `crates/app/src/vault_create.rs`, `crates/app/src/vault_flow.rs` | [app](../crates/app.md) |
-| Password change, recovery regeneration, recovery unlock | `crates/app/src/vault_recovery.rs` | [app](../crates/app.md) |
+| Create, unlock and dispatch | `crates/app/src/vault_create/`, `crates/app/src/vault_flow.rs` | [app](../crates/app.md) |
+| Password change, recovery regeneration, recovery unlock | `crates/app/src/vault_recovery/` | [app](../crates/app.md) |
 | Rebuild and envelope discovery | `crates/app/src/vault_rebuild.rs` | [app](../crates/app.md) |
-| Vault Key rotation | `crates/app/src/vault_rotation.rs` | [app](../crates/app.md) |
+| Vault Key rotation | `crates/app/src/vault_rotation/` | [app](../crates/app.md) |
 | Credential rebind | `crates/app/src/vault_rebind/` | [app](../crates/app.md) |
 | Master move | `crates/app/src/master_move.rs` | [app](../crates/app.md) |
 | Secondary migration | `crates/app/src/migration/` | [app](../crates/app.md) |

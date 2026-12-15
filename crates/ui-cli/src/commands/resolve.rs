@@ -4,22 +4,17 @@ use std::time::Duration;
 use types::{AccountId, NodeId, NodeKind};
 use uuid::Uuid;
 
-/// NodeId of the root folder (the nil UUID), used as the default parent.
 pub(crate) fn root_node_id() -> NodeId {
     NodeId::from_uuid(Uuid::nil())
 }
 
-/// Look up a node by name inside the given parent folder.
-///
-/// Returns `Ok(Some(node_id))` when exactly one entry matches, `Ok(None)` when
-/// no entry matches, and `Err` when multiple entries share the name (ambiguous).
 fn find_node_by_name(
     core: &CoreHandle,
     parent_id: NodeId,
     name: &str,
     kind: Option<NodeKind>,
 ) -> Result<Option<NodeId>, String> {
-    let handle = backend::query_folder(core, parent_id).map_err(|e| e.code().to_owned())?;
+    let handle = backend::query_folder(core, parent_id).map_err(|e| e.to_string())?;
     let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
         return Err("folder lookup timed out".to_owned());
     };
@@ -41,7 +36,6 @@ fn find_node_by_name(
     }
 }
 
-/// Resolve a folder name under `parent_id`. Errors when not found or ambiguous.
 pub(crate) fn resolve_folder(
     core: &CoreHandle,
     parent_id: NodeId,
@@ -53,7 +47,6 @@ pub(crate) fn resolve_folder(
     }
 }
 
-/// Resolve a file name under `parent_id`. Errors when not found or ambiguous.
 pub(crate) fn resolve_file(
     core: &CoreHandle,
     parent_id: NodeId,
@@ -65,7 +58,6 @@ pub(crate) fn resolve_file(
     }
 }
 
-/// Resolve any node name under `parent_id`. Errors when not found or ambiguous.
 pub(crate) fn resolve_node(
     core: &CoreHandle,
     parent_id: NodeId,
@@ -77,9 +69,8 @@ pub(crate) fn resolve_node(
     }
 }
 
-/// Resolve an account by its display identifier. Errors when not found or ambiguous.
 pub(crate) fn resolve_account(core: &CoreHandle, identifier: &str) -> Result<AccountId, String> {
-    let handle = backend::query_accounts(core).map_err(|e| e.code().to_owned())?;
+    let handle = backend::query_accounts(core).map_err(|e| e.to_string())?;
     let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
         return Err("account lookup timed out".to_owned());
     };
@@ -103,14 +94,11 @@ pub(crate) fn resolve_account(core: &CoreHandle, identifier: &str) -> Result<Acc
     }
 }
 
-/// Resolve a path like ["Photos", "notes.txt"] to a NodeId by traversing
-/// folders from root. Errors when any segment doesn't exist.
 pub(crate) fn resolve_path(core: &CoreHandle, path: &[String]) -> Result<NodeId, String> {
     if path.is_empty() {
         return Ok(root_node_id());
     }
-    let handle =
-        backend::query_resolve_path(core, path.to_vec()).map_err(|e| e.code().to_owned())?;
+    let handle = backend::query_resolve_path(core, path.to_vec()).map_err(|e| e.to_string())?;
     let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
         return Err("path resolution timed out".to_owned());
     };
@@ -120,7 +108,6 @@ pub(crate) fn resolve_path(core: &CoreHandle, path: &[String]) -> Result<NodeId,
     }
 }
 
-/// CLI handler for the `resolve-path` subcommand.
 pub fn handle_resolve_path(core: &CoreHandle, path: Vec<String>) -> Result<(), String> {
     let node_id = resolve_path(core, &path)?;
     println!("node_id: {}", node_id);

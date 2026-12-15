@@ -104,7 +104,7 @@ The opened key list is kept in `CoreState` as a CBOR blob. When `password_at_lau
 | Credential store slots | [`crates/credstore/src/slot.rs`](../crates/credstore.md) |
 | Vault creation: versions 1 and revision 1 | [`crates/app/src/vault_create.rs`](../crates/app.md) |
 | Envelope selection, container key version | [`crates/sync/src/envelope.rs`](../crates/sync.md), [`crates/vault/src/names.rs`](../crates/vault.md) |
-| Default credential store and launch policy | [`crates/app/src/builder/mod.rs`](../crates/app.md), [`crates/desktop/src/main.rs`](../crates/desktop.md) |
+| Default credential store and launch policy | [`crates/app/src/builder/mod.rs`](../crates/app.md), [`crates/desktop/src/main.rs`](../architecture.md) |
 
 Rustdoc: [`EnvelopeKeys`](../api/crypto/struct.EnvelopeKeys.html), [`VersionedKey`](../api/crypto/struct.VersionedKey.html), [`KeyPurpose`](../api/crypto/enum.KeyPurpose.html), [`EnvelopeHeader`](../api/crypto/struct.EnvelopeHeader.html), [`OpenedEnvelope`](../api/crypto/struct.OpenedEnvelope.html), [`SecretKey`](../api/crypto/struct.SecretKey.html), [`derive_envelope_key`](../api/crypto/fn.derive_envelope_key.html), [`derive_file_key`](../api/crypto/fn.derive_file_key.html), [`KeyVersion`](../api/types/struct.KeyVersion.html), [`EnvelopeRevision`](../api/types/struct.EnvelopeRevision.html).
 

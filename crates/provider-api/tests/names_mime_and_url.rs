@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used)]
 
 use provider_api::{validate_browser_url, validate_mime_type, validate_object_name, Error};
 

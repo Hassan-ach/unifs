@@ -1,5 +1,3 @@
-//! Cloud envelope discovery and vault rebuild preparation.
-
 use std::collections::BTreeMap;
 
 use crypto::{open_envelope, ContainerHeader, EnvelopeKeys, KeyPurpose};
@@ -98,7 +96,6 @@ pub(crate) async fn find_bootstrap_snapshot(
     snapshot.ok_or(AppError::VaultCorrupt)
 }
 
-#[allow(clippy::type_complexity)]
 pub(crate) async fn begin_rebuild(
     state: &mut CoreState,
     store: &VaultStore,
@@ -215,7 +212,6 @@ pub(crate) async fn prepare_rebuild(
     Ok(PreparedRebuild { count, truncated, last_revision, prepared, session, applied })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn publish_rebuilt(
     state: &mut CoreState,
     vault_id: VaultId,

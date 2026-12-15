@@ -1,6 +1,6 @@
 [package]
 name = "ui-cli"
-description = "Command-line interface for Unifs."
+description = "Command-line client for Unifs."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,23 +13,18 @@ workspace = true
 name = "unifs-cli"
 path = "src/main.rs"
 
-[features]
-# Build the local (mock) provider into the CLI. Test-only; never enabled in a
-# release build.
-local-provider = ["dep:provider-api", "dep:provider-local"]
-
 [dependencies]
-app = { path = "../app" }
+ipc = { path = "../ipc" }
 protocol = { path = "../protocol" }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
 types = { path = "../types" }
-clap = { version = "4.5", features = ["derive"] }
+clap = { version = "4.5", features = ["derive", "env"] }
 clap_complete = "4.4"
-tracing = "0.1.41"
-thiserror = "2.0.17"
 uuid = "1.29.3"
 
-# Optional, feature-gated so the local provider is not compiled into release.
-provider-api = { path = "../provider-api", optional = true }
-provider-local = { path = "../provider-local", optional = true }
-
 [dev-dependencies]
+app = { path = "../app" }
+provider-api = { path = "../provider-api" }
+provider-local = { path = "../provider-local" }
+tracing = "0.1.41"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }

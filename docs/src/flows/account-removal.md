@@ -69,7 +69,7 @@ This shows the disconnect branch, the three removal paths, and the failure branc
 ```mermaid
 sequenceDiagram
     actor U as User
-    participant UI as ui-gpui
+    participant UI as ui-cli
     participant A as app
     participant R as master_move / migration
     participant K as vault + db
@@ -148,7 +148,7 @@ Concept pages:
 
 Crate pages:
 
-- [ui-gpui](../crates/ui-gpui.md): the Accounts screen and the remove confirmation.
+- [ui-gpui](../crates/ui-cli.md): the Accounts screen and the remove confirmation.
 - [app](../crates/app.md): dispatch, disconnect, removal, Master move, migration and commit.
 - [protocol](../crates/protocol.md): `DisconnectAccount`, `RemoveAccount`, their results and `AccountStatusChanged`.
 - [vault](../crates/vault.md): the account role and part invariants applied by `AccountRemoved`.

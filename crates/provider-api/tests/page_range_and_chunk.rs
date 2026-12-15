@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used)]
 
 use provider_api::{
     download_plan, validate_chunk_size, validate_list_page, validate_page_request, ByteRange,

@@ -5,12 +5,10 @@ use protocol::RequestEvent;
 use std::time::Duration;
 use types::ProviderId;
 
-/// Connect an account.
 pub fn handle(core: &CoreHandle, provider: &str) -> Result<(), String> {
     let provider = ProviderId::try_from(provider.to_string())
         .map_err(|e| format!("invalid provider '{provider}': {e}"))?;
-    let handle =
-        backend::submit_connect_account(core, provider).map_err(|e| e.code().to_owned())?;
+    let handle = backend::submit_connect_account(core, provider).map_err(|e| e.to_string())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
         return Err("connect-account timed out".to_owned());
     };

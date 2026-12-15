@@ -1,4 +1,3 @@
-//! Credential-rebind helpers shared by vault creation and rebuild.
 use super::common::*;
 
 use std::collections::BTreeMap;

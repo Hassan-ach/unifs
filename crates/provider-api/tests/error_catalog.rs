@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+#![allow(clippy::panic, clippy::indexing_slicing)]
 
 use provider_api::{error_kind_of, retry_after_ms, Error};
 use types::ErrorKind;

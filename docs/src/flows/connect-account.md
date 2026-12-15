@@ -48,7 +48,7 @@ This shows a new connect from the button to the stored credential and the commit
 ```mermaid
 sequenceDiagram
     participant U as User
-    participant UI as ui-gpui
+    participant UI as ui-cli
     participant B as protocol bus
     participant A as app
     participant O as oauth-kit
@@ -133,7 +133,7 @@ Architecture and layout:
 
 Crates:
 
-- [ui-gpui](../crates/ui-gpui.md)
+- [ui-gpui](../crates/ui-cli.md)
 - [app](../crates/app.md)
 - [protocol](../crates/protocol.md)
 - [provider-gdrive](../crates/provider-gdrive.md)

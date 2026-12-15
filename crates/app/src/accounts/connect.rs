@@ -25,8 +25,6 @@ async fn authorize(
     let host =
         ConnectHost::new(Arc::clone(&state.browser), cancel.clone(), Arc::clone(&state.clock));
     let account = factory.authorize(&host).await?;
-    // A cancel can land after the provider has finished authorizing but before
-    // the new credential and account are committed. Do not store either.
     if cancel.is_cancelled() {
         return Err(AppError::OperationCancelled);
     }

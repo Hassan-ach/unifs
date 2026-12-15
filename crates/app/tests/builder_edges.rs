@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
+#![allow(clippy::expect_used, clippy::panic)]
 
 mod common;
 
@@ -22,13 +22,11 @@ fn builder_rejects_zero_bus_capacity() {
 }
 
 fn builder_without_a_provider() -> UnifsAppBuilder {
-    UnifsAppBuilder::new()
+    UnifsAppBuilder::in_memory()
         .with_config(common::test_config())
-        .with_database_path(None)
         .with_clock(Arc::new(testkit::build_manual_clock(common::START_MS).expect("clock"))
             as Arc<dyn support::Clock>)
         .with_rng(Box::new(testkit::build_fixed_rng(42)))
-        .with_credstore(Arc::new(credstore::MemoryCredStore::new()))
         .with_files(Arc::new(common::MemoryFiles::new()))
         .with_browser(Arc::new(common::RecordingBrowser::new()))
         .with_bus_capacity(16, 16, 16)
@@ -111,9 +109,8 @@ fn builder_accepts_the_documented_options() {
     let credstore: Arc<dyn credstore::CredStore> = harness.credstore.clone();
     let files: Arc<dyn app::LocalFiles> = harness.files.clone();
     let browser: Arc<dyn app::Browser> = harness.browser.clone();
-    let mut app = UnifsAppBuilder::new()
+    let mut app = UnifsAppBuilder::in_memory()
         .with_config(common::test_config())
-        .with_database_path(None)
         .with_cache_dir(cache)
         .with_password_at_launch(true)
         .with_provider_factory(
@@ -147,7 +144,7 @@ fn builder_rejects_local_database_with_a_gdrive_provider() {
 #[test]
 fn builder_allows_cloud_database_with_a_local_provider() {
     let harness = common::build_harness();
-    let mut app = UnifsAppBuilder::new()
+    let mut app = UnifsAppBuilder::in_memory()
         .with_config(common::test_config())
         .with_local_database(false)
         .with_provider_factory(Arc::clone(&harness.factory) as Arc<dyn ProviderFactory>)

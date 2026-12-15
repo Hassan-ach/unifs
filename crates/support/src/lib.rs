@@ -1,5 +1,8 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+#[cfg(target_os = "windows")]
+compile_error!("Unifs currently supports Linux and macOS only");
+
 mod clock;
 mod config;
 mod error;

@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::panic)]
 
 use async_broadcast::{broadcast, Sender as EventSender};
 use async_channel::{bounded, Receiver};

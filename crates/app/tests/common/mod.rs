@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+#![allow(clippy::expect_used, clippy::panic)]
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -257,80 +257,72 @@ pub fn eager_compaction_config() -> AppConfig {
     .expect("config")
 }
 
+const DEFAULT_QUOTA: QuotaState = QuotaState::Finite { total_bytes: 10_000_000_000, used_bytes: 0 };
+
+fn default_clock() -> Arc<ManualClock> {
+    Arc::new(build_manual_clock(START_MS).expect("clock"))
+}
+
+fn default_factory(clock: &Arc<ManualClock>, quota: QuotaState) -> Arc<MockFactory> {
+    Arc::new(build_factory(Arc::clone(clock) as Arc<dyn Clock>, 1, true, quota).expect("factory"))
+}
+
 pub fn build_harness() -> Harness {
-    build_harness_with_quota(QuotaState::Finite { total_bytes: 10_000_000_000, used_bytes: 0 })
+    build_harness_with_quota(DEFAULT_QUOTA)
 }
 
 pub fn build_harness_with_quota(quota: QuotaState) -> Harness {
-    let clock: Arc<ManualClock> = Arc::new(build_manual_clock(START_MS).expect("clock"));
-    let factory = Arc::new(
-        build_factory(Arc::clone(&clock) as Arc<dyn Clock>, 1, true, quota).expect("factory"),
-    );
-    let credstore = Arc::new(MemoryCredStore::new());
-    let files = Arc::new(MemoryFiles::new());
-    let browser = Arc::new(RecordingBrowser::new());
-    build_harness_with_parts(None, 1, false, clock, factory, credstore, files, browser)
+    let clock = default_clock();
+    let factory = default_factory(&clock, quota);
+    assemble_harness(
+        None,
+        false,
+        clock,
+        factory,
+        Arc::new(MemoryCredStore::new()),
+        Arc::new(MemoryFiles::new()),
+        Arc::new(RecordingBrowser::new()),
+        None,
+        128,
+        test_config_with_retries(1),
+    )
 }
 
 pub fn build_harness_with_decoder(decoder: Arc<dyn app::VideoFrameDecoder>) -> Harness {
-    let clock: Arc<ManualClock> = Arc::new(build_manual_clock(START_MS).expect("clock"));
-    let factory = Arc::new(
-        build_factory(
-            Arc::clone(&clock) as Arc<dyn Clock>,
-            1,
-            true,
-            QuotaState::Finite { total_bytes: 10_000_000_000, used_bytes: 0 },
-        )
-        .expect("factory"),
-    );
-    let credstore = Arc::new(MemoryCredStore::new());
-    let files = Arc::new(MemoryFiles::new());
-    let browser = Arc::new(RecordingBrowser::new());
-    let app = UnifsAppBuilder::new()
-        .with_config(test_config())
-        .with_provider_factory(factory.clone())
-        .with_clock(Arc::clone(&clock) as Arc<dyn Clock>)
-        .with_rng(Box::new(build_fixed_rng(42)))
-        .with_credstore(credstore.clone())
-        .with_files(files.clone())
-        .with_browser(browser.clone())
-        .with_video_decoder(decoder)
-        .with_bus_capacity(128, 128, 512)
-        .build()
-        .expect("app");
-    let handle = app.handle();
-    Harness { app, handle, clock, factory, credstore, files, browser, password_at_launch: false }
+    let clock = default_clock();
+    let factory = default_factory(&clock, DEFAULT_QUOTA);
+    assemble_harness(
+        None,
+        false,
+        clock,
+        factory,
+        Arc::new(MemoryCredStore::new()),
+        Arc::new(MemoryFiles::new()),
+        Arc::new(RecordingBrowser::new()),
+        Some(decoder),
+        128,
+        test_config(),
+    )
 }
 
 pub fn build_harness_with_files_and_capacity(
     files: Arc<MemoryFiles>,
     command_capacity: usize,
 ) -> Harness {
-    let clock: Arc<ManualClock> = Arc::new(build_manual_clock(START_MS).expect("clock"));
-    let factory = Arc::new(
-        build_factory(
-            Arc::clone(&clock) as Arc<dyn Clock>,
-            1,
-            true,
-            QuotaState::Finite { total_bytes: 10_000_000_000, used_bytes: 0 },
-        )
-        .expect("factory"),
-    );
-    let credstore = Arc::new(MemoryCredStore::new());
-    let browser = Arc::new(RecordingBrowser::new());
-    let app = UnifsAppBuilder::new()
-        .with_config(test_config())
-        .with_provider_factory(factory.clone())
-        .with_clock(Arc::clone(&clock) as Arc<dyn Clock>)
-        .with_rng(Box::new(build_fixed_rng(42)))
-        .with_credstore(credstore.clone())
-        .with_files(files.clone())
-        .with_browser(browser.clone())
-        .with_bus_capacity(command_capacity, 128, 512)
-        .build()
-        .expect("app");
-    let handle = app.handle();
-    Harness { app, handle, clock, factory, credstore, files, browser, password_at_launch: false }
+    let clock = default_clock();
+    let factory = default_factory(&clock, DEFAULT_QUOTA);
+    assemble_harness(
+        None,
+        false,
+        clock,
+        factory,
+        Arc::new(MemoryCredStore::new()),
+        files,
+        Arc::new(RecordingBrowser::new()),
+        None,
+        command_capacity,
+        test_config(),
+    )
 }
 
 pub fn build_harness_quiet() -> Harness {
@@ -346,33 +338,20 @@ pub fn build_harness_with_launch_policy(password_at_launch: bool) -> Harness {
 }
 
 pub fn build_harness_with_policy(config: AppConfig, password_at_launch: bool) -> Harness {
-    let clock: Arc<ManualClock> = Arc::new(build_manual_clock(START_MS).expect("clock"));
-    let factory = Arc::new(
-        build_factory(
-            Arc::clone(&clock) as Arc<dyn Clock>,
-            1,
-            true,
-            QuotaState::Finite { total_bytes: 10_000_000_000, used_bytes: 0 },
-        )
-        .expect("factory"),
-    );
-    let credstore = Arc::new(MemoryCredStore::new());
-    let files = Arc::new(MemoryFiles::new());
-    let browser = Arc::new(RecordingBrowser::new());
-    let app = UnifsAppBuilder::new()
-        .with_config(config)
-        .with_provider_factory(factory.clone())
-        .with_clock(Arc::clone(&clock) as Arc<dyn Clock>)
-        .with_rng(Box::new(build_fixed_rng(42)))
-        .with_credstore(credstore.clone())
-        .with_files(files.clone())
-        .with_browser(browser.clone())
-        .with_password_at_launch(password_at_launch)
-        .with_bus_capacity(128, 128, 512)
-        .build()
-        .expect("app");
-    let handle = app.handle();
-    Harness { app, handle, clock, factory, credstore, files, browser, password_at_launch }
+    let clock = default_clock();
+    let factory = default_factory(&clock, DEFAULT_QUOTA);
+    assemble_harness(
+        None,
+        password_at_launch,
+        clock,
+        factory,
+        Arc::new(MemoryCredStore::new()),
+        Arc::new(MemoryFiles::new()),
+        Arc::new(RecordingBrowser::new()),
+        None,
+        128,
+        config,
+    )
 }
 
 pub fn build_harness_at(path: PathBuf, retries: u32) -> Harness {
@@ -384,33 +363,56 @@ pub fn build_harness_at_with_policy(
     retries: u32,
     password_at_launch: bool,
 ) -> Harness {
-    let clock: Arc<ManualClock> = Arc::new(build_manual_clock(START_MS).expect("clock"));
-    let factory = Arc::new(
-        build_factory(
-            Arc::clone(&clock) as Arc<dyn Clock>,
-            1,
-            true,
-            QuotaState::Finite { total_bytes: 10_000_000_000, used_bytes: 0 },
-        )
-        .expect("factory"),
-    );
-    let credstore = Arc::new(MemoryCredStore::new());
-    let files = Arc::new(MemoryFiles::new());
-    let browser = Arc::new(RecordingBrowser::new());
-    build_harness_with_parts(
+    let clock = default_clock();
+    let factory = default_factory(&clock, DEFAULT_QUOTA);
+    assemble_harness(
         Some(path),
-        retries,
         password_at_launch,
         clock,
         factory,
-        credstore,
-        files,
-        browser,
+        Arc::new(MemoryCredStore::new()),
+        Arc::new(MemoryFiles::new()),
+        Arc::new(RecordingBrowser::new()),
+        None,
+        128,
+        test_config_with_retries(retries),
     )
 }
 
 pub fn temp_database_path() -> PathBuf {
     std::env::temp_dir().join(format!("unifs-app-{}.sqlite", Uuid::new_v4()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn assemble_harness(
+    path: Option<PathBuf>,
+    password_at_launch: bool,
+    clock: Arc<ManualClock>,
+    factory: Arc<MockFactory>,
+    credstore: Arc<MemoryCredStore>,
+    files: Arc<MemoryFiles>,
+    browser: Arc<RecordingBrowser>,
+    decoder: Option<Arc<dyn app::VideoFrameDecoder>>,
+    command_capacity: usize,
+    config: AppConfig,
+) -> Harness {
+    let mut builder = UnifsAppBuilder::in_memory()
+        .with_config(config)
+        .with_database_path(path)
+        .with_provider_factory(factory.clone())
+        .with_clock(Arc::clone(&clock) as Arc<dyn Clock>)
+        .with_rng(Box::new(build_fixed_rng(42)))
+        .with_credstore(credstore.clone())
+        .with_files(files.clone())
+        .with_browser(browser.clone())
+        .with_password_at_launch(password_at_launch)
+        .with_bus_capacity(command_capacity, 128, 512);
+    if let Some(decoder) = decoder {
+        builder = builder.with_video_decoder(decoder);
+    }
+    let app = builder.build().expect("app");
+    let handle = app.handle();
+    Harness { app, handle, clock, factory, credstore, files, browser, password_at_launch }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -424,21 +426,18 @@ fn build_harness_with_parts(
     files: Arc<MemoryFiles>,
     browser: Arc<RecordingBrowser>,
 ) -> Harness {
-    let app = UnifsAppBuilder::new()
-        .with_config(test_config_with_retries(retries))
-        .with_database_path(path)
-        .with_provider_factory(factory.clone())
-        .with_clock(Arc::clone(&clock) as Arc<dyn Clock>)
-        .with_rng(Box::new(build_fixed_rng(42)))
-        .with_credstore(credstore.clone())
-        .with_files(files.clone())
-        .with_browser(browser.clone())
-        .with_password_at_launch(password_at_launch)
-        .with_bus_capacity(128, 128, 512)
-        .build()
-        .expect("app");
-    let handle = app.handle();
-    Harness { app, handle, clock, factory, credstore, files, browser, password_at_launch }
+    assemble_harness(
+        path,
+        password_at_launch,
+        clock,
+        factory,
+        credstore,
+        files,
+        browser,
+        None,
+        128,
+        test_config_with_retries(retries),
+    )
 }
 
 impl Harness {

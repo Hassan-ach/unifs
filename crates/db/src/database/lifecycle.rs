@@ -79,8 +79,6 @@ impl Database {
         } else if user_version > LOCAL_USER_VERSION {
             return Err(Error::schema_unsupported());
         } else {
-            // Additive local migration: older local databases predate the
-            // recovery acknowledgment table.
             conn.execute_batch(
                 "CREATE TABLE IF NOT EXISTS recovery_ack (
                     vault_id BLOB PRIMARY KEY NOT NULL CHECK (length(vault_id) = 16),

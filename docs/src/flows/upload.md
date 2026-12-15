@@ -72,7 +72,7 @@ The diagram shows one file, with placement failure and provider or verification 
 
 ```mermaid
 sequenceDiagram
-    participant UI as ui-gpui
+    participant UI as ui-cli
     participant Core as app
     participant DB as db
     participant Storage as storage
@@ -130,6 +130,6 @@ A failed command leaves the upload form open with the Upload button still disabl
 
 Concepts: [Placement and splitting](../concepts/placement.md), [File encryption](../concepts/file-encryption.md), [Provider abstraction](../concepts/provider-abstraction.md), [Transport, retries and quota](../concepts/transport.md), [Integrity verification](../concepts/integrity.md), [Operation journals](../concepts/operation-journals.md), [UI and core message bus](../concepts/ui-bus.md).
 
-Crates: [app](../crates/app.md), [storage](../crates/storage.md), [crypto](../crates/crypto.md), [provider-api](../crates/provider-api.md), [provider-gdrive](../crates/provider-gdrive.md), [db](../crates/db.md), [vault](../crates/vault.md), [vfs](../crates/vfs.md), [media](../crates/media.md), [protocol](../crates/protocol.md), [ui-gpui](../crates/ui-gpui.md).
+Crates: [app](../crates/app.md), [storage](../crates/storage.md), [crypto](../crates/crypto.md), [provider-api](../crates/provider-api.md), [provider-gdrive](../crates/provider-gdrive.md), [db](../crates/db.md), [vault](../crates/vault.md), [vfs](../crates/vfs.md), [media](../crates/media.md), [protocol](../crates/protocol.md), [ui-gpui](../crates/ui-cli.md).
 
 Rustdoc: [`upload_stream`](../api/storage/fn.upload_stream.html), [`plan_placement`](../api/storage/fn.plan_placement.html), [`reserve_plan`](../api/storage/fn.reserve_plan.html), [`UploadJournal`](../api/storage/struct.UploadJournal.html), [`UploadState`](../api/storage/enum.UploadState.html), [`verify_uploaded_part`](../api/storage/fn.verify_uploaded_part.html), [`finish_upload`](../api/storage/fn.finish_upload.html), [`abort_upload`](../api/storage/fn.abort_upload.html), [`ObjectProfile`](../api/storage/struct.ObjectProfile.html), [`ContainerTransform`](../api/storage/struct.ContainerTransform.html), [`ContainerEncoder`](../api/crypto/struct.ContainerEncoder.html), [`derive_file_key`](../api/crypto/fn.derive_file_key.html), [`StorageProvider`](../api/provider_api/trait.StorageProvider.html), [`UploadSession`](../api/provider_api/trait.UploadSession.html), [`ObjectInfo`](../api/provider_api/struct.ObjectInfo.html), [`Command`](../api/protocol/enum.Command.html), [`CommandResult`](../api/protocol/enum.CommandResult.html), [`PartRecord`](../api/types/struct.PartRecord.html), [`NodeRecordPatch`](../api/types/struct.NodeRecordPatch.html).

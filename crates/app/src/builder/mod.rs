@@ -36,14 +36,7 @@ fn open_database(path: Option<&PathBuf>, local: bool) -> Result<Database, db::Er
 }
 
 fn default_credstore() -> Arc<dyn credstore::CredStore> {
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    {
-        Arc::new(credstore::KeyringCredStore::new())
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    {
-        Arc::new(credstore::MemoryCredStore::new())
-    }
+    Arc::new(credstore::KeyringCredStore::new())
 }
 
 const DEFAULT_COMMAND_CAPACITY: usize = 64;
@@ -76,6 +69,14 @@ impl Default for UnifsAppBuilder {
 }
 
 impl UnifsAppBuilder {
+    pub fn in_memory() -> Self {
+        Self::new().with_credstore(Arc::new(credstore::MemoryCredStore::new()))
+    }
+
+    pub fn daemon() -> Self {
+        Self::new().with_bus_capacity(128, 128, 512)
+    }
+
     pub fn new() -> Self {
         Self {
             config: AppConfig::defaults(),
@@ -107,7 +108,6 @@ impl UnifsAppBuilder {
         self
     }
 
-    /// Opens the local-profile database flavor instead of the cloud one.
     pub fn with_local_database(mut self, enabled: bool) -> Self {
         self.local_database = enabled;
         self

@@ -1,4 +1,3 @@
-//! Credential-rebind helpers shared by vault creation and rebuild.
 use super::{common::*, key_state::*, pending::*, skipped::*};
 
 use std::collections::BTreeMap;
@@ -9,7 +8,6 @@ use types::{AccountId, AccountRecord, AccountRole, VaultId};
 
 use crate::error::AppError;
 use crate::state::CoreState;
-/// Owns the credential-rebind phases shared by vault creation and rebuild.
 pub(crate) struct RebindSession {
     rebound: BTreeMap<AccountId, ReboundCredential>,
     committed: Vec<AccountId>,

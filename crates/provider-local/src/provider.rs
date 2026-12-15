@@ -335,9 +335,6 @@ impl StorageProvider for MockProvider {
                 })
                 .ok_or_else(Error::delete_not_found)?;
             account.objects.remove(index);
-            // Metadata is removed first: a crash before the blob is deleted
-            // leaves an orphaned blob, which is harmless. The reverse order
-            // would leave metadata pointing at a missing blob.
             if let Some(store) = store.as_ref() {
                 store.remove(object_id)?;
             }

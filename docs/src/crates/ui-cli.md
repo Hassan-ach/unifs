@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`ui-cli` is the command-line interface for Unifs. It drives the same core (`app`) through the bus protocol as the GUI (`desktop`/`ui-gpui`), offering 24 subcommands for account management, vault operations, file transfers, search, and settings.
+`ui-cli` is the command-line client for Unifs. It talks to a running `unifsd` daemon over IPC using the same bus protocol as the core, offering 24 subcommands for account management, vault operations, file transfers, search, and settings.
 
 ```mermaid
 flowchart TB
@@ -38,9 +38,10 @@ The package is named `ui-cli`, the binary is `unifs-cli` (`crates/ui-cli/Cargo.t
 
 `ui-cli` depends on:
 
-- [`app`](app.md), which supplies `UnifsAppBuilder`, `UnifsApp`, `CoreHandle`, `AppError`, `load_config_from`.
+- [`ipc`](../architecture.md), which supplies the daemon client.
 - [`protocol`](protocol.md), which supplies `Command`, `Query`, `CoreHandle`, `CommandHandle`, `QueryHandle`, `RequestEvent`, `QueryReply`, `ErrorDto`.
-- [`types`](types.md), which supplies `ProviderId`, `AccountId`, `EncryptionMode`, `NodeId`, `RequestId`, `SecretString`.
+- [`types`](types.md), which supplies `ProviderId`, `AccountId`, `EncryptionMode`, `NodeId`, `RequestId`.
+- [`app`](app.md) is still used by the `local-provider` test harness, not by the production CLI path.
 
 The `local-provider` feature (`crates/ui-cli/Cargo.toml:19`) enables optional `provider-api` and `provider-local` dependencies for development runs against the mock provider. It is not enabled in release builds.
 
@@ -61,8 +62,8 @@ Shared backend helpers live in `crates/ui-cli/src/backend.rs` (command submissio
 
 ## How it works
 
-1. `main` parses `Cli` with clap. `Completions` is handled before building the core; running with no subcommand exits with code 2.
-2. `commands::run_cli` builds `UnifsApp` through `UnifsAppBuilder` (cloud or local profile), gets `CoreHandle`, then matches on the subcommand.
+1. `main` parses `Cli` with clap. `Completions` is handled before connecting; running with no subcommand exits with code 2.
+2. `commands::run_cli` connects to `unifsd` over IPC, gets `CoreHandle`, then matches on the subcommand.
 3. Each handler submits a `CommandEnvelope` through `CoreHandle::submit`, receives a `CommandHandle`, polls `RequestEvent` values on its unbounded stream, and prints progress and the terminal `Completed`/`Failed`.
 4. Failures arrive as `ErrorDto` with a stable code and kind; the CLI prints them as `unifs: {error}` and exits 1.
 
@@ -70,7 +71,7 @@ Shared backend helpers live in `crates/ui-cli/src/backend.rs` (command submissio
 
 One Cargo feature: `local-provider`, which enables the optional `provider-api` and `provider-local` dependencies (`crates/ui-cli/Cargo.toml:19`). It installs the dev factory so the CLI can connect a local account without Google Drive credentials.
 
-The crate reads configuration through `app::load_config_from`. The `--config` and `--data-dir` flags override the default OS paths (see [Configuration](../concepts/configuration.md)).
+The `--config` and `--data-dir` flags are accepted for compatibility; configuration belongs to the daemon (see [Configuration](../concepts/configuration.md)).
 
 ## Testing
 
@@ -81,8 +82,8 @@ The crate reads configuration through `app::load_config_from`. The `--config` an
 
 ## Gotchas
 
-- **No window, no GPUI dependency.** `ui-cli` depends only on `app`, `protocol` and `types`, so it builds on all platforms including macOS where `ui-gpui` and `desktop` are excluded.
-- **`local-provider` is dev-only.** It is never enabled in a release build; the crate refuses to compile it with `debug_assertions` off through the same guard pattern as `desktop`.
+- **CLI is a client.** Production `unifs-cli` connects to `unifsd`; it does not own the core runtime.
+- **`local-provider` is test-only.** It is used by CLI integration tests to stand up an in-process daemon.
 - **Every subcommand is a separate bus request.** Each one gets its own `RequestId`, its own event stream, and its own terminal event. There is no batching across subcommands.
 - **ConnectAccount runs the OAuth loop synchronously** inside the command worker, so it can occupy the worker for the full consent timeout while other commands wait behind it (see [Runtime](../runtime.md)).
 - **Shell completions are handled before core construction.** `Completions { shell }` does not need a `CoreHandle` or configuration; it generates completions and exits immediately.

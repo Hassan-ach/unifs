@@ -5,6 +5,7 @@
 
 mod accounts;
 mod backup;
+mod bootstrap;
 mod builder;
 mod commands;
 mod commit;
@@ -39,8 +40,11 @@ mod vault_rotation;
 #[cfg(test)]
 mod unit_tests;
 
+pub use bootstrap::{bootstrap_daemon, BootstrapResult};
 pub use builder::{UnifsApp, UnifsAppBuilder};
-pub use config_file::{config_path, load_config, load_config_from, ConfigWarning, LoadedConfig};
+pub use config_file::{
+    config_path, data_dir, load_config, load_config_from, ConfigWarning, LoadedConfig,
+};
 pub use error::AppError;
 pub use ports::{
     AppRng, Browser, DecodedVideoFrame, LocalFiles, ReadHandle, SystemBrowser, SystemClock,

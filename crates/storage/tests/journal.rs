@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+#![allow(clippy::expect_used, clippy::indexing_slicing)]
 
 use storage::{
     AccountId, AppHash, CrashDecision, DeleteEffect, DeleteEvent, DeleteJournal,

@@ -14,9 +14,9 @@ Two crates depend on it in `[dependencies]`, and `desktop` uses it in tests:
 
 - `ui-gpui` depends on `protocol` and `types` only. It submits commands and queries and renders `GlobalEvent` values, so it needs the message types and the transport handles but nothing else.
 - `app` implements the other end: `crates/app/src/dispatch.rs` drains `CommandRequest` and `QueryEnvelope` and writes `RequestEvent` and `GlobalEvent` back. `app` builds the channels and constructs the `CoreHandle` in `crates/app/src/builder/mod.rs::UnifsAppBuilder::build`.
-- [`desktop`](desktop.md) declares the dependency but uses `protocol` only in its own tests; production wiring passes the `CoreHandle` from `app` into `ui-gpui` without naming message types.
+- [`desktop`](app.md) declares the dependency but uses `protocol` only in its own tests; production wiring passes the `CoreHandle` from `app` into `ui-gpui` without naming message types.
 
-Because both ends depend on `protocol` and neither depends on the other, the crate is the only shared vocabulary. See [app](app.md) and [ui-gpui](ui-gpui.md).
+Because both ends depend on `protocol` and neither depends on the other, the crate is the only shared vocabulary. See [app](app.md) and [ui-gpui](ui-cli.md).
 
 <!-- dependency-graph -->
 

@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::expect_used, clippy::panic)]
 #![allow(dead_code)]
 
 mod common;
@@ -82,7 +82,7 @@ fn rig() -> Rig {
     let provider_factory: Arc<dyn ProviderFactory> = factory.clone();
     let files = Arc::new(common::MemoryFiles::new());
     let browser = Arc::new(common::RecordingBrowser::new());
-    let app = UnifsAppBuilder::new()
+    let app = UnifsAppBuilder::in_memory()
         .with_config(common::test_config())
         .with_provider_factory(provider_factory)
         .with_clock(Arc::clone(&clock) as Arc<dyn Clock>)
