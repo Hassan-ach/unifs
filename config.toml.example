@@ -3,7 +3,6 @@
 # Copy this file to the OS configuration directory and edit it:
 #   Linux:   ~/.config/unifs/config.toml   (or $XDG_CONFIG_HOME/unifs/config.toml)
 #   macOS:   ~/Library/Application Support/Unifs/config.toml
-#   Windows: %APPDATA%\Unifs\config.toml
 #
 # Every key is optional. A missing file, a missing key, or an invalid value
 # falls back to the documented default; unknown keys are ignored.

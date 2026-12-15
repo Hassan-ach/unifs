@@ -7,13 +7,13 @@ Things this book could not confirm from the code. Each entry names the file and 
 The code shows the decision; it does not show the reason. Answer in one or two sentences and the answer belongs in the linked concept page.
 
 1. Why are there five recovery copies? `crates/crypto/src/journal.rs` fixes `RECOVERY_SET_SIZE = 5` and `crates/app/src/vault_create.rs` creates five. Is five a product rule or a distribution requirement?
-2. Why are File Keys never rotated in this release? `crates/app/src/vault_rotation.rs` copies `keys.file_keys()` unchanged into the new envelope. Was rotation deferred to avoid rewriting every file object?
+2. Why are File Keys never rotated in this release? `crates/app/src/vault_rotation/rotate.rs` copies `keys.file_keys()` unchanged into the new envelope. Was rotation deferred to avoid rewriting every file object?
 3. Why does one worker thread execute every command? `crates/app/src/dispatch.rs` routes all commands through a single worker. Is serialization required for vault correctness, or is it a simplicity choice?
 4. Why these compaction defaults: `max_records = 100`, `max_age = 7 days`, `keep_snapshots = 3`? They are in `crates/support/src/config/fields.rs`; the reason for the values is not recorded.
 5. Why is the same 4096-byte cap used for a key blob body and for envelope ciphertext, when the AEAD tag reduces the usable body to 4080 bytes? `crates/crypto/src/keys.rs` and `crates/crypto/src/envelope.rs` disagree by 16 bytes.
 6. Why does the dev local provider persist its state to disk? `crates/provider-local/src/persist/mod.rs` writes a state file. Was persistence needed to test restarts, or only to keep objects across launches?
 7. Why are there no scheduled integrity checks? A file is verified when it is downloaded, but `crates/app/src/sync_flow.rs` does not scan stored parts.
-8. Why are old recovery copies left in provider storage after a Vault Key rotation? `crates/app/src/vault_rotation.rs` replaces the lookup list but does not delete the old copy objects.
+8. Why are old recovery copies left in provider storage after a Vault Key rotation? `crates/app/src/vault_rotation/rotate.rs` replaces the lookup list but does not delete the old copy objects.
 9. Why is `provider-local` a normal dependency of `app` rather than a dev-dependency? `crates/app/Cargo.toml` lists it under `[dependencies]`, while `src/` never references it.
 
 ## Inconsistencies
@@ -38,12 +38,12 @@ The code shows the decision; it does not show the reason. Answer in one or two s
 - `FlagReason::ProviderObjectMissing` exists in the protocol and has a UI label, but no storage path produces it (`crates/protocol/src/dto.rs:71-77`, `crates/ui-gpui/src/dashboard.rs:46-53`); a missing object surfaces as a provider `not_found` error.
 - A download flag is published as `GlobalEvent::FileFlagged` but is not visible to `Query::GetFile`: download is classified as non-mutating, so the query-side flag map is not refreshed (`crates/app/src/dispatch.rs:217-222`, `crates/app/src/queries/source.rs:113`).
 - An app-hash mismatch is collapsed into `ProviderChecksumMismatch` when it becomes a protocol flag reason (`crates/app/src/progress.rs:95`), losing the distinction between the two hashes.
-- The rotation warning says the old key's snapshots and copies are deleted (`crates/ui-gpui/src/shell/security_view.rs:258-260`), but rotation keeps the old recovery copies and only replaces the lookup list (`crates/app/src/vault_rotation.rs:364-402`).
-- Rotation clears the device-local recovery acknowledgment before it verifies the password (`crates/app/src/vault_rotation.rs:147-160`), so a failed attempt still clears the flag.
-- If the rotation's `started` journal write fails after `RotationStarted` is applied, the vault stays open for rotation with no local journal. `resume_rotation` then returns `app.operation.not_found`, and a fresh attempt is rejected with `vault.replay.rotation_open`; no repair path was found (`crates/app/src/vault_rotation.rs:181-191`).
+- The rotation warning says the old key's snapshots and copies are deleted (`crates/ui-gpui/src/shell/security_view.rs:258-260`), but rotation keeps the old recovery copies and only replaces the lookup list (`crates/app/src/vault_rotation/rotate.rs:364-402`).
+- Rotation clears the device-local recovery acknowledgment before it verifies the password (`crates/app/src/vault_rotation/rotate.rs:147-160`), so a failed attempt still clears the flag.
+- If the rotation's `started` journal write fails after `RotationStarted` is applied, the vault stays open for rotation with no local journal. `resume_rotation` then returns `app.operation.not_found`, and a fresh attempt is rejected with `vault.replay.rotation_open`; no repair path was found (`crates/app/src/vault_rotation/rotate.rs:181-191`).
 - `resume_password_change` ignores the persisted state string, re-runs from the newest envelope and does not unlock (`crates/app/src/builder/app.rs:35-51`); `desktop` never calls it, and startup recovery skips key journals (`crates/app/src/recovery/mod.rs:56-61`).
 - Every `ChangePassword` failure except `app.vault.invalid_password` closes the form with a "may have succeeded" message (`crates/ui-gpui/src/shell/commands.rs:510-519`), including `app.vault.locked` and database errors.
-- Used-recovery-copy deletion depends on the local lookup list: `prepare_recovery_unlock` reads `previous_lookups` from this device's database (`crates/app/src/vault_recovery.rs:313`) and confirmation deletes only those names (`:252-256`). On a device that never stored the old list, the used copy stays and the key can still open the vault. Is deletion meant to be device-local, or should confirmation scan the provider?
+- Used-recovery-copy deletion depends on the local lookup list: `prepare_recovery_unlock` reads `previous_lookups` from this device's database (`crates/app/src/vault_recovery/unlock.rs`) and confirmation deletes only those names (`crates/app/src/vault_recovery/keys.rs`). On a device that never stored the old list, the used copy stays and the key can still open the vault. Is deletion meant to be device-local, or should confirmation scan the provider?
 - After a recovery unlock, the Backup mirror runs before the old envelopes are deleted (`crates/app/src/vault_rebuild.rs:234`, then `crates/app/src/vault_flow.rs:114`), and confirmation deletes old copies only on the Master account. The old envelope and copies remain on the Backup account until a later mirror. Should the unlock delete from Backup as well?
 - A failed `ConfirmRecoveryKeysSaved` stores a failure in `RecoveryKeys` (`crates/ui-gpui/src/shell/commands.rs:431-435`), but the recovery dialog captures the failure string when it opens (`crates/ui-gpui/src/shell/boot_flow.rs:380-426`). Is the failure ever visible beside the open dialog?
 - `crates/db/src/apply/mod.rs:82-86` compares the journaled revision with the `revision` argument but applies the `op` argument without comparing the journaled operation.
@@ -81,7 +81,7 @@ The code shows the decision; it does not show the reason. Answer in one or two s
 - `crates/sync/src/envelope.rs` exports `resolve_envelope_race`, but `crates/app/src/commit.rs:232` uses `select_envelope` and `verify_commit` instead.
 - `crates/sync/src/projection.rs:5` defines `ProjectionPort`, which has no implementation outside tests.
 - `crates/app/src/sync_flow.rs:66` matches `PollAction::ResumeAfterRotation { .. }`, so its `request_password` flag has no effect.
-- `crates/crypto/src/journal.rs:106` exports `RotationJournal`, but `crates/app/src/vault_rotation.rs:190` persists its own step strings.
+- `crates/crypto/src/journal.rs:106` exports `RotationJournal`, but `crates/app/src/vault_rotation/rotate.rs` persists its own step strings.
 - `crates/ui-gpui/src/layout.rs:1-64` and `UiState::set_theme_mode`/`apply_theme` (`crates/ui-gpui/src/state/ui_state.rs:109-129`) have no call sites in the shell.
 - `Bus::protocol_version` (`crates/ui-gpui/src/state/bus.rs:25-30`) has no callers, and `Failure::source_label` (`:68-70`) is called only by tests.
 - `crates/media/src/policy.rs:7` exports `MIN_THUMBNAIL_EDGE`, which is never used; the lower bound comes from `NonZeroU32`.

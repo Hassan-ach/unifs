@@ -114,8 +114,8 @@ The desktop app and the GPUI layer do not call the resume methods. They are publ
 
 | Concern | Location |
 | --- | --- |
-| Rotation phases and step map | [`crates/app/src/vault_rotation.rs`](../crates/app.md) |
-| Password change, regeneration, confirmation | [`crates/app/src/vault_recovery.rs`](../crates/app.md) |
+| Rotation phases and step map | [`crates/app/src/vault_rotation/rotate.rs`](../crates/app.md) |
+| Password change, regeneration, confirmation | [`crates/app/src/vault_recovery/`](../crates/app.md) |
 | Command routing and resume entry points | [`crates/app/src/vault_flow.rs`](../crates/app.md), [`crates/app/src/builder/app.rs`](../crates/app.md) |
 | Rotation guard and rotation phase | [`crates/sync/src/rotation.rs`](../crates/sync.md) |
 | Pure journal state machines | [`crates/crypto/src/journal.rs`](../crates/crypto.md) |

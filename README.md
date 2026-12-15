@@ -62,15 +62,26 @@ The workspace builds on Linux and macOS.
 
 ```sh
 cargo build --workspace
-cargo run -p daemon           # Core daemon (unifsd)
+cargo run -p daemon           # Core daemon (unifsd): loads config.toml, opens
+                              # <data>/unifs.sqlite, serves IPC on Unix socket
 cargo run -p ui-cli           # CLI (unifs-cli)
 ```
 
-Without Google Drive credentials the daemon still starts, but connecting an account reports that Google Drive is not configured.
+`unifsd` loads `config.toml` from the OS configuration directory and opens a
+persistent SQLite database at `<data>/unifs_dir>/unifs.sqlite`. Vault and
+session state survive restarts.
+
+A daemon auth token is required. If `--token` / `UNIFS_DAEMON_TOKEN` is not set,
+`unifsd` generates a random token and prints it to stderr on startup. The CLI
+must present the same token over IPC.
+
+Without Google Drive credentials the daemon still starts, but connecting an
+account reports that Google Drive is not configured.
 
 `unifs-cli` does not embed the core: it connects to a running `unifsd` over a Unix socket (WebSocket framing, like Docker CLI to `dockerd`) and sends bus commands (`connect-account`, `upload-files`, `download-file`, `create-vault`, `unlock-vault`, etc.). Start `unifsd` first, then point the CLI at it:
 
 - `--socket <PATH>` — socket file (default `$XDG_RUNTIME_DIR/unifs.sock`, or `UNIFS_SOCKET`)
+- `--data-dir <PATH>` — data directory (default OS data dir, or `UNIFS_DATA_DIR`)
 - `--daemon-token <TOKEN>` — auth token, or set `UNIFS_DAEMON_TOKEN` when the flag is omitted
 
 Configuration and data directories belong to `unifsd`. The CLI only talks to the daemon socket.

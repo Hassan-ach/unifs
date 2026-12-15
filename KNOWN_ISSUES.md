@@ -14,24 +14,24 @@ Accepted-by-design limitations are listed separately and are **not** counted as 
 
 **1. Implementation functions remain far above a reviewable size**
 
-- `crates/app/src/vault_rotation.rs:140-421` — `rotate_inner` is 282 lines
-- `crates/app/src/vault_recovery.rs:284-369` — `prepare_recovery_unlock` is 86 lines
-- `crates/app/src/vault_recovery.rs:93-172` — `change_password` is 80 lines
-- `crates/app/src/vault_rebuild.rs:138-216` — `prepare_rebuild` is 79 lines
+- `crates/app/src/vault_rotation/rotate.rs:34` — `rotate_inner` is ~275 lines
+- `crates/app/src/vault_recovery/unlock.rs:16` — `prepare_recovery_unlock` is 86 lines
+- `crates/app/src/vault_recovery/password.rs:11` — `change_password` is 80 lines
+- `crates/app/src/vault_rebuild.rs:136` — `prepare_rebuild` is 79 lines
 
 Impact: these phase implementations are hard to review and reason about; the file-size and command-facade cleanup did not split them. No behavior change is needed to fix.
 
 ### Low
 
-**4. Mock state writes on any mutable borrow and blocks other threads during I/O** — `crates/provider-local/src/state.rs:311-316` sets `dirty = true` on every `DerefMut`, so a mutable borrow that changes nothing triggers a full encode-and-rename. `Drop` at `:318-348` performs filesystem I/O while `StateGuard` still owns the `MutexGuard` declared at `:293`. Set `dirty` explicitly at mutation sites, or snapshot and compare before writing.
+**4. Mock state writes on any mutable borrow and blocks other threads during I/O** — `crates/provider-local/src/state.rs:311-316` sets `dirty = true` on every `DerefMut`, so a mutable borrow that changes nothing triggers a full encode-and-rename. `Drop` at `:320+` performs filesystem I/O while `StateGuard` still owns the `MutexGuard` declared at `:293`. Set `dirty` explicitly at mutation sites, or snapshot and compare before writing.
 
 **8. Test crates use broad lint allowances** — `crates/app/tests/bootstrap_onboarding.rs:2`, `bootstrap_removal.rs:2`, and `bootstrap_restart_reconnect.rs:2` use `#![allow(dead_code, unused_imports)]`; `crates/app/tests/common/mod.rs:2`, `connect_rollback.rs:2`, `crates/protocol/tests/common/mod.rs:1`, `crates/provider-gdrive/tests/common/mod.rs:1`, `crates/crypto/tests/fixtures/mod.rs:1`, `crates/media/tests/common/mod.rs:1`, `crates/vault/tests/fixtures/mod.rs:1`, and `crates/db/tests/fixtures/mod.rs:1` use `#![allow(dead_code)]`. Unused helpers in shared test modules are hidden and the lint signal is weakened. Most other test allowances are narrow clippy allows and are not affected. Narrow or remove where possible.
 
-**9. Rotation convergence limit is hard-coded** — `crates/app/src/vault_rotation.rs:25` defines `MAX_ROTATION_CONVERGENCE: u32 = 8`, used at `:109`. It is a named const rather than an inline literal, but still hard-coded rather than configuration-driven.
+**9. Rotation convergence limit is hard-coded** — `crates/app/src/vault_rotation/snapshot.rs:25` defines `MAX_ROTATION_CONVERGENCE: u32 = 8`, used at `:96`. It is a named const rather than an inline literal, but still hard-coded rather than configuration-driven.
 
 **10. HTTP-date form of `Retry-After` is ignored** — `crates/provider-gdrive/src/error_map.rs:46-53` parses the header only with `text.trim().parse::<u64>()`; an RFC 7231 HTTP-date value is dropped, so the retry delay is lost. Related: `storageQuotaExceeded` drops retry-after at `:83`.
 
-**19. Event poller busy-waits at 50ms intervals** — `crates/ipc/src/connection.rs:60-61` — The background event poller sleeps 50ms when no events are available. Acceptable for small client counts but wastes CPU with many concurrent local WebUI connections. Should be revisited to use a wake-on-event mechanism.
+**19. Event poller busy-waits at 50ms intervals** — `crates/ipc/src/connection/client.rs:53-54` — The background event poller sleeps 50ms when no events are available. Acceptable for small client counts but wastes CPU with many concurrent local WebUI connections. Should be revisited to use a wake-on-event mechanism.
 
 **20. `ConnectionGuard::drop` spins up to 50 times under lock contention** — `crates/ipc/src/server.rs` — The `Drop` implementation retries `try_lock()` up to 50 times with `std::thread::yield_now()` between attempts. Under heavy lock contention this delays task cleanup and keeps connection slots occupied longer than necessary.
 
@@ -41,9 +41,9 @@ Impact: these phase implementations are hard to review and reason about; the fil
 
 These describe deliberate product behavior or externally observable properties and are not defects. Items marked "design statement" are recorded as product intent rather than independently testable code facts.
 
-- Envelope rollback to an older but genuine revision is not detected. (Design statement; selection uses `sync::select_envelope`, for example `crates/app/src/vault_recovery.rs:325`.)
-- The File Key cannot be rotated in this release; an exposed File Key stays valid, and old vault snapshots remain readable with the old Vault Key. Confirmed: `crates/app/src/vault_rotation.rs:249-252,310-313` copy `keys.file_keys()` unchanged into dual and single envelopes.
-- Recovery-key one-time use is enforced by deleting copies, not by cryptography. The deletion is deferred to confirmation: `crates/app/src/vault_recovery.rs:252-255` deletes only `previous_lookups` after `new_copies_uploaded`; a used copy can persist in provider history or trash until then.
+- Envelope rollback to an older but genuine revision is not detected. (Design statement; selection uses `sync::select_envelope`, for example `crates/app/src/vault_recovery/unlock.rs:57`.)
+- The File Key cannot be rotated in this release; an exposed File Key stays valid, and old vault snapshots remain readable with the old Vault Key. Confirmed: `crates/app/src/vault_rotation/rotate.rs:144,205` copy `keys.file_keys()` unchanged into dual and single envelopes.
+- Recovery-key one-time use is enforced by deleting copies, not by cryptography. The deletion is deferred to confirmation: `crates/app/src/vault_recovery/keys.rs:84-93` deletes only `previous_lookups` after `new_copies_uploaded`; a used copy can persist in provider history or trash until then.
 - Password plus all five recovery keys lost means the vault and encrypted files are permanently unrecoverable. (Design statement; consistent with the key-sealed envelope.)
 - Losing the master account without a backup location loses the vault, envelope and recovery copies. (Design statement.)
 - Externally modified or deleted files are detected and flagged, but no automatic resolution is defined; changes are noticed only when the file is used, as there are no scheduled integrity checks. (Design statement.)

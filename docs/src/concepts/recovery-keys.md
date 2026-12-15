@@ -121,7 +121,7 @@ Creation and rotation set the flag to false before their first destructive step.
 | Lookup and copy-key derivation | [`crates/crypto/src/key_schedule.rs`](../crates/crypto.md) |
 | Recovery copy seal and open | [`crates/crypto/src/recovery_copy.rs`](../crates/crypto.md) |
 | Replacement journal and crash decisions | [`crates/crypto/src/journal.rs`](../crates/crypto.md) |
-| Create, regenerate, confirm, recovery unlock | [`crates/app/src/vault_recovery.rs`](../crates/app.md) |
+| Create, regenerate, confirm, recovery unlock | [`crates/app/src/vault_recovery/`](../crates/app.md) |
 | Initial five copies and local lookup list | [`crates/app/src/vault_create.rs`](../crates/app.md) |
 | Unlock command and rebuild | [`crates/app/src/vault_flow.rs`](../crates/app.md) |
 | Object listing and lookup | [`crates/app/src/objects.rs`](../crates/app.md) |
