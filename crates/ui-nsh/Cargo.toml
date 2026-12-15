@@ -1,0 +1,32 @@
+[package]
+name = "ui-nsh"
+description = "Graphical client for Unifs built with NSH."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "unifs-ui"
+path = "src/main.rs"
+
+[dependencies]
+nsh-core = "0.9.0"
+nsh-base = "0.9.0"
+ipc = { path = "../ipc" }
+protocol = { path = "../protocol" }
+types = { path = "../types" }
+tokio = { version = "1.54.1", features = ["rt", "macros", "net"] }
+thiserror = "2.0.17"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux = { version = "0.9.0", default-features = false, features = ["svg", "net"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos = { version = "0.9.0", default-features = false, features = ["svg"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+nsh-platform-windows = { version = "0.9.0", default-features = false, features = ["svg", "net"] }
