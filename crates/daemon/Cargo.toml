@@ -9,6 +9,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+dev-local-provider = ["app/dev-local-provider"]
+
 [[bin]]
 name = "unifsd"
 path = "src/main.rs"

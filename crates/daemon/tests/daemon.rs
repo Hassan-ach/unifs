@@ -74,7 +74,7 @@ async fn authenticate(ws: &mut Ws, token: &str) {
 async fn daemon_ping_returns_pong() {
     let app = build_test_app().await;
     let path = next_socket();
-    let server = Server::bind(app, path.clone(), 64, None).expect("bind");
+    let server = Server::bind(app, path.clone(), 64, Some("test-token".to_owned())).expect("bind");
     let server_handle = tokio::spawn(async move {
         let _ = server.run().await;
     });
@@ -97,7 +97,8 @@ async fn daemon_ping_returns_pong() {
 async fn daemon_get_session_state() {
     let app = build_test_app().await;
     let path = next_socket();
-    let server = Server::bind(app, path.clone(), 64, None).expect("bind");
+    let server =
+        Server::bind(app, path.clone(), 64, Some("test-token".to_owned())).expect("bind");
     let server_handle = tokio::spawn(async move {
         let _ = server.run().await;
     });

@@ -66,6 +66,31 @@ pub fn config_path() -> PathBuf {
     config_dir().join("config.toml")
 }
 
+pub fn data_dir() -> PathBuf {
+    data_dir_inner()
+}
+
+fn data_dir_inner() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home).join("Library/Application Support/Unifs");
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+            if !xdg.is_empty() {
+                return PathBuf::from(xdg).join("unifs");
+            }
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home).join(".local/share/unifs");
+        }
+    }
+    PathBuf::from("unifs")
+}
+
 fn config_dir() -> PathBuf {
     #[cfg(target_os = "macos")]
     {

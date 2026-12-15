@@ -1,7 +1,7 @@
 use clap::Parser;
 use std::path::PathBuf;
 
-use app::UnifsAppBuilder;
+use app::{bootstrap_daemon, data_dir};
 use ipc::{default_socket_path, Server};
 
 #[derive(Parser, Debug)]
@@ -10,7 +10,10 @@ struct Args {
     #[arg(long, short = 's', env = "UNIFS_SOCKET")]
     socket: Option<PathBuf>,
 
-    #[arg(long, short = 't')]
+    #[arg(long, short = 'd', env = "UNIFS_DATA_DIR")]
+    data_dir: Option<PathBuf>,
+
+    #[arg(long, short = 't', env = "UNIFS_DAEMON_TOKEN")]
     token: Option<String>,
 }
 
@@ -24,14 +27,6 @@ fn init_logging() {
         .try_init();
 }
 
-fn build_app(data_dir: Option<PathBuf>) -> Result<app::UnifsApp, Box<dyn std::error::Error>> {
-    let mut builder = UnifsAppBuilder::daemon();
-    if let Some(dir) = data_dir {
-        builder = builder.with_cache_dir(dir);
-    }
-    Ok(builder.build()?)
-}
-
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     run(Args::parse()).await
@@ -41,11 +36,43 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
 
     let socket = args.socket.unwrap_or_else(default_socket_path);
-    tracing::info!(socket = %socket.display(), "unifsd listening");
+    let data_dir = args.data_dir.unwrap_or_else(data_dir);
 
-    let app = build_app(None)?;
-    let token = args.token.or_else(|| std::env::var("UNIFS_DAEMON_TOKEN").ok());
-    Server::bind(app, socket, 64, token)?.run().await.map_err(|e| format!("server: {e}"))?;
+    let token_source = args.token.or_else(|| std::env::var("UNIFS_DAEMON_TOKEN").ok());
+    let bootstrap = bootstrap_daemon(&data_dir, token_source.as_deref())?;
+    let app = bootstrap.app;
+    let token = bootstrap.token;
+
+    if token_source.is_none() {
+        eprintln!("unifsd daemon token: {token}");
+        eprintln!("  Pass --token or set UNIFS_DAEMON_TOKEN to reuse this token across restarts.");
+    }
+
+    tracing::info!(
+        socket = %socket.display(),
+        data_dir = %data_dir.display(),
+        "unifsd listening"
+    );
+
+    let socket_path = socket.clone();
+    let server = Server::bind(app, socket, 64, Some(token))?;
+
+    let server_handle = tokio::spawn(async move {
+        let _ = server.run().await;
+    });
+
+    let mut terminate =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {},
+        _ = terminate.recv() => {},
+    }
+
+    tracing::info!("shutdown signal received, stopping server");
+    server_handle.abort();
+    let _ = server_handle.await;
+    let _ = std::fs::remove_file(&socket_path);
+
     Ok(())
 }
 

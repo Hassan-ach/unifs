@@ -9,6 +9,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+dev-local-provider = []
+
 [lib]
 name = "app"
 

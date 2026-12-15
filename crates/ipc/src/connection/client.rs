@@ -289,11 +289,11 @@ where
                 false
             }
             None => {
-                tracing::debug!(
+                tracing::warn!(
                     correlation = %self.correlation_id,
-                    "no expected token configured, authentication disabled"
+                    "no expected token configured, authentication rejected"
                 );
-                true
+                false
             }
         };
 
