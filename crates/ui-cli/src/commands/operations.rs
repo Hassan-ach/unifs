@@ -6,7 +6,7 @@ use std::time::Duration;
 
 pub fn handle(core: &CoreHandle) -> Result<(), String> {
     require_unlocked_vault(core)?;
-    let handle = backend::query_operations(core).map_err(|e| e.code().to_owned())?;
+    let handle = backend::query_operations(core).map_err(|e| e.to_string())?;
     let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
         return Err("operations query timed out. Make sure the vault is unlocked (run 'unifs-cli session-state' to check).".to_owned());
     };

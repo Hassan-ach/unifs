@@ -57,85 +57,7 @@ use storage_stats::handle as handle_storage_stats;
 use unlock_vault::handle as handle_unlock_vault;
 use upload_files::handle as handle_upload_files;
 
-#[cfg(feature = "local-provider")]
-pub(crate) mod local {
-    use std::path::{Path, PathBuf};
-    use std::sync::Arc;
-
-    use app::{
-        load_config_from, sleep_ms, AppError, SystemClock, SystemRng, UnifsApp, UnifsAppBuilder,
-    };
-    use provider_api::{Clock, ProviderFactory, ProviderFuture, QuotaState};
-    use provider_local::{build_dev_factory_with_reporter, PersistReporter, Sleeper};
-
-    pub(crate) const LOCAL_ALIGNMENT: u64 = 262_144;
-    pub(crate) const LOCAL_TOTAL_BYTES: u64 = 10 * 1024 * 1024 * 1024;
-    pub(crate) const LOCAL_AUTHORIZE_DELAY_MS: u64 = 0;
-    pub(crate) const LOCAL_ROOT_NAME: &str = "local-provider";
-
-    pub(crate) struct AppSleeper;
-
-    impl Sleeper for AppSleeper {
-        fn sleep(&self, millis: u64) -> ProviderFuture<'static, ()> {
-            Box::pin(async move {
-                sleep_ms(millis).await;
-                Ok(())
-            })
-        }
-    }
-
-    pub(crate) struct TracingReporter;
-
-    impl PersistReporter for TracingReporter {
-        fn report(&self, message: &str) {
-            tracing::warn!(detail = message, "local provider state problem");
-        }
-    }
-
-    pub(crate) fn local_provider_root(data: &Path) -> Result<PathBuf, AppError> {
-        Ok(data.join(LOCAL_ROOT_NAME))
-    }
-
-    #[derive(Debug)]
-    struct DataPaths {
-        database: PathBuf,
-        cache: PathBuf,
-    }
-
-    fn prepare_data_dir(dir: &Path) -> Result<DataPaths, AppError> {
-        std::fs::create_dir_all(dir).map_err(|_| AppError::PersistenceUnavailable)?;
-        Ok(DataPaths { database: dir.join("unifs.sqlite"), cache: dir.join("cache") })
-    }
-
-    pub(crate) fn build_core_local(data_dir: PathBuf) -> Result<UnifsApp, AppError> {
-        let loaded = load_config_from(Path::new("/nonexistent-un-cli-test.toml"));
-        let paths = prepare_data_dir(&data_dir)?;
-        let mut builder = UnifsAppBuilder::new()
-            .with_config(loaded.config)
-            .with_database_path(Some(paths.database))
-            .with_cache_dir(paths.cache)
-            .with_local_database(true);
-
-        let root = local_provider_root(&data_dir)?;
-        let factory = build_dev_factory_with_reporter(
-            Arc::new(SystemClock) as Arc<dyn Clock>,
-            LOCAL_ALIGNMENT,
-            true,
-            QuotaState::Finite { total_bytes: LOCAL_TOTAL_BYTES, used_bytes: 0 },
-            root,
-            LOCAL_AUTHORIZE_DELAY_MS,
-            Arc::new(AppSleeper),
-            Box::new(SystemRng),
-            Arc::new(TracingReporter),
-        )?;
-        builder = builder.with_provider_factory(Arc::new(factory) as Arc<dyn ProviderFactory>);
-
-        builder.build()
-    }
-}
-
 pub fn run_cli(cli: Cli) -> Result<(), String> {
-    let _ = (&cli.config, &cli.data_dir);
     let socket = cli.daemon_socket();
     let token = cli.resolved_daemon_token();
     let token_ref = token.as_deref();
@@ -218,7 +140,7 @@ fn run_subcommand(core: &CoreHandle, command: Commands) -> Result<(), String> {
 }
 
 pub(crate) fn require_unlocked_vault(core: &CoreHandle) -> Result<(), String> {
-    let handle = backend::query_session_state(core).map_err(|e| e.code().to_owned())?;
+    let handle = backend::query_session_state(core).map_err(|e| e.to_string())?;
     let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
         return Err("could not check vault state: session-state query timed out.\n\
              Make sure an account is connected and the vault is unlocked:\n\
@@ -269,5 +191,5 @@ mod daemon_ipc_tests {
     }
 }
 
-#[cfg(all(test, feature = "local-provider"))]
+#[cfg(test)]
 mod tests;

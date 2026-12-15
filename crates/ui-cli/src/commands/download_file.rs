@@ -11,8 +11,8 @@ pub fn handle(core: &CoreHandle, name: &str, destination: &str) -> Result<(), St
     require_unlocked_vault(core)?;
     let file_id = resolve_file(core, root_node_id(), name)?;
     let dest = resolve_destination(destination, name)?;
-    let handle = backend::submit_download_file(core, file_id, dest.clone())
-        .map_err(|e| e.code().to_owned())?;
+    let handle =
+        backend::submit_download_file(core, file_id, dest.clone()).map_err(|e| e.to_string())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(30)) else {
         return Err(
             "download-file timed out. Make sure the vault is unlocked (run 'unifs-cli session-state' to check)."

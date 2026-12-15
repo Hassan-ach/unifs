@@ -4,7 +4,7 @@ use protocol::QueryResult;
 use std::time::Duration;
 
 pub fn handle(core: &CoreHandle) -> Result<(), String> {
-    let handle = backend::query_session_state(core).map_err(|e| e.code().to_owned())?;
+    let handle = backend::query_session_state(core).map_err(|e| e.to_string())?;
     let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
         return Err("session-state query timed out".to_owned());
     };

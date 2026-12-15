@@ -1,15 +1,68 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
-use crate::commands::local::build_core_local;
+use app::{load_config_from, sleep_ms, SystemClock, SystemRng, UnifsApp, UnifsAppBuilder};
 use ipc::{bind_listener, Client, Server};
 use protocol::{
     Command, CommandEnvelope, CommandHandle, CommandResult, CoreHandle, ProtocolError, Query,
     QueryHandle, QueryReply, QueryResult, RequestEvent, SecretString,
 };
+use provider_api::{Clock, ProviderFactory, ProviderFuture, QuotaState};
+use provider_local::{build_dev_factory_with_reporter, PersistReporter, Sleeper};
 use types::{ProviderId, RequestId};
 use uuid::Uuid;
+
+const LOCAL_ALIGNMENT: u64 = 262_144;
+const LOCAL_TOTAL_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+const LOCAL_AUTHORIZE_DELAY_MS: u64 = 0;
+const LOCAL_ROOT_NAME: &str = "local-provider";
+
+struct AppSleeper;
+
+impl Sleeper for AppSleeper {
+    fn sleep(&self, millis: u64) -> ProviderFuture<'static, ()> {
+        Box::pin(async move {
+            sleep_ms(millis).await;
+            Ok(())
+        })
+    }
+}
+
+struct TracingReporter;
+
+impl PersistReporter for TracingReporter {
+    fn report(&self, message: &str) {
+        tracing::warn!(detail = message, "local provider state problem");
+    }
+}
+
+fn build_core_local(data_dir: PathBuf) -> Result<UnifsApp, app::AppError> {
+    let loaded = load_config_from(Path::new("/nonexistent-un-cli-test.toml"));
+    std::fs::create_dir_all(&data_dir).map_err(|_| app::AppError::PersistenceUnavailable)?;
+    let database = data_dir.join("unifs.sqlite");
+    let cache = data_dir.join("cache");
+    let root = data_dir.join(LOCAL_ROOT_NAME);
+    let factory = build_dev_factory_with_reporter(
+        Arc::new(SystemClock) as Arc<dyn Clock>,
+        LOCAL_ALIGNMENT,
+        true,
+        QuotaState::Finite { total_bytes: LOCAL_TOTAL_BYTES, used_bytes: 0 },
+        root,
+        LOCAL_AUTHORIZE_DELAY_MS,
+        Arc::new(AppSleeper),
+        Box::new(SystemRng),
+        Arc::new(TracingReporter),
+    )?;
+    UnifsAppBuilder::new()
+        .with_config(loaded.config)
+        .with_database_path(Some(database))
+        .with_cache_dir(cache)
+        .with_local_database(true)
+        .with_provider_factory(Arc::new(factory) as Arc<dyn ProviderFactory>)
+        .build()
+}
 
 static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 static SOCKET_COUNTER: AtomicU64 = AtomicU64::new(0);

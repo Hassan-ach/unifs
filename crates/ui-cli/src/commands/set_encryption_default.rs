@@ -11,8 +11,7 @@ pub fn handle(core: &CoreHandle, mode: &str) -> Result<(), String> {
         "plain" => EncryptionMode::Plain,
         other => return Err(format!("invalid --mode '{other}' (use 'encrypted' or 'plain')")),
     };
-    let handle =
-        backend::submit_set_encryption_default(core, mode).map_err(|e| e.code().to_owned())?;
+    let handle = backend::submit_set_encryption_default(core, mode).map_err(|e| e.to_string())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
         return Err("set-encryption-default timed out".to_owned());
     };

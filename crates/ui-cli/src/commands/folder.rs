@@ -11,7 +11,7 @@ pub fn handle(core: &CoreHandle, name: Option<&str>) -> Result<(), String> {
         Some(name) => resolve_folder(core, root_node_id(), name)?,
         None => root_node_id(),
     };
-    let handle = backend::query_folder(core, parent_id).map_err(|e| e.code().to_owned())?;
+    let handle = backend::query_folder(core, parent_id).map_err(|e| e.to_string())?;
     let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
         return Err("folder query timed out. Make sure the vault is unlocked (run 'unifs-cli session-state' to check).".to_owned());
     };

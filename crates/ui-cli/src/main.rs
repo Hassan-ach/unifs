@@ -40,12 +40,6 @@ pub(crate) fn default_socket() -> std::path::PathBuf {
 #[derive(Parser, Debug)]
 #[command(name = "unifs-cli", about = "Command-line interface for Unifs.", version = env!("CARGO_PKG_VERSION"))]
 struct Cli {
-    #[arg(short, long, global = true, help = "Path to config.toml")]
-    config: Option<std::path::PathBuf>,
-
-    #[arg(short, long, global = true, help = "Path to the data directory")]
-    data_dir: Option<std::path::PathBuf>,
-
     #[arg(long, global = true, env = "UNIFS_SOCKET", help = "Daemon socket path")]
     socket: Option<std::path::PathBuf>,
 
@@ -121,17 +115,9 @@ mod daemon_connection_tests {
 
     #[test]
     fn existing_global_flags_and_subcommand_still_parse() {
-        let cli = Cli::try_parse_from([
-            "unifs-cli",
-            "-c",
-            "/tmp/unifs.toml",
-            "--data-dir",
-            "/tmp/unifs-data",
-            "accounts",
-        ])
-        .expect("parse");
-        assert_eq!(cli.config.as_deref(), Some(std::path::Path::new("/tmp/unifs.toml")));
-        assert_eq!(cli.data_dir.as_deref(), Some(std::path::Path::new("/tmp/unifs-data")));
+        let cli = Cli::try_parse_from(["unifs-cli", "--socket", "/tmp/unifs.sock", "accounts"])
+            .expect("parse");
+        assert_eq!(cli.daemon_socket(), std::path::PathBuf::from("/tmp/unifs.sock"));
         assert!(matches!(cli.command, Some(Commands::Accounts)));
     }
 }

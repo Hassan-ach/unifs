@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use app::AppError;
 use protocol::{
     Command, CommandEnvelope, CommandHandle, CoreHandle, ProtocolError, Query, QueryHandle,
     QueryReply, QueryResult, RequestEvent, SecretString,
@@ -9,183 +8,185 @@ use protocol::{
 use types::{AccountId, EncryptionMode, NodeId, ProviderId, RequestId};
 use uuid::Uuid;
 
-fn map_err(error: ProtocolError) -> AppError {
-    AppError::from(error)
-}
-
 pub fn submit_connect_account(
     core: &CoreHandle,
     provider: ProviderId,
-) -> Result<CommandHandle, AppError> {
+) -> Result<CommandHandle, ProtocolError> {
     let command = Command::ConnectAccount { provider, reconnect_account_id: None };
     let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
-    core.submit(envelope).map_err(map_err)
+    core.submit(envelope)
 }
 
 pub fn submit_disconnect_account(
     core: &CoreHandle,
     account_id: AccountId,
-) -> Result<CommandHandle, AppError> {
+) -> Result<CommandHandle, ProtocolError> {
     let command = Command::DisconnectAccount { account_id };
     let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
-    core.submit(envelope).map_err(map_err)
+    core.submit(envelope)
 }
 
 pub fn submit_remove_account(
     core: &CoreHandle,
     account_id: AccountId,
-) -> Result<CommandHandle, AppError> {
+) -> Result<CommandHandle, ProtocolError> {
     let command = Command::RemoveAccount { account_id };
     let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
-    core.submit(envelope).map_err(map_err)
+    core.submit(envelope)
 }
 
 pub fn submit_create_vault(
     core: &CoreHandle,
     password: String,
     encryption_default: EncryptionMode,
-) -> Result<CommandHandle, AppError> {
+) -> Result<CommandHandle, ProtocolError> {
     let command =
         Command::CreateVault { password: SecretString::new(password), encryption_default };
     let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
-    core.submit(envelope).map_err(map_err)
+    core.submit(envelope)
 }
 
-pub fn submit_unlock_vault(core: &CoreHandle, password: String) -> Result<CommandHandle, AppError> {
+pub fn submit_unlock_vault(
+    core: &CoreHandle,
+    password: String,
+) -> Result<CommandHandle, ProtocolError> {
     let command = Command::UnlockVault { password: SecretString::new(password) };
     let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
-    core.submit(envelope).map_err(map_err)
+    core.submit(envelope)
 }
 
 pub fn submit_change_password(
     core: &CoreHandle,
     current_password: String,
     new_password: String,
-) -> Result<CommandHandle, AppError> {
+) -> Result<CommandHandle, ProtocolError> {
     let command = Command::ChangePassword {
         current_password: SecretString::new(current_password),
         new_password: SecretString::new(new_password),
     };
     let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
-    core.submit(envelope).map_err(map_err)
+    core.submit(envelope)
 }
 
 pub fn submit_set_encryption_default(
     core: &CoreHandle,
     mode: EncryptionMode,
-) -> Result<CommandHandle, AppError> {
+) -> Result<CommandHandle, ProtocolError> {
     let command = Command::SetEncryptionDefault { mode };
     let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
-    core.submit(envelope).map_err(map_err)
+    core.submit(envelope)
 }
 
 pub fn submit_upload_files(
     core: &CoreHandle,
     parent_id: NodeId,
     paths: Vec<PathBuf>,
-) -> Result<CommandHandle, AppError> {
+) -> Result<CommandHandle, ProtocolError> {
     let command = Command::UploadFiles { parent_id, paths, encryption: None };
     let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
-    core.submit(envelope).map_err(map_err)
+    core.submit(envelope)
 }
 
 pub fn submit_download_file(
     core: &CoreHandle,
     file_id: NodeId,
     destination: PathBuf,
-) -> Result<CommandHandle, AppError> {
+) -> Result<CommandHandle, ProtocolError> {
     let command = Command::DownloadFile { file_id, destination };
     let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
-    core.submit(envelope).map_err(map_err)
+    core.submit(envelope)
 }
 
 pub fn submit_create_folder(
     core: &CoreHandle,
     parent_id: NodeId,
     name: String,
-) -> Result<CommandHandle, AppError> {
+) -> Result<CommandHandle, ProtocolError> {
     let command = Command::CreateFolder { parent_id, name };
     let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
-    core.submit(envelope).map_err(map_err)
+    core.submit(envelope)
 }
 
 pub fn submit_rename(
     core: &CoreHandle,
     node_id: NodeId,
     new_name: String,
-) -> Result<CommandHandle, AppError> {
+) -> Result<CommandHandle, ProtocolError> {
     let command = Command::Rename { node_id, new_name };
     let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
-    core.submit(envelope).map_err(map_err)
+    core.submit(envelope)
 }
 
 pub fn submit_move(
     core: &CoreHandle,
     node_id: NodeId,
     new_parent_id: NodeId,
-) -> Result<CommandHandle, AppError> {
+) -> Result<CommandHandle, ProtocolError> {
     let command = Command::Move { node_id, new_parent_id };
     let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
-    core.submit(envelope).map_err(map_err)
+    core.submit(envelope)
 }
 
-pub fn submit_delete(core: &CoreHandle, node_id: NodeId) -> Result<CommandHandle, AppError> {
+pub fn submit_delete(core: &CoreHandle, node_id: NodeId) -> Result<CommandHandle, ProtocolError> {
     let command = Command::Delete { node_id };
     let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
-    core.submit(envelope).map_err(map_err)
+    core.submit(envelope)
 }
 
 pub fn submit_cancel_operation(
     core: &CoreHandle,
     target_request_id: RequestId,
-) -> Result<CommandHandle, AppError> {
+) -> Result<CommandHandle, ProtocolError> {
     let command = Command::CancelOperation { target_request_id };
     let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
-    core.submit(envelope).map_err(map_err)
+    core.submit(envelope)
 }
 
-pub fn query_session_state(core: &CoreHandle) -> Result<QueryHandle, AppError> {
-    core.query(Query::GetSessionState).map_err(map_err)
+pub fn query_session_state(core: &CoreHandle) -> Result<QueryHandle, ProtocolError> {
+    core.query(Query::GetSessionState)
 }
 
-pub fn query_accounts(core: &CoreHandle) -> Result<QueryHandle, AppError> {
-    core.query(Query::ListAccounts).map_err(map_err)
+pub fn query_accounts(core: &CoreHandle) -> Result<QueryHandle, ProtocolError> {
+    core.query(Query::ListAccounts)
 }
 
-pub fn query_folder(core: &CoreHandle, parent_id: NodeId) -> Result<QueryHandle, AppError> {
-    core.query(Query::ListFolder { parent_id }).map_err(map_err)
+pub fn query_folder(core: &CoreHandle, parent_id: NodeId) -> Result<QueryHandle, ProtocolError> {
+    core.query(Query::ListFolder { parent_id })
 }
 
-pub fn query_resolve_path(core: &CoreHandle, path: Vec<String>) -> Result<QueryHandle, AppError> {
-    core.query(Query::ResolvePath { path }).map_err(map_err)
+pub fn query_resolve_path(
+    core: &CoreHandle,
+    path: Vec<String>,
+) -> Result<QueryHandle, ProtocolError> {
+    core.query(Query::ResolvePath { path })
 }
 
-pub fn query_settings(core: &CoreHandle) -> Result<QueryHandle, AppError> {
-    core.query(Query::GetSettings).map_err(map_err)
+pub fn query_settings(core: &CoreHandle) -> Result<QueryHandle, ProtocolError> {
+    core.query(Query::GetSettings)
 }
 
 pub fn query_search(
     core: &CoreHandle,
     text: String,
     limit: Option<u32>,
-) -> Result<QueryHandle, AppError> {
-    core.query(Query::Search { text, limit }).map_err(map_err)
+) -> Result<QueryHandle, ProtocolError> {
+    core.query(Query::Search { text, limit })
 }
 
-pub fn query_storage_stats(core: &CoreHandle) -> Result<QueryHandle, AppError> {
-    core.query(Query::GetStorageStats).map_err(map_err)
+pub fn query_storage_stats(core: &CoreHandle) -> Result<QueryHandle, ProtocolError> {
+    core.query(Query::GetStorageStats)
 }
 
-pub fn query_operations(core: &CoreHandle) -> Result<QueryHandle, AppError> {
-    core.query(Query::GetOperations).map_err(map_err)
+pub fn query_operations(core: &CoreHandle) -> Result<QueryHandle, ProtocolError> {
+    core.query(Query::GetOperations)
 }
 
-pub fn query_file(core: &CoreHandle, file_id: NodeId) -> Result<QueryHandle, AppError> {
-    core.query(Query::GetFile { file_id }).map_err(map_err)
+pub fn query_file(core: &CoreHandle, file_id: NodeId) -> Result<QueryHandle, ProtocolError> {
+    core.query(Query::GetFile { file_id })
 }
 
-pub fn query_recovery_status(core: &CoreHandle) -> Result<QueryHandle, AppError> {
-    core.query(Query::GetRecoveryStatus).map_err(map_err)
+pub fn query_recovery_status(core: &CoreHandle) -> Result<QueryHandle, ProtocolError> {
+    core.query(Query::GetRecoveryStatus)
 }
 
 pub fn wait_for_command_terminal(

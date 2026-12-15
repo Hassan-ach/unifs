@@ -8,7 +8,7 @@ use std::time::Duration;
 pub fn handle(core: &CoreHandle, name: &str) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let file_id = resolve_file(core, root_node_id(), name)?;
-    let handle = backend::query_file(core, file_id).map_err(|e| e.code().to_owned())?;
+    let handle = backend::query_file(core, file_id).map_err(|e| e.to_string())?;
     let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
         return Err("file query timed out. Make sure the vault is unlocked (run 'unifs-cli session-state' to check).".to_owned());
     };

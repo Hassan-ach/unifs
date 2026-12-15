@@ -14,7 +14,7 @@ fn find_node_by_name(
     name: &str,
     kind: Option<NodeKind>,
 ) -> Result<Option<NodeId>, String> {
-    let handle = backend::query_folder(core, parent_id).map_err(|e| e.code().to_owned())?;
+    let handle = backend::query_folder(core, parent_id).map_err(|e| e.to_string())?;
     let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
         return Err("folder lookup timed out".to_owned());
     };
@@ -70,7 +70,7 @@ pub(crate) fn resolve_node(
 }
 
 pub(crate) fn resolve_account(core: &CoreHandle, identifier: &str) -> Result<AccountId, String> {
-    let handle = backend::query_accounts(core).map_err(|e| e.code().to_owned())?;
+    let handle = backend::query_accounts(core).map_err(|e| e.to_string())?;
     let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
         return Err("account lookup timed out".to_owned());
     };
@@ -98,8 +98,7 @@ pub(crate) fn resolve_path(core: &CoreHandle, path: &[String]) -> Result<NodeId,
     if path.is_empty() {
         return Ok(root_node_id());
     }
-    let handle =
-        backend::query_resolve_path(core, path.to_vec()).map_err(|e| e.code().to_owned())?;
+    let handle = backend::query_resolve_path(core, path.to_vec()).map_err(|e| e.to_string())?;
     let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
         return Err("path resolution timed out".to_owned());
     };

@@ -104,7 +104,7 @@ Some tests need a feature:
 
 - `support/test-util` for the fake clock and RNG tests.
 - `testkit/test-util` for the fixed and failing RNG tests.
-- `ui-cli` command tests use the `local-provider` feature against an in-process daemon.
+- `ui-cli` command tests stand up an in-process daemon with `provider-local`.
 
 The full gate is format check, clippy, tests, `cargo deny check` and the dependency-rule script. Run `cargo audit` and coverage before merging to `main`. The commands are listed in [Testing approach](concepts/testing.md).
 

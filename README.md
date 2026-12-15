@@ -73,7 +73,7 @@ Without Google Drive credentials the daemon still starts, but connecting an acco
 - `--socket <PATH>` — socket file (default `$XDG_RUNTIME_DIR/unifs.sock`, or `UNIFS_SOCKET`)
 - `--daemon-token <TOKEN>` — auth token, or set `UNIFS_DAEMON_TOKEN` when the flag is omitted
 
-Global `--config` and `--data-dir` are accepted for compatibility but apply to the daemon, not the CLI process. Integration tests can enable the `local-provider` feature on `ui-cli` to exercise commands against an in-process test daemon with `provider-local`.
+Configuration and data directories belong to `unifsd`. The CLI only talks to the daemon socket.
 
 ### Run with the development provider
 
