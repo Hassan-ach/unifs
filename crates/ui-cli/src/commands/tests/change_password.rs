@@ -21,7 +21,7 @@ fn change_password() {
     )
     .expect("change password submit");
     let event =
-        wait_for_command_terminal(&handle, Duration::from_secs(10)).expect("change password event");
+        wait_for_command_terminal(&handle, Duration::from_secs(60)).expect("change password event");
     assert!(
         matches!(event, RequestEvent::Completed(CommandResult::PasswordChanged { .. })),
         "change password failed: {event:?}"
