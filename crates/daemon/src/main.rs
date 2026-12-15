@@ -1,14 +1,8 @@
 use clap::Parser;
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use app::{SystemBrowser, SystemClock, SystemFiles, SystemRng, UnifsAppBuilder};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use credstore::KeyringCredStore;
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-use credstore::MemoryCredStore;
-use ipc::{bind_listener, default_socket_path, Server};
-use support::{AppConfig, Clock};
+use app::UnifsAppBuilder;
+use ipc::{default_socket_path, Server};
 
 #[derive(Parser, Debug)]
 #[command(name = "unifsd", about = "Unifs local daemon")]
@@ -30,34 +24,11 @@ fn init_logging() {
         .try_init();
 }
 
-fn default_credstore() -> Arc<dyn credstore::CredStore> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        Arc::new(KeyringCredStore::new())
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        Arc::new(MemoryCredStore::new())
-    }
-}
-
 fn build_app(data_dir: Option<PathBuf>) -> Result<app::UnifsApp, Box<dyn std::error::Error>> {
-    let config = AppConfig::defaults();
-    let credstore = default_credstore();
-    let mut builder = UnifsAppBuilder::new()
-        .with_config(config)
-        .with_database_path(None)
-        .with_clock(Arc::new(SystemClock) as Arc<dyn Clock>)
-        .with_rng(Box::new(SystemRng))
-        .with_credstore(credstore)
-        .with_files(Arc::new(SystemFiles) as Arc<dyn app::LocalFiles>)
-        .with_browser(Arc::new(SystemBrowser::new()) as Arc<dyn app::Browser>)
-        .with_bus_capacity(128, 128, 512);
-
+    let mut builder = UnifsAppBuilder::daemon();
     if let Some(dir) = data_dir {
         builder = builder.with_cache_dir(dir);
     }
-
     Ok(builder.build()?)
 }
 
@@ -70,14 +41,11 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
 
     let socket = args.socket.unwrap_or_else(default_socket_path);
-    let listener = bind_listener(&socket)?;
     tracing::info!(socket = %socket.display(), "unifsd listening");
 
     let app = build_app(None)?;
     let token = args.token.or_else(|| std::env::var("UNIFS_DAEMON_TOKEN").ok());
-    let server = Server::new(app, listener, socket, 64, token);
-
-    server.run().await.map_err(|e| format!("server: {e}"))?;
+    Server::bind(app, socket, 64, token)?.run().await.map_err(|e| format!("server: {e}"))?;
     Ok(())
 }
 
@@ -88,22 +56,6 @@ mod tests {
     use protocol::ProtocolVersion;
 
     use super::*;
-
-    #[test]
-    fn default_credstore_returns_a_cred_store() {
-        let store = default_credstore();
-        match store.probe() {
-            Ok(()) => {}
-            Err(err) => assert!(
-                matches!(
-                    err.detail(),
-                    credstore::ErrorDetail::Unavailable
-                        | credstore::ErrorDetail::OperationFailed
-                ),
-                "keyring unavailable on headless CI, expected Unavailable or OperationFailed, got {err:?}"
-            ),
-        }
-    }
 
     #[test]
     fn init_logging_runs_without_panicking() {

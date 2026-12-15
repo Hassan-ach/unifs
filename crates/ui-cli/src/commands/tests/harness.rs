@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app::{load_config_from, sleep_ms, SystemClock, SystemRng, UnifsApp, UnifsAppBuilder};
-use ipc::{bind_listener, Client, Server};
+use ipc::{Client, Server};
 use protocol::{
     Command, CommandEnvelope, CommandHandle, CommandResult, CoreHandle, ProtocolError, Query,
     QueryHandle, QueryReply, QueryResult, RequestEvent, SecretString,
@@ -55,7 +55,7 @@ fn build_core_local(data_dir: PathBuf) -> Result<UnifsApp, app::AppError> {
         Box::new(SystemRng),
         Arc::new(TracingReporter),
     )?;
-    UnifsAppBuilder::new()
+    UnifsAppBuilder::in_memory()
         .with_config(loaded.config)
         .with_database_path(Some(database))
         .with_cache_dir(cache)
@@ -112,8 +112,7 @@ pub(crate) fn build_daemon_core(data_dir: PathBuf) -> TestCore {
 async fn spawn_ipc_server(app: app::UnifsApp) -> (PathBuf, tokio::task::JoinHandle<()>) {
     let n = SOCKET_COUNTER.fetch_add(1, Ordering::Relaxed);
     let socket = std::env::temp_dir().join(format!("unifs-cli-{}-{n}.sock", std::process::id()));
-    let listener = bind_listener(&socket).expect("bind daemon listener");
-    let server = Server::new(app, listener, socket.clone(), 64, None);
+    let server = Server::bind(app, socket.clone(), 64, None).expect("bind daemon listener");
     let handle = tokio::spawn(async move {
         let _ = server.run().await;
     });

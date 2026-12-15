@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use app::UnifsAppBuilder;
-use credstore::MemoryCredStore;
 use protocol::{Command, CommandEnvelope, CommandHandle, CoreHandle, Query, QueryReply};
 use provider_api::{
     AuthHost, ConnectedAccount, CredentialUpdate, Error as ProviderError, ProviderFactory,
@@ -71,12 +70,11 @@ fn rig() -> Rig {
     let factory =
         Arc::new(CancelAfterAuthorizeFactory { inner, cancel_on_success: AtomicBool::new(true) });
     let provider_factory: Arc<dyn ProviderFactory> = factory.clone();
-    let app = UnifsAppBuilder::new()
+    let app = UnifsAppBuilder::in_memory()
         .with_config(common::test_config())
         .with_provider_factory(provider_factory)
         .with_clock(Arc::clone(&clock) as Arc<dyn Clock>)
         .with_rng(Box::new(build_fixed_rng(42)))
-        .with_credstore(Arc::new(MemoryCredStore::new()))
         .with_files(Arc::new(common::MemoryFiles::new()))
         .with_browser(Arc::new(common::RecordingBrowser::new()))
         .with_bus_capacity(128, 128, 512)

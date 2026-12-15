@@ -44,11 +44,18 @@ pub struct Client {
     handle: CoreHandle,
 }
 
+pub async fn open_websocket(
+    socket: impl AsRef<Path>,
+) -> Result<WebSocketStream<UnixStream>, IpcdError> {
+    let stream = UnixStream::connect(socket.as_ref()).await?;
+    let request = WS_URL.into_client_request()?;
+    let (ws, _) = client_async(request, stream).await?;
+    Ok(ws)
+}
+
 impl Client {
     pub async fn connect(socket: impl AsRef<Path>, token: Option<&str>) -> Result<Self, IpcdError> {
-        let stream = UnixStream::connect(socket.as_ref()).await?;
-        let request = WS_URL.into_client_request()?;
-        let (ws, _) = client_async(request, stream).await?;
+        let ws = open_websocket(socket).await?;
         let (mut ws_tx, mut ws_rx) = ws.split();
 
         let auth_token = token.unwrap_or("");

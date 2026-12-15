@@ -7,7 +7,7 @@ pub mod framing;
 pub mod server;
 pub mod socket;
 
-pub use client::Client;
+pub use client::{open_websocket, Client};
 pub use error::IpcdError;
 pub use server::Server;
 pub use socket::{bind_listener, default_socket_path};

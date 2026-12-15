@@ -64,7 +64,7 @@ fn build_app(
     factory: Arc<dyn ProviderFactory>,
     credstore: Arc<dyn CredStore>,
 ) -> app::UnifsApp {
-    UnifsAppBuilder::new()
+    UnifsAppBuilder::in_memory()
         .with_config(common::test_config())
         .with_database_path(database)
         .with_local_database(true)

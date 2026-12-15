@@ -38,6 +38,17 @@ impl Server {
         }
     }
 
+    pub fn bind(
+        app: UnifsApp,
+        socket_path: impl Into<PathBuf>,
+        max_connections: usize,
+        expected_token: Option<String>,
+    ) -> Result<Self, IpcdError> {
+        let socket_path = socket_path.into();
+        let listener = crate::bind_listener(&socket_path)?;
+        Ok(Self::new(app, listener, socket_path, max_connections, expected_token))
+    }
+
     pub fn socket_path(&self) -> &Path {
         &self.socket_path
     }
@@ -98,23 +109,10 @@ impl Server {
 mod tests {
     use super::*;
 
-    use app::{SystemBrowser, SystemClock, SystemFiles, SystemRng, UnifsAppBuilder};
-    use credstore::MemoryCredStore;
-    use support::{AppConfig, Clock};
-
-    use crate::socket::bind_listener;
+    use app::UnifsAppBuilder;
 
     fn test_app() -> UnifsApp {
-        let builder = UnifsAppBuilder::new()
-            .with_config(AppConfig::defaults())
-            .with_database_path(None)
-            .with_clock(Arc::new(SystemClock) as Arc<dyn Clock>)
-            .with_rng(Box::new(SystemRng))
-            .with_credstore(Arc::new(MemoryCredStore::new()))
-            .with_files(Arc::new(SystemFiles) as Arc<dyn app::LocalFiles>)
-            .with_browser(Arc::new(SystemBrowser::new()) as Arc<dyn app::Browser>)
-            .with_bus_capacity(16, 16, 16);
-        builder.build().expect("build test app")
+        UnifsAppBuilder::in_memory().with_bus_capacity(16, 16, 16).build().expect("build test app")
     }
 
     fn test_socket() -> PathBuf {
@@ -125,8 +123,7 @@ mod tests {
     async fn server_new_stores_socket_path_and_token() {
         let app = test_app();
         let path = test_socket();
-        let listener = bind_listener(&path).expect("bind");
-        let server = Server::new(app, listener, path.clone(), 32, Some("token".to_owned()));
+        let server = Server::bind(app, path.clone(), 32, Some("token".to_owned())).expect("bind");
         assert_eq!(server.max_connections, 32);
         assert_eq!(server.expected_token, Some("token".to_owned()));
         assert_eq!(server.socket_path(), path.as_path());

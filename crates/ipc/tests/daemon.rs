@@ -2,39 +2,21 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
 
 use futures_util::{SinkExt, StreamExt};
-use ipc::{bind_listener, Server};
+use ipc::{open_websocket, Server};
 use protocol::{Query, UiToCore, WireEnvelope};
 use tokio::net::UnixStream;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::{client_async, tungstenite::Message, WebSocketStream};
+use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
 
-use app::{SystemBrowser, SystemClock, SystemFiles, SystemRng, UnifsAppBuilder};
-use credstore::MemoryCredStore;
-use support::{AppConfig, Clock};
+use app::UnifsAppBuilder;
 
 static SOCKET_SEQ: AtomicU64 = AtomicU64::new(0);
 
 type Ws = WebSocketStream<UnixStream>;
 
-fn test_config() -> AppConfig {
-    AppConfig::defaults()
-}
-
 async fn build_test_app() -> app::UnifsApp {
-    let credstore = Arc::new(MemoryCredStore::new());
-    let builder = UnifsAppBuilder::new()
-        .with_config(test_config())
-        .with_database_path(None)
-        .with_clock(Arc::new(SystemClock) as Arc<dyn Clock>)
-        .with_rng(Box::new(SystemRng))
-        .with_credstore(credstore)
-        .with_files(Arc::new(SystemFiles) as Arc<dyn app::LocalFiles>)
-        .with_browser(Arc::new(SystemBrowser::new()) as Arc<dyn app::Browser>)
-        .with_bus_capacity(128, 128, 512);
-    builder.build().expect("build test app")
+    UnifsAppBuilder::in_memory().with_bus_capacity(128, 128, 512).build().expect("build test app")
 }
 
 fn next_socket() -> PathBuf {
@@ -47,8 +29,7 @@ async fn spawn_server(
     token: Option<String>,
 ) -> (PathBuf, tokio::task::JoinHandle<()>) {
     let path = next_socket();
-    let listener = bind_listener(&path).expect("bind");
-    let server = Server::new(app, listener, path.clone(), 64, token);
+    let server = Server::bind(app, path.clone(), 64, token).expect("bind");
     let handle = tokio::spawn(async move {
         match server.run().await {
             Ok(()) => {}
@@ -60,10 +41,7 @@ async fn spawn_server(
 }
 
 async fn connect_ws(path: &PathBuf) -> Ws {
-    let stream = UnixStream::connect(path).await.expect("connect unix");
-    let request = "ws://localhost/ipc".into_client_request().expect("request");
-    let (ws, _) = client_async(request, stream).await.expect("websocket");
-    ws
+    open_websocket(path).await.expect("websocket")
 }
 
 async fn send_recv_text(ws: &mut Ws, text: &str) -> String {
