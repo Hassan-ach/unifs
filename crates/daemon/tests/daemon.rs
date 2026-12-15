@@ -123,3 +123,29 @@ async fn daemon_get_session_state() {
     server_handle.abort();
     let _ = std::fs::remove_file(&path);
 }
+
+#[tokio::test]
+async fn daemon_rejects_wrong_token() {
+    let app = build_test_app().await;
+    let path = next_socket();
+    let server =
+        Server::bind(app, path.clone(), 64, Some("test-token".to_owned())).expect("bind");
+    let server_handle = tokio::spawn(async move {
+        let _ = server.run().await;
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    let mut ws = connect_ws(&path).await;
+    let auth_json = auth_envelope("wrong-token");
+    let response = send_recv_text(&mut ws, &auth_json).await;
+    let envelope: WireEnvelope<protocol::CoreToUi> =
+        serde_json::from_str(&response).expect("deserialize auth response");
+    assert!(
+        matches!(envelope.body, protocol::CoreToUi::Error { .. }),
+        "wrong token should be rejected, got {:?}",
+        envelope.body
+    );
+
+    server_handle.abort();
+    let _ = std::fs::remove_file(&path);
+}

@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::path::PathBuf;
-
 use app::bootstrap_daemon;
 use protocol::ProtocolVersion;
 
