@@ -1,5 +1,3 @@
-//! Shared vault helpers used by the command-facing flows.
-
 use crypto::{Argon2Limits, Argon2Policy};
 use protocol::{GlobalEvent, RecoveryStatusChanged, SyncStateChanged, VaultUnlockedEvent};
 use types::{VaultId, VaultRevision};

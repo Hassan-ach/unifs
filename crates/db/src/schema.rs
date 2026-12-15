@@ -185,11 +185,6 @@ CREATE TABLE command_results (
 );
 "#;
 
-/// Device-local acknowledgment of the current recovery set.
-///
-/// One row per vault. `acknowledged = 1` means the user has seen and closed
-/// the key handoff with `Done`; the flag is set before the first destructive
-/// step of create/rotate and must survive a crash.
 pub(crate) const SCHEMA_V3: &str = r#"
 CREATE TABLE recovery_ack (
     vault_id BLOB PRIMARY KEY NOT NULL CHECK (length(vault_id) = 16),

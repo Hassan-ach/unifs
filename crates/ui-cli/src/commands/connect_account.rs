@@ -5,7 +5,6 @@ use protocol::RequestEvent;
 use std::time::Duration;
 use types::ProviderId;
 
-/// Connect an account.
 pub fn handle(core: &CoreHandle, provider: &str) -> Result<(), String> {
     let provider = ProviderId::try_from(provider.to_string())
         .map_err(|e| format!("invalid provider '{provider}': {e}"))?;

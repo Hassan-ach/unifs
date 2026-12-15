@@ -13,10 +13,6 @@ fn map_err(error: ProtocolError) -> AppError {
     AppError::from(error)
 }
 
-/// Submit a command and return its handle for polling.
-///
-/// All backend operations go through these functions so that CLI subcommands
-/// and the TUI share the same code path.
 pub fn submit_connect_account(
     core: &CoreHandle,
     provider: ProviderId,
@@ -148,7 +144,6 @@ pub fn submit_cancel_operation(
     core.submit(envelope).map_err(map_err)
 }
 
-/// Submit a query and return its handle for polling.
 pub fn query_session_state(core: &CoreHandle) -> Result<QueryHandle, AppError> {
     core.query(Query::GetSessionState).map_err(map_err)
 }
@@ -193,10 +188,6 @@ pub fn query_recovery_status(core: &CoreHandle) -> Result<QueryHandle, AppError>
     core.query(Query::GetRecoveryStatus).map_err(map_err)
 }
 
-/// Block until a command reaches a terminal state (Completed or Failed).
-///
-/// Intended for CLI subcommand use; the TUI polls handles asynchronously
-/// instead of blocking.
 pub fn wait_for_command_terminal(
     handle: &CommandHandle,
     timeout: Duration,
@@ -218,10 +209,6 @@ pub fn wait_for_command_terminal(
     None
 }
 
-/// Block until a query reply arrives.
-///
-/// Intended for CLI subcommand use; the TUI polls handles asynchronously
-/// instead of blocking.
 pub fn wait_for_query_result(handle: &QueryHandle, timeout: Duration) -> Option<QueryResult> {
     let start = std::time::Instant::now();
     while start.elapsed() < timeout {

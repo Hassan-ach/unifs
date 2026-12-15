@@ -1,5 +1,3 @@
-//! Vault key rotation phases.
-
 use crypto::{
     derive_recovery_lookup, open_envelope, seal_envelope, seal_recovery_copy, ContainerHeader,
     EnvelopeKeys, KeyPurpose, RecoveryKey, SecretKey, VersionedKey,
@@ -157,8 +155,6 @@ pub(crate) async fn rotate_inner(
     };
     let current_revision = opened.revision();
     let keys = opened.into_keys();
-    // Persist "not acknowledged" after password verification and before the
-    // first prune/upload so a crash between them still prompts after relaunch.
     state.db.set_recovery_acknowledged(vault_id, false)?;
     let device_id = state.device_id;
     let current_version = keys

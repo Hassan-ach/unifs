@@ -1,5 +1,3 @@
-//! Recovery-copy inspection and password/recovery-key command flows.
-
 use std::collections::BTreeMap;
 
 use crypto::{

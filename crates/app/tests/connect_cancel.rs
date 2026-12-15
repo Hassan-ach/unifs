@@ -18,8 +18,6 @@ use testkit::{build_fixed_rng, build_manual_clock};
 use types::{ProviderId, RequestId};
 use uuid::Uuid;
 
-/// Returns a successful authorization, then raises the cancel flag as if the
-/// user pressed Cancel in the instant between authorization and commit.
 struct CancelAfterAuthorizeFactory {
     inner: Arc<MockFactory>,
     cancel_on_success: AtomicBool,

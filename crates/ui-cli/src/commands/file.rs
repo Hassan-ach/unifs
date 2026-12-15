@@ -5,7 +5,6 @@ use protocol::CoreHandle;
 use protocol::QueryResult;
 use std::time::Duration;
 
-/// Get file details.
 pub fn handle(core: &CoreHandle, name: &str) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let file_id = resolve_file(core, root_node_id(), name)?;

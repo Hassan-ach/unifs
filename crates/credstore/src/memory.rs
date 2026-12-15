@@ -56,7 +56,6 @@ impl MemoryCredStore {
         self.entries.lock().map_err(|_| Error::internal_lock())
     }
 
-    /// Logical slot keys currently held, without credential bytes.
     #[cfg(feature = "test-util")]
     pub fn logical_keys(&self) -> Result<Vec<String>, Error> {
         self.entries().map(|entries| entries.keys().cloned().collect())

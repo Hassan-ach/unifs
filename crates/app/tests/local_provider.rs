@@ -20,8 +20,6 @@ use testkit::{build_fixed_rng, build_manual_clock};
 use types::{EncryptionMode, ProviderId, RequestId};
 use uuid::Uuid;
 
-/// A factory that behaves like the in-memory mock but advertises the Local
-/// provider identity. Strict profiles pair this identity with a local database.
 struct LocalIdentityFactory {
     inner: Arc<MockFactory>,
 }

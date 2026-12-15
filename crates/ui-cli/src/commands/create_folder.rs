@@ -6,7 +6,6 @@ use protocol::CoreHandle;
 use protocol::RequestEvent;
 use std::time::Duration;
 
-/// Create a folder.
 pub fn handle(core: &CoreHandle, parent: Option<&str>, name: &str) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let parent_id = match parent {

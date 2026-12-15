@@ -6,7 +6,6 @@ use protocol::CoreHandle;
 use protocol::RequestEvent;
 use std::time::Duration;
 
-/// Move a node to a new parent folder.
 pub fn handle(core: &CoreHandle, name: &str, new_parent: &str) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let node_id = resolve_node(core, root_node_id(), name)?;

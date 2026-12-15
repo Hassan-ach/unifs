@@ -6,7 +6,6 @@ use protocol::CoreHandle;
 use protocol::RequestEvent;
 use std::time::Duration;
 
-/// Rename a node.
 pub fn handle(core: &CoreHandle, old_name: &str, new_name: &str) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let node_id = resolve_node(core, root_node_id(), old_name)?;

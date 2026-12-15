@@ -4,7 +4,6 @@ use protocol::CoreHandle;
 use protocol::RequestEvent;
 use std::time::Duration;
 
-/// Unlock a vault.
 pub fn handle(core: &CoreHandle, password: &str) -> Result<(), String> {
     let handle =
         backend::submit_unlock_vault(core, password.to_owned()).map_err(|e| e.code().to_owned())?;

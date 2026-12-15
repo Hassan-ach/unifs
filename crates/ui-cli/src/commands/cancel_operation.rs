@@ -6,7 +6,6 @@ use protocol::RequestEvent;
 use std::time::Duration;
 use types::RequestId;
 
-/// Cancel an in-progress operation.
 pub fn handle(core: &CoreHandle, target_request_id: &str) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let target_request_id = target_request_id

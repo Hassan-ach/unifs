@@ -5,7 +5,6 @@ use protocol::RequestEvent;
 use std::time::Duration;
 use types::EncryptionMode;
 
-/// Set the default encryption mode.
 pub fn handle(core: &CoreHandle, mode: &str) -> Result<(), String> {
     let mode = match mode {
         "encrypted" => EncryptionMode::Encrypted,

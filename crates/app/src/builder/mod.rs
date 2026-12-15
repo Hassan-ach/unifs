@@ -107,7 +107,6 @@ impl UnifsAppBuilder {
         self
     }
 
-    /// Opens the local-profile database flavor instead of the cloud one.
     pub fn with_local_database(mut self, enabled: bool) -> Self {
         self.local_database = enabled;
         self

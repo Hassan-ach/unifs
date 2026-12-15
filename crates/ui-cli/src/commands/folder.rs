@@ -5,8 +5,6 @@ use protocol::CoreHandle;
 use protocol::QueryResult;
 use std::time::Duration;
 
-/// List the contents of a folder.
-/// Omits the name to list the root folder.
 pub fn handle(core: &CoreHandle, name: Option<&str>) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let parent_id = match name {

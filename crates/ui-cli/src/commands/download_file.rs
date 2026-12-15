@@ -7,7 +7,6 @@ use protocol::RequestEvent;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Download a file to a destination.
 pub fn handle(core: &CoreHandle, name: &str, destination: &str) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let file_id = resolve_file(core, root_node_id(), name)?;
@@ -24,8 +23,6 @@ pub fn handle(core: &CoreHandle, name: &str, destination: &str) -> Result<(), St
     Ok(())
 }
 
-/// If `destination` is a directory (or ends with `/`, `.`, or `..`),
-/// append the file name to it. Otherwise use it as-is.
 fn resolve_destination(destination: &str, file_name: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(destination);
     let is_dir =

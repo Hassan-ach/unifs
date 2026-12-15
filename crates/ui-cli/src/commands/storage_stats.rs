@@ -4,7 +4,6 @@ use protocol::CoreHandle;
 use protocol::QueryResult;
 use std::time::Duration;
 
-/// Get storage statistics.
 pub fn handle(core: &CoreHandle) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let handle = backend::query_storage_stats(core).map_err(|e| e.code().to_owned())?;

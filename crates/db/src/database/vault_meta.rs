@@ -161,9 +161,6 @@ impl Database {
         put_text(&self.conn, META_RECOVERY_LOOKUPS, &values.join(","))
     }
 
-    /// Record whether the user has acknowledged the current recovery set.
-    ///
-    /// The row is device-local and survives a crash between upload and `Done`.
     pub fn set_recovery_acknowledged(
         &mut self,
         vault_id: types::VaultId,
@@ -180,10 +177,6 @@ impl Database {
         Ok(())
     }
 
-    /// Whether the user acknowledged the recovery set for this vault.
-    ///
-    /// A missing row means "not acknowledged": a fresh or crashing create or
-    /// rotate must prompt before the next destructive step.
     pub fn recovery_acknowledged(&self, vault_id: types::VaultId) -> Result<bool, Error> {
         let mut statement =
             self.conn.prepare("SELECT acknowledged FROM recovery_ack WHERE vault_id = ?1")?;

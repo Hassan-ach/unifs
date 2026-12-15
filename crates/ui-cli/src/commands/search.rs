@@ -4,7 +4,6 @@ use protocol::CoreHandle;
 use protocol::QueryResult;
 use std::time::Duration;
 
-/// Search for files matching text.
 pub fn handle(core: &CoreHandle, text: &str, limit: Option<u32>) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let handle =

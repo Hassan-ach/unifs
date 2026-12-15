@@ -1,5 +1,3 @@
-//! Fresh vault object preparation, upload, and finalization.
-
 use std::collections::BTreeMap;
 
 use crypto::{
@@ -127,8 +125,6 @@ pub(crate) async fn prepare_fresh_vault(
         &mut state.rng,
     )?;
     check_vault_object_size(state, &snapshot_bytes)?;
-    // Persist the device-local "not acknowledged" marker before the first
-    // destructive or externally visible upload, so a crash leaves a prompt.
     state.db.set_recovery_acknowledged(vault_id, false)?;
     let (initial_lookups, vault_objects, recovery_objects) = upload_fresh_vault(
         &store,

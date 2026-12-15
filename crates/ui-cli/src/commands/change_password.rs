@@ -4,7 +4,6 @@ use protocol::CoreHandle;
 use protocol::RequestEvent;
 use std::time::Duration;
 
-/// Change the vault password.
 pub fn handle(core: &CoreHandle, current: &str, new: &str) -> Result<(), String> {
     let handle = backend::submit_change_password(core, current.to_owned(), new.to_owned())
         .map_err(|e| e.code().to_owned())?;

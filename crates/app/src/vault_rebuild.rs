@@ -1,5 +1,3 @@
-//! Cloud envelope discovery and vault rebuild preparation.
-
 use std::collections::BTreeMap;
 
 use crypto::{open_envelope, ContainerHeader, EnvelopeKeys, KeyPurpose};

@@ -4,7 +4,6 @@ use protocol::CoreHandle;
 use protocol::QueryResult;
 use std::time::Duration;
 
-/// List in-progress and completed operations.
 pub fn handle(core: &CoreHandle) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let handle = backend::query_operations(core).map_err(|e| e.code().to_owned())?;

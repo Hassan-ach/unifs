@@ -6,7 +6,6 @@ use protocol::CoreHandle;
 use protocol::RequestEvent;
 use std::time::Duration;
 
-/// Disconnect an account.
 pub fn handle(core: &CoreHandle, identifier: &str) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let account_id = resolve_account(core, identifier)?;

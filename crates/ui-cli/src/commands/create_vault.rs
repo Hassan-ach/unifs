@@ -5,7 +5,6 @@ use protocol::RequestEvent;
 use std::time::Duration;
 use types::EncryptionMode;
 
-/// Create a vault.
 pub fn handle(core: &CoreHandle, password: &str, encryption: &str) -> Result<(), String> {
     let mode = match encryption {
         "encrypted" => EncryptionMode::Encrypted,

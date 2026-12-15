@@ -1,5 +1,3 @@
-//! Credential-rebind helpers shared by vault creation and rebuild.
-
 mod common;
 mod key_state;
 mod pending;

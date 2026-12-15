@@ -130,10 +130,7 @@ fn display_identifiers_compare_by_nfc_and_unicode_case() {
 
 #[test]
 fn display_identifiers_compare_by_case_folding_not_simple_lowercase() {
-    // The German sharp s casefolds to "ss", so these must match even though
-    // simple lowercase would leave "straße" distinct from "strasse".
     assert!(same_display_identifier("Straße@example.com", "STRASSE@example.com"));
-    // Greek sigma has a final form ς that casefolds to σ.
     assert!(same_display_identifier("ΣΕΡ@example.com", "σερ@example.com"));
     assert!(same_display_identifier("Σερ@example.com", "σερ@example.com"));
 }

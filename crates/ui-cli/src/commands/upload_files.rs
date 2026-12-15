@@ -14,7 +14,6 @@ fn kind_label(kind: types::NodeKind) -> &'static str {
     }
 }
 
-/// Upload files to a folder.
 pub fn handle(core: &CoreHandle, parent: Option<&str>, paths: &[String]) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let parent_id = match parent {
