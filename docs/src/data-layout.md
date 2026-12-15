@@ -43,7 +43,7 @@ flowchart LR
 
 ### Configuration and data directories
 
-`desktop` builds the configuration path and the data directory from the compiled `RuntimeProfile` (`Cloud` or `LocalDevelopment`) and the platform roots in `crates/desktop/src/profile.rs`.
+The daemon uses the configuration path and data directory from `app::config_file` and the platform roots.
 
 | Platform | Cloud config | Cloud data | Dev config | Dev data |
 | --- | --- | --- | --- | --- |

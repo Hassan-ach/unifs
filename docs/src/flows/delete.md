@@ -62,7 +62,7 @@ The diagram shows one delete command and its three stopping points: the `Deletin
 
 ```mermaid
 sequenceDiagram
-    participant UI as ui-gpui
+    participant UI as ui-cli
     participant Core as app
     participant Vfs as vfs
     participant Vault as vault
@@ -120,7 +120,7 @@ The banner text comes from the stale row list, or from the node id when the row 
 
 Concepts: [Unified virtual drive](../concepts/unified-drive.md), [Master Vault](../concepts/master-vault.md), [Local projection](../concepts/local-projection.md), [Operation journals](../concepts/operation-journals.md), [Sync protocol](../concepts/sync-protocol.md), [Error model](../concepts/error-model.md), [UI and core message bus](../concepts/ui-bus.md).
 
-Crates: [ui-gpui](../crates/ui-gpui.md), [protocol](../crates/protocol.md), [app](../crates/app.md), [vfs](../crates/vfs.md), [storage](../crates/storage.md), [vault](../crates/vault.md), [db](../crates/db.md), [provider-api](../crates/provider-api.md), [provider-gdrive](../crates/provider-gdrive.md).
+Crates: [ui-gpui](../crates/ui-cli.md), [protocol](../crates/protocol.md), [app](../crates/app.md), [vfs](../crates/vfs.md), [storage](../crates/storage.md), [vault](../crates/vault.md), [db](../crates/db.md), [provider-api](../crates/provider-api.md), [provider-gdrive](../crates/provider-gdrive.md).
 
 Related flow: [Sync poll and conflict](sync-poll-and-conflict.md) describes the commit path and the revision race in full.
 

@@ -143,8 +143,8 @@ Changes travel as `VaultOp::ConfigChanged` with a `StorageConfigPatch`. The UI c
 | Key table, defaults, ranges, setters | `crates/support/src/config/` | [support](../crates/support.md) |
 | TOML loading, warnings, gdrive and local sections | `crates/app/src/config_file.rs` | [app](../crates/app.md) |
 | Builder settings and bus capacities | `crates/app/src/builder/mod.rs` | [app](../crates/app.md) |
-| Profile directories | `crates/desktop/src/profile.rs` | [desktop](../crates/desktop.md) |
-| Startup path selection and warning logging | `crates/desktop/src/main.rs` | [desktop](../crates/desktop.md) |
+| Profile directories | `crates/desktop/src/profile.rs` | [desktop](../architecture.md) |
+| Startup path selection and warning logging | `crates/desktop/src/main.rs` | [desktop](../architecture.md) |
 | Example file | `config.toml.example` | — |
 | Google Drive client identity | `crates/provider-gdrive/src/config.rs` | [provider-gdrive](../crates/provider-gdrive.md) |
 | Persisted vault configuration | `crates/types/src/config.rs` | [types](../crates/types.md) |

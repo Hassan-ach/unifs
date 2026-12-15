@@ -2,11 +2,11 @@
 
 ## What it is
 
-The bus is the only connection between the user interface and the core. It carries commands from `ui-gpui` and `ui-cli` to `app`, queries in the same direction with one reply each, and global events in the opposite direction. Every message type and both channel endpoints live in `protocol`; each UI depends on the workspace crates `protocol` and `types`, and on nothing below them.
+The bus is the only connection between clients and the core. It carries commands from `ui-cli` to `app` (through IPC in production), queries in the same direction with one reply each, and global events in the opposite direction. Every message type and both channel endpoints live in `protocol`.
 
 ## Why the project uses it
 
-- The dependency rules forbid `ui-gpui` from importing `app`, `db`, `vault`, `crypto` or a provider. The bus is the only vocabulary the two sides share, so the UI cannot reach into engine state even by accident.
+- The CLI talks to the daemon over IPC using `protocol` types. The bus is the only vocabulary the two sides share, so a client cannot reach into engine state even by accident.
 - Engine work must not run on the UI thread. A command hands work to the core and returns immediately with a handle; the UI keeps rendering while the core works.
 - Failures become data. A failed command arrives as `ErrorDto` on its own stream, so the UI can show a message and stay alive. See [Error model](error-model.md).
 - Work survives a retry. The UI chooses a request id before submitting, and the core treats a repeated id as a replay instead of repeating the side effect.
@@ -148,13 +148,13 @@ Mutating commands also emit `SyncStateChanged` with the applied revision and the
 | `crates/app/src/ops.rs` | `OperationRegistry`, replay lookup, cancellation, operation list | [app](../crates/app.md) |
 | `crates/app/src/progress.rs` | `BusProgress`, progress coalescing, flag broadcast | [app](../crates/app.md) |
 | `crates/app/src/queries/mod.rs` | Query execution and typed replies | [app](../crates/app.md) |
-| `crates/ui-gpui/src/state/bus.rs` | `Bus`, `Submission`, `Failure`, one retry on a full channel | [ui-gpui](../crates/ui-gpui.md) |
-| `crates/ui-gpui/src/shell/commands.rs` | `submit`, per-command event task, intent dispatch, terminal handling | [ui-gpui](../crates/ui-gpui.md) |
-| `crates/ui-gpui/src/shell/events.rs` | Global event task, overflow and closed-stream handling | [ui-gpui](../crates/ui-gpui.md) |
-| `crates/ui-gpui/src/shell/transfers.rs` | `recover_from_overflow`, events-closed flag, operation progress | [ui-gpui](../crates/ui-gpui.md) |
-| `crates/ui-gpui/src/boot.rs` | Awaits one query reply | [ui-gpui](../crates/ui-gpui.md) |
-| `crates/ui-gpui/src/testing.rs` | `FakeCore`, scripted commands and queries, overflow helper | [ui-gpui](../crates/ui-gpui.md) |
-| `crates/desktop/src/main.rs` | Builds the app, passes `app.handle()` to the UI, sets the exit code | [desktop](../crates/desktop.md) |
+| `crates/ui-gpui/src/state/bus.rs` | `Bus`, `Submission`, `Failure`, one retry on a full channel | [ui-gpui](../crates/ui-cli.md) |
+| `crates/ui-gpui/src/shell/commands.rs` | `submit`, per-command event task, intent dispatch, terminal handling | [ui-gpui](../crates/ui-cli.md) |
+| `crates/ui-gpui/src/shell/events.rs` | Global event task, overflow and closed-stream handling | [ui-gpui](../crates/ui-cli.md) |
+| `crates/ui-gpui/src/shell/transfers.rs` | `recover_from_overflow`, events-closed flag, operation progress | [ui-gpui](../crates/ui-cli.md) |
+| `crates/ui-gpui/src/boot.rs` | Awaits one query reply | [ui-gpui](../crates/ui-cli.md) |
+| `crates/ui-gpui/src/testing.rs` | `FakeCore`, scripted commands and queries, overflow helper | [ui-gpui](../crates/ui-cli.md) |
+| `crates/desktop/src/main.rs` | Builds the app, passes `app.handle()` to the UI, sets the exit code | [desktop](../architecture.md) |
 
 Key rustdoc items: [`CoreHandle`](../api/protocol/struct.CoreHandle.html), [`CommandHandle`](../api/protocol/struct.CommandHandle.html), [`CommandEnvelope`](../api/protocol/struct.CommandEnvelope.html), [`RequestEvent`](../api/protocol/enum.RequestEvent.html), [`GlobalEvent`](../api/protocol/enum.GlobalEvent.html), [`QueryHandle`](../api/protocol/struct.QueryHandle.html), [`QueryReply`](../api/protocol/enum.QueryReply.html), [`ProtocolError`](../api/protocol/enum.ProtocolError.html), [`ProgressCoalescer`](../api/protocol/struct.ProgressCoalescer.html), [`UnifsAppBuilder`](../api/app/struct.UnifsAppBuilder.html), [`Bus`](../api/ui_gpui/state/bus/struct.Bus.html), [`Failure`](../api/ui_gpui/state/bus/enum.Failure.html).
 

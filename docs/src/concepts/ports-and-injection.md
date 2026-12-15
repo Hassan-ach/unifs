@@ -2,11 +2,11 @@
 
 ## What it is
 
-A port is a trait that marks a boundary where the program touches something outside its own memory. Time, random bytes, local files, browser launch, credential storage, the provider network, the OAuth loopback listener, file dialogs, request identifiers and video frame decoding are all ports. A production adapter implements the trait in `app`, `desktop` or an adapter crate; a fake implements it in tests. The composition root decides which implementation is used. SQLite persistence is the one boundary that is not a trait: `db::Database` is a concrete handle that `app` opens and passes to the flows.
+A port is a trait that marks a boundary where the program touches something outside its own memory. Time, random bytes, local files, browser launch, credential storage, the provider network, the OAuth loopback listener, file dialogs, request identifiers and video frame decoding are all ports. A production adapter implements the trait in `app`, `daemon` or an adapter crate; a fake implements it in tests. The composition root (`daemon`) decides which implementation is used. SQLite persistence is the one boundary that is not a trait: `db::Database` is a concrete handle that `app` opens and passes to the flows.
 
 ## Why the project uses it
 
-Engine crates (`vault`, `crypto`, `storage`, `sync`, `db`, `vfs`, `media`) must stay pure, because their decisions are tested without a network, a clock or a user. The dependency rules also stop engine crates from depending on a provider implementation and stop `ui-gpui` from depending on `app`. A trait boundary is the only way to satisfy both rules. It also makes tests deterministic: the same code that runs against Google Drive runs against an in-memory factory with a manual clock and a fixed RNG.
+Engine crates (`vault`, `crypto`, `storage`, `sync`, `db`, `vfs`, `media`) must stay pure, because their decisions are tested without a network, a clock or a user. The dependency rules also stop engine crates from depending on a provider implementation. A trait boundary is the only way to satisfy both rules. It also makes tests deterministic: the same code that runs against Google Drive runs against an in-memory factory with a manual clock and a fixed RNG.
 
 ## How it works in Unifs
 
@@ -22,26 +22,21 @@ Engine crates (`vault`, `crypto`, `storage`, `sync`, `db`, `vfs`, `media`) must 
 | Provider network | `provider_api::ProviderFactory`, `StorageProvider` | `GDriveFactory` with an injected `reqwest::Client` | `provider_local::MockFactory`; `wiremock` for HTTP-level GDrive tests |
 | Consent host | `provider_api::AuthHost` | `ConnectHost` in `app`, wrapping `Browser`, `CancelFlag` and `Clock` | `TestHost` in `crates/testkit/tests/common/mod.rs` |
 | OAuth callback listener | `oauth_kit::LoopbackPort` | `TokioLoopbackPort` from `default_loopback_port` | `ScriptedPort` in oauth-kit tests |
-| Request identifiers (UI) | `ui_gpui::IdentifierSource` | `DesktopIdentifiers` (UUID v4) | `FakeIdentifiers` |
-| File dialogs (UI) | `ui_gpui::FileDialogs` | `DesktopDialogs` (gpui-kit prompts) | `FakeDialogs` |
-| Selected file size (UI) | `ui_gpui::FileMetadata` | `DesktopMetadata` (`std::fs::metadata`) | `FakeMetadata` |
-| Display clock (UI) | `ui_gpui::ports::Clock` | `DesktopClock` | `FakeClock` |
-| Video frame decode | `app::VideoFrameDecoder` | none wired in `desktop` | `FakeDecoder` in app unit tests |
+| Video frame decode | `app::VideoFrameDecoder` | none wired in `daemon` | `FakeDecoder` in app unit tests |
 
 `storage` re-exports `support::Clock` and `support::Rng`, so engines can name both without a second definition. The storage crate also takes non-time ports as arguments: `Providers` maps an `AccountId` to a `&dyn StorageProvider`, `CommitSink` receives committed changes, `JournalStore` and `ReservationStore` persist operation state, and `RetryControl` is called before a retry.
 
 ### Startup wiring
 
-`desktop` supplies every production port and passes the resulting handle to the UI.
+`daemon` supplies every production port and serves the resulting handle over IPC.
 
 ```mermaid
 flowchart LR
-    D["desktop::main"] -->|AppConfig, paths, factory| B["UnifsAppBuilder"]
+    D["daemon::main"] -->|AppConfig, paths, factory| B["UnifsAppBuilder"]
     B --> C["CoreState: clock, rng, files, browser, credstore, decoder"]
-    D -->|UiPorts| U["ui-gpui"]
+    D -->|IPC| U["ui-cli"]
     C --> E["engine calls with plain values or port references"]
-    C --> P["ProviderFactory: Google Drive or dev local"]
-    U --> G["gpui-kit prompts, UUID, system time"]
+    C --> P["ProviderFactory: Google Drive or local"]
 ```
 
 1. `desktop::main` reads `config.toml`, creates the data directory, and selects a provider: `GDriveFactory` when `[gdrive]` is complete, or the dev local factory when the `dev-local-provider` feature is enabled.
@@ -76,8 +71,7 @@ Video thumbnails are the only media path with a port. `app::files::upload_files`
 | Builder and default wiring | `crates/app/src/builder/mod.rs` | [app](../crates/app.md) |
 | Auth host adapter | `crates/app/src/accounts/mod.rs` | [app](../crates/app.md) |
 | Journal, reservation and commit adapters | `crates/app/src/storage_adapters/` | [app](../crates/app.md) |
-| UI ports | `crates/ui-gpui/src/ports.rs`; fakes in `crates/ui-gpui/src/testing.rs` | [ui-gpui](../crates/ui-gpui.md) |
-| Composition root and desktop adapters | `crates/desktop/src/main.rs`, `ports.rs`, `dev_local.rs`, `profile.rs` | [desktop](../crates/desktop.md) |
+| Composition root | `crates/daemon/src/main.rs` | [Architecture](../architecture.md) |
 | Provider traits and cancellation | `crates/provider-api/src/traits.rs` | [provider-api](../crates/provider-api.md) |
 | OAuth browser and loopback ports | `crates/oauth-kit/src/launcher.rs`, `port.rs`, `default_port.rs` | [oauth-kit](../crates/oauth-kit.md) |
 | Credential store trait | `crates/credstore/src/store.rs` | [credstore](../crates/credstore.md) |

@@ -11,18 +11,18 @@ Unifs is split into layers with one direction of dependency. The UI knows only t
 | Contract | `protocol`, `provider-api` | Types shared across a boundary. |
 | Adapters | `oauth-kit`, `credstore`, `provider-gdrive`, `provider-local` | Talk to the outside world behind a trait. |
 | Orchestration | `app` | The only crate that wires engines, adapters and ports together. |
-| UI | `ui-gpui` | Depends only on `protocol` and `types`. |
-| Binary | `desktop` | Composition root; starts `app` and `ui-gpui`. |
+| Client | `ui-cli` | Talks to the daemon over IPC using `protocol` types. |
+| Binary | `daemon` | Composition root; starts `app` and serves IPC. |
 
-`scripts/check-dependency-rules.sh` enforces four rules: no crate except `desktop` depends on `ui-gpui`; `ui-gpui` depends only on `protocol` and `types`; engine crates never depend on a provider implementation in normal dependencies, though `storage` and `sync` use `provider-local` in dev-dependencies; nothing but dev-dependencies uses `testkit`.
+`scripts/check-dependency-rules.sh` enforces that engine crates never depend on a provider implementation in normal dependencies, though `storage` and `sync` use `provider-local` in dev-dependencies; nothing but dev-dependencies uses `testkit`.
 
-This diagram shows the four runtime layers and the only direction calls travel: the UI submits bus messages, the core runs engines, and a provider adapter performs cloud I/O.
+This diagram shows the four runtime layers and the only direction calls travel: the CLI submits bus messages, the core runs engines, and a provider adapter performs cloud I/O.
 
 ```mermaid
 flowchart TB
-    UI["ui-gpui"]
-    BUS["protocol (message bus)"]
-    CORE["app (core runtime)"]
+    UI["ui-cli"]
+    BUS["protocol (message bus over IPC)"]
+    CORE["app (core runtime in unifsd)"]
     ENGINES["engines: vault, crypto, db, storage, sync, vfs, media"]
     ADAPTERS["adapters: provider-api, oauth-kit, credstore"]
     GDRIVE["provider-gdrive"]
@@ -39,11 +39,11 @@ flowchart TB
     GDRIVE --> CLOUD
 ```
 
-`app` is the only crate that crosses from engines to adapters. `ui-gpui` cannot reach the adapters at all.
+`app` is the only crate that crosses from engines to adapters. `ui-cli` cannot reach the adapters at all.
 
 ## Crate dependency graph
 
-Solid edges point from a workspace dependency to the crate that uses it; dotted edges are the optional `desktop` feature that enables the local provider.
+Solid edges point from a workspace dependency to the crate that uses it; dotted edges are optional local-provider features.
 
 ```mermaid
 graph TD
@@ -67,18 +67,16 @@ graph TD
     provider_api --> testkit
     support --> testkit
     types --> testkit
-    app --> desktop
-    provider_api -.-> desktop
-    provider_local -.-> desktop
-    types --> desktop
-    ui_gpui --> desktop
+    app --> daemon
+    app --> ipc
+    ipc --> daemon
+    ipc --> ui_cli
+    protocol --> ui_cli
     types --> support
     types --> storage
     support --> storage
     provider_api --> storage
     crypto --> storage
-    protocol --> ui_gpui
-    types --> ui_gpui
     types --> protocol
     types --> provider_api
     support --> provider_api
@@ -108,7 +106,8 @@ graph TD
     credstore["credstore"]
     crypto["crypto"]
     db["db"]
-    desktop["desktop"]
+    daemon["daemon"]
+    ipc["ipc"]
     media["media"]
     oauth_kit["oauth-kit"]
     protocol["protocol"]
@@ -120,14 +119,14 @@ graph TD
     sync["sync"]
     testkit["testkit"]
     types["types"]
-    ui_gpui["ui-gpui"]
+    ui_cli["ui-cli"]
     vault["vault"]
     vfs["vfs"]
 ```
 
 ## Startup
 
-`desktop` parses configuration, builds `UnifsApp` through `UnifsAppBuilder`, and hands the resulting `CoreHandle` to `ui-gpui::run_with_outcome`. The builder creates:
+`daemon` parses configuration, builds `UnifsApp` through `UnifsAppBuilder`, and serves `CoreHandle` to CLI clients over IPC. The builder creates:
 
 - the tokio multi-thread runtime that lives inside `UnifsApp`;
 - the SQLite `Database`, either file-backed or in memory;
@@ -144,7 +143,7 @@ A command is one unit of user intent that can produce progress and always ends w
 
 ```mermaid
 sequenceDiagram
-    participant UI as ui-gpui
+    participant UI as ui-cli
     participant Bus as protocol::CoreHandle
     participant Dispatch as app::dispatch
     participant Reg as OperationRegistry
@@ -177,7 +176,7 @@ An upload shows the full path; the same shape applies to a download, a vault com
 
 ```mermaid
 sequenceDiagram
-    participant UI as ui-gpui
+    participant UI as ui-cli
     participant Bus as protocol
     participant App as app::dispatch
     participant St as storage
@@ -228,7 +227,7 @@ State that changes outside a request is published on one broadcast channel as `G
 
 ## Design constraints visible in the layout
 
-- `ui-gpui` cannot call the core directly; every interaction is a `Command` or `Query` value. This keeps a headless test harness possible and lets the UI be tested with a fake bus.
+- `ui-cli` cannot call the core directly; every interaction is a `Command` or `Query` value sent over IPC. This keeps a headless test harness possible.
 - `app` is the only crate that knows both a provider factory and the vault. Engines receive ports as trait objects or as data.
 - `provider-api` has no dependency on `crypto`, `vault` or `db`, so a provider cannot read vault metadata or encryption keys.
 - Time, randomness, network, filesystem, credential store, browser and dialogs enter through traits. Decision functions in `sync`, `storage` and `vault` take their inputs as plain values and return plans.

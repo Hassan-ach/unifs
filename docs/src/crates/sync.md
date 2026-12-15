@@ -18,7 +18,7 @@ Dependencies (`crates/sync/Cargo.toml`):
 
 `sync` does not depend on [`db`](db.md), [`app`](app.md), [`crypto`](crypto.md), [`storage`](storage.md) or the provider implementations. It sees providers only through the `provider-api` traits.
 
-`app` is the only dependent. It calls the crate from `crates/app/src/sync_flow.rs` (poll planning), `crates/app/src/commit.rs` (change-record intent, race resolution, commit verification), `crates/app/src/vault_rotation.rs` (rotation guard and envelope selection), `crates/app/src/vault_recovery.rs` and `crates/app/src/vault_rebuild.rs` (envelope selection, applied log), `crates/app/src/builder/app.rs` (orphan scan), `crates/app/src/objects.rs` (object upload) and `crates/app/src/state/mod.rs` (holds `AppliedLog`). [`ui-gpui`](ui-gpui.md) and [`desktop`](desktop.md) never import it; they observe results through [`protocol`](protocol.md).
+`app` is the only dependent. It calls the crate from `crates/app/src/sync_flow.rs` (poll planning), `crates/app/src/commit.rs` (change-record intent, race resolution, commit verification), `crates/app/src/vault_rotation.rs` (rotation guard and envelope selection), `crates/app/src/vault_recovery.rs` and `crates/app/src/vault_rebuild.rs` (envelope selection, applied log), `crates/app/src/builder/app.rs` (orphan scan), `crates/app/src/objects.rs` (object upload) and `crates/app/src/state/mod.rs` (holds `AppliedLog`). [`ui-gpui`](ui-cli.md) and [`desktop`](app.md) never import it; they observe results through [`protocol`](protocol.md).
 
 The crate exists so that the decisions above can be tested without a network, a database or a clock, while the effects stay in `app`. The protocol it implements is described in [sync protocol](../concepts/sync-protocol.md).
 

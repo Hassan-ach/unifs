@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/Hassan-ach/unifs/actions/workflows/ci.yml/badge.svg)](https://github.com/Hassan-ach/unifs/actions/workflows/ci.yml)
 
-Unifs is a Rust desktop application that presents several cloud storage accounts as one virtual drive. File metadata lives in a single encrypted vault stored in the user's own cloud accounts, and file contents can be encrypted per file or stored unencrypted. Google Drive is the only production provider in this release.
+Unifs is a Rust daemon and CLI that present several cloud storage accounts as one virtual drive. File metadata lives in a single encrypted vault stored in the user's own cloud accounts, and file contents can be encrypted per file or stored unencrypted. Google Drive is the only production provider in this release.
 
-The UI is built with [GPUI](https://github.com/zed-industries/zed) through `gpui-kit`; the core is a set of single-purpose crates connected by a typed message bus.
+The core is a set of single-purpose crates connected by a typed message bus. `unifs-cli` talks to a running `unifsd` process over IPC.
 
 ## Status
 
@@ -21,7 +21,7 @@ Early development, pre-release. The first full implementation exists but has not
 
 ## Workspace layout
 
-A Cargo workspace of small crates. `app` wires the engines together, `desktop` is the composition root and binary, and `ui-gpui` talks to the core only through `protocol`.
+A Cargo workspace of small crates. `app` wires the engines together, `daemon` is the composition root (`unifsd`), and `ui-cli` talks to the core only through `protocol` over IPC.
 
 | Layer | Crate | Responsibility |
 | --- | --- | --- |
@@ -42,9 +42,9 @@ A Cargo workspace of small crates. `app` wires the engines together, `desktop` i
 | Adapter | `provider-local` | On-disk fake provider with fault injection for tests and dev |
 | Support | `testkit` | Provider contract suite, fixtures, fake clock and RNG |
 | Orchestration | `app` | Runtime, command dispatch, vault flows, sync task, wiring |
-| UI | `ui-gpui` | GPUI interface, bus client only |
-| Binary | `desktop` | Starts the app and hands the core handle to the GUI (`unifs-desktop`) |
-| Binary | `ui-cli` | Command-line interface for the same core (`unifs-cli`, 24 subcommands) |
+| Transport | `ipc` | WebSocket IPC between CLI and daemon |
+| Binary | `daemon` | Owns the core and serves IPC (`unifsd`) |
+| Client | `ui-cli` | Command-line client (`unifs-cli`) |
 
 Crate dependency rules are enforced by `scripts/check-dependency-rules.sh`.
 
@@ -56,20 +56,19 @@ Crate dependency rules are enforced by `scripts/check-dependency-rules.sh`.
 - `cargo-nextest`, `cargo-deny` and `cargo-audit` for the test and gate commands.
 - `mdbook` and `mdbook-mermaid` to build the developer book.
 
-The workspace builds on Linux, macOS and Windows; on macOS the GPUI-dependent `ui-gpui` and `desktop` crates are excluded from CI builds.
+The workspace builds on Linux, macOS and Windows.
 
 ### Build and run
 
 ```sh
 cargo build --workspace
-cargo run -p desktop          # GUI (unifs-desktop)
 cargo run -p daemon           # Core daemon (unifsd)
 cargo run -p ui-cli           # CLI (unifs-cli)
 ```
 
-Without Google Drive credentials the app still starts, but connecting an account reports that Google Drive is not configured.
+Without Google Drive credentials the daemon still starts, but connecting an account reports that Google Drive is not configured.
 
-`unifs-cli` does not embed the core: it connects to a running `unifsd` over IPC (WebSocket + TLS) and sends the same bus commands as the GUI (`connect-account`, `upload-files`, `download-file`, `create-vault`, `unlock-vault`, etc.). Start `unifsd` first, then point the CLI at it:
+`unifs-cli` does not embed the core: it connects to a running `unifsd` over IPC (WebSocket + TLS) and sends bus commands (`connect-account`, `upload-files`, `download-file`, `create-vault`, `unlock-vault`, etc.). Start `unifsd` first, then point the CLI at it:
 
 - `--daemon-addr <HOST:PORT>` — listen address (default `127.0.0.1:8765`)
 - `--daemon-token <TOKEN>` — auth token, or set `UNIFS_DAEMON_TOKEN` when the flag is omitted
@@ -78,11 +77,7 @@ Global `--config` and `--data-dir` are accepted for compatibility but apply to t
 
 ### Run with the development provider
 
-```sh
-cargo run -p desktop --features dev-local-provider
-```
-
-This swaps Google Drive for `provider-local`, uses separate configuration and data directories, and is only compiled in debug builds. It reports a 10 GiB quota and keeps its state under `local-provider/` in the development data directory.
+Daemon and CLI tests can enable `provider-local` for an on-disk fake provider. It reports a 10 GiB quota and keeps its state under `local-provider/` in the development data directory.
 
 ## Configuration
 
@@ -99,7 +94,7 @@ Google Drive credentials are `gdrive.client_id` and `gdrive.client_secret` - a d
 Logs go to stderr; the default level is `warn`, override it with `RUST_LOG`:
 
 ```sh
-RUST_LOG=info cargo run -p desktop
+RUST_LOG=info cargo run -p daemon
 ```
 
 ## Testing and quality gate
@@ -112,7 +107,7 @@ cargo deny check
 bash scripts/check-dependency-rules.sh
 ```
 
-`cargo audit` and `cargo llvm-cov --workspace --all-targets` are run before merging into `main`. CI runs on Linux, macOS and Windows (see `.github/workflows/ci.yml`); on macOS the GPUI-dependent `ui-gpui` and `desktop` crates are excluded because `gpui-pre-macos` uses an unstable std API without a feature gate. The `fuzz/` directory holds fuzzing targets excluded from the workspace.
+`cargo audit` and `cargo llvm-cov --workspace --all-targets` are run before merging into `main`. CI runs on Linux, macOS and Windows (see `.github/workflows/ci.yml`). The `fuzz/` directory holds fuzzing targets excluded from the workspace.
 
 ## Documentation
 
@@ -123,4 +118,4 @@ bash scripts/check-dependency-rules.sh
 
 ## License
 
-Licensed under either of [MIT](https://opensource.org/licenses/MIT) or [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0), at your option.
+Licensed under either of [MIT](https://opensource.org/licenses/MIT) or [Apache-2.0](https://opensource.org/licenses/LICENSE-2.0), at your option.

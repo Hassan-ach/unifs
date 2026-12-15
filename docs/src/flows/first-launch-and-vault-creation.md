@@ -55,7 +55,7 @@ This shows the create command from the form through the cloud upload to the key 
 ```mermaid
 sequenceDiagram
     participant U as User
-    participant UI as ui-gpui
+    participant UI as ui-cli
     participant B as protocol bus
     participant A as app
     participant C as crypto
@@ -138,8 +138,8 @@ Architecture and layout:
 
 Crates:
 
-- [desktop](../crates/desktop.md)
-- [ui-gpui](../crates/ui-gpui.md)
+- [desktop](../architecture.md)
+- [ui-gpui](../crates/ui-cli.md)
 - [app](../crates/app.md)
 - [protocol](../crates/protocol.md)
 - [crypto](../crates/crypto.md)

@@ -1,6 +1,6 @@
 # Introduction
 
-Unifs is a Rust desktop application that presents several cloud storage accounts as one virtual drive. File metadata lives in a single encrypted vault stored in the user's cloud accounts. File contents can be encrypted per file or stored unencrypted. Google Drive is the only production provider in this release.
+Unifs is a Rust daemon and CLI that present several cloud storage accounts as one virtual drive. File metadata lives in a single encrypted vault stored in the user's cloud accounts. File contents can be encrypted per file or stored unencrypted. Google Drive is the only production provider in this release.
 
 These pages are for developers who build and maintain Unifs. They describe what the code does, not what a user sees. The API reference is rustdoc: signatures, fields and trait methods live there, and these pages link to it. To generate it locally, run `cargo doc --workspace --no-deps`.
 
@@ -18,16 +18,15 @@ These pages are for developers who build and maintain Unifs. They describe what 
 
 ## Crate map
 
-The workspace is a set of single-purpose crates. `app` is the only crate that wires engines together; `desktop` is the composition root and binary. The dependency rules are checked by `scripts/check-dependency-rules.sh`.
+The workspace is a set of single-purpose crates. `app` is the only crate that wires engines together; `daemon` owns the running core and `ui-cli` talks to it over IPC. The dependency rules are checked by `scripts/check-dependency-rules.sh`.
 
 ```mermaid
 flowchart TB
-    subgraph UI["UI layer"]
-        UI_GPUI["ui-gpui<br/>GPUI interface"]
+    subgraph UI["Client layer"]
         UI_CLI["ui-cli<br/>CLI binary"]
     end
     subgraph Binary["Binary layer"]
-        DESKTOP["desktop<br/>Composition root"]
+        DAEMON["daemon<br/>Composition root (unifsd)"]
     end
     subgraph Orchestration["Orchestration layer"]
         APP["app<br/>Runtime, command dispatch, vault flows"]
@@ -58,10 +57,9 @@ flowchart TB
         SUPPORT["support"]
     end
 
-    UI_GPUI -->|protocol| PROTOCOL
-    UI_CLI -->|protocol| PROTOCOL
-    DESKTOP --> APP
-    DESKTOP --> UI_GPUI
+    UI_CLI -->|protocol / ipc| PROTOCOL
+    DAEMON --> APP
+    DAEMON --> UI_CLI
     APP --> SYNC
     APP --> VAULT
     APP --> DB
@@ -121,8 +119,8 @@ flowchart TB
     class SYNC,VAULT,DB,STORAGE,MEDIA,VFS logic;
     class OAUTH,CREDSTORE,GDRIVE,LOCAL adapter;
     class APP orchestration;
-    class UI_GPUI,UI_CLI ui;
-    class DESKTOP binary;
+    class UI_CLI ui;
+    class DAEMON binary;
 ```
 
 | Layer | Crate | Responsibility |
@@ -144,6 +142,5 @@ flowchart TB
 | Adapter | [provider-local](crates/provider-local.md) | On-disk fake provider with fault injection for tests and dev builds. |
 | Support | [testkit](crates/testkit.md) | Provider contract suite, fixtures, fake clock and RNG. Dev-dependency only. |
 | Orchestration | [app](crates/app.md) | Runtime, command dispatch, vault flows, sync task, persistence wiring. |
-| UI | [ui-gpui](crates/ui-gpui.md) | GPUI interface. Talks to the core only through `protocol`. |
-| Binary | [desktop](crates/desktop.md) | Starts the app, passes the `CoreHandle` to the UI (`unifs-desktop`). |
-| Binary | `ui-cli` | Command-line interface for the same core (`unifs-cli`, 24 subcommands; supports the `local-provider` feature for dev builds). |
+| Binary | `daemon` | Owns `UnifsApp` and serves IPC clients (`unifsd`). |
+| Client | [ui-cli](crates/ui-cli.md) | Command-line client for the daemon (`unifs-cli`). |

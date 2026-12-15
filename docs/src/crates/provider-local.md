@@ -14,7 +14,7 @@ It is used by:
 
 - [`app`](app.md), which declares it as a normal dependency and constructs one only in `crates/app/tests`;
 - [`storage`](storage.md), [`sync`](sync.md) and [`testkit`](testkit.md), as a dev-dependency, where the pipelines and the contract suite run against it;
-- [`desktop`](desktop.md), as an optional dependency behind the `dev-local-provider` Cargo feature and as a dev-dependency for its restart tests.
+- [`desktop`](app.md), as an optional dependency behind the `dev-local-provider` Cargo feature and as a dev-dependency for its restart tests.
 
 `scripts/check-dependency-rules.sh` treats it as a provider implementation: an engine crate that depends on it fails the check. The script's engine list excludes `app`, which is why the normal dependency above passes.
 

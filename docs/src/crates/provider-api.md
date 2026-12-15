@@ -17,7 +17,7 @@ The crate is consumed by:
 - [`sync`](sync.md), which selects and compares provider objects.
 - [`app`](app.md), which names providers in runtime state and maps provider errors with `error_kind_of`.
 - [`testkit`](testkit.md), whose contract suite runs against any `StorageProvider`.
-- [`desktop`](desktop.md), which stores a `ProviderFactory` in the dev build.
+- [`desktop`](app.md), which stores a `ProviderFactory` in the dev build.
 
 The dependency direction is one-way. `scripts/check-dependency-rules.sh` classifies `provider-api` as an engine crate, so it must not depend on `provider-gdrive` or `provider-local`, and no engine crate may depend on a provider implementation. The contract therefore stays independent of every implementation.
 

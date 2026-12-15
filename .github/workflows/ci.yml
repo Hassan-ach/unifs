@@ -21,18 +21,12 @@ jobs:
           - os: ubuntu-latest
             cargo_exclude: ""
           - os: macos-latest
-            # gpui-pre-macos uses an unstable std API without a feature gate,
-            # so the gpui-dependent crates cannot build on macOS on any toolchain.
-            cargo_exclude: "--exclude ui-gpui --exclude desktop"
+            cargo_exclude: ""
           - os: windows-latest
             cargo_exclude: ""
 
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Linux system libraries
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable

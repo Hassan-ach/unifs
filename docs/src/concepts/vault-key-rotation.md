@@ -123,7 +123,7 @@ The desktop app and the GPUI layer do not call the resume methods. They are publ
 | Journal table and state values | [`crates/db/src/model.rs`](../crates/db.md) |
 | Key journal payload encoding | [`crates/app/src/journal_codec/key.rs`](../crates/app.md) |
 | Command and result types | [`crates/protocol/src/command.rs`](../crates/protocol.md), [`crates/protocol/src/result.rs`](../crates/protocol.md) |
-| Security dialog and command submission | [`crates/ui-gpui/src/shell/commands.rs`](../crates/ui-gpui.md) |
+| Security dialog and command submission | [`crates/ui-gpui/src/shell/commands.rs`](../crates/ui-cli.md) |
 
 Rustdoc: [`RotationJournal`](../api/crypto/struct.RotationJournal.html), [`PasswordChangeJournal`](../api/crypto/struct.PasswordChangeJournal.html), [`RecoveryReplacementJournal`](../api/crypto/struct.RecoveryReplacementJournal.html), [`rotation_guard`](../api/sync/fn.rotation_guard.html), [`RotationPhase`](../api/sync/enum.RotationPhase.html), [`JournalKind`](../api/db/enum.JournalKind.html), [`UnifsApp`](../api/app/struct.UnifsApp.html), [`KeyVersion`](../api/types/struct.KeyVersion.html), [`EnvelopeRevision`](../api/types/struct.EnvelopeRevision.html).
 

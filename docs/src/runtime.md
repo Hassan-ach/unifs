@@ -2,26 +2,26 @@
 
 ## Overview
 
-Unifs runs one process with two executors: GPUI owns the main thread and the window, and `UnifsApp` owns one tokio multi-thread runtime. All core work is reached through the message bus in [protocol](api/protocol/index.html); nothing in `ui-gpui` links `app`.
+Unifs runs the core in `unifsd`. `UnifsApp` owns one tokio multi-thread runtime. Clients reach all core work through the message bus in [protocol](api/protocol/index.html) over IPC.
 
 | Owner | Created at | Operates |
 | --- | --- | --- |
 | `UnifsAppBuilder` on the calling thread | `crates/app/src/builder/mod.rs:172-273` | Opens the database (twice when a path is set), builds the runtime, spawns the dispatch and sync tasks, returns `UnifsApp` |
-| GPUI | `gpui_kit::application().run` in `crates/ui-gpui/src/lib.rs:52-55` | Main thread, window, render loop, foreground executor for `cx.spawn` tasks |
+| CLI client | `crates/ui-cli` | Connects over IPC, submits commands, prints results |
 | `UnifsApp` | `crates/app/src/builder/app.rs:12-19` | Runtime, `CoreHandle`, `CoreState` lock, shutdown watch, the two `JoinHandle`s |
 | tokio runtime | `crates/app/src/builder/mod.rs:199-202` | Worker pool with the default size (`new_multi_thread().enable_all()`), IO and time drivers, blocking pool |
 | Command worker | `std::thread::spawn` in `crates/app/src/dispatch.rs:57`, on the first poll of the dispatch task | Every non-cancel command, one at a time |
 
-Construction is synchronous on the caller's thread: `Database::open`, the credential-store restore in `CoreState::new` and the initial `QueryContext::sync` all complete before `desktop` hands the `CoreHandle` to the UI. The two tasks are spawned at the end of `build`; the runtime's worker threads can start them before `build` returns, and the dispatch task spawns the command worker thread on its first poll.
+Construction is synchronous on the caller's thread: `Database::open`, the credential-store restore in `CoreState::new` and the initial `QueryContext::sync` all complete before `daemon` serves IPC. The two tasks are spawned at the end of `build`; the runtime's worker threads can start them before `build` returns, and the dispatch task spawns the command worker thread on its first poll.
 
-`UnifsApp` is the only owner of the runtime, so dropping it (including the implicit drop at the end of `desktop::main`, `crates/desktop/src/main.rs:158-168`) is the shutdown path. The `CoreHandle` the UI holds keeps the bus senders alive, but not the runtime.
+`UnifsApp` is the only owner of the runtime, so dropping it is the shutdown path. The `CoreHandle` a client holds keeps the bus senders alive, but not the runtime.
 
 The UI reaches the core only through `CoreHandle`; the ingress loop is the single reader of the command and query channels, and every arrow into `CoreState` is a `lock().await` on the same mutex.
 
 ```mermaid
 flowchart TB
-    UI["ui-gpui main thread<br/>render + state"]
-    UITASK["GPUI foreground tasks<br/>cx.spawn"]
+    UI["ui-cli / IPC client"]
+    UITASK["IPC client bridge"]
     CH["bus channels<br/>commands 64, queries 64"]
     ING["dispatch ingress task<br/>select on commands and queries"]
     WRK["command worker thread<br/>one command at a time"]
@@ -131,7 +131,7 @@ The diagram shows one command from submit to terminal, with the cancellation bra
 
 ```mermaid
 sequenceDiagram
-    participant UI as ui-gpui
+    participant UI as ui-cli
     participant Bus as CoreHandle
     participant In as dispatch ingress
     participant Reg as OperationRegistry
@@ -214,7 +214,7 @@ Dropping `UnifsApp` sends the watch signal, aborts the two tasks and shuts the r
 
 ```mermaid
 sequenceDiagram
-    participant UI as ui-gpui
+    participant UI as ui-cli
     participant App as UnifsApp
     participant In as dispatch ingress
     participant W as command worker
@@ -266,7 +266,6 @@ sequenceDiagram
 - [Ports and injection](concepts/ports-and-injection.md)
 - [Error model](concepts/error-model.md)
 - [app crate](crates/app.md)
-- [ui-gpui crate](crates/ui-gpui.md)
-- [desktop crate](crates/desktop.md)
+- [ui-cli crate](crates/ui-cli.md)
 - [provider-gdrive crate](crates/provider-gdrive.md)
 - [Glossary](glossary.md)

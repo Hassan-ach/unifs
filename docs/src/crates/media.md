@@ -10,7 +10,7 @@ It does not open files, fetch from a provider, decode video frames, store result
 
 The only workspace dependency is [`types`](types.md), for `MediaMetadata`, `ErrorKind` and `THUMBNAIL_MAX_BYTES`. External dependencies are `image` 0.25 with default features off and `png`, `jpeg`, `gif`, `webp`, `bmp`, `tiff` enabled, plus `infer`, `kamadak-exif` and `thiserror` (`crates/media/Cargo.toml`).
 
-[`app`](app.md) is the only dependent. `crates/app/src/files/upload.rs` reads the first `transport.piece_size` bytes, then calls `detect_mime`, `probe_media` and `render_thumbnail`, and stores the resulting `MediaMetadata` and thumbnail. For video, `app` decodes a frame through the `VideoFrameDecoder` port and renders it with `RgbFrame` and `render_frame_thumbnail` (`crates/app/src/files/mod.rs::video_thumbnail`). [`ui-gpui`](ui-gpui.md) never links `media`; it receives thumbnail bytes in protocol messages.
+[`app`](app.md) is the only dependent. `crates/app/src/files/upload.rs` reads the first `transport.piece_size` bytes, then calls `detect_mime`, `probe_media` and `render_thumbnail`, and stores the resulting `MediaMetadata` and thumbnail. For video, `app` decodes a frame through the `VideoFrameDecoder` port and renders it with `RgbFrame` and `render_frame_thumbnail` (`crates/app/src/files/mod.rs::video_thumbnail`). [`ui-gpui`](ui-cli.md) never links `media`; it receives thumbnail bytes in protocol messages.
 
 <!-- dependency-graph -->
 

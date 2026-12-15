@@ -7,7 +7,7 @@
 ## Position in the workspace
 
 - Depends on no workspace crate. External dependencies: `serde`, `thiserror`, `time`, `uuid`, `unicode-normalization`.
-- Every other workspace crate has `types` in its dependency list, including [`ui-gpui`](ui-gpui.md), which may depend only on [`protocol`](protocol.md) and `types`; [`provider-gdrive`](provider-gdrive.md) uses it only as a dev-dependency.
+- Every other workspace crate has `types` in its dependency list, including [`ui-gpui`](ui-cli.md), which may depend only on [`protocol`](protocol.md) and `types`; [`provider-gdrive`](provider-gdrive.md) uses it only as a dev-dependency.
 - The crate is listed in the `ENGINE` set in `scripts/check-dependency-rules.sh`; it must not depend on [`provider-gdrive`](provider-gdrive.md) or [`provider-local`](provider-local.md).
 - It exists so that `protocol`, [`vault`](vault.md), [`db`](db.md), [`storage`](storage.md), [`sync`](sync.md) and the providers exchange one definition of a record instead of importing each other.
 
