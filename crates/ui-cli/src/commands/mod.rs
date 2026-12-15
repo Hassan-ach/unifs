@@ -1,4 +1,4 @@
-use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ipc::{Client, IpcdError};
@@ -136,10 +136,10 @@ pub(crate) mod local {
 
 pub fn run_cli(cli: Cli) -> Result<(), String> {
     let _ = (&cli.config, &cli.data_dir);
-    let addr = parse_daemon_socket_addr(cli.daemon_listen_addr())?;
+    let socket = cli.daemon_socket();
     let token = cli.resolved_daemon_token();
     let token_ref = token.as_deref();
-    let core = connect_daemon(addr, token_ref)?;
+    let core = connect_daemon(&socket, token_ref)?;
 
     if let Some(command) = cli.command {
         run_subcommand(&core, command)?;
@@ -148,36 +148,33 @@ pub fn run_cli(cli: Cli) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn parse_daemon_socket_addr(addr: &str) -> Result<SocketAddr, String> {
-    addr.parse().map_err(|_| format!("invalid daemon address `{addr}` (expected HOST:PORT)"))
-}
-
-pub(crate) fn connect_daemon(addr: SocketAddr, token: Option<&str>) -> Result<CoreHandle, String> {
+pub(crate) fn connect_daemon(socket: &Path, token: Option<&str>) -> Result<CoreHandle, String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|e| format!("failed to start async runtime: {e}"))?;
     runtime
-        .block_on(Client::connect(addr, token))
+        .block_on(Client::connect(socket, token))
         .map(|client| client.into_handle())
-        .map_err(|err| daemon_connect_error_message(addr, &err))
+        .map_err(|err| daemon_connect_error_message(socket, &err))
 }
 
-pub(crate) fn daemon_connect_error_message(addr: SocketAddr, err: &IpcdError) -> String {
+pub(crate) fn daemon_connect_error_message(socket: &Path, err: &IpcdError) -> String {
     let detail = err.client_message();
+    let display = socket.display();
     if matches!(err, IpcdError::Protocol(msg) if msg.contains("authentication failed")) {
         return format!(
-            "daemon at {addr} rejected authentication ({detail})\n\
+            "daemon at {display} rejected authentication ({detail})\n\
              Check --daemon-token or UNIFS_DAEMON_TOKEN matches the running unifsd token."
         );
     }
-    if matches!(err, IpcdError::Io(_) | IpcdError::WebSocket(_) | IpcdError::Tls(_)) {
+    if matches!(err, IpcdError::Io(_) | IpcdError::WebSocket(_)) {
         return format!(
-            "could not connect to daemon at {addr} ({detail})\n\
-             Start unifsd or set --daemon-addr to the daemon listen address."
+            "could not connect to daemon at {display} ({detail})\n\
+             Start unifsd or set --socket to the daemon socket path."
         );
     }
-    format!("daemon at {addr}: {detail}")
+    format!("daemon at {display}: {detail}")
 }
 
 fn run_subcommand(core: &CoreHandle, command: Commands) -> Result<(), String> {
@@ -254,32 +251,19 @@ mod daemon_ipc_tests {
     use std::io;
 
     #[test]
-    fn parse_daemon_socket_addr_accepts_host_port() {
-        let addr = parse_daemon_socket_addr("127.0.0.1:8765").expect("parse");
-        assert_eq!(addr, "127.0.0.1:8765".parse().expect("socket"));
-    }
-
-    #[test]
-    fn parse_daemon_socket_addr_rejects_garbage() {
-        let err = parse_daemon_socket_addr("not-an-address").expect_err("parse");
-        assert!(err.contains("invalid daemon address"));
-        assert!(err.contains("HOST:PORT"));
-    }
-
-    #[test]
     fn daemon_connect_error_message_maps_auth_failure() {
-        let addr: SocketAddr = "127.0.0.1:8765".parse().expect("addr");
+        let socket = PathBuf::from("/tmp/unifs.sock");
         let err = IpcdError::Protocol("authentication failed: invalid token".to_owned());
-        let msg = daemon_connect_error_message(addr, &err);
-        assert!(msg.contains("127.0.0.1:8765"));
+        let msg = daemon_connect_error_message(&socket, &err);
+        assert!(msg.contains("/tmp/unifs.sock"));
         assert!(msg.contains("UNIFS_DAEMON_TOKEN"));
     }
 
     #[test]
     fn daemon_connect_error_message_maps_connection_failure() {
-        let addr: SocketAddr = "127.0.0.1:8765".parse().expect("addr");
+        let socket = PathBuf::from("/tmp/unifs.sock");
         let err = IpcdError::Io(io::Error::new(io::ErrorKind::ConnectionRefused, "refused"));
-        let msg = daemon_connect_error_message(addr, &err);
+        let msg = daemon_connect_error_message(&socket, &err);
         assert!(msg.contains("could not connect"));
         assert!(msg.contains("unifsd"));
     }

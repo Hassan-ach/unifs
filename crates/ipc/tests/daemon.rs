@@ -1,18 +1,23 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use futures_util::{SinkExt, StreamExt};
-use ipc::{client_config, server_config, Server};
+use ipc::{bind_listener, Server};
 use protocol::{Query, UiToCore, WireEnvelope};
-use tokio_tungstenite::{
-    connect_async_tls_with_config, tungstenite::Message, Connector, MaybeTlsStream,
-};
+use tokio::net::UnixStream;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::{client_async, tungstenite::Message, WebSocketStream};
 
 use app::{SystemBrowser, SystemClock, SystemFiles, SystemRng, UnifsAppBuilder};
 use credstore::MemoryCredStore;
 use support::{AppConfig, Clock};
+
+static SOCKET_SEQ: AtomicU64 = AtomicU64::new(0);
+
+type Ws = WebSocketStream<UnixStream>;
 
 fn test_config() -> AppConfig {
     AppConfig::defaults()
@@ -32,26 +37,36 @@ async fn build_test_app() -> app::UnifsApp {
     builder.build().expect("build test app")
 }
 
-async fn connect_ws(
-    addr: SocketAddr,
-) -> tokio_tungstenite::WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>> {
-    let client_config = client_config().expect("client config");
-    let connector = Connector::Rustls(client_config);
-    let (ws, _) = connect_async_tls_with_config(
-        format!("wss://localhost:{}", addr.port()),
-        None,
-        false,
-        Some(connector),
-    )
-    .await
-    .expect("connect websocket");
+fn next_socket() -> PathBuf {
+    let n = SOCKET_SEQ.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("unifs-daemon-{}-{n}.sock", std::process::id()))
+}
+
+async fn spawn_server(
+    app: app::UnifsApp,
+    token: Option<String>,
+) -> (PathBuf, tokio::task::JoinHandle<()>) {
+    let path = next_socket();
+    let listener = bind_listener(&path).expect("bind");
+    let server = Server::new(app, listener, path.clone(), 64, token);
+    let handle = tokio::spawn(async move {
+        match server.run().await {
+            Ok(()) => {}
+            Err(e) => panic!("server error: {e}"),
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    (path, handle)
+}
+
+async fn connect_ws(path: &PathBuf) -> Ws {
+    let stream = UnixStream::connect(path).await.expect("connect unix");
+    let request = "ws://localhost/ipc".into_client_request().expect("request");
+    let (ws, _) = client_async(request, stream).await.expect("websocket");
     ws
 }
 
-async fn send_recv_text(
-    ws: &mut tokio_tungstenite::WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
-    text: &str,
-) -> String {
+async fn send_recv_text(ws: &mut Ws, text: &str) -> String {
     ws.send(Message::Text(text.to_owned())).await.expect("send websocket message");
     loop {
         match ws.next().await {
@@ -89,10 +104,7 @@ fn list_accounts_envelope() -> String {
     .expect("serialize query")
 }
 
-async fn authenticate(
-    ws: &mut tokio_tungstenite::WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
-    token: &str,
-) {
+async fn authenticate(ws: &mut Ws, token: &str) {
     let auth_json = auth_envelope(token);
     let response = send_recv_text(ws, &auth_json).await;
     let envelope: WireEnvelope<protocol::CoreToUi> =
@@ -107,21 +119,8 @@ async fn authenticate(
 #[tokio::test]
 async fn unauthenticated_ping_is_rejected() {
     let app = build_test_app().await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
-    let addr = listener.local_addr().expect("local addr");
-
-    let server =
-        Server::new(app, listener, 64, None).with_tls(server_config().expect("tls config"));
-    let server_handle = tokio::spawn(async move {
-        match server.run().await {
-            Ok(()) => {}
-            Err(e) => panic!("server error: {e}"),
-        }
-    });
-
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-
-    let mut ws = connect_ws(addr).await;
+    let (socket, server_handle) = spawn_server(app, None).await;
+    let mut ws = connect_ws(&socket).await;
 
     let ping_json = ping_envelope();
     let response = send_recv_text(&mut ws, &ping_json).await;
@@ -135,27 +134,14 @@ async fn unauthenticated_ping_is_rejected() {
     }
 
     server_handle.abort();
+    let _ = std::fs::remove_file(&socket);
 }
 
 #[tokio::test]
 async fn authenticated_ping_returns_pong() {
     let app = build_test_app().await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
-    let addr = listener.local_addr().expect("local addr");
-
-    let server =
-        Server::new(app, listener, 64, None).with_tls(server_config().expect("tls config"));
-    let server_handle = tokio::spawn(async move {
-        match server.run().await {
-            Ok(()) => {}
-            Err(e) => panic!("server error: {e}"),
-        }
-    });
-
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-
-    let mut ws = connect_ws(addr).await;
-
+    let (socket, server_handle) = spawn_server(app, None).await;
+    let mut ws = connect_ws(&socket).await;
     authenticate(&mut ws, "test-token").await;
 
     let ping_json = ping_envelope();
@@ -165,26 +151,14 @@ async fn authenticated_ping_returns_pong() {
     assert!(matches!(envelope.body, protocol::CoreToUi::Pong));
 
     server_handle.abort();
+    let _ = std::fs::remove_file(&socket);
 }
 
 #[tokio::test]
 async fn authenticated_get_session_state() {
     let app = build_test_app().await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
-    let addr = listener.local_addr().expect("local addr");
-
-    let server =
-        Server::new(app, listener, 64, None).with_tls(server_config().expect("tls config"));
-    let server_handle = tokio::spawn(async move {
-        match server.run().await {
-            Ok(()) => {}
-            Err(e) => panic!("server error: {e}"),
-        }
-    });
-
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-
-    let mut ws = connect_ws(addr).await;
+    let (socket, server_handle) = spawn_server(app, None).await;
+    let mut ws = connect_ws(&socket).await;
     authenticate(&mut ws, "test-token").await;
 
     let query_json = session_state_envelope();
@@ -201,26 +175,14 @@ async fn authenticated_get_session_state() {
     }
 
     server_handle.abort();
+    let _ = std::fs::remove_file(&socket);
 }
 
 #[tokio::test]
 async fn authenticated_list_accounts() {
     let app = build_test_app().await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
-    let addr = listener.local_addr().expect("local addr");
-
-    let server =
-        Server::new(app, listener, 64, None).with_tls(server_config().expect("tls config"));
-    let server_handle = tokio::spawn(async move {
-        match server.run().await {
-            Ok(()) => {}
-            Err(e) => panic!("server error: {e}"),
-        }
-    });
-
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-
-    let mut ws = connect_ws(addr).await;
+    let (socket, server_handle) = spawn_server(app, None).await;
+    let mut ws = connect_ws(&socket).await;
     authenticate(&mut ws, "test-token").await;
 
     let query_json = list_accounts_envelope();
@@ -242,26 +204,14 @@ async fn authenticated_list_accounts() {
     }
 
     server_handle.abort();
+    let _ = std::fs::remove_file(&socket);
 }
 
 #[tokio::test]
 async fn invalid_auth_token_is_rejected() {
     let app = build_test_app().await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
-    let addr = listener.local_addr().expect("local addr");
-
-    let server = Server::new(app, listener, 64, Some("correct-token".to_owned()))
-        .with_tls(server_config().expect("tls config"));
-    let server_handle = tokio::spawn(async move {
-        match server.run().await {
-            Ok(()) => {}
-            Err(e) => panic!("server error: {e}"),
-        }
-    });
-
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-
-    let mut ws = connect_ws(addr).await;
+    let (socket, server_handle) = spawn_server(app, Some("correct-token".to_owned())).await;
+    let mut ws = connect_ws(&socket).await;
 
     let auth_json = auth_envelope("wrong-token");
     let response = send_recv_text(&mut ws, &auth_json).await;
@@ -278,23 +228,14 @@ async fn invalid_auth_token_is_rejected() {
     }
 
     server_handle.abort();
+    let _ = std::fs::remove_file(&socket);
 }
 
 #[tokio::test]
 async fn websocket_close_frame_closes_connection() {
     let app = build_test_app().await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind tcp listener");
-    let addr = listener.local_addr().expect("local addr");
-
-    let server =
-        Server::new(app, listener, 64, None).with_tls(server_config().expect("tls config"));
-    let server_handle = tokio::spawn(async move {
-        let _ = server.run().await;
-    });
-
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-
-    let mut ws = connect_ws(addr).await;
+    let (socket, server_handle) = spawn_server(app, None).await;
+    let mut ws = connect_ws(&socket).await;
     authenticate(&mut ws, "test-token").await;
 
     ws.send(Message::Close(None)).await.expect("send close frame");
@@ -306,4 +247,5 @@ async fn websocket_close_frame_closes_connection() {
 
     server_handle.abort();
     let _ = server_handle.await;
+    let _ = std::fs::remove_file(&socket);
 }

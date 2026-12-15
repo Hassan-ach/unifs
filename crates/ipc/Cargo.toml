@@ -1,6 +1,6 @@
 [package]
 name = "ipc"
-description = "IPC transport layer for the Unifs daemon: WebSocket server, JSON framing, client connections."
+description = "IPC transport layer for the Unifs daemon: Unix-socket WebSocket server, JSON framing, client connections."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,13 +13,10 @@ workspace = true
 async-broadcast = "0.7.2"
 async-channel = "2.5.0"
 futures-util = "0.3"
-rustls = { version = "0.23", features = ["ring"] }
-rustls-pemfile = "2.2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "sync"] }
-tokio-rustls = "0.26"
-tokio-tungstenite = { version = "0.23", features = ["__rustls-tls"] }
+tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "sync", "net"] }
+tokio-tungstenite = { version = "0.23", default-features = false, features = ["handshake"] }
 tracing = "0.1"
 thiserror = "1.0"
 types = { path = "../types" }
@@ -30,7 +27,6 @@ uuid = { version = "1.29.3", features = ["v4"] }
 [dev-dependencies]
 credstore = { path = "../credstore" }
 support = { path = "../support" }
-tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
-tokio-rustls = "0.26"
-tokio-tungstenite = { version = "0.23", features = ["__rustls-tls"] }
+tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "net"] }
+tokio-tungstenite = { version = "0.23", default-features = false, features = ["handshake"] }
 futures-util = "0.3"

@@ -1,16 +1,19 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+
+static SOCKET_SEQ: AtomicU64 = AtomicU64::new(0);
 
 use app::{SystemBrowser, SystemClock, SystemFiles, SystemRng, UnifsAppBuilder};
 use credstore::MemoryCredStore;
-use ipc::{server_config, Server};
+use ipc::{bind_listener, Server};
 use support::{AppConfig, Clock};
 
-pub async fn spawn_tls_server(
+pub async fn spawn_server(
     expected_token: Option<String>,
-) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+) -> (PathBuf, tokio::task::JoinHandle<()>) {
     let credstore = Arc::new(MemoryCredStore::new());
     let app = UnifsAppBuilder::new()
         .with_config(AppConfig::defaults())
@@ -24,13 +27,13 @@ pub async fn spawn_tls_server(
         .build()
         .expect("build test app");
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("local addr");
-    let server = Server::new(app, listener, 64, expected_token)
-        .with_tls(server_config().expect("tls config"));
+    let n = SOCKET_SEQ.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("unifs-ipc-{}-{n}.sock", std::process::id()));
+    let listener = bind_listener(&path).expect("bind");
+    let server = Server::new(app, listener, path.clone(), 64, expected_token);
     let handle = tokio::spawn(async move {
         let _ = server.run().await;
     });
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    (addr, handle)
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    (path, handle)
 }

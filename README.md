@@ -68,9 +68,9 @@ cargo run -p ui-cli           # CLI (unifs-cli)
 
 Without Google Drive credentials the daemon still starts, but connecting an account reports that Google Drive is not configured.
 
-`unifs-cli` does not embed the core: it connects to a running `unifsd` over IPC (WebSocket + TLS) and sends bus commands (`connect-account`, `upload-files`, `download-file`, `create-vault`, `unlock-vault`, etc.). Start `unifsd` first, then point the CLI at it:
+`unifs-cli` does not embed the core: it connects to a running `unifsd` over a Unix socket (WebSocket framing, like Docker CLI to `dockerd`) and sends bus commands (`connect-account`, `upload-files`, `download-file`, `create-vault`, `unlock-vault`, etc.). Start `unifsd` first, then point the CLI at it:
 
-- `--daemon-addr <HOST:PORT>` — listen address (default `127.0.0.1:8765`)
+- `--socket <PATH>` — socket file (default `$XDG_RUNTIME_DIR/unifs.sock`, or `UNIFS_SOCKET`)
 - `--daemon-token <TOKEN>` — auth token, or set `UNIFS_DAEMON_TOKEN` when the flag is omitted
 
 Global `--config` and `--data-dir` are accepted for compatibility but apply to the daemon, not the CLI process. Integration tests can enable the `local-provider` feature on `ui-cli` to exercise commands against an in-process test daemon with `provider-local`.

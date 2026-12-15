@@ -4,7 +4,7 @@ Every entry below is checked against the current source tree. `KNOWN_ISSUES.md` 
 
 Accepted-by-design limitations are listed separately and are **not** counted as issues.
 
-**Count: 7 open issues** (1 medium, 6 low).
+**Count: 6 open issues** (1 medium, 5 low).
 
 ---
 
@@ -30,8 +30,6 @@ Impact: these phase implementations are hard to review and reason about; the fil
 **9. Rotation convergence limit is hard-coded** — `crates/app/src/vault_rotation.rs:25` defines `MAX_ROTATION_CONVERGENCE: u32 = 8`, used at `:109`. It is a named const rather than an inline literal, but still hard-coded rather than configuration-driven.
 
 **10. HTTP-date form of `Retry-After` is ignored** — `crates/provider-gdrive/src/error_map.rs:46-53` parses the header only with `text.trim().parse::<u64>()`; an RFC 7231 HTTP-date value is dropped, so the retry delay is lost. Related: `storageQuotaExceeded` drops retry-after at `:83`.
-
-**17. Daemon address parse failure silently falls back to default** — `crates/daemon/src/main.rs` — `listen_addr()` parses `UNIFS_DAEMON_ADDR` but silently falls back to `127.0.0.1:8765` on parse failure. A user who sets an invalid address gets no diagnostic; the daemon binds to the default without warning.
 
 **19. Event poller busy-waits at 50ms intervals** — `crates/ipc/src/connection.rs:60-61` — The background event poller sleeps 50ms when no events are available. Acceptable for small client counts but wastes CPU with many concurrent local WebUI connections. Should be revisited to use a wake-on-event mechanism.
 

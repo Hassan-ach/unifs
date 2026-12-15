@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::net::SocketAddr;
 use std::sync::Arc;
 
 use async_channel::{bounded, Receiver};
@@ -409,7 +408,6 @@ pub async fn serve_connection<S>(
     ws: WebSocketStream<S>,
     handle: CoreHandle,
     expected_token: Option<String>,
-    _peer_addr: SocketAddr,
 ) -> Result<(), IpcdError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -486,7 +484,6 @@ mod tests {
             IpcdError::Protocol("invalid progress rate".to_owned()).client_message(),
             "invalid progress rate"
         );
-        assert_eq!(IpcdError::Tls("boom".to_owned()).client_message(), "TLS error");
         assert_eq!(
             IpcdError::Serialization(
                 serde_json::from_str::<serde_json::Value>("{bad").unwrap_err()

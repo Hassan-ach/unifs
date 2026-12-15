@@ -33,7 +33,9 @@ fn main() -> ExitCode {
     }
 }
 
-pub(crate) const DEFAULT_DAEMON_ADDR: &str = "127.0.0.1:8765";
+pub(crate) fn default_socket() -> std::path::PathBuf {
+    ipc::default_socket_path()
+}
 
 #[derive(Parser, Debug)]
 #[command(name = "unifs-cli", about = "Command-line interface for Unifs.", version = env!("CARGO_PKG_VERSION"))]
@@ -44,13 +46,8 @@ struct Cli {
     #[arg(short, long, global = true, help = "Path to the data directory")]
     data_dir: Option<std::path::PathBuf>,
 
-    #[arg(
-        long,
-        global = true,
-        default_value = DEFAULT_DAEMON_ADDR,
-        help = "Daemon listen address"
-    )]
-    daemon_addr: String,
+    #[arg(long, global = true, env = "UNIFS_SOCKET", help = "Daemon socket path")]
+    socket: Option<std::path::PathBuf>,
 
     #[arg(long, global = true, help = "Daemon auth token")]
     daemon_token: Option<String>,
@@ -67,8 +64,8 @@ pub(crate) fn resolve_daemon_token(
 }
 
 impl Cli {
-    pub(crate) fn daemon_listen_addr(&self) -> &str {
-        &self.daemon_addr
+    pub(crate) fn daemon_socket(&self) -> std::path::PathBuf {
+        self.socket.clone().unwrap_or_else(default_socket)
     }
 
     pub(crate) fn resolved_daemon_token(&self) -> Option<String> {
@@ -81,18 +78,18 @@ mod daemon_connection_tests {
     use super::*;
 
     #[test]
-    fn default_daemon_addr() {
+    fn default_socket_path() {
         let cli = Cli::try_parse_from(["unifs-cli", "session-state"]).expect("parse session-state");
-        assert_eq!(cli.daemon_listen_addr(), DEFAULT_DAEMON_ADDR);
+        assert_eq!(cli.daemon_socket(), default_socket());
         assert!(cli.resolved_daemon_token().is_none());
     }
 
     #[test]
-    fn explicit_daemon_addr_flag() {
+    fn explicit_socket_flag() {
         let cli =
-            Cli::try_parse_from(["unifs-cli", "--daemon-addr", "10.0.0.2:9999", "session-state"])
+            Cli::try_parse_from(["unifs-cli", "--socket", "/tmp/custom.sock", "session-state"])
                 .expect("parse");
-        assert_eq!(cli.daemon_listen_addr(), "10.0.0.2:9999");
+        assert_eq!(cli.daemon_socket(), std::path::PathBuf::from("/tmp/custom.sock"));
     }
 
     #[test]

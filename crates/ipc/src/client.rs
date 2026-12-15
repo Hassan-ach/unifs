@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -11,21 +11,21 @@ use protocol::{
     CommandRequest, CoreHandle, CoreToUi, QueryEnvelope, QueryReply, QueryReplySender,
     RequestEventSender, UiToCore, WireEnvelope,
 };
+use tokio::net::UnixStream;
 use tokio::sync::Mutex;
-use tokio_tungstenite::{
-    connect_async_tls_with_config, tungstenite::Message, Connector, MaybeTlsStream, WebSocketStream,
-};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::{client_async, tungstenite::Message, WebSocketStream};
 use types::RequestId;
 
 use crate::error::IpcdError;
 use crate::framing::{deserialize_core_to_ui, serialize};
-use crate::tls::client_config;
 
 const COMMAND_CAPACITY: usize = 64;
 const QUERY_CAPACITY: usize = 64;
 const EVENT_CAPACITY: usize = 256;
+const WS_URL: &str = "ws://localhost/ipc";
 
-type WsStream = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+type WsStream = WebSocketStream<UnixStream>;
 type WsSink = SplitSink<WsStream, Message>;
 type WsReceiver = SplitStream<WsStream>;
 
@@ -45,11 +45,10 @@ pub struct Client {
 }
 
 impl Client {
-    pub async fn connect(addr: SocketAddr, token: Option<&str>) -> Result<Self, IpcdError> {
-        let tls = client_config()?;
-        let connector = Connector::Rustls(tls);
-        let url = format!("wss://127.0.0.1:{}", addr.port());
-        let (ws, _) = connect_async_tls_with_config(&url, None, false, Some(connector)).await?;
+    pub async fn connect(socket: impl AsRef<Path>, token: Option<&str>) -> Result<Self, IpcdError> {
+        let stream = UnixStream::connect(socket.as_ref()).await?;
+        let request = WS_URL.into_client_request()?;
+        let (ws, _) = client_async(request, stream).await?;
         let (mut ws_tx, mut ws_rx) = ws.split();
 
         let auth_token = token.unwrap_or("");

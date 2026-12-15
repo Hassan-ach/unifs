@@ -1,10 +1,9 @@
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::commands::local::build_core_local;
-use ipc::{server_config, Client, Server};
+use ipc::{bind_listener, Client, Server};
 use protocol::{
     Command, CommandEnvelope, CommandHandle, CommandResult, CoreHandle, ProtocolError, Query,
     QueryHandle, QueryReply, QueryResult, RequestEvent, SecretString,
@@ -13,6 +12,7 @@ use types::{ProviderId, RequestId};
 use uuid::Uuid;
 
 static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
+static SOCKET_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct DaemonGuard {
     _runtime: tokio::runtime::Runtime,
@@ -45,9 +45,9 @@ pub(crate) fn build_daemon_core(data_dir: PathBuf) -> TestCore {
     let app = build_core_local(data_dir.clone()).expect("failed to build local test app");
     let runtime =
         tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
-    let (addr, server) = runtime.block_on(spawn_ipc_server(app));
+    let (socket, server) = runtime.block_on(spawn_ipc_server(app));
     let core = runtime
-        .block_on(async { Client::connect(addr, None).await })
+        .block_on(async { Client::connect(&socket, None).await })
         .expect("ipc connect")
         .into_handle();
     TestCore {
@@ -56,16 +56,16 @@ pub(crate) fn build_daemon_core(data_dir: PathBuf) -> TestCore {
     }
 }
 
-async fn spawn_ipc_server(app: app::UnifsApp) -> (SocketAddr, tokio::task::JoinHandle<()>) {
-    let listener =
-        tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind daemon listener");
-    let addr = listener.local_addr().expect("listener addr");
-    let server = Server::new(app, listener, 64, None).with_tls(server_config().expect("tls"));
+async fn spawn_ipc_server(app: app::UnifsApp) -> (PathBuf, tokio::task::JoinHandle<()>) {
+    let n = SOCKET_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let socket = std::env::temp_dir().join(format!("unifs-cli-{}-{n}.sock", std::process::id()));
+    let listener = bind_listener(&socket).expect("bind daemon listener");
+    let server = Server::new(app, listener, socket.clone(), 64, None);
     let handle = tokio::spawn(async move {
         let _ = server.run().await;
     });
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    (addr, handle)
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    (socket, handle)
 }
 
 pub(crate) fn wait_for_query_result(

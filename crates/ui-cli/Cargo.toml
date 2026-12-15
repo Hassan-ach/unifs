@@ -24,7 +24,7 @@ ipc = { path = "../ipc" }
 protocol = { path = "../protocol" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
 types = { path = "../types" }
-clap = { version = "4.5", features = ["derive"] }
+clap = { version = "4.5", features = ["derive", "env"] }
 clap_complete = "4.4"
 tracing = "0.1.41"
 thiserror = "2.0.17"

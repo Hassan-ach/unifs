@@ -1,5 +1,4 @@
 use clap::Parser;
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -8,23 +7,22 @@ use app::{SystemBrowser, SystemClock, SystemFiles, SystemRng, UnifsAppBuilder};
 use credstore::KeyringCredStore;
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 use credstore::MemoryCredStore;
-use ipc::{tls::server_config, Server};
+use ipc::{bind_listener, default_socket_path, Server};
 use support::{AppConfig, Clock};
-use tokio::net::TcpListener;
-use tracing_subscriber::EnvFilter;
 
 #[derive(Parser, Debug)]
 #[command(name = "unifsd", about = "Unifs local daemon")]
 struct Args {
-    #[arg(long, short = 'a', default_value = "127.0.0.1:8765")]
-    addr: SocketAddr,
+    #[arg(long, short = 's', env = "UNIFS_SOCKET")]
+    socket: Option<PathBuf>,
 
     #[arg(long, short = 't')]
     token: Option<String>,
 }
 
 fn init_logging() {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
@@ -71,13 +69,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
 
-    let listener = TcpListener::bind(args.addr).await?;
-    tracing::info!(addr = %args.addr, "unifsd listening");
+    let socket = args.socket.unwrap_or_else(default_socket_path);
+    let listener = bind_listener(&socket)?;
+    tracing::info!(socket = %socket.display(), "unifsd listening");
 
     let app = build_app(None)?;
     let token = args.token.or_else(|| std::env::var("UNIFS_DAEMON_TOKEN").ok());
-    let tls_config = server_config().map_err(|e| format!("tls config: {e}"))?;
-    let server = Server::new(app, listener, 64, token).with_tls(tls_config);
+    let server = Server::new(app, listener, socket, 64, token);
 
     server.run().await.map_err(|e| format!("server: {e}"))?;
     Ok(())
@@ -131,26 +129,28 @@ mod tests {
     #[test]
     fn args_defaults() {
         let args = Args::parse_from(["unifsd"]);
-        assert_eq!(args.addr, "127.0.0.1:8765".parse::<SocketAddr>().unwrap());
+        assert_eq!(args.socket, None);
         assert_eq!(args.token, None);
     }
 
     #[test]
-    fn args_parse_addr_and_token() {
+    fn args_parse_socket_and_token() {
         let args =
-            Args::parse_from(["unifsd", "--addr", "0.0.0.0:9999", "--token", "secret-token"]);
-        assert_eq!(args.addr, "0.0.0.0:9999".parse::<SocketAddr>().unwrap());
+            Args::parse_from(["unifsd", "--socket", "/tmp/unifs.sock", "--token", "secret-token"]);
+        assert_eq!(args.socket.as_deref(), Some(std::path::Path::new("/tmp/unifs.sock")));
         assert_eq!(args.token.as_deref(), Some("secret-token"));
     }
 
     #[tokio::test]
     async fn run_binds_and_starts_the_server() {
-        let args = Args::parse_from(["unifsd", "--addr", "127.0.0.1:0"]);
+        let path = std::env::temp_dir().join(format!("unifs-run-{}.sock", uuid::Uuid::new_v4()));
+        let args = Args::parse_from(["unifsd", "--socket", path.to_str().unwrap()]);
         let handle = tokio::spawn(async move {
             let _ = run(args).await;
         });
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         handle.abort();
         let _ = handle.await;
+        let _ = std::fs::remove_file(&path);
     }
 }

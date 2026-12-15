@@ -27,9 +27,6 @@ pub enum IpcdError {
 
     #[error("invalid message format")]
     InvalidMessage,
-
-    #[error("TLS error: {0}")]
-    Tls(String),
 }
 
 impl IpcdError {
@@ -43,7 +40,6 @@ impl IpcdError {
             Self::ChannelClosed => "service channel closed".to_owned(),
             Self::ClientDisconnected => "client disconnected".to_owned(),
             Self::InvalidMessage => "invalid message format".to_owned(),
-            Self::Tls(_) => "TLS error".to_owned(),
         }
     }
 }
