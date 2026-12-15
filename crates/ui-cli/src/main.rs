@@ -233,7 +233,7 @@ enum Commands {
         target_request_id: String,
     },
     Completions {
-        #[arg(help = "Shell: bash, zsh, fish, powershell")]
+        #[arg(help = "Shell: bash, zsh, or fish")]
         shell: String,
     },
 }

@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use app::{SystemBrowser, SystemClock, SystemFiles, SystemRng, UnifsAppBuilder};
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use credstore::KeyringCredStore;
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use credstore::MemoryCredStore;
 use ipc::{bind_listener, default_socket_path, Server};
 use support::{AppConfig, Clock};
@@ -31,11 +31,11 @@ fn init_logging() {
 }
 
 fn default_credstore() -> Arc<dyn credstore::CredStore> {
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         Arc::new(KeyringCredStore::new())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         Arc::new(MemoryCredStore::new())
     }

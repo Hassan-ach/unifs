@@ -18,7 +18,7 @@ Engine crates (`vault`, `crypto`, `storage`, `sync`, `db`, `vfs`, `media`) must 
 | Random bytes | `support::Rng` | `app::SystemRng` (getrandom) | `testkit::FixedSeedRng` and `FailingRng` behind `test-util` |
 | Local files | `app::LocalFiles`, `ReadHandle`, `WriteHandle` | `app::SystemFiles` | `MemoryFiles` in `crates/app/tests/common/mod.rs` |
 | Browser launch | `app::Browser` | `app::SystemBrowser` | `RecordingBrowser` in app tests |
-| Credential storage | `credstore::CredStore` | `KeyringCredStore` on Linux, macOS and Windows; `MemoryCredStore` elsewhere | `MemoryCredStore`, including fault modes |
+| Credential storage | `credstore::CredStore` | `KeyringCredStore` on Linux and macOS | `MemoryCredStore`, including fault modes |
 | Provider network | `provider_api::ProviderFactory`, `StorageProvider` | `GDriveFactory` with an injected `reqwest::Client` | `provider_local::MockFactory`; `wiremock` for HTTP-level GDrive tests |
 | Consent host | `provider_api::AuthHost` | `ConnectHost` in `app`, wrapping `Browser`, `CancelFlag` and `Clock` | `TestHost` in `crates/testkit/tests/common/mod.rs` |
 | OAuth callback listener | `oauth_kit::LoopbackPort` | `TokioLoopbackPort` from `default_loopback_port` | `ScriptedPort` in oauth-kit tests |

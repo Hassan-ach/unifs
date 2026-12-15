@@ -26,7 +26,7 @@ flowchart TB
 - `cargo-nextest`, `cargo-deny` and `cargo-audit` for the test and gate commands below.
 - `mdbook` and `mdbook-mermaid` to build this book.
 
-The workspace builds on Linux, macOS and Windows. The credential store uses the OS keyring on those three platforms and an in-memory store elsewhere.
+The workspace builds on Linux and macOS. The credential store uses the OS keyring on those platforms.
 
 ## Build
 
@@ -60,7 +60,6 @@ Copy `config.toml.example` to the configuration path and edit it. Every key is o
 | --- | --- | --- |
 | Linux | `~/.config/unifs/config.toml` | `~/.config/unifs-dev/config.toml` |
 | macOS | `~/Library/Application Support/Unifs/config.toml` | `~/Library/Application Support/UnifsDev/config.toml` |
-| Windows | `%APPDATA%\Unifs\config.toml` | `%APPDATA%\UnifsDev\config.toml` |
 
 `XDG_CONFIG_HOME` replaces `~/.config` and `XDG_DATA_HOME` replaces `~/.local/share` on Linux when either is set. The path logic is in `crates/app/src/config_file.rs`.
 
@@ -86,7 +85,6 @@ Secrets are never logged. Do not add logging that prints key material, passwords
 | --- | --- | --- |
 | Linux | `~/.local/share/unifs` | `~/.local/share/unifs-dev` |
 | macOS | `~/Library/Application Support/Unifs` | `~/Library/Application Support/UnifsDev` |
-| Windows | `%LOCALAPPDATA%\Unifs` | `%LOCALAPPDATA%\UnifsDev` |
 
 Each directory holds `unifs.sqlite` (the local projection and journals) and `cache/` (thumbnails). The development profile adds `local-provider/`. See [Data layout](data-layout.md).
 

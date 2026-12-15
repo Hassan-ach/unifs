@@ -7,9 +7,8 @@ pub fn generate(shell: &str) {
         "bash" => Shell::Bash,
         "zsh" => Shell::Zsh,
         "fish" => Shell::Fish,
-        "powershell" => Shell::PowerShell,
         other => {
-            eprintln!("unifs: unsupported shell '{other}' (use bash, zsh, fish, or powershell)");
+            eprintln!("unifs: unsupported shell '{other}' (use bash, zsh, or fish)");
             std::process::exit(1);
         }
     };

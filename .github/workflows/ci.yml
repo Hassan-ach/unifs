@@ -22,8 +22,6 @@ jobs:
             cargo_exclude: ""
           - os: macos-latest
             cargo_exclude: ""
-          - os: windows-latest
-            cargo_exclude: ""
 
     steps:
       - uses: actions/checkout@v4

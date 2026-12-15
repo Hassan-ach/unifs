@@ -56,7 +56,7 @@ Crate dependency rules are enforced by `scripts/check-dependency-rules.sh`.
 - `cargo-nextest`, `cargo-deny` and `cargo-audit` for the test and gate commands.
 - `mdbook` and `mdbook-mermaid` to build the developer book.
 
-The workspace builds on Linux, macOS and Windows.
+The workspace builds on Linux and macOS.
 
 ### Build and run
 
@@ -87,7 +87,6 @@ Copy [config.toml.example](config.toml.example) to the OS configuration path and
 | --- | --- |
 | Linux | `~/.config/unifs/config.toml` |
 | macOS | `~/Library/Application Support/Unifs/config.toml` |
-| Windows | `%APPDATA%\Unifs\config.toml` |
 
 Google Drive credentials are `gdrive.client_id` and `gdrive.client_secret` - a desktop OAuth client identity, not a user account. Never commit real credentials.
 
@@ -107,7 +106,7 @@ cargo deny check
 bash scripts/check-dependency-rules.sh
 ```
 
-`cargo audit` and `cargo llvm-cov --workspace --all-targets` are run before merging into `main`. CI runs on Linux, macOS and Windows (see `.github/workflows/ci.yml`). The `fuzz/` directory holds fuzzing targets excluded from the workspace.
+`cargo audit` and `cargo llvm-cov --workspace --all-targets` are run before merging into `main`. CI runs on Linux and macOS (see `.github/workflows/ci.yml`). The `fuzz/` directory holds fuzzing targets excluded from the workspace.
 
 ## Documentation
 

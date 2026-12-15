@@ -36,11 +36,11 @@ fn open_database(path: Option<&PathBuf>, local: bool) -> Result<Database, db::Er
 }
 
 fn default_credstore() -> Arc<dyn credstore::CredStore> {
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         Arc::new(credstore::KeyringCredStore::new())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         Arc::new(credstore::MemoryCredStore::new())
     }

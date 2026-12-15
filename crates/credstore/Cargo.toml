@@ -29,8 +29,5 @@ keyring = { version = "3.6.3", optional = true, features = ["sync-secret-service
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6.3", optional = true, features = ["apple-native"] }
 
-[target.'cfg(target_os = "windows")'.dependencies]
-keyring = { version = "3.6.3", optional = true, features = ["windows-native"] }
-
 [dev-dependencies]
 proptest = "1.9.0"
