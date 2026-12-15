@@ -19,6 +19,7 @@ use super::finalize::finalize_create;
 use super::upload::{ensure_empty_vault_location, open_fresh_vault_store, upload_fresh_vault};
 use super::PreparedCreate;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn prepare_fresh_vault(
     state: &mut CoreState,
     password: &[u8],

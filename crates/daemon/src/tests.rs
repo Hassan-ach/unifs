@@ -57,10 +57,7 @@ fn args_parse_socket_data_dir_and_token() {
         "secret-token",
     ]);
     assert_eq!(args.socket.as_deref(), Some(std::path::Path::new("/tmp/unifs.sock")));
-    assert_eq!(
-        args.data_dir.as_deref(),
-        Some(std::path::Path::new("/tmp/unifs-data"))
-    );
+    assert_eq!(args.data_dir.as_deref(), Some(std::path::Path::new("/tmp/unifs-data")));
     assert_eq!(args.token.as_deref(), Some("secret-token"));
 }
 

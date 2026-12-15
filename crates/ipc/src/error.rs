@@ -8,7 +8,7 @@ pub enum IpcdError {
     Io(#[from] io::Error),
 
     #[error("WebSocket error: {0}")]
-    WebSocket(#[from] tokio_tungstenite::tungstenite::Error),
+    WebSocket(Box<tokio_tungstenite::tungstenite::Error>),
 
     #[error("serialization error: {0}")]
     Serialization(#[from] serde_json::Error),
@@ -27,6 +27,12 @@ pub enum IpcdError {
 
     #[error("invalid message format")]
     InvalidMessage,
+}
+
+impl From<tokio_tungstenite::tungstenite::Error> for IpcdError {
+    fn from(error: tokio_tungstenite::tungstenite::Error) -> Self {
+        Self::WebSocket(Box::new(error))
+    }
 }
 
 impl IpcdError {

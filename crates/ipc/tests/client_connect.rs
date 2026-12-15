@@ -28,10 +28,7 @@ async fn client_connect_rejects_auth_when_no_token_configured() {
     };
     match err {
         IpcdError::Protocol(message) => {
-            assert!(
-                message.contains("authentication failed"),
-                "unexpected message: {message}"
-            );
+            assert!(message.contains("authentication failed"), "unexpected message: {message}");
         }
         other => panic!("expected protocol error, got {other:?}"),
     }

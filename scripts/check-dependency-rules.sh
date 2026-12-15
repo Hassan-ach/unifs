@@ -57,6 +57,13 @@ already_unverified() {
   return 1
 }
 
+for i in "${!PACKAGES[@]}"; do
+  if ! tree="$(cargo tree -p "${SPECS[$i]}" --edges normal 2>&1)"; then
+    UNVERIFIED+=("${PACKAGES[$i]}")
+    fail "cannot verify \`${PACKAGES[$i]}\` (cargo tree failed): $tree"
+  fi
+done
+
 has_dependency() {
   local from="$1"
   local to="$2"

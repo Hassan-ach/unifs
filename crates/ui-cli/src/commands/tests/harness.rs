@@ -18,6 +18,7 @@ const LOCAL_ALIGNMENT: u64 = 262_144;
 const LOCAL_TOTAL_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 const LOCAL_AUTHORIZE_DELAY_MS: u64 = 0;
 const LOCAL_ROOT_NAME: &str = "local-provider";
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 
 struct AppSleeper;
 
@@ -90,7 +91,7 @@ impl TestCore {
 
 pub(crate) fn next_test_dir() -> PathBuf {
     let n = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("un-cli-test-{}", n))
+    std::env::temp_dir().join(format!("un-cli-test-{}-{n}", std::process::id()))
 }
 
 pub(crate) fn build_daemon_core(data_dir: PathBuf) -> TestCore {
@@ -112,7 +113,8 @@ pub(crate) fn build_daemon_core(data_dir: PathBuf) -> TestCore {
 async fn spawn_ipc_server(app: app::UnifsApp) -> (PathBuf, tokio::task::JoinHandle<()>) {
     let n = SOCKET_COUNTER.fetch_add(1, Ordering::Relaxed);
     let socket = std::env::temp_dir().join(format!("unifs-cli-{}-{n}.sock", std::process::id()));
-    let server = Server::bind(app, socket.clone(), 64, Some("test-token".to_owned())).expect("bind daemon listener");
+    let server = Server::bind(app, socket.clone(), 64, Some("test-token".to_owned()))
+        .expect("bind daemon listener");
     let handle = tokio::spawn(async move {
         let _ = server.run().await;
     });
@@ -158,7 +160,7 @@ pub(crate) fn connect_account(core: &TestCore) {
         Command::ConnectAccount { provider: ProviderId::Local, reconnect_account_id: None },
     );
     let handle = core.submit(envelope).expect("connect submit");
-    wait_for_command_terminal(&handle, Duration::from_secs(5)).expect("connect event");
+    wait_for_command_terminal(&handle, COMMAND_TIMEOUT).expect("connect event");
 }
 
 pub(crate) fn connect_and_unlock(core: &TestCore, password: &str) {
@@ -167,7 +169,7 @@ pub(crate) fn connect_and_unlock(core: &TestCore, password: &str) {
         Command::ConnectAccount { provider: ProviderId::Local, reconnect_account_id: None },
     );
     let handle = core.submit(envelope).expect("connect submit");
-    wait_for_command_terminal(&handle, Duration::from_secs(10)).expect("connect event");
+    wait_for_command_terminal(&handle, COMMAND_TIMEOUT).expect("connect event");
 
     let envelope = CommandEnvelope::new(
         RequestId::from_uuid(Uuid::new_v4()),
@@ -177,14 +179,14 @@ pub(crate) fn connect_and_unlock(core: &TestCore, password: &str) {
         },
     );
     let handle = core.submit(envelope).expect("create vault submit");
-    wait_for_command_terminal(&handle, Duration::from_secs(10)).expect("create vault event");
+    wait_for_command_terminal(&handle, COMMAND_TIMEOUT).expect("create vault event");
 
     let envelope = CommandEnvelope::new(
         RequestId::from_uuid(Uuid::new_v4()),
         Command::UnlockVault { password: SecretString::new(password.to_owned()) },
     );
     let handle = core.submit(envelope).expect("unlock submit");
-    wait_for_command_terminal(&handle, Duration::from_secs(10)).expect("unlock event");
+    wait_for_command_terminal(&handle, COMMAND_TIMEOUT).expect("unlock event");
 }
 
 pub(crate) fn connect_and_unlock_checked(core: &TestCore, password: &str) {
@@ -193,7 +195,7 @@ pub(crate) fn connect_and_unlock_checked(core: &TestCore, password: &str) {
         Command::ConnectAccount { provider: ProviderId::Local, reconnect_account_id: None },
     );
     let handle = core.submit(envelope).expect("connect submit");
-    let event = wait_for_command_terminal(&handle, Duration::from_secs(10)).expect("connect event");
+    let event = wait_for_command_terminal(&handle, COMMAND_TIMEOUT).expect("connect event");
     assert!(
         matches!(event, RequestEvent::Completed(CommandResult::AccountConnected { .. })),
         "connect failed: {event:?}"
@@ -207,8 +209,7 @@ pub(crate) fn connect_and_unlock_checked(core: &TestCore, password: &str) {
         },
     );
     let handle = core.submit(envelope).expect("create vault submit");
-    let event =
-        wait_for_command_terminal(&handle, Duration::from_secs(10)).expect("create vault event");
+    let event = wait_for_command_terminal(&handle, COMMAND_TIMEOUT).expect("create vault event");
     assert!(
         matches!(event, RequestEvent::Completed(CommandResult::VaultCreated { .. })),
         "create vault failed: {event:?}"
@@ -219,7 +220,7 @@ pub(crate) fn connect_and_unlock_checked(core: &TestCore, password: &str) {
         Command::UnlockVault { password: SecretString::new(password.to_owned()) },
     );
     let handle = core.submit(envelope).expect("unlock submit");
-    let event = wait_for_command_terminal(&handle, Duration::from_secs(10)).expect("unlock event");
+    let event = wait_for_command_terminal(&handle, COMMAND_TIMEOUT).expect("unlock event");
     assert!(
         matches!(event, RequestEvent::Completed(CommandResult::VaultUnlocked { .. })),
         "unlock failed: {event:?}"

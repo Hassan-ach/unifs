@@ -49,10 +49,8 @@ pub fn bootstrap_daemon(
     token: Option<&str>,
 ) -> Result<BootstrapResult, Box<dyn std::error::Error>> {
     std::fs::create_dir_all(data_dir).map_err(|error| {
-        Box::new(std::io::Error::new(
-            std::io::ErrorKind::Other,
-            format!("create data dir {data_dir:?}: {error}"),
-        )) as Box<dyn std::error::Error>
+        Box::new(std::io::Error::other(format!("create data dir {data_dir:?}: {error}")))
+            as Box<dyn std::error::Error>
     })?;
 
     let loaded = load_config();
@@ -74,18 +72,15 @@ pub fn bootstrap_daemon(
 
     #[cfg(feature = "dev-local-provider")]
     {
-        use std::sync::Arc;
         use provider_api::ProviderFactory;
+        use std::sync::Arc;
 
         let root = data_dir.join(LOCAL_ROOT_NAME);
         let factory = build_dev_factory_with_reporter(
             Arc::new(SystemClock) as Arc<dyn crate::ports::Clock>,
             LOCAL_ALIGNMENT,
             true,
-            QuotaState::Finite {
-                total_bytes: LOCAL_TOTAL_BYTES,
-                used_bytes: 0,
-            },
+            QuotaState::Finite { total_bytes: LOCAL_TOTAL_BYTES, used_bytes: 0 },
             root,
             LOCAL_AUTHORIZE_DELAY_MS,
             Arc::new(SystemSleeper),
@@ -96,9 +91,8 @@ pub fn bootstrap_daemon(
         builder = builder.with_local_database(true);
     }
 
-    let token = token
-        .map(|value| value.to_owned())
-        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let token =
+        token.map(|value| value.to_owned()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
     let app = builder.build().map_err(|error| Box::new(error) as Box<dyn std::error::Error>)?;
 

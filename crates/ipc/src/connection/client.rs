@@ -135,7 +135,7 @@ where
                                             "sending response to client"
                                         );
                                         self.ws_tx.send(Message::Text(json)).await
-                                            .map_err(IpcdError::WebSocket)?;
+                                            .map_err(IpcdError::from)?;
                                     }
                                 }
                                 Err(e) => {
@@ -165,7 +165,7 @@ where
                                 error = %e,
                                 "websocket read error"
                             );
-                            return Err(IpcdError::WebSocket(e));
+                            return Err(IpcdError::WebSocket(Box::new(e)));
                         }
                         None => {
                             tracing::info!(
@@ -187,7 +187,7 @@ where
                                 "forwarding global event to client"
                             );
                             self.ws_tx.send(Message::Text(json)).await
-                                .map_err(IpcdError::WebSocket)?;
+                                .map_err(IpcdError::from)?;
                         }
                         Err(_) => {
                             tracing::debug!(

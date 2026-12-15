@@ -61,8 +61,7 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         let _ = server.run().await;
     });
 
-    let mut terminate =
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {},
         _ = terminate.recv() => {},

@@ -1,5 +1,6 @@
 use super::*;
 use std::io;
+use std::path::PathBuf;
 
 #[test]
 fn daemon_connect_error_message_maps_auth_failure() {

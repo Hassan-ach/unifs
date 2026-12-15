@@ -415,6 +415,7 @@ fn assemble_harness(
     Harness { app, handle, clock, factory, credstore, files, browser, password_at_launch }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_harness_with_parts(
     path: Option<PathBuf>,
     retries: u32,
