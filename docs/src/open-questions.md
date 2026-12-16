@@ -2,6 +2,17 @@
 
 Things this book could not confirm from the code. Each entry names the file and line where the question arises. They are questions, not tasks: none of them changes the documented behavior.
 
+```mermaid
+flowchart LR
+    CODE["Code shows a decision"] --> Q["Question: why this way?"]
+    Q --> ANSWER["One or two sentence answer"]
+    ANSWER --> PAGE["Linked concept page"]
+    Q -.-> C1["Why questions"]
+    Q -.-> C2["Inconsistencies"]
+    Q -.-> C3["Unconfirmed behavior"]
+    Q -.-> C4["Unused or unwired code"]
+```
+
 ## Why questions
 
 The code shows the decision; it does not show the reason. Answer in one or two sentences and the answer belongs in the linked concept page.

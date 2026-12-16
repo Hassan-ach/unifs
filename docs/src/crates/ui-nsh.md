@@ -16,6 +16,17 @@ Targets are Linux and macOS. Theme tokens live in `crates/ui-nsh/src/ui/theme.js
 
 ## How it works
 
+```mermaid
+flowchart TB
+    THEME["theme.json"] --> TOKENS["compiled_tokens"] --> ROOT["Rust root tokens"]
+    ROOT --> APP["App root (nsh-core)"]
+    APP --> SCREENS["Screens: Files, Accounts,<br/>Settings, Operations"]
+    SCREENS -->|"Command / Query"| CLIENT["DaemonClient"]
+    CLIENT -->|IPC over Unix socket| DAEMON["unifsd"]
+    DAEMON -->|"replies, GlobalEvent"| POLL["Spawned poll tasks<br/>with timeout"]
+    POLL -->|"epoch bump"| SCREENS
+```
+
 1. On start it connects to the default Unix socket (`ipc::default_socket_path`, overridable for tests).
 2. Connection, command and query work runs in `spawn` async tasks so the window thread is not blocked. Completions are polled with a timeout (`crates/ui-nsh/src/services/protocol_ui.rs`).
 3. Session state is loaded with `Query::GetSessionState`. No vault shows create; a locked vault shows unlock; an unlocked vault shows Files, Accounts, Settings and Operations.

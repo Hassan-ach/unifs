@@ -2,6 +2,15 @@
 
 Desktop-only native client. Compact pointer density. Semantic colors come from `src/ui/theme.json` through `src/ui/theme.rs`. Styled controls live in `src/ui/`.
 
+```mermaid
+flowchart LR
+    JSON["src/ui/theme.json"] --> TOKENS["theme.rs: compiled_tokens"]
+    TOKENS --> ROOT["Rust root tokens at startup"]
+    ROOT --> CONTROLS["src/ui/ controls"]
+    CONTROLS --> SCREENS["Files / Accounts / Settings / Operations"]
+    MOTION["motion.rs: instant 120ms, fast 180ms"] --> CONTROLS
+```
+
 ## Motion inventory
 
 | Change | Motion | Reduced motion |

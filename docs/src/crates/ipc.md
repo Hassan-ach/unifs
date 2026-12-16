@@ -12,6 +12,17 @@
 
 ## How it works
 
+```mermaid
+flowchart LR
+    CLI["ui-cli"] -->|query / submit / try_next_event| SOCK
+    NSH["ui-nsh"] -->|query / submit / try_next_event| SOCK
+    WEB["BrowserClient (wasm)"] --> SOCK
+    SOCK["Unix socket unifs.sock<br/>or TCP with UNIFS_WS_LISTEN"] --> SERVER["ipc::Server / TcpServer"]
+    SERVER --> CORE["CoreHandle<br/>(app dispatch)"]
+    CORE -->|QueryReply, RequestEvent, GlobalEvent| SERVER
+    SERVER -->|WebSocket frames| SOCK
+```
+
 - `Server::bind` attaches a `CoreHandle` to a Unix socket and accepts clients.
 - `Client::connect` opens that socket and returns a handle the UI uses for `query`, `submit` and `try_next_event`.
 - `TcpServer` / `Client::connect_tcp` use the same protocol on a TCP address.

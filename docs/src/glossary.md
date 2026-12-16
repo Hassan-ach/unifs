@@ -2,6 +2,20 @@
 
 Every project term, one or two lines each, with the page that explains it. Terms are ordered alphabetically. Where the code uses one word for two different things, both senses are listed with the qualifier the code uses.
 
+```mermaid
+flowchart LR
+    G["Glossary"] --> K["Keys and crypto<br/>AEAD, HKDF, envelope, recovery"]
+    G --> V["Vault and sync<br/>snapshot, change record, rebase"]
+    G --> B["Bus and protocol<br/>command, query, DTO, error model"]
+    G --> S["Storage and providers<br/>part, piece, placement"]
+    G --> T["Testing and tooling<br/>testkit, fixture, golden test"]
+    K --> PK["concepts/cryptography,<br/>master-vault, recovery-keys"]
+    V --> PV["concepts/sync-protocol,<br/>vault-lifecycle"]
+    B --> PB["concepts/ui-bus,<br/>error-model"]
+    S --> PS["concepts/placement,<br/>provider-abstraction"]
+    T --> PT["concepts/testing"]
+```
+
 | Term | Definition | Page |
 | --- | --- | --- |
 | Access token | Short-lived Google OAuth token used to call the Drive API. | [OAuth with PKCE](concepts/oauth-pkce.md) |
