@@ -31,20 +31,6 @@ fn resolve_destination(destination: &str, file_name: &str) -> Result<PathBuf, St
     std::path::absolute(joined).map_err(|error| format!("destination: {error}"))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::resolve_destination;
-
-    #[test]
-    fn a_relative_download_path_is_absolute_in_the_client() {
-        let cwd = std::env::current_dir().expect("cwd");
-        let directory = resolve_destination("./", "README.md").expect("directory destination");
-        assert_eq!(directory, cwd.join("README.md"));
-        let file = resolve_destination("notes/out.md", "README.md").expect("file destination");
-        assert_eq!(file, cwd.join("notes/out.md"));
-    }
-}
-
 fn print_command_result(event: RequestEvent, name: &str, destination: &Path) -> Result<(), String> {
     match event {
         RequestEvent::Completed(result) => match result {
@@ -65,4 +51,18 @@ fn print_command_result(event: RequestEvent, name: &str, destination: &Path) -> 
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_destination;
+
+    #[test]
+    fn a_relative_download_path_is_absolute_in_the_client() {
+        let cwd = std::env::current_dir().expect("cwd");
+        let directory = resolve_destination("./", "README.md").expect("directory destination");
+        assert_eq!(directory, cwd.join("README.md"));
+        let file = resolve_destination("notes/out.md", "README.md").expect("file destination");
+        assert_eq!(file, cwd.join("notes/out.md"));
+    }
 }
