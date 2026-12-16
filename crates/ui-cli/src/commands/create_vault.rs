@@ -2,7 +2,6 @@ use crate::backend;
 use protocol::CommandResult;
 use protocol::CoreHandle;
 use protocol::RequestEvent;
-use std::time::Duration;
 use types::EncryptionMode;
 
 pub fn handle(core: &CoreHandle, password: &str, encryption: &str) -> Result<(), String> {
@@ -15,8 +14,12 @@ pub fn handle(core: &CoreHandle, password: &str, encryption: &str) -> Result<(),
     };
     let handle =
         backend::submit_create_vault(core, password.to_owned(), mode).map_err(|e| e.to_string())?;
-    let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
-        return Err("create-vault timed out".to_owned());
+    let Some(event) =
+        backend::wait_for_command_terminal(&handle, backend::CREATE_VAULT_TIMEOUT)
+    else {
+        return Err(
+            "create-vault timed out while uploading vault metadata to Google Drive".to_owned(),
+        );
     };
     print_command_result(event, &mode)?;
     Ok(())
@@ -41,7 +44,7 @@ fn print_command_result(event: RequestEvent, mode: &EncryptionMode) -> Result<()
             }
         },
         RequestEvent::Failed(error) => {
-            return Err(format!("command failed: code={} kind={:?}", error.code, error.kind));
+            return Err(backend::format_command_error(&error));
         }
         _ => {
             eprintln!("unifs: unexpected command event");
