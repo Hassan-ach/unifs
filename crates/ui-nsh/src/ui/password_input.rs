@@ -1,22 +1,28 @@
-//! `PasswordInput`: a masked password input with optional confirmation.
-//! Built on `ui::Input`, never exposes raw colors.
-
 use nsh_core::prelude::*;
 
 use crate::ui::input;
 
-/// Props for [`password_input`].
 pub struct PasswordInputProps {
     pub label: String,
     pub placeholder: String,
     pub value: String,
     pub on_change: Box<dyn Fn(String)>,
     pub confirm: bool,
+    pub confirm_value: String,
+    pub on_confirm_change: Box<dyn Fn(String)>,
 }
 
-/// A masked password input. When `confirm` is true, shows a second input for
-/// password confirmation.
 pub fn password_input(props: PasswordInputProps) -> impl IntoElement {
+    let PasswordInputProps {
+        label,
+        placeholder,
+        value,
+        on_change,
+        confirm,
+        confirm_value,
+        on_confirm_change,
+    } = props;
+
     view()
         .flex_col()
         .gap_2()
@@ -25,18 +31,18 @@ pub fn password_input(props: PasswordInputProps) -> impl IntoElement {
                 .flex_col()
                 .gap_1()
                 .child(
-                    text(props.label.clone())
+                    text(label)
                         .text_sm()
                         .text_color(move || nsh_base::theme().muted_foreground),
                 )
                 .child(input(input::InputProps {
-                    placeholder: props.placeholder.clone(),
-                    value: props.value.clone(),
-                    on_change: Box::new(move |v| (props.on_change)(v)),
+                    placeholder,
+                    value,
+                    on_change: Box::new(move |v| on_change(v)),
                     masked: true,
                 })),
         )
-        .when_some(props.confirm.then_some(()), |this, _| {
+        .when_some(confirm.then_some(()), |this, _| {
             this.child(
                 view()
                     .flex_col()
@@ -48,8 +54,8 @@ pub fn password_input(props: PasswordInputProps) -> impl IntoElement {
                     )
                     .child(input(input::InputProps {
                         placeholder: "Confirm password".to_owned(),
-                        value: String::new(),
-                        on_change: Box::new(|_| {}),
+                        value: confirm_value,
+                        on_change: Box::new(move |v| on_confirm_change(v)),
                         masked: true,
                     })),
             )

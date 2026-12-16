@@ -1,7 +1,7 @@
 use nsh_core::prelude::*;
 use tracing::{info, warn};
 
-use protocol::GlobalEvent;
+use protocol::{ErrorDto, GlobalEvent};
 
 use crate::services::daemon::DaemonClient;
 use crate::services::transport::Endpoint;
@@ -15,6 +15,7 @@ pub struct AppState {
     connection_status: Signal<ConnectionStatus>,
     error: Signal<Option<String>>,
     events: Signal<Vec<GlobalEvent>>,
+    session_epoch: Signal<u32>,
 }
 
 impl AppState {
@@ -24,6 +25,7 @@ impl AppState {
             connection_status: signal(ConnectionStatus::Disconnected),
             error: signal(None),
             events: signal(Vec::new()),
+            session_epoch: signal(0),
         }
     }
 
@@ -41,6 +43,26 @@ impl AppState {
 
     pub fn events(&self) -> Signal<Vec<GlobalEvent>> {
         self.events
+    }
+
+    pub fn session_epoch(&self) -> Signal<u32> {
+        self.session_epoch
+    }
+
+    pub fn bump_session(&self) {
+        self.session_epoch.update(|epoch| *epoch += 1);
+    }
+
+    pub fn clear_error(&self) {
+        self.error.set(None);
+    }
+
+    pub fn set_user_error(&self, message: impl Into<String>) {
+        self.error.set(Some(message.into()));
+    }
+
+    pub fn set_structured_error(&self, error: &ErrorDto) {
+        self.error.set(Some(crate::services::protocol_ui::structured_error(error).message()));
     }
 
     pub fn connect(&self) {
@@ -72,14 +94,22 @@ impl AppState {
     pub fn poll_events(&self) {
         let client = self.daemon_client();
         let events = self.events;
+        let state = self.clone();
         set_interval(EVENT_POLL_INTERVAL, move || {
             if let Ok(Some(event)) = client.try_next_event() {
+                let refresh_session = matches!(
+                    event,
+                    GlobalEvent::VaultUnlocked(_) | GlobalEvent::VaultLocked
+                );
                 events.update(|list| {
                     list.push(event);
                     if list.len() > MAX_EVENTS {
                         list.remove(0);
                     }
                 });
+                if refresh_session {
+                    state.bump_session();
+                }
             }
         });
     }
@@ -99,7 +129,8 @@ impl AppState {
     pub fn set_failed(&self, message: impl Into<String>) {
         let message = message.into();
         warn!(error = %message, "the daemon connection failed");
-        self.connection_status.set(ConnectionStatus::Failed(message));
+        self.connection_status.set(ConnectionStatus::Failed(message.clone()));
+        self.error.set(Some(message));
     }
 }
 
