@@ -39,7 +39,7 @@ impl PersistReporter for TracingReporter {
     }
 }
 
-fn build_core_local(data_dir: PathBuf) -> Result<UnifsApp, app::AppError> {
+pub(crate) fn build_core_local_for_test(data_dir: PathBuf) -> Result<UnifsApp, app::AppError> {
     let loaded = load_config_from(Path::new("/nonexistent-un-cli-test.toml"));
     std::fs::create_dir_all(&data_dir).map_err(|_| app::AppError::PersistenceUnavailable)?;
     let database = data_dir.join("unifs.sqlite");
@@ -97,7 +97,7 @@ pub(crate) fn next_test_dir() -> PathBuf {
 
 pub(crate) fn build_daemon_core(data_dir: PathBuf) -> TestCore {
     let _ = std::fs::remove_dir_all(&data_dir);
-    let app = build_core_local(data_dir.clone()).expect("failed to build local test app");
+    let app = build_core_local_for_test(data_dir.clone()).expect("failed to build local test app");
     let runtime =
         tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
     let (socket, _app, server) = runtime.block_on(spawn_ipc_server(app));

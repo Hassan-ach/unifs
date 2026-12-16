@@ -1,4 +1,4 @@
-mod harness;
+pub(crate) mod harness;
 
 mod accounts;
 mod change_password;
