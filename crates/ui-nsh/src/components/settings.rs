@@ -1,5 +1,5 @@
 use nsh_core::prelude::*;
-use protocol::{Query, QueryResult};
+use protocol::{Query, QueryResult, SettingsSnapshot};
 use types::EncryptionMode;
 
 use crate::services::protocol_ui::run_query;
@@ -12,20 +12,37 @@ pub struct SettingsProps {
 
 pub fn settings(props: SettingsProps) -> impl IntoElement {
     let state = props.state.clone();
-    let state_for_source = state.clone();
-    let snapshot = resource(
-        move || state_for_source.connection_status().get().is_connected().then_some(()),
-        move |_, _| {
-            let client = state.daemon_client();
-            async move {
-                run_query(&client, Query::GetSettings, |result| match result {
-                    QueryResult::Settings(settings) => Ok(settings),
-                    _ => Err("unexpected settings reply".to_owned()),
-                })
-                .await
+    let snapshot = signal(None::<SettingsSnapshot>);
+    let load_error = signal(None::<String>);
+    let loading = signal(false);
+
+    let state_loader = state.clone();
+    effect(move || {
+        if !state_loader.connection_status().get().is_connected() {
+            snapshot.set(None);
+            return;
+        }
+        let client = state_loader.daemon_client();
+        let snapshot = snapshot;
+        let load_error = load_error;
+        let loading = loading;
+        loading.set(true);
+        spawn(async move {
+            match run_query(&client, Query::GetSettings, |result| match result {
+                QueryResult::Settings(settings) => Ok(settings),
+                _ => Err("unexpected settings reply".to_owned()),
+            })
+            .await
+            {
+                Ok(settings) => {
+                    snapshot.set(Some(settings));
+                    load_error.set(None);
+                }
+                Err(message) => load_error.set(Some(message)),
             }
-        },
-    );
+            loading.set(false);
+        });
+    });
 
     view()
         .flex_1()
@@ -47,9 +64,9 @@ pub fn settings(props: SettingsProps) -> impl IntoElement {
                         if settings.password_at_launch { "Yes" } else { "No" },
                     ))
                 })
-                .when_some(snapshot.error(), |this, message| this.child(error_banner(message)))
+                .when_some(load_error.get(), |this, message| this.child(error_banner(message)))
                 .child(when(
-                    move || snapshot.get().is_none() && snapshot.error().is_none(),
+                    move || loading.get() && snapshot.get().is_none(),
                     || {
                         text("Loading settings…")
                             .text_sm()

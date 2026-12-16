@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use app::UnifsAppBuilder;
-use ipc::{Client, Server};
+use ipc::Server;
 use protocol::{Query, QueryResult, SessionState};
 
 static SOCKET_SEQ: AtomicU64 = AtomicU64::new(0);

@@ -40,30 +40,40 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
     let delete_armed = signal(false);
     let loading = signal(false);
 
+    let file_detail = signal(None::<FileDetail>);
+    let file_detail_error = signal(None::<String>);
     let state_for_detail = state.clone();
-    let file_detail = {
-        let state_source = state_for_detail.clone();
-        let state_fetch = state_for_detail;
-        let selected_id = selected_id;
-        resource(
-            move || {
-                if !state_source.connection_status().get().is_connected() {
-                    return None;
+    effect(move || {
+        let connected = state_for_detail.connection_status().get().is_connected();
+        let file_id = selected_id.get();
+        if !connected {
+            file_detail.set(None);
+            file_detail_error.set(None);
+            return;
+        }
+        let Some(file_id) = file_id else {
+            file_detail.set(None);
+            file_detail_error.set(None);
+            return;
+        };
+        let client = state_for_detail.daemon_client();
+        let file_detail = file_detail;
+        let file_detail_error = file_detail_error;
+        spawn(async move {
+            match run_query(&client, Query::GetFile { file_id }, |result| match result {
+                QueryResult::File(detail) => Ok(detail),
+                _ => Err("unexpected file detail reply".to_owned()),
+            })
+            .await
+            {
+                Ok(detail) => {
+                    file_detail.set(Some(detail));
+                    file_detail_error.set(None);
                 }
-                selected_id.get()
-            },
-            move |file_id, _| {
-                let client = state_fetch.daemon_client();
-                async move {
-                    run_query(&client, Query::GetFile { file_id }, |result| match result {
-                        QueryResult::File(detail) => Ok(detail),
-                        _ => Err("unexpected file detail reply".to_owned()),
-                    })
-                    .await
-                }
-            },
-        )
-    };
+                Err(message) => file_detail_error.set(Some(message)),
+            }
+        });
+    });
 
     effect(move || {
         delete_armed.set(false);
@@ -556,7 +566,7 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                 .when_some(file_detail.get(), |this, detail| {
                     this.child(file_inspector(detail))
                 })
-                .when_some(file_detail.error(), |this, message| this.child(error_banner(message)))
+                .when_some(file_detail_error.get(), |this, message| this.child(error_banner(message)))
                 .when_some(loading.get().then_some(()), |this, _| {
                     this.child(
                         text("Loading…")
