@@ -1,4 +1,5 @@
 use nsh_core::prelude::*;
+use tracing::{info, warn};
 
 use protocol::{AccountSummary, GlobalEvent, SessionStateReport};
 
@@ -8,9 +9,11 @@ use crate::services::daemon::DaemonClient;
 pub struct AppState {
     daemon_client: DaemonClient,
     connection_status: Signal<ConnectionStatus>,
+    #[allow(dead_code, reason = "state the UI's screens read as they grow")]
     session_state: Signal<Option<SessionStateReport>>,
     error: Signal<Option<String>>,
     events: Signal<Vec<GlobalEvent>>,
+    #[allow(dead_code, reason = "state the UI's screens read as they grow")]
     accounts: Signal<Vec<AccountSummary>>,
 }
 
@@ -35,6 +38,7 @@ impl AppState {
         self.connection_status
     }
 
+    #[allow(dead_code, reason = "state the UI's screens read as they grow")]
     pub fn session_state(&self) -> Signal<Option<SessionStateReport>> {
         self.session_state
     }
@@ -47,42 +51,53 @@ impl AppState {
         self.events
     }
 
+    #[allow(dead_code, reason = "state the UI's screens read as they grow")]
     pub fn accounts(&self) -> Signal<Vec<AccountSummary>> {
         self.accounts
     }
 
     pub fn set_connecting(&self) {
+        info!("connecting to the daemon");
         self.connection_status.set(ConnectionStatus::Connecting);
         self.error.set(None);
     }
 
     pub fn set_connected(&self) {
+        info!("connected to the daemon");
         self.connection_status.set(ConnectionStatus::Connected);
         self.error.set(None);
     }
 
     pub fn set_failed(&self, message: impl Into<String>) {
-        self.connection_status.set(ConnectionStatus::Failed(message.into()));
+        let message = message.into();
+        warn!(error = %message, "the daemon connection failed");
+        self.connection_status.set(ConnectionStatus::Failed(message));
     }
 
+    #[allow(dead_code, reason = "state the UI's screens read as they grow")]
     pub fn set_disconnected(&self) {
+        info!("disconnected from the daemon");
         self.connection_status.set(ConnectionStatus::Disconnected);
         self.session_state.set(None);
         self.accounts.set(Vec::new());
     }
 
+    #[allow(dead_code, reason = "state the UI's screens read as they grow")]
     pub fn set_session_state(&self, report: SessionStateReport) {
         self.session_state.set(Some(report));
     }
 
+    #[allow(dead_code, reason = "state the UI's screens read as they grow")]
     pub fn set_error(&self, message: impl Into<String>) {
         self.error.set(Some(message.into()));
     }
 
+    #[allow(dead_code, reason = "state the UI's screens read as they grow")]
     pub fn clear_error(&self) {
         self.error.set(None);
     }
 
+    #[allow(dead_code, reason = "state the UI's screens read as they grow")]
     pub fn push_event(&self, event: GlobalEvent) {
         self.events.update(|list| {
             list.push(event);
@@ -92,6 +107,7 @@ impl AppState {
         });
     }
 
+    #[allow(dead_code, reason = "state the UI's screens read as they grow")]
     pub fn set_accounts(&self, accounts: Vec<AccountSummary>) {
         self.accounts.set(accounts);
     }

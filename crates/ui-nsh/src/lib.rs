@@ -1,11 +1,13 @@
 mod app;
 mod components;
+pub mod logging;
 mod services;
 mod state;
 
+use nsh_base::theme;
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
-use nsh_base::theme;
+use tracing::info;
 
 use crate::app::app_shell;
 use crate::state::AppState;
@@ -55,13 +57,12 @@ pub fn App() -> impl IntoElement {
         });
     });
 
-    app_window()
-        .id("main")
-        .content(move || {
-            view()
-                .flex_1()
-                .bg(move || theme().background)
-                .text_color(move || theme().foreground)
-                .child(app_shell(state.clone()))
-        })
+    app_window().id("main").content(move || {
+        info!("rendering the main window");
+        view()
+            .flex_1()
+            .bg(move || theme().background)
+            .text_color(move || theme().foreground)
+            .child(app_shell(state.clone()))
+    })
 }

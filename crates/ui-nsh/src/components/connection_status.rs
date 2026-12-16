@@ -1,5 +1,5 @@
-use nsh_core::prelude::*;
 use nsh_base::theme;
+use nsh_core::prelude::*;
 
 use crate::state::{AppState, ConnectionStatus};
 
@@ -20,13 +20,7 @@ pub fn connection_status(state: &AppState) -> impl IntoElement {
         .p_3()
         .bg(move || theme().muted)
         .rounded(move || theme().radius)
-        .child(
-            view()
-                .w(px(10.0))
-                .h(px(10.0))
-                .rounded_full()
-                .bg(status_color),
-        )
+        .child(view().w(px(10.0)).h(px(10.0)).rounded_full().bg(status_color))
         .child(text(move || status.get().label()).text_sm().text_color(move || theme().foreground))
         .when_some(error.get(), move |this, message| {
             this.child(

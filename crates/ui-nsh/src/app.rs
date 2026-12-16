@@ -1,5 +1,5 @@
-use nsh_core::prelude::*;
 use nsh_base::{button, theme};
+use nsh_core::prelude::*;
 
 use crate::components::connection_status::connection_status;
 use crate::state::{AppState, ConnectionStatus};
@@ -20,9 +20,9 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
             async move {
                 match client.query(protocol::Query::GetSessionState) {
                     Ok(handle) => match handle.reply_receiver().recv().await {
-                        Ok(protocol::QueryReply::Ok(
-                            protocol::QueryResult::SessionState(report),
-                        )) => Ok(report),
+                        Ok(protocol::QueryReply::Ok(protocol::QueryResult::SessionState(
+                            report,
+                        ))) => Ok(report),
                         Ok(protocol::QueryReply::Failed(error_dto)) => {
                             Err(format!("session query failed: {:?}", error_dto.code))
                         }
@@ -56,28 +56,27 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
         (None, None) => "\u{2014}".to_owned(),
     };
 
-    let event_key =
-        move |event: &protocol::GlobalEvent| match event {
-            protocol::GlobalEvent::VaultUnlocked(ev) => {
-                format!("vault-unlocked-{}", ev.vault_id)
-            }
-            protocol::GlobalEvent::VaultLocked => "vault-locked".to_owned(),
-            protocol::GlobalEvent::SyncStateChanged(ev) => {
-                format!("sync-state-{:?}", ev.state)
-            }
-            protocol::GlobalEvent::AccountStatusChanged(ev) => {
-                format!("account-status-{:?}", ev.account_id)
-            }
-            protocol::GlobalEvent::FileFlagged(ev) => {
-                format!("file-flagged-{:?}", ev.file_id)
-            }
-            protocol::GlobalEvent::RecoveryStatusChanged(ev) => {
-                format!("recovery-{}/{}", ev.copies_present, ev.copies_total)
-            }
-            protocol::GlobalEvent::OperationProgress(ev) => {
-                format!("operation-progress-{:?}", ev.request_id)
-            }
-        };
+    let event_key = move |event: &protocol::GlobalEvent| match event {
+        protocol::GlobalEvent::VaultUnlocked(ev) => {
+            format!("vault-unlocked-{}", ev.vault_id)
+        }
+        protocol::GlobalEvent::VaultLocked => "vault-locked".to_owned(),
+        protocol::GlobalEvent::SyncStateChanged(ev) => {
+            format!("sync-state-{:?}", ev.state)
+        }
+        protocol::GlobalEvent::AccountStatusChanged(ev) => {
+            format!("account-status-{:?}", ev.account_id)
+        }
+        protocol::GlobalEvent::FileFlagged(ev) => {
+            format!("file-flagged-{:?}", ev.file_id)
+        }
+        protocol::GlobalEvent::RecoveryStatusChanged(ev) => {
+            format!("recovery-{}/{}", ev.copies_present, ev.copies_total)
+        }
+        protocol::GlobalEvent::OperationProgress(ev) => {
+            format!("operation-progress-{:?}", ev.request_id)
+        }
+    };
 
     let event_row = move |event: ReadSignal<protocol::GlobalEvent>, _index| {
         let event_text = move || match event.get() {
@@ -131,7 +130,7 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
                             });
                         })
                         .child(text("Reconnect")),
-                )
+                ),
         )
         .child(
             view()
@@ -139,26 +138,27 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
                 .p_4()
                 .child(connection_status(&state))
                 .child(
-                    view()
-                        .mt_4()
-                        .child(text(status_label).text_base().font_weight(FontWeight::MEDIUM).mt_2()),
+                    view().mt_4().child(
+                        text(status_label).text_base().font_weight(FontWeight::MEDIUM).mt_2(),
+                    ),
                 )
-                .child(
-                    view()
-                        .mt_3()
-                        .child(text(vault_label).text_sm().text_color(move || theme().muted_foreground)),
-                )
+                .child(view().mt_3().child(
+                    text(vault_label).text_sm().text_color(move || theme().muted_foreground),
+                ))
                 .child(
                     view()
                         .mt_4()
-                        .child(text("Daemon events").text_sm().font_weight(FontWeight::SEMIBOLD).text_color(move || theme().muted_foreground))
                         .child(
-                            view()
-                                .mt_2()
-                                .flex_col()
-                                .gap_1()
-                                .child(each(state.events(), event_key, event_row)),
-                        ),
+                            text("Daemon events")
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || theme().muted_foreground),
+                        )
+                        .child(view().mt_2().flex_col().gap_1().child(each(
+                            state.events(),
+                            event_key,
+                            event_row,
+                        ))),
                 ),
         )
         .when_some(error.get(), move |this, message| {
@@ -170,7 +170,11 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
                     .bg(move || theme().destructive.opacity(0.1))
                     .border_1()
                     .border_color(move || theme().destructive.opacity(0.5))
-                    .child(text(move || format!("Error: {message}")).text_sm().text_color(move || theme().destructive)),
+                    .child(
+                        text(move || format!("Error: {message}"))
+                            .text_sm()
+                            .text_color(move || theme().destructive),
+                    ),
             )
         })
 }

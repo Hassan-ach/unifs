@@ -1,8 +1,15 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use ipc::{Client, IpcdError};
+use ipc::IpcdError;
 use protocol::{CoreHandle, GlobalEvent, ProtocolError, Query, QueryHandle};
+use tracing::{debug, error, info, warn};
+
+#[cfg(not(target_arch = "wasm32"))]
+use ipc::Client;
+
+#[cfg(target_arch = "wasm32")]
+use ipc::BrowserClient;
 
 pub struct DaemonClient {
     inner: Mutex<DaemonClientInner>,
@@ -10,12 +17,13 @@ pub struct DaemonClient {
 
 impl Clone for DaemonClient {
     fn clone(&self) -> Self {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         Self {
             inner: Mutex::new(DaemonClientInner {
-                handle: self.inner.lock().unwrap_or_else(|e| e.into_inner()).handle.clone(),
-                socket_path: self.inner.lock().unwrap_or_else(|e| e.into_inner()).socket_path.clone(),
-                token: self.inner.lock().unwrap_or_else(|e| e.into_inner()).token.clone(),
-                connection_error: self.inner.lock().unwrap_or_else(|e| e.into_inner()).connection_error.clone(),
+                handle: inner.handle.clone(),
+                connect_info: inner.connect_info.clone(),
+                token: inner.token.clone(),
+                connection_error: inner.connection_error.clone(),
             }),
         }
     }
@@ -23,17 +31,24 @@ impl Clone for DaemonClient {
 
 struct DaemonClientInner {
     handle: Option<CoreHandle>,
-    socket_path: PathBuf,
+    connect_info: DaemonConnectInfo,
     token: Option<String>,
+    #[allow(dead_code, reason = "reported by connection_error")]
     connection_error: Option<String>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+type DaemonConnectInfo = PathBuf;
+
+#[cfg(target_arch = "wasm32")]
+type DaemonConnectInfo = String;
+
 impl DaemonClient {
-    pub fn new(socket_path: impl Into<PathBuf>, token: Option<&str>) -> Self {
+    pub fn new(connect_info: DaemonConnectInfo, token: Option<&str>) -> Self {
         Self {
             inner: Mutex::new(DaemonClientInner {
                 handle: None,
-                socket_path: socket_path.into(),
+                connect_info,
                 token: token.map(|t| t.to_owned()),
                 connection_error: None,
             }),
@@ -41,65 +56,130 @@ impl DaemonClient {
     }
 
     pub async fn connect(&self) -> Result<(), DaemonError> {
-        let (socket_path, token) = {
+        let (connect_info, token) = {
             let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if inner.handle.is_some() {
+                debug!("already connected to the daemon");
                 return Ok(());
             }
-            (inner.socket_path.clone(), inner.token.clone())
+            (inner.connect_info.clone(), inner.token.clone())
         };
 
         let env_token = std::env::var("UNIFS_DAEMON_TOKEN").ok();
         let token_ref = token.as_deref().or(env_token.as_deref());
 
-        let client = Client::connect(&socket_path, token_ref).await?;
-        let handle = client.into_handle();
+        #[cfg(not(target_arch = "wasm32"))]
+        let endpoint = connect_info.display().to_string();
+        #[cfg(target_arch = "wasm32")]
+        let endpoint = connect_info.clone();
+        debug!(%endpoint, "opening the daemon connection");
 
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.handle = Some(handle);
-        inner.connection_error = None;
-        Ok(())
+        #[cfg(not(target_arch = "wasm32"))]
+        let connected =
+            Client::connect(&connect_info, token_ref).await.map(|client| client.into_handle());
+
+        #[cfg(target_arch = "wasm32")]
+        let connected = BrowserClient::connect(&connect_info, token_ref)
+            .await
+            .map(|client| client.into_handle());
+
+        match connected {
+            Ok(handle) => {
+                let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                inner.handle = Some(handle);
+                inner.connection_error = None;
+                info!("connected to the daemon");
+                Ok(())
+            }
+            Err(e) => {
+                let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                inner.connection_error = Some(e.to_string());
+                error!(%endpoint, error = %e, "cannot connect to the daemon");
+                Err(e.into())
+            }
+        }
     }
 
+    #[allow(dead_code, reason = "part of the client's connection lifecycle")]
     pub fn disconnect(&self) {
+        info!("disconnecting from the daemon");
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.handle = None;
         inner.connection_error = None;
     }
 
+    #[allow(dead_code, reason = "part of the client's connection lifecycle")]
     pub fn is_connected(&self) -> bool {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).handle.is_some()
     }
 
+    #[allow(dead_code, reason = "part of the client's connection lifecycle")]
     pub fn connection_error(&self) -> Option<String> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).connection_error.clone()
     }
 
+    #[allow(dead_code, reason = "the UI sends commands through it once it has workflows")]
     pub fn submit(
         &self,
         envelope: protocol::CommandEnvelope,
     ) -> Result<protocol::CommandHandle, DaemonError> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let handle = inner.handle.as_ref().ok_or(DaemonError::NotConnected)?;
-        handle.submit(envelope).map_err(DaemonError::Protocol)
+        let handle = inner.handle.as_ref().ok_or_else(|| {
+            warn!("cannot submit a command: not connected to the daemon");
+            DaemonError::NotConnected
+        })?;
+        debug!("submitting a command to the daemon");
+        handle.submit(envelope).map_err(|e| {
+            error!(error = %e, "the daemon refused the command");
+            DaemonError::Protocol(e)
+        })
     }
 
     pub fn query(&self, query: Query) -> Result<QueryHandle, DaemonError> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let handle = inner.handle.as_ref().ok_or(DaemonError::NotConnected)?;
-        handle.query(query).map_err(DaemonError::Protocol)
+        let handle = inner.handle.as_ref().ok_or_else(|| {
+            warn!("cannot query: not connected to the daemon");
+            DaemonError::NotConnected
+        })?;
+        debug!("sending a query to the daemon");
+        handle.query(query).map_err(|e| {
+            error!(error = %e, "the daemon refused the query");
+            DaemonError::Protocol(e)
+        })
     }
 
     pub fn try_next_event(&self) -> Result<Option<GlobalEvent>, DaemonError> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let handle = inner.handle.as_mut().ok_or(DaemonError::NotConnected)?;
-        handle.try_next_event().map_err(DaemonError::Protocol)
+        let handle = inner.handle.as_mut().ok_or_else(|| {
+            debug!("no daemon events: not connected");
+            DaemonError::NotConnected
+        })?;
+        match handle.try_next_event() {
+            Ok(event) => {
+                if event.is_some() {
+                    debug!("received a daemon event");
+                }
+                Ok(event)
+            }
+            Err(e) => {
+                error!(error = %e, "reading daemon events failed");
+                Err(DaemonError::Protocol(e))
+            }
+        }
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Default for DaemonClient {
     fn default() -> Self {
         Self::new(ipc::default_socket_path(), None)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Default for DaemonClient {
+    fn default() -> Self {
+        Self::new("ws://localhost/ipc".to_owned(), None)
     }
 }
 
