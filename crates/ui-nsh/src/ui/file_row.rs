@@ -12,6 +12,7 @@ use crate::ui::popup_menu;
 pub enum FileRowAction {
     Download,
     Rename,
+    Move,
     Delete,
 }
 
@@ -115,6 +116,14 @@ pub fn actions_for_entry(summary: &NodeSummary, on_select: Rc<dyn Fn(FileRowActi
             "Rename",
             false,
             Rc::new(move || on_select(FileRowAction::Rename)),
+        ));
+    }
+    {
+        let on_select = on_select.clone();
+        items.push(menu_item(
+            "Move…",
+            false,
+            Rc::new(move || on_select(FileRowAction::Move)),
         ));
     }
     {

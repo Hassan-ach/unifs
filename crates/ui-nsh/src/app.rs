@@ -327,29 +327,31 @@ fn unlocked_tab_content(
     state_settings: AppState,
     state_operations: AppState,
 ) -> impl IntoElement {
-    view().flex_1().child(when(
-        move || tab.get() == UnlockedTab::Files,
+    view().flex_1().flex_col().child(when(
+        move || true,
         move || {
-            file_browser(crate::components::file_browser::FileBrowserProps {
-                state: state_files.clone(),
-            })
-        },
-    )).child(when(
-        move || tab.get() == UnlockedTab::Accounts,
-        move || {
-            accounts(crate::components::accounts::AccountsProps { state: state_accounts.clone() })
-        },
-    )).child(when(
-        move || tab.get() == UnlockedTab::Settings,
-        move || {
-            settings(crate::components::settings::SettingsProps { state: state_settings.clone() })
-        },
-    )).child(when(
-        move || tab.get() == UnlockedTab::Operations,
-        move || {
-            operations(crate::components::operations::OperationsProps {
-                state: state_operations.clone(),
-            })
+            match tab.get() {
+                UnlockedTab::Files => view().flex_1().child(file_browser(
+                    crate::components::file_browser::FileBrowserProps {
+                        state: state_files.clone(),
+                    },
+                )),
+                UnlockedTab::Accounts => {
+                    view().flex_1().child(accounts(crate::components::accounts::AccountsProps {
+                        state: state_accounts.clone(),
+                    }))
+                }
+                UnlockedTab::Settings => {
+                    view().flex_1().child(settings(crate::components::settings::SettingsProps {
+                        state: state_settings.clone(),
+                    }))
+                }
+                UnlockedTab::Operations => view().flex_1().child(operations(
+                    crate::components::operations::OperationsProps {
+                        state: state_operations.clone(),
+                    },
+                )),
+            }
         },
     ))
 }

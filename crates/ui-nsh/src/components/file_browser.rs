@@ -50,6 +50,16 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
     let pending_delete = signal(None::<PendingDelete>);
     let pending_rename = signal(None::<PendingRename>);
     let rename_input = signal(String::new());
+    let search_text = signal(String::new());
+    let search_results = signal(None::<Vec<NodeSummary>>);
+    let displayed_entries = signal(Vec::<NodeSummary>::new());
+    let moving_item = signal(None::<(NodeId, String)>);
+
+    effect(move || {
+        let listing = entries.get();
+        let search = search_results.get();
+        displayed_entries.set(search.unwrap_or(listing));
+    });
 
     let reload: Rc<dyn Fn()> = {
         let state = state.clone();
@@ -57,7 +67,9 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
         let entries = entries;
         let local_error = local_error;
         let loading = loading;
+        let search_results = search_results;
         Rc::new(move || {
+            search_results.set(None);
             let parent_id = current_folder.get();
             let client = state.daemon_client();
             loading.set(true);
@@ -94,8 +106,45 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
             breadcrumb.set(trail);
             pending_delete.set(None);
             pending_rename.set(None);
+            moving_item.set(None);
             reload();
         })
+    };
+
+    let on_search = {
+        let state = state.clone();
+        let search_text = search_text;
+        let search_results = search_results;
+        let local_error = local_error;
+        move || {
+            let text = search_text.get().trim().to_owned();
+            if text.is_empty() {
+                search_results.set(None);
+                return;
+            }
+            let client = state.daemon_client();
+            spawn(async move {
+                match run_query(
+                    &client,
+                    Query::Search {
+                        text: text.clone(),
+                        limit: Some(100),
+                    },
+                    |reply| match reply {
+                        QueryResult::SearchResults(results) => Ok(results.matches),
+                        _ => Err("unexpected search reply".to_owned()),
+                    },
+                )
+                .await
+                {
+                    Ok(matches) => {
+                        search_results.set(Some(matches));
+                        local_error.set(None);
+                    }
+                    Err(message) => local_error.set(Some(message)),
+                }
+            });
+        }
     };
 
     let on_create_folder = {
@@ -247,6 +296,31 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
         })
     };
 
+    let complete_move: Rc<dyn Fn()> = {
+        let state = state.clone();
+        let reload = reload.clone();
+        let current_folder = current_folder;
+        let moving_item = moving_item;
+        let local_error = local_error;
+        Rc::new(move || {
+            let Some((node_id, _name)) = moving_item.get() else {
+                return;
+            };
+            let new_parent_id = current_folder.get();
+            let client = state.daemon_client();
+            let reload = reload.clone();
+            spawn(async move {
+                match run_command(&client, Command::Move { node_id, new_parent_id }).await {
+                    Ok(()) => {
+                        moving_item.set(None);
+                        reload();
+                    }
+                    Err(message) => local_error.set(Some(message)),
+                }
+            });
+        })
+    };
+
     view()
         .flex_1()
         .flex_col()
@@ -260,27 +334,22 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                 .bg(move || nsh_base::theme().card)
                 .border_b_1()
                 .border_color(move || nsh_base::theme().border)
-                .child(text("Files").text_lg().font_weight(FontWeight::SEMIBOLD))
-                .child(view().flex_1())
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(120.0))
+                        .child(input(input::InputProps {
+                            placeholder: "Search files and folders".to_owned(),
+                            value: search_text,
+                            masked: false,
+                        })),
+                )
                 .child(ui_button(
                     ButtonVariant::Secondary,
                     ButtonSize::Medium,
                     false,
-                    {
-                        let go_to_folder = go_to_folder.clone();
-                        let breadcrumb = breadcrumb;
-                        move || {
-                            let trail = breadcrumb.get();
-                            if trail.len() <= 1 {
-                                return;
-                            }
-                            let parent_frame = trail[trail.len() - 2].clone();
-                            let mut next = trail;
-                            next.pop();
-                            go_to_folder(parent_frame.folder_id, next);
-                        }
-                    },
-                    text("Up"),
+                    on_search,
+                    text("Search"),
                 ))
                 .child(ui_button(
                     ButtonVariant::Secondary,
@@ -298,6 +367,40 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                     false,
                     on_upload,
                     text("Upload"),
+                ))
+                .child(
+                    view()
+                        .w(px(140.0))
+                        .child(input(input::InputProps {
+                            placeholder: "Folder name".to_owned(),
+                            value: create_name,
+                            masked: false,
+                        })),
+                )
+                .child(ui_button(
+                    ButtonVariant::Secondary,
+                    ButtonSize::Medium,
+                    false,
+                    on_create_folder,
+                    text("New folder"),
+                ))
+                .child(when(
+                    move || moving_item.get().is_some(),
+                    {
+                        let complete_move = complete_move.clone();
+                        move || {
+                            ui_button(
+                                ButtonVariant::Primary,
+                                ButtonSize::Medium,
+                                false,
+                                {
+                                    let complete_move = complete_move.clone();
+                                    move || complete_move()
+                                },
+                                text("Move here"),
+                            )
+                        }
+                    },
                 )),
         )
         .child(
@@ -334,23 +437,42 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                         }
                     },
                 ))
-                .child(
-                    view()
-                        .flex_row()
-                        .gap_2()
-                        .child(input(input::InputProps {
-                            placeholder: "New folder name".to_owned(),
-                            value: create_name,
-                            masked: false,
-                        }))
-                        .child(ui_button(
-                            ButtonVariant::Secondary,
-                            ButtonSize::Medium,
-                            false,
-                            on_create_folder,
-                            text("New folder"),
-                        )),
-                )
+                .when_some(moving_item.get(), |this, (_node_id, name)| {
+                    this.child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .p_3()
+                            .rounded(move || nsh_base::theme().radius)
+                            .bg(move || nsh_base::theme().card)
+                            .border_1()
+                            .border_color(move || nsh_base::theme().border)
+                            .child(
+                                text(format!(
+                                    "Moving “{name}” — open the destination folder, then Move here."
+                                ))
+                                .text_sm()
+                                .flex_1(),
+                            )
+                            .child(ui_button(
+                                ButtonVariant::Secondary,
+                                ButtonSize::Small,
+                                false,
+                                move || moving_item.set(None),
+                                text("Cancel"),
+                            )),
+                    )
+                })
+                .child(when(
+                    move || search_results.get().is_some(),
+                    move || {
+                        text("Search results")
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || nsh_base::theme().muted_foreground)
+                    },
+                ))
                 .when_some(pending_rename.get(), |this, target| {
                     this.child(rename_bar(
                         target.name,
@@ -385,8 +507,10 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                     let pending_rename = pending_rename;
                     let rename_input = rename_input;
                     let start_download = start_download.clone();
+                    let moving_item = moving_item;
+                    let search_results = search_results;
                     view().flex_1().flex_col().gap_1().child(each(
-                        entries,
+                        displayed_entries,
                         |entry| entry.node_id,
                         move |entry, _index| {
                             let summary = entry.get();
@@ -398,8 +522,10 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                             let start_download = start_download.clone();
                             let on_open_folder = if summary.kind == NodeKind::Folder {
                                 let summary = summary.clone();
+                                let search_results = search_results;
                                 Some(Rc::new(move || {
                                     let summary = summary.clone();
+                                    search_results.set(None);
                                     let mut trail = breadcrumb.get();
                                     trail.push(BrowseFrame {
                                         folder_id: summary.node_id,
@@ -428,6 +554,12 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                                             node_id: summary.node_id,
                                             name: summary.name.clone(),
                                         }));
+                                    }
+                                    FileRowAction::Move => {
+                                        moving_item.set(Some((
+                                            summary.node_id,
+                                            summary.name.clone(),
+                                        )));
                                     }
                                 }
                             });
