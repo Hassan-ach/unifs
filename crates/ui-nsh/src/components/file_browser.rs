@@ -9,8 +9,8 @@ use crate::services::daemon_command::run_command;
 use crate::services::protocol_ui::{run_query, vault_root_id};
 use crate::state::AppState;
 use crate::ui::{
-    actions_for_entry, button as ui_button, error_banner, file_row, input, ButtonSize,
-    ButtonVariant, FileRowAction, FileRowProps,
+    actions_for_entry, breadcrumb::folder_breadcrumb, button as ui_button, error_banner, file_row,
+    input, BreadcrumbSegment, ButtonSize, ButtonVariant, FileRowAction, FileRowProps,
 };
 
 pub struct FileBrowserProps {
@@ -306,35 +306,34 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                 .flex_col()
                 .gap_3()
                 .p_4()
-                .child({
-                    let go_to_folder = go_to_folder.clone();
-                    let breadcrumb = breadcrumb;
-                    view().flex_row().flex_wrap().gap_2().child(each(
-                        breadcrumb,
-                        |frame| frame.folder_id,
-                        move |frame, _index| {
+                .child(when(
+                    move || breadcrumb.get().len() > 1,
+                    {
+                        let go_to_folder = go_to_folder.clone();
+                        let breadcrumb = breadcrumb;
+                        move || {
+                            let trail = breadcrumb.get();
+                            let segments: Vec<BreadcrumbSegment> = trail
+                                .iter()
+                                .map(|frame| BreadcrumbSegment {
+                                    label: frame.label.clone(),
+                                })
+                                .collect();
                             let go_to_folder = go_to_folder.clone();
                             let breadcrumb = breadcrumb;
-                            ui_button(
-                                ButtonVariant::Secondary,
-                                ButtonSize::Small,
-                                false,
-                                move || {
-                                    let trail = breadcrumb.get();
-                                    let Some(index) =
-                                        trail.iter().position(|f| f.folder_id == frame.get().folder_id)
-                                    else {
-                                        return;
-                                    };
-                                    let next = trail[..=index].to_vec();
-                                    let target = next[index].clone();
-                                    go_to_folder(target.folder_id, next);
-                                },
-                                text(move || frame.get().label.clone()),
-                            )
-                        },
-                    ))
-                })
+                            let on_navigate = Rc::new(move |index: usize| {
+                                let trail = breadcrumb.get();
+                                if index >= trail.len() {
+                                    return;
+                                }
+                                let next = trail[..=index].to_vec();
+                                let target = next[index].clone();
+                                go_to_folder(target.folder_id, next);
+                            });
+                            folder_breadcrumb(segments, on_navigate)
+                        }
+                    },
+                ))
                 .child(
                     view()
                         .flex_row()

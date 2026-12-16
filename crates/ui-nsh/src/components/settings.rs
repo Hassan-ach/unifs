@@ -1,9 +1,8 @@
 use nsh_core::prelude::*;
-use protocol::{Command, Query, QueryResult, SettingsSnapshot, StorageStatsReport};
+use protocol::{Command, Query, QueryResult, SettingsSnapshot};
 use types::EncryptionMode;
 
 use crate::services::daemon_command::run_command;
-use crate::services::format::format_bytes;
 use crate::services::protocol_ui::run_query;
 use crate::state::AppState;
 use crate::ui::{button as ui_button, error_banner, section, ButtonSize, ButtonVariant};
@@ -15,7 +14,6 @@ pub struct SettingsProps {
 pub fn settings(props: SettingsProps) -> impl IntoElement {
     let state = props.state.clone();
     let snapshot = signal(None::<SettingsSnapshot>);
-    let storage = signal(None::<StorageStatsReport>);
     let load_error = signal(None::<String>);
     let action_error = signal(None::<String>);
     let loading = signal(false);
@@ -27,36 +25,28 @@ pub fn settings(props: SettingsProps) -> impl IntoElement {
         let epoch = state_loader.session_epoch().get();
         if !connected {
             snapshot.set(None);
-            storage.set(None);
             return;
         }
         let _ = epoch;
         let client = state_loader.daemon_client();
         let snapshot = snapshot;
-        let storage = storage;
         let load_error = load_error;
         let loading = loading;
         loading.set(true);
         spawn(async move {
-            let settings_result = run_query(&client, Query::GetSettings, |result| match result {
+            match run_query(&client, Query::GetSettings, |result| match result {
                 QueryResult::Settings(settings) => Ok(settings),
                 _ => Err("unexpected settings reply".to_owned()),
             })
-            .await;
-            let storage_result = run_query(&client, Query::GetStorageStats, |result| match result {
-                QueryResult::StorageStats(stats) => Ok(stats),
-                _ => Err("unexpected storage stats reply".to_owned()),
-            })
-            .await;
-            loading.set(false);
-            match (settings_result, storage_result) {
-                (Ok(settings), Ok(stats)) => {
+            .await
+            {
+                Ok(settings) => {
                     snapshot.set(Some(settings));
-                    storage.set(Some(stats));
                     load_error.set(None);
                 }
-                (Err(message), _) | (_, Err(message)) => load_error.set(Some(message)),
+                Err(message) => load_error.set(Some(message)),
             }
+            loading.set(false);
         });
     });
 
@@ -92,7 +82,7 @@ pub fn settings(props: SettingsProps) -> impl IntoElement {
         .p_4()
         .child(text("Settings").text_lg().font_weight(FontWeight::SEMIBOLD))
         .child(
-            text("Vault preferences and how much cloud storage you are using.")
+            text("Preferences you can change for this vault on this device.")
                 .text_sm()
                 .text_color(move || nsh_base::theme().muted_foreground),
         )
@@ -106,11 +96,19 @@ pub fn settings(props: SettingsProps) -> impl IntoElement {
                     .text_color(move || nsh_base::theme().muted_foreground)
             },
         ))
+        .child(when(
+            move || !loading.get() && snapshot.get().is_none() && load_error.get().is_none(),
+            || {
+                text("No settings returned. Refresh status from the header and try again.")
+                    .text_sm()
+                    .text_color(move || nsh_base::theme().muted_foreground)
+            },
+        ))
         .when_some(snapshot.get(), |this, settings| {
             let encryption_default = settings.encryption_default;
             this.child(section(
-                "New file encryption",
-                "Default for uploads when you do not choose per file.",
+                "Default encryption for new files",
+                "Applies to uploads unless you choose otherwise per file.",
                 view()
                     .flex_row()
                     .gap_2()
@@ -143,33 +141,18 @@ pub fn settings(props: SettingsProps) -> impl IntoElement {
                         text("Plain"),
                     )),
             ))
-            .child(setting_row(
-                "Password at launch",
-                if settings.password_at_launch {
-                    "Required when the daemon starts"
-                } else {
-                    "Not required at launch"
-                },
-            ))
-        })
-        .when_some(storage.get(), |this, stats| {
-            let used = format_bytes(stats.used_capacity_bytes);
-            let total = format_bytes(stats.total_capacity_bytes);
-            let available = format_bytes(stats.available_bytes);
-            this.child(section(
-                "Storage",
-                "Totals across connected accounts.",
-                view()
-                    .flex_col()
-                    .gap_2()
-                    .child(metric_row("Used", &used))
-                    .child(metric_row("Capacity", &total))
-                    .child(metric_row("Available", &available))
-                    .child(
-                        text(format!("Accounts: {}", stats.accounts.len()))
-                            .text_xs()
-                            .text_color(move || nsh_base::theme().muted_foreground),
-                    ),
+            .child(section(
+                "Daemon launch",
+                "Whether Unifs requires your vault password when the daemon starts. \
+                 Change this in the daemon configuration file on disk.",
+                setting_row(
+                    "Password at launch",
+                    if settings.password_at_launch {
+                        "Required"
+                    } else {
+                        "Not required"
+                    },
+                ),
             ))
         })
 }
@@ -184,20 +167,6 @@ fn setting_row(label: &'static str, value: &'static str) -> impl IntoElement {
         .bg(move || nsh_base::theme().card)
         .border_1()
         .border_color(move || nsh_base::theme().border)
-        .child(
-            text(label)
-                .text_sm()
-                .text_color(move || nsh_base::theme().muted_foreground),
-        )
-        .child(text(value).text_sm().text_color(move || nsh_base::theme().foreground))
-}
-
-fn metric_row(label: &'static str, value: &str) -> impl IntoElement {
-    let value = value.to_owned();
-    view()
-        .flex_row()
-        .items_center()
-        .justify_between()
         .child(
             text(label)
                 .text_sm()

@@ -1,10 +1,12 @@
+use std::collections::HashMap;
+
 use nsh_core::prelude::*;
-use protocol::{AccountSummary, Command, Query, QueryResult, RequestEvent};
-use types::ProviderId;
+use protocol::{AccountSummary, AccountUsage, Command, Query, QueryResult, RequestEvent};
+use types::{AccountId, AccountRole, ProviderId};
 
 use crate::services::protocol_ui::{await_terminal_command, run_query, user_facing_error};
 use crate::state::AppState;
-use crate::ui::{button as ui_button, error_banner, ButtonSize, ButtonVariant};
+use crate::ui::{account_card, button as ui_button, error_banner, section, AccountCardProps, ButtonSize, ButtonVariant};
 
 pub struct AccountsProps {
     pub state: AppState,
@@ -15,6 +17,7 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
     let local_error = signal(None::<String>);
     let busy = signal(false);
     let account_list = signal(None::<Vec<AccountSummary>>);
+    let usage_by_account = signal(HashMap::<AccountId, AccountUsage>::new());
     let load_error = signal(None::<String>);
     let loading = signal(false);
 
@@ -24,26 +27,40 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
         let epoch = state_loader.session_epoch().get();
         if !connected {
             account_list.set(None);
+            usage_by_account.set(HashMap::new());
             return;
         }
         let _ = epoch;
         let client = state_loader.daemon_client();
         let account_list = account_list;
+        let usage_by_account = usage_by_account;
         let load_error = load_error;
         let loading = loading;
         loading.set(true);
         spawn(async move {
-            match run_query(&client, Query::ListAccounts, |result| match result {
+            let accounts_result = run_query(&client, Query::ListAccounts, |result| match result {
                 QueryResult::Accounts(accounts) => Ok(accounts.accounts),
                 _ => Err("unexpected accounts reply".to_owned()),
             })
-            .await
-            {
+            .await;
+            let stats_result = run_query(&client, Query::GetStorageStats, |result| match result {
+                QueryResult::StorageStats(stats) => Ok(stats.accounts),
+                _ => Err("unexpected storage stats reply".to_owned()),
+            })
+            .await;
+
+            match accounts_result {
                 Ok(accounts) => {
                     account_list.set(Some(accounts));
-                    load_error.set(None);
                 }
                 Err(message) => load_error.set(Some(message)),
+            }
+            if let Ok(usages) = stats_result {
+                let map = usages
+                    .into_iter()
+                    .map(|usage| (usage.account_id, usage))
+                    .collect();
+                usage_by_account.set(map);
             }
             loading.set(false);
         });
@@ -84,11 +101,11 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .gap_3()
+        .gap_4()
         .p_4()
         .child(text("Accounts").text_lg().font_weight(FontWeight::SEMIBOLD))
         .child(
-            text("Connect Google Drive to store your vault files in the cloud.")
+            text("Each card shows the signed-in identity, its role, and how much space is left.")
                 .text_sm()
                 .text_color(move || nsh_base::theme().muted_foreground),
         )
@@ -113,7 +130,7 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
             },
         ))
         .child(
-            view().flex_1().flex_col().gap_2().when_some(account_list.get(), |this, accounts| {
+            view().flex_1().flex_col().gap_3().when_some(account_list.get(), |this, accounts| {
                 if accounts.is_empty() {
                     this.child(
                         text("No connected accounts yet.")
@@ -121,44 +138,37 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
                             .text_color(move || nsh_base::theme().muted_foreground),
                     )
                 } else {
-                    let mut section = this;
-                    for account in accounts {
-                        section = section.child(account_row(account));
+                    let usage = usage_by_account.get();
+                    let mut grid = view().flex_row().flex_wrap().gap_3().items_start();
+                    let mut ordered = accounts;
+                    ordered.sort_by(|left, right| {
+                        role_rank(left.role)
+                            .cmp(&role_rank(right.role))
+                            .then_with(|| left.display_identifier.cmp(&right.display_identifier))
+                    });
+                    for account in ordered {
+                        let reserved = usage
+                            .get(&account.account_id)
+                            .map(|entry| entry.reserved_bytes);
+                        grid = grid.child(account_card(AccountCardProps {
+                            summary: account,
+                            reserved_bytes: reserved,
+                        }));
                     }
-                    section
+                    this.child(section(
+                        "Connected accounts",
+                        "Master is the primary vault account. It cannot be removed while other accounts depend on it.",
+                        grid,
+                    ))
                 }
             }),
         )
 }
 
-fn provider_label(provider: ProviderId) -> &'static str {
-    match provider {
-        ProviderId::Local => "local",
-        ProviderId::Gdrive => "Google Drive",
+fn role_rank(role: AccountRole) -> u8 {
+    match role {
+        AccountRole::Master => 0,
+        AccountRole::Secondary => 1,
+        AccountRole::Backup => 2,
     }
-}
-
-fn account_row(summary: AccountSummary) -> impl IntoElement {
-    view()
-        .flex_col()
-        .gap_1()
-        .p_3()
-        .rounded(move || nsh_base::theme().radius)
-        .bg(move || nsh_base::theme().card)
-        .border_1()
-        .border_color(move || nsh_base::theme().border)
-        .child(
-            text(summary.display_identifier.clone())
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD),
-        )
-        .child(
-            text(format!(
-                "{} · {:?}",
-                provider_label(summary.provider),
-                summary.status
-            ))
-            .text_xs()
-            .text_color(move || nsh_base::theme().muted_foreground),
-        )
 }
