@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use nsh_base::theme;
 use nsh_core::file_dialog::{OpenDialog, SaveDialog};
 use nsh_core::prelude::*;
 use protocol::{Command, NodeSummary, Query, QueryResult};
@@ -9,8 +10,8 @@ use crate::services::daemon_command::run_command;
 use crate::services::protocol_ui::{run_query, vault_root_id};
 use crate::state::AppState;
 use crate::ui::{
-    actions_for_entry, breadcrumb::folder_breadcrumb, button as ui_button, error_banner, file_row,
-    input, BreadcrumbSegment, ButtonSize, ButtonVariant, FileRowAction, FileRowProps,
+    actions_for_entry, button as ui_button, error_notice, file_row, input, input_submit,
+    ButtonSize, ButtonVariant, FileRowAction, FileRowProps,
 };
 
 pub struct FileBrowserProps {
@@ -47,27 +48,16 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
     let local_error = signal(None::<String>);
     let create_name = signal(String::new());
     let loading = signal(false);
+    let searching = signal(false);
     let pending_delete = signal(None::<PendingDelete>);
     let pending_rename = signal(None::<PendingRename>);
     let rename_input = signal(String::new());
     let search_text = signal(String::new());
     let search_results = signal(None::<Vec<NodeSummary>>);
-    let displayed_entries = signal(Vec::<NodeSummary>::new());
     let moving_item = signal(None::<(NodeId, String)>);
-
-    effect(move || {
-        let listing = entries.get();
-        let search = search_results.get();
-        displayed_entries.set(search.unwrap_or(listing));
-    });
 
     let reload: Rc<dyn Fn()> = {
         let state = state.clone();
-        let current_folder = current_folder;
-        let entries = entries;
-        let local_error = local_error;
-        let loading = loading;
-        let search_results = search_results;
         Rc::new(move || {
             search_results.set(None);
             let parent_id = current_folder.get();
@@ -99,8 +89,6 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
 
     let go_to_folder = {
         let reload = reload.clone();
-        let current_folder = current_folder;
-        let breadcrumb = breadcrumb;
         Rc::new(move |folder_id: NodeId, trail: Vec<BrowseFrame>| {
             current_folder.set(folder_id);
             breadcrumb.set(trail);
@@ -111,20 +99,20 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
         })
     };
 
-    let on_search = {
+    let on_search: Rc<dyn Fn()> = {
         let state = state.clone();
-        let search_text = search_text;
-        let search_results = search_results;
-        let local_error = local_error;
-        move || {
+        Rc::new(move || {
             let text = search_text.get().trim().to_owned();
             if text.is_empty() {
                 search_results.set(None);
+                searching.set(false);
                 return;
             }
             let client = state.daemon_client();
+            searching.set(true);
+            local_error.set(None);
             spawn(async move {
-                match run_query(
+                let result = run_query(
                     &client,
                     Query::Search {
                         text: text.clone(),
@@ -135,24 +123,19 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                         _ => Err("unexpected search reply".to_owned()),
                     },
                 )
-                .await
-                {
-                    Ok(matches) => {
-                        search_results.set(Some(matches));
-                        local_error.set(None);
-                    }
+                .await;
+                searching.set(false);
+                match result {
+                    Ok(matches) => search_results.set(Some(matches)),
                     Err(message) => local_error.set(Some(message)),
                 }
             });
-        }
+        })
     };
 
     let on_create_folder = {
         let state = state.clone();
         let reload = reload.clone();
-        let current_folder = current_folder;
-        let create_name = create_name;
-        let local_error = local_error;
         move || {
             let name = create_name.get();
             local_error.set(None);
@@ -164,8 +147,7 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
             let client = state.daemon_client();
             let reload = reload.clone();
             spawn(async move {
-                match run_command(&client, Command::CreateFolder { parent_id: parent, name }).await
-                {
+                match run_command(&client, Command::CreateFolder { parent_id: parent, name }).await {
                     Ok(()) => {
                         create_name.set(String::new());
                         reload();
@@ -179,8 +161,6 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
     let on_upload = {
         let state = state.clone();
         let reload = reload.clone();
-        let current_folder = current_folder;
-        let local_error = local_error;
         move || {
             let parent = current_folder.get();
             let client = state.daemon_client();
@@ -216,8 +196,6 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
     let perform_delete = Rc::new({
         let state = state.clone();
         let reload = reload.clone();
-        let pending_delete = pending_delete;
-        let local_error = local_error;
         move |node_id: NodeId| {
             let client = state.daemon_client();
             let reload = reload.clone();
@@ -235,7 +213,6 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
 
     let start_download = Rc::new({
         let state = state.clone();
-        let local_error = local_error;
         move |summary: NodeSummary| {
             if summary.kind != NodeKind::File {
                 return;
@@ -268,9 +245,6 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
     let confirm_rename: Rc<dyn Fn()> = {
         let state = state.clone();
         let reload = reload.clone();
-        let pending_rename = pending_rename;
-        let rename_input = rename_input;
-        let local_error = local_error;
         Rc::new(move || {
             let Some(target) = pending_rename.get() else {
                 return;
@@ -299,9 +273,6 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
     let complete_move: Rc<dyn Fn()> = {
         let state = state.clone();
         let reload = reload.clone();
-        let current_folder = current_folder;
-        let moving_item = moving_item;
-        let local_error = local_error;
         Rc::new(move || {
             let Some((node_id, _name)) = moving_item.get() else {
                 return;
@@ -324,130 +295,42 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .bg(move || nsh_base::theme().background)
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .p_4()
-                .bg(move || nsh_base::theme().card)
-                .border_b_1()
-                .border_color(move || nsh_base::theme().border)
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(120.0))
-                        .child(input(input::InputProps {
-                            placeholder: "Search files and folders".to_owned(),
-                            value: search_text,
-                            masked: false,
-                        })),
-                )
-                .child(ui_button(
-                    ButtonVariant::Secondary,
-                    ButtonSize::Medium,
-                    false,
-                    on_search,
-                    text("Search"),
-                ))
-                .child(ui_button(
-                    ButtonVariant::Secondary,
-                    ButtonSize::Medium,
-                    false,
-                    {
-                        let reload = reload.clone();
-                        move || reload()
-                    },
-                    text("Refresh"),
-                ))
-                .child(ui_button(
-                    ButtonVariant::Primary,
-                    ButtonSize::Medium,
-                    false,
-                    on_upload,
-                    text("Upload"),
-                ))
-                .child(
-                    view()
-                        .w(px(140.0))
-                        .child(input(input::InputProps {
-                            placeholder: "Folder name".to_owned(),
-                            value: create_name,
-                            masked: false,
-                        })),
-                )
-                .child(ui_button(
-                    ButtonVariant::Secondary,
-                    ButtonSize::Medium,
-                    false,
-                    on_create_folder,
-                    text("New folder"),
-                ))
-                .child(when(
-                    move || moving_item.get().is_some(),
-                    {
-                        let complete_move = complete_move.clone();
-                        move || {
-                            ui_button(
-                                ButtonVariant::Primary,
-                                ButtonSize::Medium,
-                                false,
-                                {
-                                    let complete_move = complete_move.clone();
-                                    move || complete_move()
-                                },
-                                text("Move here"),
-                            )
-                        }
-                    },
-                )),
-        )
+        .min_h(px(0.0))
+        .bg(move || theme().background)
+        .child(toolbar(
+            search_text,
+            create_name,
+            on_search.clone(),
+            reload.clone(),
+            on_upload,
+            on_create_folder,
+            moving_item,
+            complete_move.clone(),
+        ))
         .child(
             view()
                 .flex_1()
                 .flex_col()
+                .min_h(px(0.0))
                 .gap_3()
                 .p_4()
+                .child(path_row(breadcrumb, go_to_folder.clone()))
                 .child(when(
-                    move || breadcrumb.get().len() > 1,
-                    {
-                        let go_to_folder = go_to_folder.clone();
-                        let breadcrumb = breadcrumb;
-                        move || {
-                            let trail = breadcrumb.get();
-                            let segments: Vec<BreadcrumbSegment> = trail
-                                .iter()
-                                .map(|frame| BreadcrumbSegment {
-                                    label: frame.label.clone(),
-                                })
-                                .collect();
-                            let go_to_folder = go_to_folder.clone();
-                            let breadcrumb = breadcrumb;
-                            let on_navigate = Rc::new(move |index: usize| {
-                                let trail = breadcrumb.get();
-                                if index >= trail.len() {
-                                    return;
-                                }
-                                let next = trail[..=index].to_vec();
-                                let target = next[index].clone();
-                                go_to_folder(target.folder_id, next);
-                            });
-                            folder_breadcrumb(segments, on_navigate)
-                        }
-                    },
-                ))
-                .when_some(moving_item.get(), |this, (_node_id, name)| {
-                    this.child(
+                    move || moving_item.get().is_some(),
+                    move || {
+                        let name = moving_item
+                            .get()
+                            .map(|(_, name)| name)
+                            .unwrap_or_default();
                         view()
                             .flex_row()
                             .items_center()
                             .gap_2()
                             .p_3()
-                            .rounded(move || nsh_base::theme().radius)
-                            .bg(move || nsh_base::theme().card)
+                            .rounded(move || theme().radius)
+                            .bg(move || theme().card)
                             .border_1()
-                            .border_color(move || nsh_base::theme().border)
+                            .border_color(move || theme().border)
                             .child(
                                 text(format!(
                                     "Moving “{name}” — open the destination folder, then Move here."
@@ -458,123 +341,349 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                             .child(ui_button(
                                 ButtonVariant::Secondary,
                                 ButtonSize::Small,
-                                false,
+                                || false,
                                 move || moving_item.set(None),
                                 text("Cancel"),
-                            )),
-                    )
-                })
+                            ))
+                    },
+                ))
                 .child(when(
                     move || search_results.get().is_some(),
                     move || {
-                        text("Search results")
+                        let count = search_results.get().map(|rows| rows.len()).unwrap_or(0);
+                        text(format!("Search results ({count})"))
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(move || nsh_base::theme().muted_foreground)
+                            .text_color(move || theme().muted_foreground)
                     },
                 ))
-                .when_some(pending_rename.get(), |this, target| {
-                    this.child(rename_bar(
-                        target.name,
-                        rename_input,
-                        confirm_rename.clone(),
-                        Rc::new(move || pending_rename.set(None)),
-                    ))
-                })
-                .when_some(pending_delete.get(), |this, target| {
-                    this.child(delete_confirm_bar(
-                        target.name.clone(),
-                        {
-                            let perform_delete = perform_delete.clone();
-                            let node_id = target.node_id;
-                            Rc::new(move || perform_delete(node_id))
-                        },
-                        Rc::new(move || pending_delete.set(None)),
-                    ))
-                })
-                .when_some(loading.get().then_some(()), |this, _| {
-                    this.child(
+                .child(when(
+                    move || pending_rename.get().is_some(),
+                    {
+                        let confirm_rename = confirm_rename.clone();
+                        move || {
+                            let original = pending_rename
+                                .get()
+                                .map(|target| target.name)
+                                .unwrap_or_default();
+                            rename_bar(
+                                original,
+                                rename_input,
+                                confirm_rename.clone(),
+                                Rc::new(move || pending_rename.set(None)),
+                            )
+                        }
+                    },
+                ))
+                .child(when(
+                    move || pending_delete.get().is_some(),
+                    {
+                        let perform_delete = perform_delete.clone();
+                        move || {
+                            let target = pending_delete.get();
+                            let name = target
+                                .as_ref()
+                                .map(|item| item.name.clone())
+                                .unwrap_or_default();
+                            let node_id = target.map(|item| item.node_id);
+                            delete_confirm_bar(
+                                name,
+                                Rc::new({
+                                    let perform_delete = perform_delete.clone();
+                                    move || {
+                                        if let Some(node_id) = node_id {
+                                            perform_delete(node_id);
+                                        }
+                                    }
+                                }),
+                                Rc::new(move || pending_delete.set(None)),
+                            )
+                        }
+                    },
+                ))
+                .child(when(
+                    move || loading.get() || searching.get(),
+                    || {
                         text("Loading…")
                             .text_sm()
-                            .text_color(move || nsh_base::theme().muted_foreground),
-                    )
-                })
-                .when_some(local_error.get(), |this, message| this.child(error_banner(message)))
-                .child({
+                            .text_color(move || theme().muted_foreground)
+                    },
+                ))
+                .child(error_notice(local_error))
+                .child(when(
+                    move || {
+                        !loading.get()
+                            && !searching.get()
+                            && search_results
+                                .get()
+                                .map(|rows| rows.is_empty())
+                                .unwrap_or(false)
+                    },
+                    || {
+                        text("No matching files or folders.")
+                            .text_sm()
+                            .text_color(move || theme().muted_foreground)
+                    },
+                ))
+                .child(when(
+                    move || {
+                        !loading.get()
+                            && search_results.get().is_none()
+                            && entries.get().is_empty()
+                    },
+                    || {
+                        text("This folder is empty.")
+                            .text_sm()
+                            .text_color(move || theme().muted_foreground)
+                    },
+                ))
+                .child(entry_list(
+                    entries,
+                    search_results,
+                    breadcrumb,
+                    go_to_folder,
+                    pending_delete,
+                    pending_rename,
+                    rename_input,
+                    start_download,
+                    moving_item,
+                )),
+        )
+}
+
+fn toolbar(
+    search_text: Signal<String>,
+    create_name: Signal<String>,
+    on_search: Rc<dyn Fn()>,
+    reload: Rc<dyn Fn()>,
+    on_upload: impl Fn() + 'static,
+    on_create_folder: impl Fn() + 'static,
+    moving_item: Signal<Option<(NodeId, String)>>,
+    complete_move: Rc<dyn Fn()>,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .p_4()
+        .bg(move || theme().card)
+        .border_b_1()
+        .border_color(move || theme().border)
+        .child(
+            view().flex_1().min_w(px(160.0)).child(input_submit(
+                input::InputProps {
+                    placeholder: "Search files and folders".to_owned(),
+                    value: search_text,
+                    masked: false,
+                },
+                {
+                    let on_search = on_search.clone();
+                    move || on_search()
+                },
+            )),
+        )
+        .child(ui_button(
+            ButtonVariant::Secondary,
+            ButtonSize::Medium,
+            || false,
+            {
+                let on_search = on_search.clone();
+                move || on_search()
+            },
+            text("Search"),
+        ))
+        .child(ui_button(
+            ButtonVariant::Secondary,
+            ButtonSize::Medium,
+            || false,
+            move || reload(),
+            text("Refresh"),
+        ))
+        .child(ui_button(
+            ButtonVariant::Primary,
+            ButtonSize::Medium,
+            || false,
+            on_upload,
+            text("Upload"),
+        ))
+        .child(
+            view().w(px(140.0)).child(input(input::InputProps {
+                placeholder: "Folder name".to_owned(),
+                value: create_name,
+                masked: false,
+            })),
+        )
+        .child(ui_button(
+            ButtonVariant::Secondary,
+            ButtonSize::Medium,
+            || false,
+            on_create_folder,
+            text("New folder"),
+        ))
+        .child(when(
+            move || moving_item.get().is_some(),
+            move || {
+                ui_button(
+                    ButtonVariant::Primary,
+                    ButtonSize::Medium,
+                    || false,
+                    {
+                        let complete_move = complete_move.clone();
+                        move || complete_move()
+                    },
+                    text("Move here"),
+                )
+            },
+        ))
+}
+
+fn path_row(
+    breadcrumb: Signal<Vec<BrowseFrame>>,
+    go_to_folder: Rc<dyn Fn(NodeId, Vec<BrowseFrame>)>,
+) -> impl IntoElement {
+    when(
+        move || breadcrumb.get().len() > 1,
+        move || {
+            view().flex_row().flex_wrap().items_center().gap_1().child(each(
+                move || breadcrumb.get(),
+                |frame| frame.folder_id,
+                {
                     let go_to_folder = go_to_folder.clone();
                     let breadcrumb = breadcrumb;
-                    let pending_delete = pending_delete;
-                    let pending_rename = pending_rename;
-                    let rename_input = rename_input;
-                    let start_download = start_download.clone();
-                    let moving_item = moving_item;
-                    let search_results = search_results;
-                    view().flex_1().flex_col().gap_1().child(each(
-                        displayed_entries,
-                        |entry| entry.node_id,
-                        move |entry, _index| {
-                            let summary = entry.get();
-                            let go_to_folder = go_to_folder.clone();
+                    move |frame: ReadSignal<BrowseFrame>, index| {
+                        let label = frame.get().label.clone();
+                        let is_last = {
                             let breadcrumb = breadcrumb;
-                            let pending_delete = pending_delete;
-                            let pending_rename = pending_rename;
-                            let rename_input = rename_input;
-                            let start_download = start_download.clone();
-                            let on_open_folder = if summary.kind == NodeKind::Folder {
-                                let summary = summary.clone();
-                                let search_results = search_results;
-                                Some(Rc::new(move || {
-                                    let summary = summary.clone();
-                                    search_results.set(None);
-                                    let mut trail = breadcrumb.get();
-                                    trail.push(BrowseFrame {
-                                        folder_id: summary.node_id,
-                                        label: summary.name.clone(),
-                                    });
-                                    go_to_folder(summary.node_id, trail);
-                                }) as Rc<dyn Fn()>)
-                            } else {
-                                None
-                            };
-                            let summary_for_select = summary.clone();
-                            let summary_for_menu = summary.clone();
-                            let on_select = Rc::new(move |action: FileRowAction| {
-                                let summary = summary_for_select.clone();
-                                match action {
-                                    FileRowAction::Download => start_download(summary),
-                                    FileRowAction::Rename => {
-                                        rename_input.set(summary.name.clone());
-                                        pending_rename.set(Some(PendingRename {
-                                            node_id: summary.node_id,
-                                            name: summary.name.clone(),
-                                        }));
-                                    }
-                                    FileRowAction::Delete => {
-                                        pending_delete.set(Some(PendingDelete {
-                                            node_id: summary.node_id,
-                                            name: summary.name.clone(),
-                                        }));
-                                    }
-                                    FileRowAction::Move => {
-                                        moving_item.set(Some((
-                                            summary.node_id,
-                                            summary.name.clone(),
-                                        )));
-                                    }
+                            move || index.get() + 1 == breadcrumb.get().len()
+                        };
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .child(when(
+                                move || index.get() > 0,
+                                || {
+                                    text("/")
+                                        .text_sm()
+                                        .text_color(move || theme().muted_foreground)
+                                },
+                            ))
+                            .child(when(is_last.clone(), {
+                                let label = label.clone();
+                                move || {
+                                    text(label.clone())
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
                                 }
-                            });
-                            let menu_items = Rc::new(move || {
-                                actions_for_entry(&summary_for_menu, on_select.clone())
-                            });
-                            file_row(FileRowProps {
-                                summary,
-                                menu_items,
-                                on_open_folder,
-                            })
-                        },
-                    ))
-                }),
-        )
+                            }))
+                            .child(when(
+                                {
+                                    let is_last = is_last.clone();
+                                    move || !is_last()
+                                },
+                                {
+                                    let go_to_folder = go_to_folder.clone();
+                                    let breadcrumb = breadcrumb;
+                                    let label = label.clone();
+                                    move || {
+                                        let index = index.get();
+                                        ui_button(
+                                            ButtonVariant::Secondary,
+                                            ButtonSize::Small,
+                                            || false,
+                                            {
+                                                let go_to_folder = go_to_folder.clone();
+                                                let breadcrumb = breadcrumb;
+                                                move || {
+                                                    let trail = breadcrumb.get();
+                                                    if index >= trail.len() {
+                                                        return;
+                                                    }
+                                                    let next = trail[..=index].to_vec();
+                                                    let target = next[index].clone();
+                                                    go_to_folder(target.folder_id, next);
+                                                }
+                                            },
+                                            text(label.clone()).text_sm(),
+                                        )
+                                    }
+                                },
+                            ))
+                    }
+                },
+            ))
+        },
+    )
+}
+
+fn entry_list(
+    entries: Signal<Vec<NodeSummary>>,
+    search_results: Signal<Option<Vec<NodeSummary>>>,
+    breadcrumb: Signal<Vec<BrowseFrame>>,
+    go_to_folder: Rc<dyn Fn(NodeId, Vec<BrowseFrame>)>,
+    pending_delete: Signal<Option<PendingDelete>>,
+    pending_rename: Signal<Option<PendingRename>>,
+    rename_input: Signal<String>,
+    start_download: Rc<dyn Fn(NodeSummary)>,
+    moving_item: Signal<Option<(NodeId, String)>>,
+) -> impl IntoElement {
+    scroll().flex_1().child(
+        view().flex_col().gap_1().child(each(
+            move || search_results.get().unwrap_or_else(|| entries.get()),
+            |entry| entry.node_id,
+            move |entry, _index| {
+                let summary = entry.get();
+                let on_open_folder = if summary.kind == NodeKind::Folder {
+                    let summary = summary.clone();
+                    let search_results = search_results;
+                    let go_to_folder = go_to_folder.clone();
+                    Some(Rc::new(move || {
+                        search_results.set(None);
+                        let mut trail = breadcrumb.get();
+                        trail.push(BrowseFrame {
+                            folder_id: summary.node_id,
+                            label: summary.name.clone(),
+                        });
+                        go_to_folder(summary.node_id, trail);
+                    }) as Rc<dyn Fn()>)
+                } else {
+                    None
+                };
+                let summary_for_select = summary.clone();
+                let summary_for_menu = summary.clone();
+                let start_download = start_download.clone();
+                let on_select = Rc::new(move |action: FileRowAction| {
+                    let summary = summary_for_select.clone();
+                    match action {
+                        FileRowAction::Download => start_download(summary),
+                        FileRowAction::Rename => {
+                            rename_input.set(summary.name.clone());
+                            pending_rename.set(Some(PendingRename {
+                                node_id: summary.node_id,
+                                name: summary.name.clone(),
+                            }));
+                        }
+                        FileRowAction::Delete => {
+                            pending_delete.set(Some(PendingDelete {
+                                node_id: summary.node_id,
+                                name: summary.name.clone(),
+                            }));
+                        }
+                        FileRowAction::Move => {
+                            moving_item.set(Some((summary.node_id, summary.name.clone())));
+                        }
+                    }
+                });
+                let menu_items = Rc::new(move || actions_for_entry(&summary_for_menu, on_select.clone()));
+                file_row(FileRowProps {
+                    summary,
+                    menu_items,
+                    on_open_folder,
+                })
+            },
+        )),
+    )
 }
 
 fn rename_bar(
@@ -587,10 +696,10 @@ fn rename_bar(
         .flex_col()
         .gap_2()
         .p_3()
-        .rounded(move || nsh_base::theme().radius)
-        .bg(move || nsh_base::theme().card)
+        .rounded(move || theme().radius)
+        .bg(move || theme().card)
         .border_1()
-        .border_color(move || nsh_base::theme().border)
+        .border_color(move || theme().border)
         .child(
             text(format!("Rename “{original}”"))
                 .text_sm()
@@ -600,15 +709,21 @@ fn rename_bar(
             view()
                 .flex_row()
                 .gap_2()
-                .child(input(input::InputProps {
-                    placeholder: "New name".to_owned(),
-                    value: rename_input,
-                    masked: false,
-                }))
+                .child(input_submit(
+                    input::InputProps {
+                        placeholder: "New name".to_owned(),
+                        value: rename_input,
+                        masked: false,
+                    },
+                    {
+                        let on_confirm = on_confirm.clone();
+                        move || on_confirm()
+                    },
+                ))
                 .child(ui_button(
                     ButtonVariant::Primary,
                     ButtonSize::Medium,
-                    false,
+                    || false,
                     {
                         let on_confirm = on_confirm.clone();
                         move || on_confirm()
@@ -618,7 +733,7 @@ fn rename_bar(
                 .child(ui_button(
                     ButtonVariant::Secondary,
                     ButtonSize::Medium,
-                    false,
+                    || false,
                     {
                         let on_cancel = on_cancel.clone();
                         move || on_cancel()
@@ -638,20 +753,20 @@ fn delete_confirm_bar(
         .items_center()
         .gap_2()
         .p_3()
-        .rounded(move || nsh_base::theme().radius)
-        .bg(move || nsh_base::theme().destructive.opacity(0.08))
+        .rounded(move || theme().radius)
+        .bg(move || theme().destructive.opacity(0.08))
         .border_1()
-        .border_color(move || nsh_base::theme().destructive.opacity(0.35))
+        .border_color(move || theme().destructive.opacity(0.35))
         .child(
             text(format!("Delete “{name}”?"))
                 .text_sm()
                 .flex_1()
-                .text_color(move || nsh_base::theme().foreground),
+                .text_color(move || theme().foreground),
         )
         .child(ui_button(
             ButtonVariant::Destructive,
             ButtonSize::Medium,
-            false,
+            || false,
             {
                 let on_confirm = on_confirm.clone();
                 move || on_confirm()
@@ -661,7 +776,7 @@ fn delete_confirm_bar(
         .child(ui_button(
             ButtonVariant::Secondary,
             ButtonSize::Medium,
-            false,
+            || false,
             {
                 let on_cancel = on_cancel.clone();
                 move || on_cancel()

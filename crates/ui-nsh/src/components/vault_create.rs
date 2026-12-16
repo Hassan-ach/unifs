@@ -168,7 +168,7 @@ pub fn vault_create(props: VaultCreateProps) -> View {
                         .child(ui_button(
                             ButtonVariant::Primary,
                             ButtonSize::Medium,
-                            connect_busy.get(),
+                            move || connect_busy.get(),
                             {
                                 let state = state.clone();
                                 move || connect_gdrive(state.clone())
@@ -222,7 +222,7 @@ pub fn vault_create(props: VaultCreateProps) -> View {
                         .child(ui_button(
                             ButtonVariant::Primary,
                             ButtonSize::Medium,
-                            busy.get(),
+                            move || busy.get(),
                             {
                                 let state = state.clone();
                                 move || on_create(state.clone())
@@ -242,7 +242,7 @@ fn encryption_toggle(
     ui_button(
         ButtonVariant::Secondary,
         ButtonSize::Medium,
-        false,
+        || false,
         move || selected.set(encrypted),
         view()
             .flex_row()

@@ -18,7 +18,7 @@ pub fn overflow_trigger(
     crate::ui::button(
         crate::ui::ButtonVariant::Secondary,
         crate::ui::ButtonSize::Small,
-        false,
+        || false,
         move || show_popup_menu(build_items()),
         text(label).text_sm().font_weight(FontWeight::SEMIBOLD),
     )

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use nsh_base::theme;
 use nsh_core::element::desktop::MenuItem;
 use nsh_core::prelude::*;
 use protocol::{AccountSummary, AccountUsage, Command, Query, QueryResult, RequestEvent};
@@ -10,8 +11,8 @@ use crate::services::daemon_command::run_command;
 use crate::services::protocol_ui::{await_terminal_command, run_query, user_facing_error};
 use crate::state::AppState;
 use crate::ui::{
-    account_card, button as ui_button, error_banner, file_row::menu_item, section, AccountCardProps,
-    ButtonSize, ButtonVariant,
+    account_card, button as ui_button, error_notice, file_row::menu_item, workspace_page,
+    AccountCardProps, ButtonSize, ButtonVariant,
 };
 
 pub struct AccountsProps {
@@ -22,16 +23,13 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
     let state = props.state.clone();
     let local_error = signal(None::<String>);
     let busy = signal(false);
-    let account_list = signal(None::<Vec<AccountSummary>>);
+    let account_list = signal(Vec::<AccountSummary>::new());
     let usage_by_account = signal(HashMap::<AccountId, AccountUsage>::new());
     let load_error = signal(None::<String>);
-    let loading = signal(false);
+    let loaded = signal(false);
 
     let reload_accounts: Rc<dyn Fn()> = {
         let state = state.clone();
-        let account_list = account_list;
-        let usage_by_account = usage_by_account;
-        let load_error = load_error;
         Rc::new(move || {
             let client = state.daemon_client();
             spawn(async move {
@@ -45,9 +43,10 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
                     _ => Err("unexpected storage stats reply".to_owned()),
                 })
                 .await;
+                loaded.set(true);
                 match accounts_result {
                     Ok(accounts) => {
-                        account_list.set(Some(accounts));
+                        account_list.set(accounts);
                         load_error.set(None);
                     }
                     Err(message) => load_error.set(Some(message)),
@@ -70,19 +69,16 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
         let connected = state_loader.connection_status().get().is_connected();
         let epoch = state_loader.session_epoch().get();
         if !connected {
-            account_list.set(None);
+            account_list.set(Vec::new());
             usage_by_account.set(HashMap::new());
+            loaded.set(false);
             return;
         }
         let _ = epoch;
-        loading.set(true);
         reload_accounts_effect();
-        loading.set(false);
     });
 
     let connect_gdrive: Rc<dyn Fn(AppState)> = {
-        let local_error = local_error;
-        let busy = busy;
         let reload_accounts = reload_accounts.clone();
         Rc::new(move |state: AppState| {
             let client = state.daemon_client();
@@ -119,7 +115,6 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
 
     let disconnect_account = Rc::new({
         let state = state.clone();
-        let local_error = local_error;
         let reload_accounts = reload_accounts.clone();
         move |account_id: AccountId| {
             let client = state.daemon_client();
@@ -139,7 +134,6 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
 
     let remove_account = Rc::new({
         let state = state.clone();
-        let local_error = local_error;
         let reload_accounts = reload_accounts.clone();
         move |account_id: AccountId| {
             let client = state.daemon_client();
@@ -157,95 +151,90 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
         }
     });
 
-    view()
-        .flex_1()
-        .flex_col()
-        .gap_4()
-        .p_4()
-        .child(text("Accounts").text_lg().font_weight(FontWeight::SEMIBOLD))
-        .child(
-            text("Connect cloud storage, inspect usage per account, disconnect, or remove.")
-                .text_sm()
-                .text_color(move || nsh_base::theme().muted_foreground),
-        )
-        .child(
-            view()
-                .flex_row()
-                .gap_2()
-                .child(ui_button(
-                    ButtonVariant::Primary,
-                    ButtonSize::Medium,
-                    busy.get(),
-                    {
-                        let state = state.clone();
+    workspace_page(
+        "Accounts",
+        "Google Drive storage connected to this vault.",
+        view()
+            .flex_col()
+            .gap_4()
+            .child(
+                view()
+                    .flex_row()
+                    .gap_2()
+                    .child(ui_button(
+                        ButtonVariant::Primary,
+                        ButtonSize::Medium,
+                        move || busy.get(),
                         {
+                            let state = state.clone();
                             let connect_gdrive = connect_gdrive.clone();
                             move || connect_gdrive(state.clone())
-                        }
-                    },
-                    text("Connect Google Drive"),
-                ))
-                .child(ui_button(
-                    ButtonVariant::Secondary,
-                    ButtonSize::Medium,
-                    false,
-                    {
-                        let reload_accounts = reload_accounts.clone();
-                        move || reload_accounts()
-                    },
-                    text("Refresh"),
-                )),
-        )
-        .when_some(local_error.get(), |this, message| this.child(error_banner(message)))
-        .when_some(load_error.get(), |this, message| this.child(error_banner(message)))
-        .child(when(
-            move || loading.get() && account_list.get().is_none(),
-            || {
-                text("Loading accounts…")
-                    .text_sm()
-                    .text_color(move || nsh_base::theme().muted_foreground)
-            },
-        ))
-        .child(
-            view().flex_1().flex_col().gap_3().when_some(account_list.get(), |this, accounts| {
-                if accounts.is_empty() {
-                    this.child(
-                        text("No connected accounts yet.")
-                            .text_sm()
-                            .text_color(move || nsh_base::theme().muted_foreground),
-                    )
-                } else {
-                    let usage = usage_by_account.get();
-                    let mut ordered = accounts;
+                        },
+                        text("Connect Google Drive"),
+                    ))
+                    .child(ui_button(
+                        ButtonVariant::Secondary,
+                        ButtonSize::Medium,
+                        || false,
+                        {
+                            let reload_accounts = reload_accounts.clone();
+                            move || reload_accounts()
+                        },
+                        text("Refresh"),
+                    )),
+            )
+            .child(error_notice(local_error))
+            .child(error_notice(load_error))
+            .child(when(
+                move || !loaded.get(),
+                || {
+                    text("Loading accounts…")
+                        .text_sm()
+                        .text_color(move || theme().muted_foreground)
+                },
+            ))
+            .child(when(
+                move || loaded.get() && account_list.get().is_empty(),
+                || {
+                    text("No connected accounts yet.")
+                        .text_sm()
+                        .text_color(move || theme().muted_foreground)
+                },
+            ))
+            .child(view().flex_row().flex_wrap().gap_3().items_start().child(each(
+                move || {
+                    let mut ordered = account_list.get();
                     ordered.sort_by(|left, right| {
                         role_rank(left.role)
                             .cmp(&role_rank(right.role))
                             .then_with(|| left.display_identifier.cmp(&right.display_identifier))
                     });
-                    let mut grid = view().flex_row().flex_wrap().gap_3().items_start();
-                    for account in ordered {
-                        let reserved = usage
-                            .get(&account.account_id)
+                    ordered
+                },
+                |account| account.account_id,
+                {
+                    let usage_by_account = usage_by_account;
+                    let disconnect_account = disconnect_account.clone();
+                    let remove_account = remove_account.clone();
+                    move |account, _index| {
+                        let summary: AccountSummary = account.get();
+                        let reserved = usage_by_account
+                            .get()
+                            .get(&summary.account_id)
                             .map(|entry| entry.reserved_bytes);
-                        let menu_items = account_menu_items(
-                            &account,
-                            disconnect_account.clone(),
-                            remove_account.clone(),
-                        );
-                        grid = grid.child(account_card(AccountCardProps {
-                            summary: account,
+                        account_card(AccountCardProps {
+                            summary: summary.clone(),
                             reserved_bytes: reserved,
-                            menu_items,
-                        }));
+                            menu_items: account_menu_items(
+                                &summary,
+                                disconnect_account.clone(),
+                                remove_account.clone(),
+                            ),
+                        })
                     }
-                    this.child(section(
-                        "Connected accounts",
-                        "Master is the vault’s primary account. Use ⋯ for disconnect or remove on other accounts.",
-                        grid,
-                    ))
-                }
-            }),
-        )
+                },
+            ))),
+    )
 }
 
 fn account_menu_items(

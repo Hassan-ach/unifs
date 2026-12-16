@@ -79,7 +79,7 @@ pub fn account_card(props: AccountCardProps) -> impl IntoElement {
                         move || is_master,
                         || role_pill("Master", true),
                     ))
-                    .child(popup_menu::overflow_trigger("⋯", menu_items)),
+                    .child(popup_menu::overflow_trigger("More", menu_items)),
             )
             .child(
                 view()

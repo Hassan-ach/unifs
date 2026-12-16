@@ -125,7 +125,7 @@ pub fn vault_unlock(props: VaultUnlockProps) -> View {
         .child(ui_button(
             ButtonVariant::Primary,
             ButtonSize::Medium,
-            busy.get(),
+            move || busy.get(),
             on_unlock,
             text("UnlockVault"),
         ))
@@ -159,7 +159,7 @@ pub fn vault_unlock(props: VaultUnlockProps) -> View {
                 .child(ui_button(
                     ButtonVariant::Secondary,
                     ButtonSize::Medium,
-                    busy.get(),
+                    move || busy.get(),
                     on_recovery_unlock,
                     text("Unlock with recovery key"),
                 )),

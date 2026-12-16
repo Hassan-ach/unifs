@@ -10,7 +10,10 @@ use crate::components::settings::settings;
 use crate::components::vault_create::vault_create;
 use crate::components::vault_unlock::vault_unlock;
 use crate::state::{AppState, ConnectionStatus};
-use crate::ui::{button as ui_button, error_banner, page_frame, ButtonSize, ButtonVariant};
+use crate::ui::{
+    button as ui_button, error_banner, error_notice, page_frame, tab_bar, tab_item, ButtonSize,
+    ButtonVariant,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UnlockedTab {
@@ -57,7 +60,7 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
                                 ui_button(
                                     ButtonVariant::Secondary,
                                     ButtonSize::Medium,
-                                    false,
+                                    || false,
                                     {
                                         let state = state.clone();
                                         move || state.bump_session()
@@ -75,7 +78,7 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
                                 ui_button(
                                     ButtonVariant::Secondary,
                                     ButtonSize::Medium,
-                                    false,
+                                    || false,
                                     {
                                         let state = state.clone();
                                         move || {
@@ -89,7 +92,7 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
                         },
                     )),
             )
-            .when_some(user_error.get(), |this, message| this.child(error_banner(message)))
+            .child(error_notice(user_error))
     };
 
     let state_body = state.clone();
@@ -144,7 +147,7 @@ fn main_stage(state: AppState, tab: Signal<UnlockedTab>) -> impl IntoElement {
                         .child(ui_button(
                             ButtonVariant::Primary,
                             ButtonSize::Medium,
-                            false,
+                            || false,
                             {
                                 let state = state.clone();
                                 move || {
@@ -193,7 +196,7 @@ fn main_stage(state: AppState, tab: Signal<UnlockedTab>) -> impl IntoElement {
                                     .child(ui_button(
                                         ButtonVariant::Primary,
                                         ButtonSize::Medium,
-                                        false,
+                                        || false,
                                         move || state.bump_session(),
                                         text("Refresh status"),
                                     )),
@@ -275,85 +278,95 @@ fn main_stage(state: AppState, tab: Signal<UnlockedTab>) -> impl IntoElement {
 }
 
 fn unlocked_shell(state: AppState, tab: Signal<UnlockedTab>) -> impl IntoElement {
-    let state_files = state.clone();
-    let state_accounts = state.clone();
-    let state_settings = state.clone();
-    let state_operations = state.clone();
     view()
         .flex_1()
         .flex_col()
+        .min_h(px(0.0))
         .child(
             view()
                 .flex_col()
-                .gap_1()
-                .p_4()
+                .gap_2()
+                .px_4()
+                .pt_4()
+                .pb_3()
                 .border_b_1()
                 .border_color(move || theme().border)
                 .child(
-                    text("Your vault is unlocked")
+                    text("Vault")
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().foreground),
                 )
                 .child(
-                    text("Use the tabs below to browse files, connect storage, or review activity.")
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .gap_2()
-                        .pt_2()
-                        .child(tab_button(tab, UnlockedTab::Files, "Files"))
-                        .child(tab_button(tab, UnlockedTab::Accounts, "Accounts"))
-                        .child(tab_button(tab, UnlockedTab::Settings, "Settings"))
-                        .child(tab_button(tab, UnlockedTab::Operations, "Operations")),
+                    tab_bar("Workspace")
+                        .child(tab_item(tab, UnlockedTab::Files, "Files"))
+                        .child(tab_item(tab, UnlockedTab::Accounts, "Accounts"))
+                        .child(tab_item(tab, UnlockedTab::Settings, "Settings"))
+                        .child(tab_item(tab, UnlockedTab::Operations, "Operations")),
                 ),
         )
-        .child(unlocked_tab_content(
-            tab,
-            state_files,
-            state_accounts,
-            state_settings,
-            state_operations,
-        ))
+        .child(unlocked_tab_content(tab, state))
 }
 
-fn unlocked_tab_content(
-    tab: Signal<UnlockedTab>,
-    state_files: AppState,
-    state_accounts: AppState,
-    state_settings: AppState,
-    state_operations: AppState,
-) -> impl IntoElement {
-    view().flex_1().flex_col().child(when(
-        move || true,
-        move || {
-            match tab.get() {
-                UnlockedTab::Files => view().flex_1().child(file_browser(
-                    crate::components::file_browser::FileBrowserProps {
-                        state: state_files.clone(),
-                    },
-                )),
-                UnlockedTab::Accounts => {
-                    view().flex_1().child(accounts(crate::components::accounts::AccountsProps {
-                        state: state_accounts.clone(),
-                    }))
+fn unlocked_tab_content(tab: Signal<UnlockedTab>, state: AppState) -> impl IntoElement {
+    let files = state.clone();
+    let accounts_state = state.clone();
+    let settings_state = state.clone();
+    let operations_state = state;
+    view()
+        .flex_1()
+        .flex_col()
+        .min_h(px(0.0))
+        .child(when(
+            move || tab.get() == UnlockedTab::Files,
+            {
+                let files = files.clone();
+                move || {
+                    view().flex_1().min_h(px(0.0)).child(file_browser(
+                        crate::components::file_browser::FileBrowserProps { state: files.clone() },
+                    ))
                 }
-                UnlockedTab::Settings => {
-                    view().flex_1().child(settings(crate::components::settings::SettingsProps {
-                        state: state_settings.clone(),
-                    }))
+            },
+        ))
+        .child(when(
+            move || tab.get() == UnlockedTab::Accounts,
+            {
+                let accounts_state = accounts_state.clone();
+                move || {
+                    view().flex_1().min_h(px(0.0)).child(accounts(
+                        crate::components::accounts::AccountsProps {
+                            state: accounts_state.clone(),
+                        },
+                    ))
                 }
-                UnlockedTab::Operations => view().flex_1().child(operations(
-                    crate::components::operations::OperationsProps {
-                        state: state_operations.clone(),
-                    },
-                )),
-            }
-        },
-    ))
+            },
+        ))
+        .child(when(
+            move || tab.get() == UnlockedTab::Settings,
+            {
+                let settings_state = settings_state.clone();
+                move || {
+                    view().flex_1().min_h(px(0.0)).child(settings(
+                        crate::components::settings::SettingsProps {
+                            state: settings_state.clone(),
+                        },
+                    ))
+                }
+            },
+        ))
+        .child(when(
+            move || tab.get() == UnlockedTab::Operations,
+            {
+                let operations_state = operations_state.clone();
+                move || {
+                    view().flex_1().min_h(px(0.0)).child(operations(
+                        crate::components::operations::OperationsProps {
+                            state: operations_state.clone(),
+                        },
+                    ))
+                }
+            },
+        ))
 }
 
 fn user_error_for_connection(state: &AppState) -> String {
@@ -361,29 +374,4 @@ fn user_error_for_connection(state: &AppState) -> String {
         .error()
         .get()
         .unwrap_or_else(|| "Connection failed.".to_owned())
-}
-
-fn tab_button(tab: Signal<UnlockedTab>, target: UnlockedTab, label: &'static str) -> impl IntoElement {
-    use nsh_base::{button as base_button, theme};
-    base_button()
-        .px(px(12.0))
-        .py(px(8.0))
-        .rounded(move || theme().radius)
-        .bg(move || {
-            if tab.get() == target {
-                theme().primary.opacity(0.12)
-            } else {
-                theme().background
-            }
-        })
-        .on_press(move || tab.set(target))
-        .child(
-            text(label).text_sm().text_color(move || {
-                if tab.get() == target {
-                    theme().primary
-                } else {
-                    theme().muted_foreground
-                }
-            }),
-        )
 }

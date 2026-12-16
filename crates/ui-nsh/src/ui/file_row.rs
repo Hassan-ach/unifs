@@ -42,6 +42,7 @@ pub fn file_row(props: FileRowProps) -> impl IntoElement {
         .p_3()
         .rounded(move || theme().radius)
         .bg(move || theme().background)
+        .hover(|s| s.bg(move || theme().muted.opacity(0.6)))
         .when_some(on_open.clone(), |this, open| {
             this.on_press(move || open())
         })
@@ -87,7 +88,7 @@ pub fn file_row(props: FileRowProps) -> impl IntoElement {
             .border_color(move || theme().border)
             .bg(move || theme().card)
             .child(main)
-            .child(popup_menu::overflow_trigger("⋯", menu_items)),
+            .child(popup_menu::overflow_trigger("More", menu_items)),
     )
 }
 

@@ -35,3 +35,25 @@ pub fn centered_stage(
         )
         .child(body)
 }
+
+pub fn workspace_page(
+    title: &'static str,
+    subtitle: &'static str,
+    body: impl IntoElement,
+) -> impl IntoElement {
+    scroll()
+        .flex_1()
+        .child(
+            view()
+                .flex_col()
+                .gap_4()
+                .p_4()
+                .child(text(title).text_lg().font_weight(FontWeight::SEMIBOLD))
+                .child(
+                    text(subtitle)
+                        .text_sm()
+                        .text_color(move || theme().muted_foreground),
+                )
+                .child(body),
+        )
+}
