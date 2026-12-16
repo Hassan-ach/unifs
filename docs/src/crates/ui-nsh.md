@@ -6,7 +6,7 @@
 
 It holds no vault or provider logic. Screens submit `Command` and `Query` values, wait for replies on spawned tasks, and render session state, listings, accounts, settings and operations.
 
-Targets are Linux and macOS. Theme tokens live in `crates/ui-nsh/src/ui/theme.json` and are applied through `crates/ui-nsh/src/ui/theme.rs`. Styled controls live in `crates/ui-nsh/src/ui/`.
+Targets are Linux and macOS. Theme tokens live in `crates/ui-nsh/src/ui/theme.json`. `nsh.json` names that file as `"theme"`. The `unifs-ui` binary also installs those tokens on the Rust root at startup so `theme()` is the Unifs palette, not nsh-base’s default. Styled controls live in `crates/ui-nsh/src/ui/`.
 
 ## Position in the workspace
 

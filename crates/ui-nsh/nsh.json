@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "build": 1,
   "appearance": "system",
+  "theme": "src/ui/theme.json",
   "rust": ".",
   "root": "App"
 }

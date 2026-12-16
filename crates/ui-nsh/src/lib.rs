@@ -5,6 +5,8 @@ pub mod services;
 pub mod state;
 mod ui;
 
+pub use ui::theme::compiled_tokens;
+
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
 use tracing::debug;

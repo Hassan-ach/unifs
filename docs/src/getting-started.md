@@ -58,7 +58,7 @@ The CLI (`unifs-cli`) connects to a running daemon over IPC. It supports 24 subc
 cargo run -p ui-nsh
 ```
 
-`unifs-ui` is the native desktop client on Linux and macOS. It connects to the same Unix socket as the CLI. Start `unifsd` first. Theme tokens live in `crates/ui-nsh/src/ui/theme.json`.
+`unifs-ui` is the native desktop client on Linux and macOS. It connects to the same Unix socket as the CLI. Start `unifsd` first. The Unifs palette is `crates/ui-nsh/src/ui/theme.json`; the binary applies it on the window at startup.
 
 The local provider keeps its state in `local-provider/` under the development data directory. It reports a 10 GiB quota and aligns object sizes to 256 KiB. `[local] authorize_delay_ms` delays the fake authorization; it defaults to `3000` and accepts `0` through `3_600_000` (`crates/app/src/config_file.rs`).
 
