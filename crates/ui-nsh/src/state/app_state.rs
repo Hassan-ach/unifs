@@ -90,13 +90,13 @@ impl AppState {
         self.error.set(None);
     }
 
-    fn set_connected(&self) {
+    pub fn set_connected(&self) {
         info!("connected to the daemon");
         self.connection_status.set(ConnectionStatus::Connected);
         self.error.set(None);
     }
 
-    fn set_failed(&self, message: impl Into<String>) {
+    pub fn set_failed(&self, message: impl Into<String>) {
         let message = message.into();
         warn!(error = %message, "the daemon connection failed");
         self.connection_status.set(ConnectionStatus::Failed(message));
