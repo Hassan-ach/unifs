@@ -3,6 +3,7 @@ mod components;
 pub mod logging;
 mod services;
 mod state;
+mod ui;
 
 use nsh_base::theme;
 use nsh_core::element::desktop::window as app_window;

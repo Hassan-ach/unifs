@@ -1,10 +1,11 @@
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 use protocol::{GlobalEvent, QueryReply, QueryResult, SessionState};
 
 use crate::components::connection_status::connection_status;
 use crate::services::daemon::DaemonClient;
 use crate::state::AppState;
+use crate::ui::{button as ui_button, ButtonSize, ButtonVariant};
 
 pub fn app_shell(state: AppState) -> impl IntoElement {
     let status = state.connection_status();
@@ -19,6 +20,9 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
     };
 
     let reconnect_state = state.clone();
+
+    let is_connected = status.get().is_connected();
+    let connect = move || reconnect_state.connect();
 
     view()
         .flex_1()
@@ -37,12 +41,13 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
                 .child(text("Unifs").text_lg().font_weight(FontWeight::SEMIBOLD))
                 .child(connection_status(&state))
                 .child(view().flex_1())
-                .child(
-                    button()
-                        .disabled(move || status.get().is_connected())
-                        .on_press(move || reconnect_state.connect())
-                        .child(text("Reconnect")),
-                ),
+                .child(ui_button(
+                    ButtonVariant::Primary,
+                    ButtonSize::Medium,
+                    is_connected,
+                    connect,
+                    text("Reconnect"),
+                )),
         )
         .child(
             view()
