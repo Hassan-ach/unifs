@@ -18,8 +18,6 @@ nsh-core = "0.9.0"
 nsh-base = "0.9.0"
 ipc = { path = "../ipc" }
 protocol = { path = "../protocol" }
-types = { path = "../types" }
-tokio = { version = "1.54.1", features = ["rt", "macros", "net"] }
 thiserror = "2.0.17"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
