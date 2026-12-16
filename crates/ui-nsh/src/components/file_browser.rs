@@ -12,8 +12,9 @@ use crate::services::daemon_command::run_command;
 use crate::services::protocol_ui::{run_query, vault_root_id};
 use crate::state::AppState;
 use crate::ui::{
-    actions_for_entry, button as ui_button, error_notice, file_row, input, input_submit,
-    overlay_dialog, ButtonSize, ButtonVariant, FileRowAction, FileRowProps,
+    actions_for_entry, button as ui_button, confirm_dialog, error_notice, file_row, input,
+    prompt_dialog, ButtonSize, ButtonVariant, ConfirmDialogProps, FileRowAction, FileRowProps,
+    PromptDialogProps,
 };
 
 pub struct FileBrowserProps {
@@ -276,7 +277,7 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
             let Some(target) = pending_rename.get() else {
                 return;
             };
-            let new_name = rename_input.get();
+            let new_name = rename_input.get().trim().to_owned();
             if new_name.is_empty() {
                 local_error.set(Some("Name cannot be empty".to_owned()));
                 return;
@@ -326,7 +327,14 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
         .bg(move || theme().background)
         .child(toolbar(
             search_text,
-            folder_dialog_open,
+            {
+                move || {
+                    pending_rename.set(None);
+                    pending_delete.set(None);
+                    create_name.set(String::new());
+                    folder_dialog_open.set(true);
+                }
+            },
             on_upload,
             moving_item,
             complete_move.clone(),
@@ -334,14 +342,56 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
         .child(when(move || folder_dialog_open.get(), {
             let on_create_folder = on_create_folder.clone();
             move || {
-                new_folder_dialog(
-                    create_name,
-                    {
+                prompt_dialog(PromptDialogProps {
+                    title: "New folder".to_owned(),
+                    description: "Choose a name for the folder in this location.".to_owned(),
+                    placeholder: "Folder name".to_owned(),
+                    value: create_name,
+                    confirm_label: "Create".to_owned(),
+                    on_confirm: Rc::new({
                         let on_create_folder = on_create_folder.clone();
                         move || on_create_folder()
-                    },
-                    Rc::new(move || folder_dialog_open.set(false)),
-                )
+                    }),
+                    on_cancel: Rc::new(move || folder_dialog_open.set(false)),
+                })
+            }
+        }))
+        .child(when(move || pending_rename.get().is_some(), {
+            let confirm_rename = confirm_rename.clone();
+            move || {
+                let original = pending_rename.get().map(|target| target.name).unwrap_or_default();
+                prompt_dialog(PromptDialogProps {
+                    title: format!("Rename “{original}”"),
+                    description: "Enter the new name.".to_owned(),
+                    placeholder: "New name".to_owned(),
+                    value: rename_input,
+                    confirm_label: "Save".to_owned(),
+                    on_confirm: confirm_rename.clone(),
+                    on_cancel: Rc::new(move || pending_rename.set(None)),
+                })
+            }
+        }))
+        .child(when(move || pending_delete.get().is_some(), {
+            let perform_delete = perform_delete.clone();
+            move || {
+                let target = pending_delete.get();
+                let name = target.as_ref().map(|item| item.name.clone()).unwrap_or_default();
+                let node_id = target.map(|item| item.node_id);
+                confirm_dialog(ConfirmDialogProps {
+                    title: format!("Delete “{name}”?"),
+                    description: "This removes the item from the vault.".to_owned(),
+                    confirm_label: "Delete".to_owned(),
+                    confirm_variant: ButtonVariant::Destructive,
+                    on_confirm: Rc::new({
+                        let perform_delete = perform_delete.clone();
+                        move || {
+                            if let Some(node_id) = node_id {
+                                perform_delete(node_id);
+                            }
+                        }
+                    }),
+                    on_cancel: Rc::new(move || pending_delete.set(None)),
+                })
             }
         }))
         .child(
@@ -391,40 +441,6 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                             .text_color(move || theme().muted_foreground)
                     },
                 ))
-                .child(when(move || pending_rename.get().is_some(), {
-                    let confirm_rename = confirm_rename.clone();
-                    move || {
-                        let original =
-                            pending_rename.get().map(|target| target.name).unwrap_or_default();
-                        rename_bar(
-                            original,
-                            rename_input,
-                            confirm_rename.clone(),
-                            Rc::new(move || pending_rename.set(None)),
-                        )
-                    }
-                }))
-                .child(when(move || pending_delete.get().is_some(), {
-                    let perform_delete = perform_delete.clone();
-                    move || {
-                        let target = pending_delete.get();
-                        let name =
-                            target.as_ref().map(|item| item.name.clone()).unwrap_or_default();
-                        let node_id = target.map(|item| item.node_id);
-                        delete_confirm_bar(
-                            name,
-                            Rc::new({
-                                let perform_delete = perform_delete.clone();
-                                move || {
-                                    if let Some(node_id) = node_id {
-                                        perform_delete(node_id);
-                                    }
-                                }
-                            }),
-                            Rc::new(move || pending_delete.set(None)),
-                        )
-                    }
-                }))
                 .child(when(
                     move || loading.get() || searching.get(),
                     || text("Loading…").text_sm().text_color(move || theme().muted_foreground),
@@ -457,6 +473,7 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                     search_results,
                     breadcrumb,
                     go_to_folder,
+                    folder_dialog_open,
                     pending_delete,
                     pending_rename,
                     rename_input,
@@ -468,7 +485,7 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
 
 fn toolbar(
     search_text: Signal<String>,
-    folder_dialog_open: Signal<bool>,
+    on_new_folder: impl Fn() + 'static,
     on_upload: impl Fn() + 'static,
     moving_item: Signal<Option<(NodeId, String)>>,
     complete_move: Rc<dyn Fn()>,
@@ -498,7 +515,7 @@ fn toolbar(
             ButtonVariant::Secondary,
             ButtonSize::Medium,
             || false,
-            move || folder_dialog_open.set(true),
+            on_new_folder,
             text("New folder"),
         ))
         .child(when(
@@ -516,61 +533,6 @@ fn toolbar(
                 )
             },
         ))
-}
-
-fn new_folder_dialog(
-    create_name: Signal<String>,
-    on_create: impl Fn() + 'static,
-    on_cancel: Rc<dyn Fn()>,
-) -> impl IntoElement {
-    let on_create = Rc::new(on_create);
-    overlay_dialog(
-        "New folder",
-        "Choose a name for the folder in this location.",
-        {
-            let on_cancel = on_cancel.clone();
-            move || on_cancel()
-        },
-        view()
-            .flex_col()
-            .gap_3()
-            .child(input_submit(
-                input::InputProps {
-                    placeholder: "Folder name".to_owned(),
-                    value: create_name,
-                    masked: false,
-                },
-                {
-                    let on_create = on_create.clone();
-                    move || on_create()
-                },
-            ))
-            .child(
-                view()
-                    .flex_row()
-                    .gap_2()
-                    .child(ui_button(
-                        ButtonVariant::Primary,
-                        ButtonSize::Medium,
-                        || false,
-                        {
-                            let on_create = on_create.clone();
-                            move || on_create()
-                        },
-                        text("Create"),
-                    ))
-                    .child(ui_button(
-                        ButtonVariant::Secondary,
-                        ButtonSize::Medium,
-                        || false,
-                        {
-                            let on_cancel = on_cancel.clone();
-                            move || on_cancel()
-                        },
-                        text("Cancel"),
-                    )),
-            ),
-    )
 }
 
 fn path_row(
@@ -649,6 +611,7 @@ fn entry_list(
     search_results: Signal<Option<Vec<NodeSummary>>>,
     breadcrumb: Signal<Vec<BrowseFrame>>,
     go_to_folder: Rc<dyn Fn(NodeId, Vec<BrowseFrame>)>,
+    folder_dialog_open: Signal<bool>,
     pending_delete: Signal<Option<PendingDelete>>,
     pending_rename: Signal<Option<PendingRename>>,
     rename_input: Signal<String>,
@@ -684,6 +647,8 @@ fn entry_list(
                 match action {
                     FileRowAction::Download => start_download(summary),
                     FileRowAction::Rename => {
+                        folder_dialog_open.set(false);
+                        pending_delete.set(None);
                         rename_input.set(summary.name.clone());
                         pending_rename.set(Some(PendingRename {
                             node_id: summary.node_id,
@@ -691,6 +656,8 @@ fn entry_list(
                         }));
                     }
                     FileRowAction::Delete => {
+                        folder_dialog_open.set(false);
+                        pending_rename.set(None);
                         pending_delete.set(Some(PendingDelete {
                             node_id: summary.node_id,
                             name: summary.name.clone(),
@@ -706,99 +673,4 @@ fn entry_list(
             file_row(FileRowProps { summary, menu_items, on_open_folder })
         },
     )))
-}
-
-fn rename_bar(
-    original: String,
-    rename_input: Signal<String>,
-    on_confirm: Rc<dyn Fn()>,
-    on_cancel: Rc<dyn Fn()>,
-) -> impl IntoElement {
-    view()
-        .flex_col()
-        .gap_2()
-        .p_3()
-        .rounded(move || theme().radius)
-        .bg(move || theme().card)
-        .border_1()
-        .border_color(move || theme().border)
-        .child(text(format!("Rename “{original}”")).text_sm().font_weight(FontWeight::SEMIBOLD))
-        .child(
-            view()
-                .flex_row()
-                .gap_2()
-                .child(input_submit(
-                    input::InputProps {
-                        placeholder: "New name".to_owned(),
-                        value: rename_input,
-                        masked: false,
-                    },
-                    {
-                        let on_confirm = on_confirm.clone();
-                        move || on_confirm()
-                    },
-                ))
-                .child(ui_button(
-                    ButtonVariant::Primary,
-                    ButtonSize::Medium,
-                    || false,
-                    {
-                        let on_confirm = on_confirm.clone();
-                        move || on_confirm()
-                    },
-                    text("Save"),
-                ))
-                .child(ui_button(
-                    ButtonVariant::Secondary,
-                    ButtonSize::Medium,
-                    || false,
-                    {
-                        let on_cancel = on_cancel.clone();
-                        move || on_cancel()
-                    },
-                    text("Cancel"),
-                )),
-        )
-}
-
-fn delete_confirm_bar(
-    name: String,
-    on_confirm: Rc<dyn Fn()>,
-    on_cancel: Rc<dyn Fn()>,
-) -> impl IntoElement {
-    view()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .p_3()
-        .rounded(move || theme().radius)
-        .bg(move || theme().destructive.opacity(0.08))
-        .border_1()
-        .border_color(move || theme().destructive.opacity(0.35))
-        .child(
-            text(format!("Delete “{name}”?"))
-                .text_sm()
-                .flex_1()
-                .text_color(move || theme().foreground),
-        )
-        .child(ui_button(
-            ButtonVariant::Destructive,
-            ButtonSize::Medium,
-            || false,
-            {
-                let on_confirm = on_confirm.clone();
-                move || on_confirm()
-            },
-            text("Delete"),
-        ))
-        .child(ui_button(
-            ButtonVariant::Secondary,
-            ButtonSize::Medium,
-            || false,
-            {
-                let on_cancel = on_cancel.clone();
-                move || on_cancel()
-            },
-            text("Cancel"),
-        ))
 }

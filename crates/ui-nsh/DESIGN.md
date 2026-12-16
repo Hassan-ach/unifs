@@ -15,7 +15,8 @@ Desktop-only native client. Compact pointer density. Semantic colors come from `
 | Search results replace listing | List rows swap; no stagger (data, not a reveal) | Same |
 | Live search query | Results replace in place after a short idle; no button | Same |
 | Encryption default selection | Segment pressed fill, `instant` | Instant fill |
-| New folder dialog | Fade overlay (`fast`); card sits still | Instant appear |
+| New folder / rename dialog | Fade overlay (`fast`); card sits still | Instant appear |
+| Delete confirmation dialog | Fade overlay (`fast`); card sits still | Instant appear |
 | Recovery keys dialog | Fade overlay (`fast`); keys listed, no stagger | Instant appear |
 | Loading / error banners | Appear in place, no motion (status, not ceremony) | Same |
 | Live / drag | None | — |

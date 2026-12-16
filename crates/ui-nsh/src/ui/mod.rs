@@ -17,11 +17,13 @@ pub mod theme;
 
 pub use account_card::{account_card, AccountCardProps};
 pub use button::{button, icon_button, ButtonSize, ButtonVariant};
-pub use dialog::overlay_dialog;
+pub use dialog::{
+    confirm_dialog, overlay_dialog, prompt_dialog, ConfirmDialogProps, PromptDialogProps,
+};
 pub use error_banner::error_banner;
 pub use file_row::{actions_for_entry, file_row, FileRowAction, FileRowProps};
 pub use icon::icon_ellipsis;
-pub use input::{input, input_submit};
+pub use input::input;
 pub use notice::{error_notice, ok_notice};
 pub use page_frame::workspace_page;
 pub use password_input::{password_input, PasswordInputProps};
