@@ -12,9 +12,8 @@ use thiserror::Error;
 /// requires no change to any UI code.
 #[derive(Clone, Debug)]
 pub enum Endpoint {
-    /// Connect over a Unix domain socket at the given path.
     Unix(PathBuf),
-    /// Connect over a TCP WebSocket listener at the given address.
+    #[allow(dead_code)]
     WebSocket(SocketAddr),
 }
 
@@ -24,14 +23,14 @@ pub enum ConnectError {
     Ipcd(#[from] ipc::IpcdError),
 }
 
-pub async fn connect(endpoint: &Endpoint, token: Option<&str>) -> Result<CoreHandle, ConnectError> {
+pub async fn connect(endpoint: &Endpoint) -> Result<CoreHandle, ConnectError> {
     match endpoint {
         Endpoint::Unix(path) => {
-            let handle = Client::connect(path, token).await?;
+            let handle = Client::connect(path).await?;
             Ok(handle.into_handle())
         }
         Endpoint::WebSocket(addr) => {
-            let handle = Client::connect_tcp(*addr, token).await?;
+            let handle = Client::connect_tcp(*addr).await?;
             Ok(handle.into_handle())
         }
     }

@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::error::IpcdError;
 use crate::framing::{deserialize_ui_to_core, serialize};
 
-use super::{constant_time_eq, protocol_error_to_client_message};
+use super::protocol_error_to_client_message;
 
 const MAX_MESSAGE_SIZE: usize = 1_048_576;
 
@@ -24,19 +24,13 @@ pub struct ClientConnection<S> {
     handle: CoreHandle,
     event_rx: Receiver<CoreToUi>,
     correlation_id: Uuid,
-    authenticated: bool,
-    expected_token: Option<String>,
 }
 
 impl<S> ClientConnection<S>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    pub fn new(
-        ws: WebSocketStream<S>,
-        handle: CoreHandle,
-        expected_token: Option<String>,
-    ) -> (Self, tokio::task::JoinHandle<()>) {
+    pub fn new(ws: WebSocketStream<S>, handle: CoreHandle) -> (Self, tokio::task::JoinHandle<()>) {
         let correlation_id = Uuid::new_v4();
         let (ws_tx, ws_rx) = ws.split();
         let (event_tx, event_rx) = bounded(256);
@@ -67,8 +61,6 @@ where
             handle,
             event_rx,
             correlation_id,
-            authenticated: false,
-            expected_token,
         };
         (conn, poller)
     }
@@ -200,22 +192,11 @@ where
     }
 
     async fn dispatch(&mut self, message: UiToCore) -> Result<Vec<CoreToUi>, IpcdError> {
-        match message {
-            UiToCore::Auth { token } => {
-                return self.handle_auth(token).await;
-            }
-            UiToCore::Ping | UiToCore::Query { .. } | UiToCore::Submit { .. } => {
-                if !self.authenticated {
-                    tracing::warn!(
-                        correlation = %self.correlation_id,
-                        "unauthenticated command rejected"
-                    );
-                    return Err(IpcdError::Protocol("authentication required".to_owned()));
-                }
-            }
-        }
-
         let outbound = match message {
+            UiToCore::Auth { .. } => {
+                tracing::trace!(correlation = %self.correlation_id, "legacy auth envelope ignored");
+                vec![CoreToUi::Pong]
+            }
             UiToCore::Ping => {
                 tracing::trace!(correlation = %self.correlation_id, "handling ping");
                 vec![CoreToUi::Pong]
@@ -262,45 +243,8 @@ where
                     }
                 }
             }
-            UiToCore::Auth { .. } => {
-                return Err(IpcdError::Protocol("authentication already handled".to_owned()));
-            }
         };
         Ok(outbound)
-    }
-
-    async fn handle_auth(&mut self, token: String) -> Result<Vec<CoreToUi>, IpcdError> {
-        let authenticated = match &self.expected_token {
-            Some(expected_token) if constant_time_eq(expected_token, &token) => {
-                tracing::info!(
-                    correlation = %self.correlation_id,
-                    "client authenticated successfully"
-                );
-                true
-            }
-            Some(_) => {
-                tracing::warn!(
-                    correlation = %self.correlation_id,
-                    "client provided invalid auth token"
-                );
-                false
-            }
-            None => {
-                tracing::warn!(
-                    correlation = %self.correlation_id,
-                    "no expected token configured, authentication rejected"
-                );
-                false
-            }
-        };
-
-        self.authenticated = authenticated;
-
-        if authenticated {
-            Ok(vec![CoreToUi::Pong])
-        } else {
-            Err(IpcdError::Protocol("authentication failed: invalid token".to_owned()))
-        }
     }
 
     async fn finish_query(
@@ -367,14 +311,10 @@ where
     }
 }
 
-pub async fn serve_connection<S>(
-    ws: WebSocketStream<S>,
-    handle: CoreHandle,
-    expected_token: Option<String>,
-) -> Result<(), IpcdError>
+pub async fn serve_connection<S>(ws: WebSocketStream<S>, handle: CoreHandle) -> Result<(), IpcdError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let (conn, _poller) = ClientConnection::new(ws, handle, expected_token);
+    let (conn, _poller) = ClientConnection::new(ws, handle);
     conn.run().await
 }

@@ -76,7 +76,7 @@ install-daemon: build-daemon-release ## Install unifsd to $(PREFIX)/bin
 	install -m 0755 "$(DAEMON_BIN_PATH)" "$(DESTDIR)$(PREFIX)/bin/$(DAEMON_BIN)"
 	@echo "Installed $(DAEMON_BIN) to $(DESTDIR)$(PREFIX)/bin/$(DAEMON_BIN)"
 	@echo "Run: $(DAEMON_BIN) --help"
-	@echo "Config: UNIFS_SOCKET, UNIFS_DAEMON_TOKEN, RUST_LOG"
+	@echo "Config: UNIFS_SOCKET, RUST_LOG"
 
 uninstall: ## Remove unifsd from PREFIX/bin
 	rm -f "$(DESTDIR)$(PREFIX)/bin/$(DAEMON_BIN)"
@@ -177,7 +177,6 @@ run-daemon-release: build-daemon-release ## Run the unifs daemon (release profil
 	$(DAEMON_BIN_PATH)
 
 run-daemon-env: ## Run daemon with example environment variables
-	UNIFS_DAEMON_TOKEN=dev-token \
 	UNIFS_SOCKET=/tmp/unifs.sock \
 	RUST_LOG=debug \
 	$(DAEMON_BIN_PATH)

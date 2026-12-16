@@ -23,7 +23,6 @@ pub enum ButtonSize {
     /// Default size.
     #[default]
     Medium,
-    Large,
 }
 
 /// A styled button built on `nsh/base`'s `button`.
@@ -50,7 +49,6 @@ pub fn button(
     let (px_h, px_v) = match size {
         ButtonSize::Small => (px(12.0), px(8.0)),
         ButtonSize::Medium => (px(16.0), px(10.0)),
-        ButtonSize::Large => (px(20.0), px(12.0)),
     };
 
     base_button()

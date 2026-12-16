@@ -39,25 +39,22 @@ impl DaemonClient {
         }
     }
 
-    async fn open(endpoint: &Endpoint, token: Option<&str>) -> Result<CoreHandle, DaemonError> {
-        connect(endpoint, token).await.map_err(DaemonError::Transport)
+    async fn open(endpoint: &Endpoint) -> Result<CoreHandle, DaemonError> {
+        connect(endpoint).await.map_err(DaemonError::Transport)
     }
 
-    /// Connect using the `UNIFS_DAEMON_TOKEN` environment variable.
-    pub async fn connect(&self) -> Result<(), DaemonError> {
-        self.connect_with_token(std::env::var("UNIFS_DAEMON_TOKEN").ok().as_deref()).await
-    }
-
-    /// Connect with an explicit token, overriding the environment variable.
-    pub async fn connect_with_token(&self, token: Option<&str>) -> Result<(), DaemonError> {
-        if self.handle.borrow().is_some() {
-            debug!("already connected to the daemon");
-            return Ok(());
+    pub fn disconnect(&self) {
+        if self.handle.borrow_mut().take().is_some() {
+            info!("disconnected from the daemon");
         }
+    }
+
+    pub async fn connect(&self) -> Result<(), DaemonError> {
         let endpoint = self.endpoint_label();
         debug!(%endpoint, "opening the daemon connection");
         let endpoint_value = self.endpoint.borrow().clone();
-        match Self::open(&endpoint_value, token).await {
+        self.disconnect();
+        match Self::open(&endpoint_value).await {
             Ok(handle) => {
                 *self.handle.borrow_mut() = Some(handle);
                 info!("connected to the daemon");

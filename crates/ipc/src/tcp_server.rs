@@ -16,16 +16,10 @@ pub struct TcpServer {
     addr: SocketAddr,
     max_connections: usize,
     active_connections: Arc<Mutex<HashSet<uuid::Uuid>>>,
-    expected_token: Option<String>,
 }
 
 impl TcpServer {
-    pub async fn bind(
-        handle: CoreHandle,
-        addr: SocketAddr,
-        max_connections: usize,
-        expected_token: Option<String>,
-    ) -> Result<Self, IpcdError> {
+    pub async fn bind(handle: CoreHandle, addr: SocketAddr, max_connections: usize) -> Result<Self, IpcdError> {
         let listener = TcpListener::bind(addr).await?;
         Ok(Self {
             handle,
@@ -33,7 +27,6 @@ impl TcpServer {
             addr,
             max_connections,
             active_connections: Arc::new(Mutex::new(HashSet::new())),
-            expected_token,
         })
     }
 
@@ -52,7 +45,6 @@ impl TcpServer {
             let handle = handle.clone();
             let active_connections = Arc::clone(&active_connections);
             let max_connections = self.max_connections;
-            let expected_token = self.expected_token.clone();
 
             tracing::debug!(peer = %peer, "new tcp connection accepted");
 
@@ -70,7 +62,7 @@ impl TcpServer {
 
                 let result: Result<(), IpcdError> = async {
                     let ws = accept_async(stream).await?;
-                    serve_connection(ws, handle, expected_token.clone()).await
+                    serve_connection(ws, handle).await
                 }
                 .await;
 

@@ -102,7 +102,7 @@ pub(crate) fn build_daemon_core(data_dir: PathBuf) -> TestCore {
         tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
     let (socket, _app, server) = runtime.block_on(spawn_ipc_server(app));
     let core = runtime
-        .block_on(async { Client::connect(&socket, Some("test-token")).await })
+        .block_on(async { Client::connect(&socket).await })
         .expect("ipc connect")
         .into_handle();
     TestCore {
@@ -116,7 +116,7 @@ async fn spawn_ipc_server(
 ) -> (PathBuf, app::UnifsApp, tokio::task::JoinHandle<()>) {
     let n = SOCKET_COUNTER.fetch_add(1, Ordering::Relaxed);
     let socket = std::env::temp_dir().join(format!("unifs-cli-{}-{n}.sock", std::process::id()));
-    let server = Server::bind(app.handle(), socket.clone(), 64, Some("test-token".to_owned()))
+    let server = Server::bind(app.handle(), socket.clone(), 64)
         .expect("bind daemon listener");
     let handle = tokio::spawn(async move {
         let _ = server.run().await;

@@ -16,7 +16,6 @@ pub struct Server {
     socket_path: PathBuf,
     max_connections: usize,
     active_connections: Arc<Mutex<HashSet<uuid::Uuid>>>,
-    expected_token: Option<String>,
 }
 
 impl Server {
@@ -25,7 +24,6 @@ impl Server {
         listener: UnixListener,
         socket_path: PathBuf,
         max_connections: usize,
-        expected_token: Option<String>,
     ) -> Self {
         Self {
             handle,
@@ -33,7 +31,6 @@ impl Server {
             socket_path,
             max_connections,
             active_connections: Arc::new(Mutex::new(HashSet::new())),
-            expected_token,
         }
     }
 
@@ -41,11 +38,10 @@ impl Server {
         handle: CoreHandle,
         socket_path: impl Into<PathBuf>,
         max_connections: usize,
-        expected_token: Option<String>,
     ) -> Result<Self, IpcdError> {
         let socket_path = socket_path.into();
         let listener = crate::bind_listener(&socket_path)?;
-        Ok(Self::new(handle, listener, socket_path, max_connections, expected_token))
+        Ok(Self::new(handle, listener, socket_path, max_connections))
     }
 
     pub fn socket_path(&self) -> &Path {
@@ -68,7 +64,6 @@ impl Server {
             let handle = handle.clone();
             let active_connections = Arc::clone(&active_connections);
             let max_connections = self.max_connections;
-            let expected_token = self.expected_token.clone();
             let peer = socket_path.display().to_string();
 
             tracing::debug!(peer = %peer, "new unix connection accepted");
@@ -92,7 +87,7 @@ impl Server {
 
                 let result: Result<(), IpcdError> = async {
                     let ws = accept_async(stream).await?;
-                    serve_connection(ws, handle, expected_token.clone()).await
+                    serve_connection(ws, handle).await
                 }
                 .await;
 

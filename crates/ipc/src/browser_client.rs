@@ -34,7 +34,7 @@ pub struct BrowserClient {
 }
 
 impl BrowserClient {
-    pub async fn connect(url: &str, token: Option<&str>) -> Result<Self, IpcdError> {
+    pub async fn connect(url: &str) -> Result<Self, IpcdError> {
         let ws = WebSocket::new(url)
             .map_err(|e| IpcdError::Protocol(format!("failed to create websocket: {e:?}")))?;
 
@@ -80,16 +80,6 @@ impl BrowserClient {
             }
         });
 
-        // Auth handshake: send Auth envelope, then wait for Pong.
-        let auth_envelope = serialize(&WireEnvelope::new(UiToCore::Auth {
-            token: token.unwrap_or("").to_owned(),
-        }))?;
-        out_tx
-            .send(auth_envelope)
-            .await
-            .map_err(|e| IpcdError::Protocol(format!("auth send failed: {e}")))?;
-        wait_for_pong(&in_rx).await?;
-
         // Create the CoreHandle with its command/query/event channels.
         let (command_tx, command_rx) = bounded(COMMAND_CAPACITY);
         let (query_tx, query_rx) = bounded(QUERY_CAPACITY);
@@ -113,22 +103,6 @@ impl BrowserClient {
     pub fn into_handle(self) -> CoreHandle {
         self.handle
     }
-}
-
-/// Wait for a Pong reply on the inbound channel after sending Auth.
-async fn wait_for_pong(in_rx: &Receiver<String>) -> Result<(), IpcdError> {
-    while let Ok(text) = in_rx.recv().await {
-        let envelope = match deserialize_core_to_ui(&text) {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-        match envelope.body {
-            protocol::CoreToUi::Pong => return Ok(()),
-            protocol::CoreToUi::Error { message } => return Err(IpcdError::Protocol(message)),
-            _ => continue,
-        }
-    }
-    Err(IpcdError::Protocol("web socket closed during auth".to_owned()))
 }
 
 /// Bridge between the browser WebSocket and the CoreHandle channels.

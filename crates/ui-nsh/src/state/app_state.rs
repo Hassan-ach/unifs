@@ -1,7 +1,7 @@
 use nsh_core::prelude::*;
 use tracing::{info, warn};
 
-use protocol::{ErrorDto, GlobalEvent};
+use protocol::GlobalEvent;
 
 use crate::services::daemon::DaemonClient;
 use crate::services::transport::Endpoint;
@@ -41,10 +41,6 @@ impl AppState {
         self.error
     }
 
-    pub fn events(&self) -> Signal<Vec<GlobalEvent>> {
-        self.events
-    }
-
     pub fn session_epoch(&self) -> Signal<u32> {
         self.session_epoch
     }
@@ -55,14 +51,6 @@ impl AppState {
 
     pub fn clear_error(&self) {
         self.error.set(None);
-    }
-
-    pub fn set_user_error(&self, message: impl Into<String>) {
-        self.error.set(Some(message.into()));
-    }
-
-    pub fn set_structured_error(&self, error: &ErrorDto) {
-        self.error.set(Some(crate::services::protocol_ui::structured_error(error).message()));
     }
 
     pub fn connect(&self) {
@@ -77,14 +65,13 @@ impl AppState {
         });
     }
 
-    /// Connect using a user-provided endpoint and token.
-    pub fn connect_with_credentials(&self, endpoint: Endpoint, token: Option<String>) {
+    pub fn connect_to_endpoint(&self, endpoint: Endpoint) {
         let client = self.daemon_client();
         client.set_endpoint(endpoint);
         let state = self.clone();
         spawn(async move {
             state.set_connecting();
-            match client.connect_with_token(token.as_deref()).await {
+            match client.connect().await {
                 Ok(()) => state.set_connected(),
                 Err(e) => state.set_failed(e.to_string()),
             }

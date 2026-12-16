@@ -26,16 +26,6 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
     let session = session_resource(&state);
     let tab = signal(UnlockedTab::Files);
 
-    let not_connected = signal(Some(()));
-    let status_for_effect = status.clone();
-    effect(move || {
-        if status_for_effect.get().is_connected() {
-            not_connected.set(None);
-        } else {
-            not_connected.set(Some(()));
-        }
-    });
-
     let state_header = state.clone();
     let header = move || {
         view()
@@ -64,7 +54,10 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
                         false,
                         {
                             let state = state_header.clone();
-                            move || state.connect()
+                            move || {
+                                state.clear_error();
+                                state.connect();
+                            }
                         },
                         text("Reconnect"),
                     )),
@@ -73,29 +66,55 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
     };
 
     let state_body = state.clone();
-  view()
+    let state_dialog = state.clone();
+    view()
         .flex_1()
         .flex_col()
         .bg(move || theme().background)
         .text_color(move || theme().foreground)
         .child(header())
-        .when_some(session.error(), |this, message| this.child(error_banner(message)))
-        .when_some(session.get(), |this, report| match report.state {
-            SessionState::NoVault => this.child(vault_create(
-                crate::components::vault_create::VaultCreateProps { state: state_body.clone() },
-            )),
-            SessionState::Locked => this.child(vault_unlock(
-                crate::components::vault_unlock::VaultUnlockProps { state: state_body.clone() },
-            )),
-            SessionState::Unlocked => this.child(unlocked_shell(state_body.clone(), tab)),
-        })
-        .when_some(not_connected.get(), |this, _: ()| {
-            this.child(connection_dialog(
-                crate::components::connection_dialog::ConnectionDialogProps {
-                    state: state.clone(),
-                },
-            ))
-        })
+        .child(when(
+            move || status.get().is_connected(),
+            move || {
+                view()
+                    .flex_1()
+                    .flex_col()
+                    .when_some(session.error(), |this, message| this.child(error_banner(message)))
+                    .when_some(session.get(), |this, report| match report.state {
+                        SessionState::NoVault => this.child(vault_create(
+                            crate::components::vault_create::VaultCreateProps {
+                                state: state_body.clone(),
+                            },
+                        )),
+                        SessionState::Locked => this.child(vault_unlock(
+                            crate::components::vault_unlock::VaultUnlockProps {
+                                state: state_body.clone(),
+                            },
+                        )),
+                        SessionState::Unlocked => {
+                            this.child(unlocked_shell(state_body.clone(), tab))
+                        }
+                    })
+                    .child(when(
+                        move || session.get().is_none() && session.error().is_none(),
+                        move || {
+                            view().flex_1().items_center().justify_center().child(
+                                text("Loading session…")
+                                    .text_sm()
+                                    .text_color(move || theme().muted_foreground),
+                            )
+                        },
+                    ))
+            },
+        ))
+        .child(when(
+            move || !status.get().is_connected(),
+            move || {
+                connection_dialog(crate::components::connection_dialog::ConnectionDialogProps {
+                    state: state_dialog.clone(),
+                })
+            },
+        ))
 }
 
 fn unlocked_shell(state: AppState, tab: Signal<UnlockedTab>) -> impl IntoElement {
@@ -116,34 +135,35 @@ fn unlocked_shell(state: AppState, tab: Signal<UnlockedTab>) -> impl IntoElement
                 .child(tab_button(tab, UnlockedTab::Settings, "Settings"))
                 .child(tab_button(tab, UnlockedTab::Operations, "Operations")),
         )
-        .child(
-            view()
-                .flex_1()
-                .child(when(
-                    move || tab.get() == UnlockedTab::Files,
-                    move || {
-                        file_browser(crate::components::file_browser::FileBrowserProps {
-                            state: state_files.clone(),
-                        })
-                    },
-                ))
-                .child(when(
-                    move || tab.get() == UnlockedTab::Settings,
-                    move || {
-                        settings(crate::components::settings::SettingsProps {
-                            state: state_settings.clone(),
-                        })
-                    },
-                ))
-                .child(when(
-                    move || tab.get() == UnlockedTab::Operations,
-                    move || {
-                        operations(crate::components::operations::OperationsProps {
-                            state: state_operations.clone(),
-                        })
-                    },
-                )),
-        )
+        .child(unlocked_tab_content(tab, state_files, state_settings, state_operations))
+}
+
+fn unlocked_tab_content(
+    tab: Signal<UnlockedTab>,
+    state_files: AppState,
+    state_settings: AppState,
+    state_operations: AppState,
+) -> impl IntoElement {
+    view().flex_1().child(when(
+        move || tab.get() == UnlockedTab::Files,
+        move || {
+            file_browser(crate::components::file_browser::FileBrowserProps {
+                state: state_files.clone(),
+            })
+        },
+    )).child(when(
+        move || tab.get() == UnlockedTab::Settings,
+        move || {
+            settings(crate::components::settings::SettingsProps { state: state_settings.clone() })
+        },
+    )).child(when(
+        move || tab.get() == UnlockedTab::Operations,
+        move || {
+            operations(crate::components::operations::OperationsProps {
+                state: state_operations.clone(),
+            })
+        },
+    ))
 }
 
 fn tab_button(tab: Signal<UnlockedTab>, target: UnlockedTab, label: &'static str) -> impl IntoElement {

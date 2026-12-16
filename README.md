@@ -71,10 +71,6 @@ cargo run -p ui-cli           # CLI (unifs-cli)
 persistent SQLite database at `<data>/unifs_dir>/unifs.sqlite`. Vault and
 session state survive restarts.
 
-A daemon auth token is required. If `--token` / `UNIFS_DAEMON_TOKEN` is not set,
-`unifsd` generates a random token and prints it to stderr on startup. The CLI
-must present the same token over IPC.
-
 Without Google Drive credentials the daemon still starts, but connecting an
 account reports that Google Drive is not configured.
 
@@ -82,7 +78,6 @@ account reports that Google Drive is not configured.
 
 - `--socket <PATH>` — socket file (default `$XDG_RUNTIME_DIR/unifs.sock`, or `UNIFS_SOCKET`)
 - `--data-dir <PATH>` — data directory (default OS data dir, or `UNIFS_DATA_DIR`)
-- `--daemon-token <TOKEN>` — auth token, or set `UNIFS_DAEMON_TOKEN` when the flag is omitted
 
 Configuration and data directories belong to `unifsd`. The CLI only talks to the daemon socket.
 

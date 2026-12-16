@@ -56,18 +56,18 @@ pub async fn open_websocket(
 }
 
 impl Client {
-    pub async fn connect(socket: impl AsRef<Path>, token: Option<&str>) -> Result<Self, IpcdError> {
+    pub async fn connect(socket: impl AsRef<Path>) -> Result<Self, IpcdError> {
         let ws = open_websocket(socket).await?;
-        Self::post_connect(ws, token).await
+        Self::post_connect(ws).await
     }
 
     /// Connect to the daemon over a TCP WebSocket listener (e.g. `127.0.0.1:PORT`).
     /// Used when the daemon is reached via a network socket rather than a Unix domain socket.
-    pub async fn connect_tcp(addr: SocketAddr, token: Option<&str>) -> Result<Self, IpcdError> {
+    pub async fn connect_tcp(addr: SocketAddr) -> Result<Self, IpcdError> {
         let stream = TcpStream::connect(addr).await?;
         let request = format!("ws://{}", addr).into_client_request()?;
         let (ws, _) = client_async(request, stream).await?;
-        Self::post_connect(ws, token).await
+        Self::post_connect(ws).await
     }
 
     pub fn handle(&self) -> &CoreHandle {
@@ -78,20 +78,11 @@ impl Client {
         self.handle
     }
 
-    /// Perform the auth handshake and start the bridge over an already-established
-    /// WebSocket stream. Works for both Unix-socket and TCP WebSocket transports.
-    async fn post_connect<S>(ws: WebSocketStream<S>, token: Option<&str>) -> Result<Self, IpcdError>
+    async fn post_connect<S>(ws: WebSocketStream<S>) -> Result<Self, IpcdError>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let (mut ws_tx, mut ws_rx) = ws.split();
-
-        let auth_token = token.unwrap_or("");
-        let outbound =
-            serialize(&WireEnvelope::new(UiToCore::Auth { token: auth_token.to_owned() }))?;
-        ws_tx.send(Message::Text(outbound)).await?;
-        wait_for_pong(&mut ws_rx).await?;
-
+        let (ws_tx, ws_rx) = ws.split();
         let handle = start_bridge(ws_tx, ws_rx);
         Ok(Self { handle })
     }
@@ -258,24 +249,3 @@ fn deliver_query_reply(sender: QueryReplySender, reply: QueryReply) {
     }
 }
 
-async fn wait_for_pong<S>(ws_rx: &mut WsReceiver<S>) -> Result<(), IpcdError>
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send,
-{
-    loop {
-        match ws_rx.next().await {
-            Some(Ok(Message::Text(text))) => {
-                let envelope = deserialize_core_to_ui(&text)?;
-                match envelope.body {
-                    CoreToUi::Pong => return Ok(()),
-                    CoreToUi::Error { message } => return Err(IpcdError::Protocol(message)),
-                    _ => {}
-                }
-            }
-            Some(Ok(Message::Close(_))) => return Err(IpcdError::ClientDisconnected),
-            Some(Err(e)) => return Err(IpcdError::WebSocket(e.to_string())),
-            None => return Err(IpcdError::ClientDisconnected),
-            _ => {}
-        }
-    }
-}

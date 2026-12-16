@@ -7,26 +7,6 @@ use tokio::sync::Mutex;
 use crate::error::IpcdError;
 
 #[test]
-fn constant_time_eq_returns_true_for_equal_strings() {
-    assert!(constant_time_eq("hello", "hello"));
-    assert!(constant_time_eq("", ""));
-    assert!(constant_time_eq("a", "a"));
-}
-
-#[test]
-fn constant_time_eq_returns_false_for_different_strings() {
-    assert!(!constant_time_eq("hello", "world"));
-    assert!(!constant_time_eq("abc", "abd"));
-}
-
-#[test]
-fn constant_time_eq_returns_false_for_different_lengths() {
-    assert!(!constant_time_eq("hello", "helloo"));
-    assert!(!constant_time_eq("", "a"));
-    assert!(!constant_time_eq("a", ""));
-}
-
-#[test]
 fn protocol_error_client_messages_match_variants() {
     assert_eq!(
         IpcdError::Protocol("command bus full".to_owned()).client_message(),

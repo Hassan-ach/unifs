@@ -10,18 +10,8 @@ pub(crate) struct Cli {
     #[arg(long, global = true, env = "UNIFS_SOCKET", help = "Daemon socket path")]
     pub(crate) socket: Option<std::path::PathBuf>,
 
-    #[arg(long, global = true, help = "Daemon auth token")]
-    pub(crate) daemon_token: Option<String>,
-
     #[command(subcommand)]
     pub(crate) command: Option<Commands>,
-}
-
-pub(crate) fn resolve_daemon_token(
-    flag: &Option<String>,
-    read_env: impl FnOnce() -> Option<String>,
-) -> Option<String> {
-    flag.clone().or_else(read_env)
 }
 
 impl Cli {
@@ -29,9 +19,6 @@ impl Cli {
         self.socket.clone().unwrap_or_else(default_socket)
     }
 
-    pub(crate) fn resolved_daemon_token(&self) -> Option<String> {
-        resolve_daemon_token(&self.daemon_token, || std::env::var("UNIFS_DAEMON_TOKEN").ok())
-    }
 }
 
 #[derive(clap::Subcommand, Debug)]

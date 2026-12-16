@@ -59,9 +59,7 @@ use upload_files::handle as handle_upload_files;
 
 pub fn run_cli(cli: Cli) -> Result<(), String> {
     let socket = cli.daemon_socket();
-    let token = cli.resolved_daemon_token();
-    let token_ref = token.as_deref();
-    let core = connect_daemon(&socket, token_ref)?;
+    let core = connect_daemon(&socket)?;
 
     if let Some(command) = cli.command {
         run_subcommand(&core, command)?;
@@ -70,13 +68,13 @@ pub fn run_cli(cli: Cli) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn connect_daemon(socket: &Path, token: Option<&str>) -> Result<CoreHandle, String> {
+pub(crate) fn connect_daemon(socket: &Path) -> Result<CoreHandle, String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|e| format!("failed to start async runtime: {e}"))?;
     runtime
-        .block_on(Client::connect(socket, token))
+        .block_on(Client::connect(socket))
         .map(|client| client.into_handle())
         .map_err(|err| daemon_connect_error_message(socket, &err))
 }
@@ -84,12 +82,6 @@ pub(crate) fn connect_daemon(socket: &Path, token: Option<&str>) -> Result<CoreH
 pub(crate) fn daemon_connect_error_message(socket: &Path, err: &IpcdError) -> String {
     let detail = err.client_message();
     let display = socket.display();
-    if matches!(err, IpcdError::Protocol(msg) if msg.contains("authentication failed")) {
-        return format!(
-            "daemon at {display} rejected authentication ({detail})\n\
-             Check --daemon-token or UNIFS_DAEMON_TOKEN matches the running unifsd token."
-        );
-    }
     if matches!(err, IpcdError::Io(_) | IpcdError::WebSocket(_)) {
         return format!(
             "could not connect to daemon at {display} ({detail})\n\
