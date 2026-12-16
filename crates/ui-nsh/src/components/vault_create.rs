@@ -5,7 +5,9 @@ use types::{EncryptionMode, ProviderId};
 
 use crate::services::protocol_ui::{await_terminal_command, run_query, user_facing_error};
 use crate::state::AppState;
-use crate::ui::{button as ui_button, error_banner, password_input, ButtonSize, ButtonVariant};
+use crate::ui::{
+    button as ui_button, error_banner, password_input, theme, ButtonSize, ButtonVariant,
+};
 
 pub struct VaultCreateProps {
     pub state: AppState,
@@ -52,9 +54,6 @@ pub fn vault_create(props: VaultCreateProps) -> View {
     });
 
     let connect_gdrive = {
-        let error = error;
-        let connect_busy = connect_busy;
-        let storage_ready = storage_ready;
         move |state: AppState| {
             let client = state.daemon_client();
             error.set(None);
@@ -86,8 +85,6 @@ pub fn vault_create(props: VaultCreateProps) -> View {
     };
 
     let on_create = {
-        let error = error;
-        let busy = busy;
         move |state: AppState| {
             let p = password.get();
             let c = confirm.get();
@@ -101,11 +98,8 @@ pub fn vault_create(props: VaultCreateProps) -> View {
                 return;
             }
             let client = state.daemon_client();
-            let mode = if encryption.get() {
-                EncryptionMode::Encrypted
-            } else {
-                EncryptionMode::Plain
-            };
+            let mode =
+                if encryption.get() { EncryptionMode::Encrypted } else { EncryptionMode::Plain };
             busy.set(true);
             spawn(async move {
                 let command = Command::CreateVault {
@@ -140,98 +134,92 @@ pub fn vault_create(props: VaultCreateProps) -> View {
         .gap_4()
         .w(px(360.0))
         .p_6()
-        .bg(move || nsh_base::theme().card)
-        .rounded(move || nsh_base::theme().radius)
+        .bg(move || theme().card)
+        .rounded(move || theme().radius)
         .border_1()
-        .border_color(move || nsh_base::theme().border)
+        .border_color(move || theme().border)
         .when_some(list_error.get(), |this, message| this.child(error_banner(message)))
-        .child(when(
-            move || !storage_ready.get(),
-            {
-                let state = state.clone();
-                move || {
-                    view()
-                        .flex_col()
-                        .gap_3()
-                        .child(
-                            text("Step 1 — Connect storage")
+        .child(when(move || !storage_ready.get(), {
+            let state = state.clone();
+            move || {
+                view()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        text("Step 1 — Connect storage")
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || theme().foreground),
+                    )
+                    .child(
+                        text("Connect Google Drive so Unifs has cloud storage for your vault.")
+                            .text_sm()
+                            .text_color(move || theme().muted_foreground),
+                    )
+                    .when_some(error.get(), |this, message| this.child(error_banner(message)))
+                    .child(ui_button(
+                        ButtonVariant::Primary,
+                        ButtonSize::Medium,
+                        move || connect_busy.get(),
+                        {
+                            let state = state.clone();
+                            move || connect_gdrive(state.clone())
+                        },
+                        text("Connect Google Drive"),
+                    ))
+            }
+        }))
+        .child(when(move || storage_ready.get(), {
+            let state = state.clone();
+            move || {
+                view()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        text("Step 2 — Choose a vault password")
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || theme().foreground),
+                    )
+                    .child(password_input(crate::ui::PasswordInputProps {
+                        label: "Password".to_owned(),
+                        placeholder: "Enter password".to_owned(),
+                        value: password,
+                        confirm: true,
+                        confirm_value: confirm,
+                    }))
+                    .child(
+                        text("Encryption default for new files")
+                            .text_sm()
+                            .text_color(move || theme().muted_foreground),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .gap_2()
+                            .child(encryption_toggle(true, "Encrypted", encryption))
+                            .child(encryption_toggle(false, "Plain", encryption)),
+                    )
+                    .when_some(error.get(), |this, message| this.child(error_banner(message)))
+                    .when_some(busy.get().then_some(()), |this, _| {
+                        this.child(
+                            text("Creating vault…")
                                 .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || nsh_base::theme().foreground),
+                                .text_color(move || theme().muted_foreground),
                         )
-                        .child(
-                            text("Connect Google Drive so Unifs has cloud storage for your vault.")
-                                .text_sm()
-                                .text_color(move || nsh_base::theme().muted_foreground),
-                        )
-                        .when_some(error.get(), |this, message| this.child(error_banner(message)))
-                        .child(ui_button(
-                            ButtonVariant::Primary,
-                            ButtonSize::Medium,
-                            move || connect_busy.get(),
-                            {
-                                let state = state.clone();
-                                move || connect_gdrive(state.clone())
-                            },
-                            text("Connect Google Drive"),
-                        ))
-                }
-            },
-        ))
-        .child(when(
-            move || storage_ready.get(),
-            {
-                let state = state.clone();
-                move || {
-                    view()
-                        .flex_col()
-                        .gap_4()
-                        .child(
-                            text("Step 2 — Choose a vault password")
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || nsh_base::theme().foreground),
-                        )
-                        .child(password_input(crate::ui::PasswordInputProps {
-                            label: "Password".to_owned(),
-                            placeholder: "Enter password".to_owned(),
-                            value: password,
-                            confirm: true,
-                            confirm_value: confirm,
-                        }))
-                        .child(
-                            text("Encryption default for new files")
-                                .text_sm()
-                                .text_color(move || nsh_base::theme().muted_foreground),
-                        )
-                        .child(
-                            view()
-                                .flex_row()
-                                .gap_2()
-                                .child(encryption_toggle(true, "Encrypted", encryption))
-                                .child(encryption_toggle(false, "Plain", encryption)),
-                        )
-                        .when_some(error.get(), |this, message| this.child(error_banner(message)))
-                        .when_some(busy.get().then_some(()), |this, _| {
-                            this.child(
-                                text("Creating vault…")
-                                    .text_sm()
-                                    .text_color(move || nsh_base::theme().muted_foreground),
-                            )
-                        })
-                        .child(ui_button(
-                            ButtonVariant::Primary,
-                            ButtonSize::Medium,
-                            move || busy.get(),
-                            {
-                                let state = state.clone();
-                                move || on_create(state.clone())
-                            },
-                            text("Create Vault"),
-                        ))
-                }
-            },
-        ))
+                    })
+                    .child(ui_button(
+                        ButtonVariant::Primary,
+                        ButtonSize::Medium,
+                        move || busy.get(),
+                        {
+                            let state = state.clone();
+                            move || on_create(state.clone())
+                        },
+                        text("Create Vault"),
+                    ))
+            }
+        }))
 }
 
 fn encryption_toggle(
@@ -244,23 +232,14 @@ fn encryption_toggle(
         ButtonSize::Medium,
         || false,
         move || selected.set(encrypted),
-        view()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .child(text(label).text_sm())
-            .child(
-                view()
-                    .w(px(16.0))
-                    .h(px(16.0))
-                    .rounded_full()
-                    .bg(move || {
-                        if selected.get() == encrypted {
-                            nsh_base::theme().primary
-                        } else {
-                            nsh_base::theme().border
-                        }
-                    }),
-            ),
+        view().flex_row().items_center().gap_2().child(text(label).text_sm()).child(
+            view().w(px(16.0)).h(px(16.0)).rounded_full().bg(move || {
+                if selected.get() == encrypted {
+                    theme().primary
+                } else {
+                    theme().border
+                }
+            }),
+        ),
     )
 }

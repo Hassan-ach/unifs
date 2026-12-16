@@ -1,9 +1,10 @@
 use nsh_core::prelude::*;
 use tracing::{info, warn};
 
-use protocol::{GlobalEvent, SessionStateReport};
+use protocol::{GlobalEvent, OperationKind, Progress, SessionStateReport};
 
-use crate::services::daemon::DaemonClient;
+use crate::services::connect_message;
+use crate::services::daemon::{DaemonClient, DaemonError};
 
 const EVENT_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(200);
 const MAX_EVENTS: usize = 50;
@@ -16,10 +17,17 @@ pub struct AppState {
     events: Signal<Vec<GlobalEvent>>,
     session_epoch: Signal<u32>,
     operations_epoch: Signal<u32>,
+    listing_epoch: Signal<u32>,
     status_line: Signal<Option<String>>,
     session_report: Signal<Option<SessionStateReport>>,
     session_error: Signal<Option<String>>,
     session_loading: Signal<bool>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl AppState {
@@ -31,6 +39,7 @@ impl AppState {
             events: signal(Vec::new()),
             session_epoch: signal(0),
             operations_epoch: signal(0),
+            listing_epoch: signal(0),
             status_line: signal(None),
             session_report: signal(None),
             session_error: signal(None),
@@ -56,6 +65,10 @@ impl AppState {
 
     pub fn operations_epoch(&self) -> Signal<u32> {
         self.operations_epoch
+    }
+
+    pub fn listing_epoch(&self) -> Signal<u32> {
+        self.listing_epoch
     }
 
     pub fn status_line(&self) -> Signal<Option<String>> {
@@ -116,6 +129,10 @@ impl AppState {
         self.operations_epoch.update(|epoch| *epoch += 1);
     }
 
+    pub fn bump_listing(&self) {
+        self.listing_epoch.update(|epoch| *epoch += 1);
+    }
+
     pub fn clear_error(&self) {
         self.error.set(None);
     }
@@ -127,7 +144,9 @@ impl AppState {
             state.set_connecting();
             match client.connect().await {
                 Ok(()) => state.set_connected(),
-                Err(e) => state.set_failed(crate::services::connect_message::for_daemon_connect(&e)),
+                Err(e) => {
+                    state.set_failed(crate::services::connect_message::for_daemon_connect(&e))
+                }
             }
         });
     }
@@ -139,7 +158,9 @@ impl AppState {
             state.set_connecting();
             match client.reconnect().await {
                 Ok(()) => state.set_connected(),
-                Err(e) => state.set_failed(crate::services::connect_message::for_daemon_connect(&e)),
+                Err(e) => {
+                    state.set_failed(crate::services::connect_message::for_daemon_connect(&e))
+                }
             }
         });
     }
@@ -150,27 +171,48 @@ impl AppState {
         let status_line = self.status_line;
         let state = self.clone();
         set_interval(EVENT_POLL_INTERVAL, move || {
-            if let Ok(Some(event)) = client.try_next_event() {
-                let summary = crate::services::protocol_ui::global_event_summary(&event);
-                status_line.set(Some(summary));
-                let refresh_session = matches!(
-                    event,
-                    GlobalEvent::VaultUnlocked(_) | GlobalEvent::VaultLocked
-                );
-                let refresh_operations =
-                    matches!(event, GlobalEvent::OperationProgress(_));
-                events.update(|list| {
-                    list.push(event);
-                    if list.len() > MAX_EVENTS {
-                        list.remove(0);
+            let mut refresh_session = false;
+            let mut refresh_operations = false;
+            let mut refresh_listing = false;
+            for _ in 0..MAX_EVENTS {
+                match client.try_next_event() {
+                    Ok(Some(event)) => {
+                        status_line
+                            .set(Some(crate::services::protocol_ui::global_event_summary(&event)));
+                        refresh_session |= matches!(
+                            event,
+                            GlobalEvent::VaultUnlocked(_)
+                                | GlobalEvent::VaultLocked
+                                | GlobalEvent::AccountStatusChanged(_)
+                                | GlobalEvent::RecoveryStatusChanged(_)
+                        );
+                        refresh_operations |= matches!(event, GlobalEvent::OperationProgress(_));
+                        refresh_listing |= listing_should_reload(&event);
+                        events.update(|list| {
+                            list.push(event);
+                            if list.len() > MAX_EVENTS {
+                                list.remove(0);
+                            }
+                        });
                     }
-                });
-                if refresh_session {
-                    state.bump_session();
+                    Ok(None) => break,
+                    Err(DaemonError::NotConnected) => break,
+                    Err(error) => {
+                        if state.connection_status.get().is_connected() {
+                            state.set_failed(connect_message::for_daemon_connect(&error));
+                        }
+                        break;
+                    }
                 }
-                if refresh_operations {
-                    state.bump_operations();
-                }
+            }
+            if refresh_session {
+                state.bump_session();
+            }
+            if refresh_operations {
+                state.bump_operations();
+            }
+            if refresh_listing {
+                state.bump_listing();
             }
         });
     }
@@ -203,6 +245,27 @@ pub enum ConnectionStatus {
     Failed(String),
 }
 
+fn listing_should_reload(event: &GlobalEvent) -> bool {
+    match event {
+        GlobalEvent::FileFlagged(_) | GlobalEvent::SyncStateChanged(_) => true,
+        GlobalEvent::OperationProgress(progress) => {
+            matches!(
+                progress.kind,
+                OperationKind::UploadFiles
+                    | OperationKind::CreateFolder
+                    | OperationKind::Rename
+                    | OperationKind::Move
+                    | OperationKind::Delete
+            ) && progress_is_complete(&progress.progress)
+        }
+        _ => false,
+    }
+}
+
+fn progress_is_complete(progress: &Progress) -> bool {
+    progress.total.is_some_and(|total| progress.completed >= total)
+}
+
 impl ConnectionStatus {
     pub fn label(&self) -> &'static str {
         match self {
@@ -215,5 +278,41 @@ impl ConnectionStatus {
 
     pub fn is_connected(&self) -> bool {
         matches!(self, ConnectionStatus::Connected)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use protocol::{OperationProgress, ProgressUnit, SyncState, SyncStateChanged};
+    use types::RequestId;
+    use uuid::Uuid;
+
+    fn folder_progress(completed: u64, total: Option<u64>) -> GlobalEvent {
+        GlobalEvent::OperationProgress(OperationProgress {
+            request_id: RequestId::from_uuid(Uuid::nil()),
+            kind: OperationKind::CreateFolder,
+            progress: Progress { completed, total, unit: ProgressUnit::Steps },
+        })
+    }
+
+    #[test]
+    fn listing_reloads_when_a_file_mutation_finishes() {
+        assert!(listing_should_reload(&folder_progress(1, Some(1))));
+    }
+
+    #[test]
+    fn listing_ignores_in_flight_file_mutations() {
+        assert!(!listing_should_reload(&folder_progress(0, Some(1))));
+        assert!(!listing_should_reload(&GlobalEvent::VaultLocked));
+    }
+
+    #[test]
+    fn listing_reloads_when_sync_state_changes() {
+        assert!(listing_should_reload(&GlobalEvent::SyncStateChanged(SyncStateChanged {
+            state: SyncState::Idle,
+            last_synced_revision: None,
+            pending_local_changes: 0,
+        })));
     }
 }

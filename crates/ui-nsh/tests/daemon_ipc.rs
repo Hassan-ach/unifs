@@ -34,16 +34,15 @@ async fn run_query_session_state_via_daemon_client_helpers() {
     client.set_endpoint(ui_nsh::services::transport::Endpoint::Unix(socket.clone()));
     client.connect().await.expect("connect");
 
-    let report = ui_nsh::services::protocol_ui::run_query(
-        &client,
-        Query::GetSessionState,
-        |result| match result {
-            QueryResult::SessionState(report) => Ok(report),
-            _ => Err("unexpected reply".to_owned()),
-        },
-    )
-    .await
-    .expect("session state");
+    let report =
+        ui_nsh::services::protocol_ui::run_query(&client, Query::GetSessionState, |result| {
+            match result {
+                QueryResult::SessionState(report) => Ok(report),
+                _ => Err("unexpected reply".to_owned()),
+            }
+        })
+        .await
+        .expect("session state");
     assert_eq!(report.state, SessionState::NoVault);
 
     server.abort();

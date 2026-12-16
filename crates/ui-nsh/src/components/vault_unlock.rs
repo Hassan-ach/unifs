@@ -4,7 +4,9 @@ use protocol::{Command, RequestEvent, SecretString};
 
 use crate::services::protocol_ui::{await_terminal_command, user_facing_error};
 use crate::state::AppState;
-use crate::ui::{button as ui_button, error_banner, password_input, ButtonSize, ButtonVariant};
+use crate::ui::{
+    button as ui_button, error_banner, password_input, theme, ButtonSize, ButtonVariant,
+};
 
 pub struct VaultUnlockProps {
     pub state: AppState,
@@ -57,8 +59,6 @@ pub fn vault_unlock(props: VaultUnlockProps) -> View {
 
     let on_recovery_unlock = {
         let state = state.clone();
-        let error = error;
-        let busy = busy;
         move || {
             let key = recovery_key.get();
             let new_password = recovery_new_password.get();
@@ -103,10 +103,10 @@ pub fn vault_unlock(props: VaultUnlockProps) -> View {
         .gap_4()
         .w(px(360.0))
         .p_6()
-        .bg(move || nsh_base::theme().card)
-        .rounded(move || nsh_base::theme().radius)
+        .bg(move || theme().card)
+        .rounded(move || theme().radius)
         .border_1()
-        .border_color(move || nsh_base::theme().border)
+        .border_color(move || theme().border)
         .child(password_input(crate::ui::PasswordInputProps {
             label: "Password".to_owned(),
             placeholder: "Enter password".to_owned(),
@@ -114,14 +114,10 @@ pub fn vault_unlock(props: VaultUnlockProps) -> View {
             confirm: false,
             confirm_value: unused_confirm,
         }))
-                .when_some(error.get(), |this, message| this.child(error_banner(message)))
-                .when_some(busy.get().then_some(()), |this, _| {
-                    this.child(
-                        text("Unlocking…")
-                            .text_sm()
-                            .text_color(move || nsh_base::theme().muted_foreground),
-                    )
-                })
+        .when_some(error.get(), |this, message| this.child(error_banner(message)))
+        .when_some(busy.get().then_some(()), |this, _| {
+            this.child(text("Unlocking…").text_sm().text_color(move || theme().muted_foreground))
+        })
         .child(ui_button(
             ButtonVariant::Primary,
             ButtonSize::Medium,
@@ -135,12 +131,12 @@ pub fn vault_unlock(props: VaultUnlockProps) -> View {
                 .gap_3()
                 .pt_2()
                 .border_t_1()
-                .border_color(move || nsh_base::theme().border)
+                .border_color(move || theme().border)
                 .child(
                     text("UnlockWithRecoveryKey")
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || nsh_base::theme().foreground),
+                        .text_color(move || theme().foreground),
                 )
                 .child(password_input(crate::ui::PasswordInputProps {
                     label: "Recovery key".to_owned(),

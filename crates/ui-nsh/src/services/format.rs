@@ -6,10 +6,11 @@ pub fn format_bytes(bytes: u64) -> String {
         size /= 1024.0;
         unit_idx += 1;
     }
+    let unit = UNITS.get(unit_idx).copied().unwrap_or("B");
     if unit_idx == 0 {
-        format!("{} {}", size as u64, UNITS[unit_idx])
+        format!("{} {unit}", size as u64)
     } else {
-        format!("{:.1} {}", size, UNITS[unit_idx])
+        format!("{size:.1} {unit}")
     }
 }
 

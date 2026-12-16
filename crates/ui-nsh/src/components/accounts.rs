@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use nsh_base::theme;
+use crate::ui::theme;
 use nsh_core::element::desktop::MenuItem;
 use nsh_core::prelude::*;
 use protocol::{AccountSummary, AccountUsage, Command, Query, QueryResult, RequestEvent};
@@ -33,16 +33,18 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
         Rc::new(move || {
             let client = state.daemon_client();
             spawn(async move {
-                let accounts_result = run_query(&client, Query::ListAccounts, |result| match result {
-                    QueryResult::Accounts(accounts) => Ok(accounts.accounts),
-                    _ => Err("unexpected accounts reply".to_owned()),
-                })
-                .await;
-                let stats_result = run_query(&client, Query::GetStorageStats, |result| match result {
-                    QueryResult::StorageStats(stats) => Ok(stats.accounts),
-                    _ => Err("unexpected storage stats reply".to_owned()),
-                })
-                .await;
+                let accounts_result =
+                    run_query(&client, Query::ListAccounts, |result| match result {
+                        QueryResult::Accounts(accounts) => Ok(accounts.accounts),
+                        _ => Err("unexpected accounts reply".to_owned()),
+                    })
+                    .await;
+                let stats_result =
+                    run_query(&client, Query::GetStorageStats, |result| match result {
+                        QueryResult::StorageStats(stats) => Ok(stats.accounts),
+                        _ => Err("unexpected storage stats reply".to_owned()),
+                    })
+                    .await;
                 loaded.set(true);
                 match accounts_result {
                     Ok(accounts) => {
@@ -51,13 +53,17 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
                     }
                     Err(message) => load_error.set(Some(message)),
                 }
-                if let Ok(usages) = stats_result {
-                    usage_by_account.set(
-                        usages
-                            .into_iter()
-                            .map(|usage| (usage.account_id, usage))
-                            .collect(),
-                    );
+                match stats_result {
+                    Ok(usages) => {
+                        usage_by_account.set(
+                            usages.into_iter().map(|usage| (usage.account_id, usage)).collect(),
+                        );
+                    }
+                    Err(message) => {
+                        if load_error.get().is_none() {
+                            load_error.set(Some(message));
+                        }
+                    }
                 }
             });
         })
@@ -106,7 +112,9 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
                     Ok(RequestEvent::Failed(error)) => {
                         local_error.set(Some(user_facing_error(&error)));
                     }
-                    Ok(_) => local_error.set(Some("Unexpected connect-account response".to_owned())),
+                    Ok(_) => {
+                        local_error.set(Some("Unexpected connect-account response".to_owned()))
+                    }
                     Err(message) => local_error.set(Some(message)),
                 }
             });
@@ -157,41 +165,22 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
         view()
             .flex_col()
             .gap_4()
-            .child(
-                view()
-                    .flex_row()
-                    .gap_2()
-                    .child(ui_button(
-                        ButtonVariant::Primary,
-                        ButtonSize::Medium,
-                        move || busy.get(),
-                        {
-                            let state = state.clone();
-                            let connect_gdrive = connect_gdrive.clone();
-                            move || connect_gdrive(state.clone())
-                        },
-                        text("Connect Google Drive"),
-                    ))
-                    .child(ui_button(
-                        ButtonVariant::Secondary,
-                        ButtonSize::Medium,
-                        || false,
-                        {
-                            let reload_accounts = reload_accounts.clone();
-                            move || reload_accounts()
-                        },
-                        text("Refresh"),
-                    )),
-            )
+            .child(view().flex_row().gap_2().child(ui_button(
+                ButtonVariant::Primary,
+                ButtonSize::Medium,
+                move || busy.get(),
+                {
+                    let state = state.clone();
+                    let connect_gdrive = connect_gdrive.clone();
+                    move || connect_gdrive(state.clone())
+                },
+                text("Connect Google Drive"),
+            )))
             .child(error_notice(local_error))
             .child(error_notice(load_error))
             .child(when(
                 move || !loaded.get(),
-                || {
-                    text("Loading accounts…")
-                        .text_sm()
-                        .text_color(move || theme().muted_foreground)
-                },
+                || text("Loading accounts…").text_sm().text_color(move || theme().muted_foreground),
             ))
             .child(when(
                 move || loaded.get() && account_list.get().is_empty(),
@@ -213,7 +202,6 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
                 },
                 |account| account.account_id,
                 {
-                    let usage_by_account = usage_by_account;
                     let disconnect_account = disconnect_account.clone();
                     let remove_account = remove_account.clone();
                     move |account, _index| {
@@ -248,17 +236,9 @@ fn account_menu_items(
         let mut items = Vec::new();
         if !is_master {
             let disconnect = disconnect.clone();
-            items.push(menu_item(
-                "Disconnect",
-                false,
-                Rc::new(move || disconnect(account_id)),
-            ));
+            items.push(menu_item("Disconnect", false, Rc::new(move || disconnect(account_id))));
             let remove = remove.clone();
-            items.push(menu_item(
-                "Remove from vault",
-                true,
-                Rc::new(move || remove(account_id)),
-            ));
+            items.push(menu_item("Remove from vault", true, Rc::new(move || remove(account_id))));
         } else {
             items.push(MenuItem::new("Master account").disabled(true));
         }
