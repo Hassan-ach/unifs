@@ -1,6 +1,6 @@
 use protocol::{
-    CommandHandle, ErrorDto, OperationKind, OperationState, Query, QueryReply, QueryResult,
-    RequestEvent,
+    CommandHandle, ErrorDto, GlobalEvent, OperationKind, OperationState, Query, QueryReply,
+    QueryResult, RequestEvent, SyncState,
 };
 use types::{ErrorKind, NodeId};
 use uuid::Uuid;
@@ -92,6 +92,37 @@ pub async fn await_terminal_command(handle: &CommandHandle) -> Result<RequestEve
     }
 }
 
+pub fn global_event_summary(event: &GlobalEvent) -> String {
+    match event {
+        GlobalEvent::SyncStateChanged(changed) => {
+            format!("Sync: {}", sync_state_label(changed.state))
+        }
+        GlobalEvent::AccountStatusChanged(changed) => {
+            format!("Account {:?}: {:?}", changed.status, changed.role)
+        }
+        GlobalEvent::FileFlagged(flagged) => format!("File flagged: {:?}", flagged.reason),
+        GlobalEvent::RecoveryStatusChanged(changed) => {
+            format!("Recovery {}/{}", changed.copies_present, changed.copies_total)
+        }
+        GlobalEvent::VaultLocked => "Vault locked".to_owned(),
+        GlobalEvent::VaultUnlocked(_) => "Vault unlocked".to_owned(),
+        GlobalEvent::OperationProgress(progress) => {
+            format!("{} in progress", operation_kind_label(progress.kind))
+        }
+    }
+}
+
+pub fn sync_state_label(state: SyncState) -> &'static str {
+    match state {
+        SyncState::Idle => "Idle",
+        SyncState::Polling => "Polling",
+        SyncState::Committing => "Committing",
+        SyncState::PausedForRotation => "Paused for rotation",
+        SyncState::Offline => "Offline",
+        SyncState::Conflict => "Conflict",
+    }
+}
+
 pub async fn run_query<T, F>(
     client: &DaemonClient,
     query: Query,
@@ -111,7 +142,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::ErrorCode;
+    use protocol::{ErrorCode, GlobalEvent};
 
     #[test]
     fn root_id_is_nil_uuid() {
@@ -175,6 +206,12 @@ mod tests {
         ] {
             assert!(!operation_state_label(state).is_empty());
         }
+    }
+
+    #[test]
+    fn global_event_summary_is_human_readable() {
+        let line = global_event_summary(&GlobalEvent::VaultLocked);
+        assert_eq!(line, "Vault locked");
     }
 
     #[test]

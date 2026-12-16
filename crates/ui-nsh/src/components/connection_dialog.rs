@@ -3,7 +3,7 @@ use nsh_core::prelude::*;
 
 use crate::services::transport::Endpoint;
 use crate::state::AppState;
-use crate::ui::{button as ui_button, input, ButtonSize, ButtonVariant};
+use crate::ui::{button as ui_button, error_banner, input, ButtonSize, ButtonVariant};
 
 pub struct ConnectionDialogProps {
     pub state: AppState,
@@ -14,6 +14,7 @@ pub fn connection_dialog(props: ConnectionDialogProps) -> View {
 
     let default_path = ipc_default_socket_path();
     let endpoint = signal(default_path.clone());
+    let connection_error = state.error();
 
     let connect = {
         let state = state.clone();
@@ -53,6 +54,9 @@ pub fn connection_dialog(props: ConnectionDialogProps) -> View {
                     on_change: Box::new(move |v: String| endpoint.set(std::path::PathBuf::from(v))),
                     masked: false,
                 }))
+                .when_some(connection_error.get(), |this, message| {
+                    this.child(error_banner(message))
+                })
                 .child(ui_button(
                     ButtonVariant::Primary,
                     ButtonSize::Medium,

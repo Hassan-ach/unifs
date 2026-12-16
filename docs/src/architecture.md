@@ -11,7 +11,7 @@ Unifs is split into layers with one direction of dependency. The UI knows only t
 | Contract | `protocol`, `provider-api` | Types shared across a boundary. |
 | Adapters | `oauth-kit`, `credstore`, `provider-gdrive`, `provider-local` | Talk to the outside world behind a trait. |
 | Orchestration | `app` | The only crate that wires engines, adapters and ports together. |
-| Client | `ui-cli` | Talks to the daemon over IPC using `protocol` types. |
+| Client | `ui-cli`, `ui-nsh` | Talk to the daemon over IPC using `protocol` types (`ui-cli` terminal, `ui-nsh` NSH desktop). |
 | Binary | `daemon` | Composition root; starts `app` and serves IPC. |
 
 `scripts/check-dependency-rules.sh` enforces that engine crates never depend on a provider implementation in normal dependencies, though `storage` and `sync` use `provider-local` in dev-dependencies; nothing but dev-dependencies uses `testkit`.
@@ -20,7 +20,7 @@ This diagram shows the four runtime layers and the only direction calls travel: 
 
 ```mermaid
 flowchart TB
-    UI["ui-cli"]
+    UI["ui-cli / ui-nsh"]
     BUS["protocol (message bus over IPC)"]
     CORE["app (core runtime in unifsd)"]
     ENGINES["engines: vault, crypto, db, storage, sync, vfs, media"]
@@ -39,7 +39,7 @@ flowchart TB
     GDRIVE --> CLOUD
 ```
 
-`app` is the only crate that crosses from engines to adapters. `ui-cli` cannot reach the adapters at all.
+`app` is the only crate that crosses from engines to adapters. Client crates cannot reach the adapters at all.
 
 ## Crate dependency graph
 
@@ -71,7 +71,9 @@ graph TD
     app --> ipc
     ipc --> daemon
     ipc --> ui_cli
+    ipc --> ui_nsh
     protocol --> ui_cli
+    protocol --> ui_nsh
     types --> support
     types --> storage
     support --> storage

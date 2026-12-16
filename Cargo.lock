@@ -4913,6 +4913,7 @@ dependencies = [
 name = "ui-nsh"
 version = "0.1.0"
 dependencies = [
+ "app",
  "ipc",
  "nsh-base",
  "nsh-core",
@@ -4921,6 +4922,7 @@ dependencies = [
  "nsh-platform-windows",
  "protocol",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "tracing-subscriber",
  "types",

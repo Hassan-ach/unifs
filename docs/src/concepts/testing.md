@@ -17,6 +17,7 @@ flowchart TB
     UNIT["unit tests in crates/*/src"]
     UI["ui-gpui FakeCore and fake ports"]
     CLI["ui-cli command tests"]
+    NSH["ui-nsh IPC integration tests"]
     INT["integration tests in crates/*/tests"]
     APPH["app harness: UnifsAppBuilder"]
     LOCAL["provider-local::MockFactory"]
@@ -30,6 +31,7 @@ flowchart TB
 
     UNIT --> INT
     CLI --> APPH
+    NSH --> APPH
     UNIT --> UI
     INT --> APPH
     APPH --> LOCAL

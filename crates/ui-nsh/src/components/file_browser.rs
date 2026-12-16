@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use nsh_core::file_dialog::{OpenDialog, SaveDialog};
 use nsh_core::prelude::*;
-use protocol::{Command, NodeSummary, Query, QueryResult, RequestEvent};
+use protocol::{Command, FileDetail, NodeSummary, Query, QueryResult, RequestEvent};
 use types::{NodeId, NodeKind};
 
 use crate::services::protocol_ui::{
@@ -36,7 +36,49 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
     let local_error = signal(None::<String>);
     let create_name = signal(String::new());
     let selected_id = signal(None::<NodeId>);
+    let rename_name = signal(String::new());
+    let delete_armed = signal(false);
     let loading = signal(false);
+
+    let state_for_detail = state.clone();
+    let file_detail = {
+        let state_source = state_for_detail.clone();
+        let state_fetch = state_for_detail;
+        let selected_id = selected_id;
+        resource(
+            move || {
+                if !state_source.connection_status().get().is_connected() {
+                    return None;
+                }
+                selected_id.get()
+            },
+            move |file_id, _| {
+                let client = state_fetch.daemon_client();
+                async move {
+                    run_query(&client, Query::GetFile { file_id }, |result| match result {
+                        QueryResult::File(detail) => Ok(detail),
+                        _ => Err("unexpected file detail reply".to_owned()),
+                    })
+                    .await
+                }
+            },
+        )
+    };
+
+    effect(move || {
+        delete_armed.set(false);
+        let Some(file_id) = selected_id.get() else {
+            rename_name.set(String::new());
+            return;
+        };
+        let name = entries
+            .get()
+            .into_iter()
+            .find(|entry| entry.node_id == file_id)
+            .map(|entry| entry.name.clone())
+            .unwrap_or_default();
+        rename_name.set(name);
+    });
 
     let reload: Rc<dyn Fn()> = {
         let state = state.clone();
@@ -206,10 +248,11 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
         }
     };
 
-    let on_delete = {
+    let perform_delete: Rc<dyn Fn()> = Rc::new({
         let state = state.clone();
         let reload = reload.clone();
         let selected_id = selected_id;
+        let delete_armed = delete_armed;
         let local_error = local_error;
         move || {
             let Some(node_id) = selected_id.get() else {
@@ -223,6 +266,7 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                     Ok(handle) => match await_terminal_command(&handle).await {
                         Ok(RequestEvent::Completed(_)) => {
                             selected_id.set(None);
+                            delete_armed.set(false);
                             reload();
                         }
                         Ok(RequestEvent::Failed(error)) => {
@@ -232,6 +276,95 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                         Err(message) => local_error.set(Some(message)),
                     },
                     Err(e) => local_error.set(Some(format!("cannot delete: {e}"))),
+                }
+            });
+        }
+    });
+
+    let on_delete: Rc<dyn Fn()> = Rc::new({
+        let delete_armed = delete_armed;
+        let perform_delete = perform_delete.clone();
+        move || {
+            if !delete_armed.get() {
+                delete_armed.set(true);
+                return;
+            }
+            perform_delete();
+        }
+    });
+
+    let on_rename: Rc<dyn Fn()> = Rc::new({
+        let state = state.clone();
+        let reload = reload.clone();
+        let selected_id = selected_id;
+        let rename_name = rename_name;
+        let local_error = local_error;
+        move || {
+            let Some(node_id) = selected_id.get() else {
+                local_error.set(Some("Select an item to rename".to_owned()));
+                return;
+            };
+            let new_name = rename_name.get();
+            if new_name.is_empty() {
+                local_error.set(Some("Name cannot be empty".to_owned()));
+                return;
+            }
+            let client = state.daemon_client();
+            let reload = reload.clone();
+            spawn(async move {
+                match client.submit_command(Command::Rename { node_id, new_name }) {
+                    Ok(handle) => match await_terminal_command(&handle).await {
+                        Ok(RequestEvent::Completed(_)) => reload(),
+                        Ok(RequestEvent::Failed(error)) => {
+                            local_error.set(Some(structured_error(&error).message()));
+                        }
+                        Ok(_) => local_error.set(Some("Unexpected rename response".to_owned())),
+                        Err(message) => local_error.set(Some(message)),
+                    },
+                    Err(e) => local_error.set(Some(format!("cannot rename: {e}"))),
+                }
+            });
+        }
+    });
+
+    let on_move_here = {
+        let state = state.clone();
+        let reload = reload.clone();
+        let current_folder = current_folder;
+        let entries = entries;
+        let selected_id = selected_id;
+        let local_error = local_error;
+        move || {
+            let Some(node_id) = selected_id.get() else {
+                local_error.set(Some("Select an item to move".to_owned()));
+                return;
+            };
+            let new_parent_id = current_folder.get();
+            let already_here = entries
+                .get()
+                .into_iter()
+                .find(|entry| entry.node_id == node_id)
+                .and_then(|entry| entry.parent_id)
+                .is_some_and(|parent| parent == new_parent_id);
+            if already_here {
+                local_error.set(Some("Item is already in this folder".to_owned()));
+                return;
+            }
+            let client = state.daemon_client();
+            let reload = reload.clone();
+            spawn(async move {
+                match client
+                    .submit_command(Command::Move { node_id, new_parent_id })
+                {
+                    Ok(handle) => match await_terminal_command(&handle).await {
+                        Ok(RequestEvent::Completed(_)) => reload(),
+                        Ok(RequestEvent::Failed(error)) => {
+                            local_error.set(Some(structured_error(&error).message()));
+                        }
+                        Ok(_) => local_error.set(Some("Unexpected move response".to_owned())),
+                        Err(message) => local_error.set(Some(message)),
+                    },
+                    Err(e) => local_error.set(Some(format!("cannot move: {e}"))),
                 }
             });
         }
@@ -287,11 +420,59 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                     text("Download"),
                 ))
                 .child(ui_button(
-                    ButtonVariant::Destructive,
+                    ButtonVariant::Secondary,
                     ButtonSize::Medium,
                     false,
-                    on_delete,
-                    text("Delete"),
+                    on_move_here,
+                    text("Move here"),
+                ))
+                .child(when(
+                    move || !delete_armed.get(),
+                    {
+                        let on_delete = on_delete.clone();
+                        move || {
+                            ui_button(
+                                ButtonVariant::Destructive,
+                                ButtonSize::Medium,
+                                false,
+                                {
+                                    let on_delete = on_delete.clone();
+                                    move || on_delete()
+                                },
+                                text("Delete"),
+                            )
+                        }
+                    },
+                ))
+                .child(when(
+                    move || delete_armed.get(),
+                    {
+                        let on_delete = on_delete.clone();
+                        move || {
+                            ui_button(
+                                ButtonVariant::Destructive,
+                                ButtonSize::Medium,
+                                false,
+                                {
+                                    let on_delete = on_delete.clone();
+                                    move || on_delete()
+                                },
+                                text("Confirm delete"),
+                            )
+                        }
+                    },
+                ))
+                .child(when(
+                    move || delete_armed.get(),
+                    move || {
+                        ui_button(
+                            ButtonVariant::Secondary,
+                            ButtonSize::Medium,
+                            false,
+                            move || delete_armed.set(false),
+                            text("Cancel delete"),
+                        )
+                    },
                 )),
         )
         .child(
@@ -347,6 +528,37 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                             text("Create folder"),
                         )),
                 )
+                .child(when(
+                    move || selected_id.get().is_some(),
+                    {
+                        let on_rename = on_rename.clone();
+                        move || {
+                            view()
+                                .flex_row()
+                                .gap_2()
+                                .child(input(input::InputProps {
+                                    placeholder: "Rename selected item".to_owned(),
+                                    value: rename_name.get(),
+                                    on_change: Box::new(move |v| rename_name.set(v)),
+                                    masked: false,
+                                }))
+                                .child(ui_button(
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Medium,
+                                    false,
+                                    {
+                                        let on_rename = on_rename.clone();
+                                        move || on_rename()
+                                    },
+                                    text("Rename"),
+                                ))
+                        }
+                    },
+                ))
+                .when_some(file_detail.get(), |this, detail| {
+                    this.child(file_inspector(detail))
+                })
+                .when_some(file_detail.error(), |this, message| this.child(error_banner(message)))
                 .when_some(loading.get().then_some(()), |this, _| {
                     this.child(
                         text("Loading…")
@@ -402,5 +614,45 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                         },
                     ))
                 }),
+        )
+}
+
+fn file_inspector(detail: FileDetail) -> impl IntoElement {
+    let mime = detail
+        .mime_type
+        .clone()
+        .unwrap_or_else(|| "unknown".to_owned());
+    let flagged = detail
+        .flagged_reason
+        .map(|reason| format!("{reason:?}"))
+        .unwrap_or_else(|| "none".to_owned());
+    view()
+        .flex_col()
+        .gap_1()
+        .p_3()
+        .rounded(move || nsh_base::theme().radius)
+        .bg(move || nsh_base::theme().card)
+        .border_1()
+        .border_color(move || nsh_base::theme().border)
+        .child(
+            text("Selection")
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || nsh_base::theme().foreground),
+        )
+        .child(
+            text(format!("MIME type: {mime}"))
+                .text_xs()
+                .text_color(move || nsh_base::theme().muted_foreground),
+        )
+        .child(
+            text(format!("Flagged: {flagged}"))
+                .text_xs()
+                .text_color(move || nsh_base::theme().muted_foreground),
+        )
+        .child(
+            text(format!("Parts: {}", detail.node.part_count))
+                .text_xs()
+                .text_color(move || nsh_base::theme().muted_foreground),
         )
 }

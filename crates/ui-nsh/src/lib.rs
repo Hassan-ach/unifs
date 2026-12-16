@@ -1,8 +1,8 @@
 mod app;
 mod components;
 pub mod logging;
-mod services;
-mod state;
+pub mod services;
+pub mod state;
 mod ui;
 
 use nsh_base::theme;

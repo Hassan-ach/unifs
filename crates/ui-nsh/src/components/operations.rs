@@ -13,7 +13,11 @@ pub fn operations(props: OperationsProps) -> impl IntoElement {
     let state = props.state.clone();
     let state_for_source = state.clone();
     let list = resource(
-        move || state_for_source.connection_status().get().is_connected().then_some(()),
+        move || {
+            let connected = state_for_source.connection_status().get().is_connected();
+            let epoch = state_for_source.operations_epoch().get();
+            connected.then_some(epoch)
+        },
         move |_, _| {
             let client = state.daemon_client();
             async move {

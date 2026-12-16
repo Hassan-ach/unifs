@@ -16,6 +16,8 @@ pub struct AppState {
     error: Signal<Option<String>>,
     events: Signal<Vec<GlobalEvent>>,
     session_epoch: Signal<u32>,
+    operations_epoch: Signal<u32>,
+    status_line: Signal<Option<String>>,
 }
 
 impl AppState {
@@ -26,6 +28,8 @@ impl AppState {
             error: signal(None),
             events: signal(Vec::new()),
             session_epoch: signal(0),
+            operations_epoch: signal(0),
+            status_line: signal(None),
         }
     }
 
@@ -45,8 +49,20 @@ impl AppState {
         self.session_epoch
     }
 
+    pub fn operations_epoch(&self) -> Signal<u32> {
+        self.operations_epoch
+    }
+
+    pub fn status_line(&self) -> Signal<Option<String>> {
+        self.status_line
+    }
+
     pub fn bump_session(&self) {
         self.session_epoch.update(|epoch| *epoch += 1);
+    }
+
+    pub fn bump_operations(&self) {
+        self.operations_epoch.update(|epoch| *epoch += 1);
     }
 
     pub fn clear_error(&self) {
@@ -81,13 +97,18 @@ impl AppState {
     pub fn poll_events(&self) {
         let client = self.daemon_client();
         let events = self.events;
+        let status_line = self.status_line;
         let state = self.clone();
         set_interval(EVENT_POLL_INTERVAL, move || {
             if let Ok(Some(event)) = client.try_next_event() {
+                let summary = crate::services::protocol_ui::global_event_summary(&event);
+                status_line.set(Some(summary));
                 let refresh_session = matches!(
                     event,
                     GlobalEvent::VaultUnlocked(_) | GlobalEvent::VaultLocked
                 );
+                let refresh_operations =
+                    matches!(event, GlobalEvent::OperationProgress(_));
                 events.update(|list| {
                     list.push(event);
                     if list.len() > MAX_EVENTS {
@@ -96,6 +117,9 @@ impl AppState {
                 });
                 if refresh_session {
                     state.bump_session();
+                }
+                if refresh_operations {
+                    state.bump_operations();
                 }
             }
         });

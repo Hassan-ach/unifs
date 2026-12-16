@@ -2,6 +2,7 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 use protocol::{QueryReply, QueryResult, SessionState};
 
+use crate::components::accounts::accounts;
 use crate::components::connection_dialog::connection_dialog;
 use crate::components::connection_status::connection_status;
 use crate::components::file_browser::file_browser;
@@ -16,6 +17,7 @@ use crate::ui::{button as ui_button, error_banner, ButtonSize, ButtonVariant};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UnlockedTab {
     Files,
+    Accounts,
     Settings,
     Operations,
 }
@@ -119,6 +121,7 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
 
 fn unlocked_shell(state: AppState, tab: Signal<UnlockedTab>) -> impl IntoElement {
     let state_files = state.clone();
+    let state_accounts = state.clone();
     let state_settings = state.clone();
     let state_operations = state.clone();
     view()
@@ -132,15 +135,23 @@ fn unlocked_shell(state: AppState, tab: Signal<UnlockedTab>) -> impl IntoElement
                 .border_b_1()
                 .border_color(move || theme().border)
                 .child(tab_button(tab, UnlockedTab::Files, "Files"))
+                .child(tab_button(tab, UnlockedTab::Accounts, "Accounts"))
                 .child(tab_button(tab, UnlockedTab::Settings, "Settings"))
                 .child(tab_button(tab, UnlockedTab::Operations, "Operations")),
         )
-        .child(unlocked_tab_content(tab, state_files, state_settings, state_operations))
+        .child(unlocked_tab_content(
+            tab,
+            state_files,
+            state_accounts,
+            state_settings,
+            state_operations,
+        ))
 }
 
 fn unlocked_tab_content(
     tab: Signal<UnlockedTab>,
     state_files: AppState,
+    state_accounts: AppState,
     state_settings: AppState,
     state_operations: AppState,
 ) -> impl IntoElement {
@@ -150,6 +161,11 @@ fn unlocked_tab_content(
             file_browser(crate::components::file_browser::FileBrowserProps {
                 state: state_files.clone(),
             })
+        },
+    )).child(when(
+        move || tab.get() == UnlockedTab::Accounts,
+        move || {
+            accounts(crate::components::accounts::AccountsProps { state: state_accounts.clone() })
         },
     )).child(when(
         move || tab.get() == UnlockedTab::Settings,
