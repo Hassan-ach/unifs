@@ -49,16 +49,16 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
         });
     });
 
-    let connect_provider = {
+    let connect_gdrive = {
         let local_error = local_error;
         let busy = busy;
-        move |state: AppState, provider: ProviderId| {
+        move |state: AppState| {
             let client = state.daemon_client();
             local_error.set(None);
             busy.set(true);
             spawn(async move {
                 let result = match client.submit_command(Command::ConnectAccount {
-                    provider,
+                    provider: ProviderId::Gdrive,
                     reconnect_account_id: None,
                 }) {
                     Ok(handle) => await_terminal_command(&handle).await,
@@ -88,30 +88,20 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
         .p_4()
         .child(text("Accounts").text_lg().font_weight(FontWeight::SEMIBOLD))
         .child(
-            view()
-                .flex_row()
-                .gap_2()
-                .child(ui_button(
-                    ButtonVariant::Primary,
-                    ButtonSize::Medium,
-                    busy.get(),
-                    {
-                        let state = state.clone();
-                        move || connect_provider(state.clone(), ProviderId::Local)
-                    },
-                    text("Connect local"),
-                ))
-                .child(ui_button(
-                    ButtonVariant::Secondary,
-                    ButtonSize::Medium,
-                    busy.get(),
-                    {
-                        let state = state.clone();
-                        move || connect_provider(state.clone(), ProviderId::Gdrive)
-                    },
-                    text("Connect Google Drive"),
-                )),
+            text("Connect Google Drive to store your vault files in the cloud.")
+                .text_sm()
+                .text_color(move || nsh_base::theme().muted_foreground),
         )
+        .child(ui_button(
+            ButtonVariant::Primary,
+            ButtonSize::Medium,
+            busy.get(),
+            {
+                let state = state.clone();
+                move || connect_gdrive(state.clone())
+            },
+            text("Connect Google Drive"),
+        ))
         .when_some(local_error.get(), |this, message| this.child(error_banner(message)))
         .when_some(load_error.get(), |this, message| this.child(error_banner(message)))
         .child(when(
@@ -126,7 +116,7 @@ pub fn accounts(props: AccountsProps) -> impl IntoElement {
             view().flex_1().flex_col().gap_2().when_some(account_list.get(), |this, accounts| {
                 if accounts.is_empty() {
                     this.child(
-                        text("No connected accounts")
+                        text("No connected accounts yet.")
                             .text_sm()
                             .text_color(move || nsh_base::theme().muted_foreground),
                     )
@@ -168,7 +158,7 @@ fn account_row(summary: AccountSummary) -> impl IntoElement {
                 provider_label(summary.provider),
                 summary.status
             ))
-                .text_xs()
-                .text_color(move || nsh_base::theme().muted_foreground),
+            .text_xs()
+            .text_color(move || nsh_base::theme().muted_foreground),
         )
 }

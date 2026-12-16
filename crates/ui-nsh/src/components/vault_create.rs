@@ -51,7 +51,7 @@ pub fn vault_create(props: VaultCreateProps) -> View {
         });
     });
 
-    let connect_local = {
+    let connect_gdrive = {
         let error = error;
         let connect_busy = connect_busy;
         let storage_ready = storage_ready;
@@ -61,13 +61,13 @@ pub fn vault_create(props: VaultCreateProps) -> View {
             connect_busy.set(true);
             spawn(async move {
                 let result = match client.submit_command(Command::ConnectAccount {
-                    provider: ProviderId::Local,
+                    provider: ProviderId::Gdrive,
                     reconnect_account_id: None,
                 }) {
                     Ok(handle) => await_terminal_command(&handle).await,
                     Err(e) => {
                         connect_busy.set(false);
-                        error.set(Some(format!("cannot connect local storage: {e}")));
+                        error.set(Some(format!("cannot connect Google Drive: {e}")));
                         return;
                     }
                 };
@@ -160,7 +160,7 @@ pub fn vault_create(props: VaultCreateProps) -> View {
                                 .text_color(move || nsh_base::theme().foreground),
                         )
                         .child(
-                            text("Unifs needs at least one storage account before it can create a vault.")
+                            text("Connect Google Drive so Unifs has cloud storage for your vault.")
                                 .text_sm()
                                 .text_color(move || nsh_base::theme().muted_foreground),
                         )
@@ -171,9 +171,9 @@ pub fn vault_create(props: VaultCreateProps) -> View {
                             connect_busy.get(),
                             {
                                 let state = state.clone();
-                                move || connect_local(state.clone())
+                                move || connect_gdrive(state.clone())
                             },
-                            text("Connect local storage"),
+                            text("Connect Google Drive"),
                         ))
                 }
             },

@@ -28,7 +28,7 @@ impl StructuredError {
 pub fn user_facing_error(error: &ErrorDto) -> String {
     match error.code.as_str() {
         "app.account.none_connected" => {
-            "Connect local storage below before creating a vault.".to_owned()
+            "Connect Google Drive in Accounts before creating a vault.".to_owned()
         }
         "app.vault.exists" => {
             "A vault already exists on this device. Choose Refresh status in the header — \
@@ -206,7 +206,7 @@ mod tests {
             ErrorKind::UserActionRequired,
             protocol::ErrorContext::new(),
         );
-        assert!(user_facing_error(&dto).contains("Connect local"));
+        assert!(user_facing_error(&dto).contains("Google Drive"));
     }
 
     #[test]
