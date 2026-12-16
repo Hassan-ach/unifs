@@ -12,17 +12,23 @@ use ipc::BrowserClient;
 
 #[derive(Clone)]
 pub struct DaemonClient {
-    endpoint: Endpoint,
+    endpoint: Rc<RefCell<Endpoint>>,
     handle: Rc<RefCell<Option<CoreHandle>>>,
 }
 
 impl DaemonClient {
     fn new(endpoint: Endpoint) -> Self {
-        Self { endpoint, handle: Rc::new(RefCell::new(None)) }
+        Self { endpoint: Rc::new(RefCell::new(endpoint)), handle: Rc::new(RefCell::new(None)) }
+    }
+
+    /// Override the endpoint before connecting. Useful when the user provides
+    /// a custom socket path or WebSocket address.
+    pub fn set_endpoint(&self, endpoint: Endpoint) {
+        *self.endpoint.borrow_mut() = endpoint;
     }
 
     fn endpoint_label(&self) -> String {
-        match &self.endpoint {
+        match &*self.endpoint.borrow() {
             Endpoint::Unix(path) => path.display().to_string(),
             Endpoint::WebSocket(addr) => addr.to_string(),
         }
@@ -32,15 +38,21 @@ impl DaemonClient {
         connect(endpoint, token).await.map_err(DaemonError::Transport)
     }
 
+    /// Connect using the `UNIFS_DAEMON_TOKEN` environment variable.
     pub async fn connect(&self) -> Result<(), DaemonError> {
+        self.connect_with_token(std::env::var("UNIFS_DAEMON_TOKEN").ok().as_deref()).await
+    }
+
+    /// Connect with an explicit token, overriding the environment variable.
+    pub async fn connect_with_token(&self, token: Option<&str>) -> Result<(), DaemonError> {
         if self.handle.borrow().is_some() {
             debug!("already connected to the daemon");
             return Ok(());
         }
         let endpoint = self.endpoint_label();
         debug!(%endpoint, "opening the daemon connection");
-        let token = std::env::var("UNIFS_DAEMON_TOKEN").ok();
-        match Self::open(&self.endpoint, token.as_deref()).await {
+        let endpoint_value = self.endpoint.borrow().clone();
+        match Self::open(&endpoint_value, token).await {
             Ok(handle) => {
                 *self.handle.borrow_mut() = Some(handle);
                 info!("connected to the daemon");

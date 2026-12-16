@@ -4,6 +4,7 @@ use tracing::{info, warn};
 use protocol::GlobalEvent;
 
 use crate::services::daemon::DaemonClient;
+use crate::services::transport::Endpoint;
 
 const EVENT_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(200);
 const MAX_EVENTS: usize = 50;
@@ -48,6 +49,20 @@ impl AppState {
         spawn(async move {
             state.set_connecting();
             match client.connect().await {
+                Ok(()) => state.set_connected(),
+                Err(e) => state.set_failed(e.to_string()),
+            }
+        });
+    }
+
+    /// Connect using a user-provided endpoint and token.
+    pub fn connect_with_credentials(&self, endpoint: Endpoint, token: Option<String>) {
+        let client = self.daemon_client();
+        client.set_endpoint(endpoint);
+        let state = self.clone();
+        spawn(async move {
+            state.set_connecting();
+            match client.connect_with_token(token.as_deref()).await {
                 Ok(()) => state.set_connected(),
                 Err(e) => state.set_failed(e.to_string()),
             }

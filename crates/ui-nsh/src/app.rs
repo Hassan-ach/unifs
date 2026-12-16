@@ -1,7 +1,9 @@
 use nsh_base::theme;
+use nsh_core::element::View;
 use nsh_core::prelude::*;
 use protocol::{GlobalEvent, QueryReply, QueryResult, SessionState};
 
+use crate::components::connection_dialog::connection_dialog;
 use crate::components::connection_status::connection_status;
 use crate::services::daemon::DaemonClient;
 use crate::state::AppState;
@@ -24,47 +26,64 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
     let is_connected = status.get().is_connected();
     let connect = move || reconnect_state.connect();
 
+    let state_header = state.clone();
+    let header = move || {
+        view()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .p_4()
+            .bg(move || theme().card)
+            .border_b_1()
+            .border_color(move || theme().border)
+            .child(text("Unifs").text_lg().font_weight(FontWeight::SEMIBOLD))
+            .child(connection_status(&state_header))
+            .child(view().flex_1())
+            .child(ui_button(
+                ButtonVariant::Primary,
+                ButtonSize::Medium,
+                is_connected,
+                connect,
+                text("Reconnect"),
+            ))
+    };
+
+    let state_body = state.clone();
+    let body = move || {
+        view()
+            .flex_1()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .child(
+                view()
+                    .p_3()
+                    .rounded(move || theme().radius)
+                    .bg(move || theme().muted)
+                    .child(text(vault).text_sm()),
+            )
+            .when_some(error.get(), |this, message| this.child(error_note(message)))
+            .child(events_section(state_body.events()))
+    };
+
+    let connected_content = move || -> View { view().child(header()).child(body()) };
+
+    let disconnected_content = move || -> View {
+        connection_dialog(crate::components::connection_dialog::ConnectionDialogProps {
+            state: state.clone(),
+        })
+    };
+
     view()
         .flex_1()
         .flex_col()
         .bg(move || theme().background)
         .text_color(move || theme().foreground)
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .p_4()
-                .bg(move || theme().card)
-                .border_b_1()
-                .border_color(move || theme().border)
-                .child(text("Unifs").text_lg().font_weight(FontWeight::SEMIBOLD))
-                .child(connection_status(&state))
-                .child(view().flex_1())
-                .child(ui_button(
-                    ButtonVariant::Primary,
-                    ButtonSize::Medium,
-                    is_connected,
-                    connect,
-                    text("Reconnect"),
-                )),
-        )
-        .child(
-            view()
-                .flex_1()
-                .flex_col()
-                .gap_3()
-                .p_4()
-                .child(
-                    view()
-                        .p_3()
-                        .rounded(move || theme().radius)
-                        .bg(move || theme().muted)
-                        .child(text(vault).text_sm()),
-                )
-                .when_some(error.get(), |this, message| this.child(error_note(message)))
-                .child(events_section(state.events())),
-        )
+        .child(if status.get().is_connected() {
+            connected_content()
+        } else {
+            disconnected_content()
+        })
 }
 
 fn session_resource(state: &AppState) -> Resource<protocol::SessionStateReport, String> {
