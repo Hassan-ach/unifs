@@ -1,6 +1,7 @@
 use nsh_core::prelude::*;
 
 use crate::ui::input;
+use crate::ui::theme;
 
 pub struct PasswordInputProps {
     pub label: String,
@@ -20,16 +21,8 @@ pub fn password_input(props: PasswordInputProps) -> impl IntoElement {
             view()
                 .flex_col()
                 .gap_1()
-                .child(
-                    text(label)
-                        .text_sm()
-                        .text_color(move || nsh_base::theme().muted_foreground),
-                )
-                .child(input(input::InputProps {
-                    placeholder,
-                    value,
-                    masked: true,
-                })),
+                .child(text(label).text_sm().text_color(move || theme().muted_foreground))
+                .child(input(input::InputProps { placeholder, value, masked: true })),
         )
         .when_some(confirm.then_some(()), |this, _| {
             this.child(
@@ -39,7 +32,7 @@ pub fn password_input(props: PasswordInputProps) -> impl IntoElement {
                     .child(
                         text("Confirm password")
                             .text_sm()
-                            .text_color(move || nsh_base::theme().muted_foreground),
+                            .text_color(move || theme().muted_foreground),
                     )
                     .child(input(input::InputProps {
                         placeholder: "Confirm password".to_owned(),

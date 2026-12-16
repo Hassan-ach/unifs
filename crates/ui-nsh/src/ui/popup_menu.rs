@@ -1,26 +1,23 @@
 use std::rc::Rc;
 
-use nsh_core::element::desktop::{MenuItem, popup_menu, popup_menu_at};
+use nsh_core::element::desktop::{popup_menu, popup_menu_at, MenuItem};
 use nsh_core::prelude::*;
 
 pub fn show_popup_menu(items: Vec<MenuItem>) {
-    let _ = popup_menu(items);
+    drop(popup_menu(items));
 }
 
 pub fn show_popup_menu_at(items: Vec<MenuItem>, at: Point<Points>) {
-    let _ = popup_menu_at(items, at);
+    drop(popup_menu_at(items, at));
 }
 
-pub fn overflow_trigger(
-    label: &'static str,
-    build_items: Rc<dyn Fn() -> Vec<MenuItem>>,
-) -> impl IntoElement {
-    crate::ui::button(
+pub fn overflow_trigger(build_items: Rc<dyn Fn() -> Vec<MenuItem>>) -> impl IntoElement {
+    crate::ui::icon_button(
         crate::ui::ButtonVariant::Secondary,
-        crate::ui::ButtonSize::Small,
+        "More",
         || false,
         move || show_popup_menu(build_items()),
-        text(label).text_sm().font_weight(FontWeight::SEMIBOLD),
+        crate::ui::icon_ellipsis(),
     )
 }
 

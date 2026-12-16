@@ -1,6 +1,8 @@
 use std::rc::Rc;
 
-use nsh_base::{input as base_input, theme};
+use nsh_base::input as base_input;
+
+use crate::ui::theme;
 use nsh_core::prelude::*;
 
 pub struct InputProps {

@@ -1,4 +1,4 @@
-use nsh_base::theme;
+use crate::ui::theme;
 use nsh_core::prelude::*;
 
 pub fn centered_stage(
@@ -27,11 +27,7 @@ pub fn centered_stage(
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().foreground),
                 )
-                .child(
-                    text(subtitle)
-                        .text_sm()
-                        .text_color(move || theme().muted_foreground),
-                ),
+                .child(text(subtitle).text_sm().text_color(move || theme().muted_foreground)),
         )
         .child(body)
 }
@@ -41,19 +37,13 @@ pub fn workspace_page(
     subtitle: &'static str,
     body: impl IntoElement,
 ) -> impl IntoElement {
-    scroll()
-        .flex_1()
-        .child(
-            view()
-                .flex_col()
-                .gap_4()
-                .p_4()
-                .child(text(title).text_lg().font_weight(FontWeight::SEMIBOLD))
-                .child(
-                    text(subtitle)
-                        .text_sm()
-                        .text_color(move || theme().muted_foreground),
-                )
-                .child(body),
-        )
+    scroll().flex_1().child(
+        view()
+            .flex_col()
+            .gap_4()
+            .p_4()
+            .child(text(title).text_lg().font_weight(FontWeight::SEMIBOLD))
+            .child(text(subtitle).text_sm().text_color(move || theme().muted_foreground))
+            .child(body),
+    )
 }

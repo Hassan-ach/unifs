@@ -1,4 +1,4 @@
-use nsh_base::theme;
+use crate::ui::theme;
 use nsh_core::prelude::*;
 
 pub fn error_banner(message: impl Into<String>) -> impl IntoElement {

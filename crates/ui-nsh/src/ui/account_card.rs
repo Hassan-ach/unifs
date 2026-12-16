@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use nsh_base::theme;
+use crate::ui::theme;
 use nsh_core::element::desktop::MenuItem;
 use nsh_core::prelude::*;
 use protocol::AccountSummary;
@@ -23,11 +23,8 @@ pub fn account_card(props: AccountCardProps) -> impl IntoElement {
     let role_line = account_role_label(props.summary.role);
     let menu_items = props.menu_items;
 
-    let used_line = props
-        .summary
-        .used_capacity_bytes
-        .map(format_bytes)
-        .unwrap_or_else(|| "—".to_owned());
+    let used_line =
+        props.summary.used_capacity_bytes.map(format_bytes).unwrap_or_else(|| "—".to_owned());
     let total = props.summary.total_capacity_bytes;
     let available_line = match (total, props.summary.used_capacity_bytes) {
         (Some(cap), Some(used)) => format_bytes(cap.saturating_sub(used)),
@@ -46,13 +43,15 @@ pub fn account_card(props: AccountCardProps) -> impl IntoElement {
             .rounded(move || theme().radius)
             .bg(move || theme().card)
             .border_1()
-            .border_color(move || {
-                if is_master {
-                    theme().primary.opacity(0.35)
-                } else {
-                    theme().border
-                }
-            })
+            .border_color(
+                move || {
+                    if is_master {
+                        theme().primary.opacity(0.35)
+                    } else {
+                        theme().border
+                    }
+                },
+            )
             .child(
                 view()
                     .flex_row()
@@ -75,11 +74,8 @@ pub fn account_card(props: AccountCardProps) -> impl IntoElement {
                                     .text_color(move || theme().muted_foreground),
                             ),
                     )
-                    .child(when(
-                        move || is_master,
-                        || role_pill("Master", true),
-                    ))
-                    .child(popup_menu::overflow_trigger("More", menu_items)),
+                    .child(when(move || is_master, || role_pill("Master", true)))
+                    .child(popup_menu::overflow_trigger(menu_items)),
             )
             .child(
                 view()
@@ -89,11 +85,7 @@ pub fn account_card(props: AccountCardProps) -> impl IntoElement {
                     .child(metric("Available", available_line))
                     .child(metric("Capacity", capacity_line))
                     .when_some(reserved_line, |this, line| this.child(metric("Reserved", line)))
-                    .child(
-                        text(status)
-                            .text_xs()
-                            .text_color(move || theme().muted_foreground),
-                    ),
+                    .child(text(status).text_xs().text_color(move || theme().muted_foreground)),
             ),
     )
 }
@@ -103,22 +95,14 @@ fn role_pill(label: &'static str, master: bool) -> impl IntoElement {
         .px(px(8.0))
         .py(px(4.0))
         .rounded(move || theme().radius)
-        .bg(move || {
+        .bg(move || if master { theme().primary.opacity(0.15) } else { theme().secondary })
+        .child(text(label).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(move || {
             if master {
-                theme().primary.opacity(0.15)
+                theme().primary
             } else {
-                theme().secondary
+                theme().muted_foreground
             }
-        })
-        .child(
-            text(label).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(move || {
-                if master {
-                    theme().primary
-                } else {
-                    theme().muted_foreground
-                }
-            }),
-        )
+        }))
 }
 
 fn metric(label: &'static str, value: String) -> impl IntoElement {
@@ -126,11 +110,7 @@ fn metric(label: &'static str, value: String) -> impl IntoElement {
         .flex_row()
         .items_center()
         .justify_between()
-        .child(
-            text(label)
-                .text_xs()
-                .text_color(move || theme().muted_foreground),
-        )
+        .child(text(label).text_xs().text_color(move || theme().muted_foreground))
         .child(text(value).text_xs().text_color(move || theme().foreground))
 }
 

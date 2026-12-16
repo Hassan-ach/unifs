@@ -5,17 +5,17 @@ pub mod services;
 pub mod state;
 mod ui;
 
-use nsh_base::theme;
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
 use tracing::debug;
 
 use crate::app::app_shell;
 use crate::state::AppState;
+use crate::ui::theme;
 
 #[native_module("ui-nsh/native")]
 fn native(registry: &mut Registry) {
-    registry.register::<App>();
+    registry.register::<App>().tokens_from(theme::tokens);
 }
 
 #[component]
@@ -43,8 +43,8 @@ pub fn App() -> impl IntoElement {
         debug!("rendering the main window");
         view()
             .flex_1()
-            .bg(move || theme().background)
-            .text_color(move || theme().foreground)
+            .bg(move || theme::theme().background)
+            .text_color(move || theme::theme().foreground)
             .child(app_shell(state.clone()))
     })
 }

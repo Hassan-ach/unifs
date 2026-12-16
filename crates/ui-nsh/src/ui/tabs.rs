@@ -1,4 +1,6 @@
-use nsh_base::{tab, tabs, theme, TabsElement};
+use nsh_base::{tab, tabs, TabsElement};
+
+use crate::ui::theme;
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
