@@ -14,11 +14,10 @@ pub fn handle(core: &CoreHandle, password: &str, encryption: &str) -> Result<(),
     };
     let handle =
         backend::submit_create_vault(core, password.to_owned(), mode).map_err(|e| e.to_string())?;
-    let Some(event) =
-        backend::wait_for_command_terminal(&handle, backend::CREATE_VAULT_TIMEOUT)
+    let Some(event) = backend::wait_for_command_terminal(&handle, backend::CREATE_VAULT_TIMEOUT)
     else {
         return Err(
-            "create-vault timed out while uploading vault metadata to Google Drive".to_owned(),
+            "create-vault timed out while uploading vault metadata to Google Drive".to_owned()
         );
     };
     print_command_result(event, &mode)?;

@@ -5,8 +5,7 @@ use protocol::RequestEvent;
 pub fn handle(core: &CoreHandle, password: &str) -> Result<(), String> {
     let handle =
         backend::submit_unlock_vault(core, password.to_owned()).map_err(|e| e.to_string())?;
-    let Some(event) =
-        backend::wait_for_command_terminal(&handle, backend::DEFAULT_COMMAND_TIMEOUT)
+    let Some(event) = backend::wait_for_command_terminal(&handle, backend::DEFAULT_COMMAND_TIMEOUT)
     else {
         return Err("unlock-vault timed out".to_owned());
     };

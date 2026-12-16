@@ -55,13 +55,7 @@ where
             );
         });
 
-        let conn = Self {
-            ws_tx,
-            ws_rx,
-            handle,
-            event_rx,
-            correlation_id,
-        };
+        let conn = Self { ws_tx, ws_rx, handle, event_rx, correlation_id };
         (conn, poller)
     }
 
@@ -311,7 +305,10 @@ where
     }
 }
 
-pub async fn serve_connection<S>(ws: WebSocketStream<S>, handle: CoreHandle) -> Result<(), IpcdError>
+pub async fn serve_connection<S>(
+    ws: WebSocketStream<S>,
+    handle: CoreHandle,
+) -> Result<(), IpcdError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {

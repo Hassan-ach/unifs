@@ -116,8 +116,7 @@ async fn spawn_ipc_server(
 ) -> (PathBuf, app::UnifsApp, tokio::task::JoinHandle<()>) {
     let n = SOCKET_COUNTER.fetch_add(1, Ordering::Relaxed);
     let socket = std::env::temp_dir().join(format!("unifs-cli-{}-{n}.sock", std::process::id()));
-    let server = Server::bind(app.handle(), socket.clone(), 64)
-        .expect("bind daemon listener");
+    let server = Server::bind(app.handle(), socket.clone(), 64).expect("bind daemon listener");
     let handle = tokio::spawn(async move {
         let _ = server.run().await;
     });

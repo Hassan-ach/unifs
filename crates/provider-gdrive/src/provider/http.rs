@@ -82,9 +82,9 @@ impl GDriveProvider {
         page_token: Option<&str>,
         page_size: u64,
     ) -> Result<DriveList, Error> {
-        let mut url = self.config.api_url(&format!(
-            "/drive/v3/files?q={q}&pageSize={page_size}&fields={LIST_FIELDS}"
-        ));
+        let mut url = self
+            .config
+            .api_url(&format!("/drive/v3/files?q={q}&pageSize={page_size}&fields={LIST_FIELDS}"));
         if let Some(token) = page_token {
             let encoded: String = url::form_urlencoded::byte_serialize(token.as_bytes()).collect();
             url.push_str("&pageToken=");
@@ -173,12 +173,7 @@ impl GDriveProvider {
     ) -> Result<ProviderObjectId, Error> {
         let outcome = self.ensure_named_inner(parent, name).await;
         if let Err(ref error) = outcome {
-            tracing::warn!(
-                parent,
-                folder_name = name,
-                code = error.code(),
-                "ensure_named.failed"
-            );
+            tracing::warn!(parent, folder_name = name, code = error.code(), "ensure_named.failed");
         }
         outcome
     }
@@ -197,7 +192,11 @@ impl GDriveProvider {
             }
         }
         if files.is_empty() {
-            tracing::warn!(parent, folder_name = name, "ensure_named found no folders after create");
+            tracing::warn!(
+                parent,
+                folder_name = name,
+                "ensure_named found no folders after create"
+            );
             return Err(Error::internal());
         }
         for file in files.iter().filter(|file| file.is_trashed()) {

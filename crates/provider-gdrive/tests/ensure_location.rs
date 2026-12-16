@@ -148,12 +148,8 @@ async fn ensure_location_fetches_timestamps_when_create_omits_them_and_list_lags
         }),
     )
     .await;
-    mount_get_file(
-        &server,
-        "root-id",
-        file("root-id", "Unifs", "2026-01-01T00:00:00Z", false),
-    )
-    .await;
+    mount_get_file(&server, "root-id", file("root-id", "Unifs", "2026-01-01T00:00:00Z", false))
+        .await;
     mount_list(
         &server,
         &data_q,

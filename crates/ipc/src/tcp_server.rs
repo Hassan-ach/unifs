@@ -19,7 +19,11 @@ pub struct TcpServer {
 }
 
 impl TcpServer {
-    pub async fn bind(handle: CoreHandle, addr: SocketAddr, max_connections: usize) -> Result<Self, IpcdError> {
+    pub async fn bind(
+        handle: CoreHandle,
+        addr: SocketAddr,
+        max_connections: usize,
+    ) -> Result<Self, IpcdError> {
         let listener = TcpListener::bind(addr).await?;
         Ok(Self {
             handle,

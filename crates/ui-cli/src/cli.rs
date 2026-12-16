@@ -18,7 +18,6 @@ impl Cli {
     pub(crate) fn daemon_socket(&self) -> std::path::PathBuf {
         self.socket.clone().unwrap_or_else(default_socket)
     }
-
 }
 
 #[derive(clap::Subcommand, Debug)]

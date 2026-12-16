@@ -8,8 +8,7 @@ pub fn handle(core: &CoreHandle, provider: &str) -> Result<(), String> {
     let provider = ProviderId::try_from(provider.to_string())
         .map_err(|e| format!("invalid provider '{provider}': {e}"))?;
     let handle = backend::submit_connect_account(core, provider).map_err(|e| e.to_string())?;
-    let Some(event) =
-        backend::wait_for_command_terminal(&handle, backend::CONNECT_ACCOUNT_TIMEOUT)
+    let Some(event) = backend::wait_for_command_terminal(&handle, backend::CONNECT_ACCOUNT_TIMEOUT)
     else {
         return Err(
             "connect-account timed out while waiting for Google sign-in to finish (up to ~5 minutes)"

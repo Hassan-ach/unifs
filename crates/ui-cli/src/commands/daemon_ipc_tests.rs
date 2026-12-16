@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use protocol::{QueryResult, SessionState};
 
-use crate::backend;
 use super::tests::harness;
+use crate::backend;
 
 static SOCKET_SEQ: AtomicU64 = AtomicU64::new(0);
 

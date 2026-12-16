@@ -248,4 +248,3 @@ fn deliver_query_reply(sender: QueryReplySender, reply: QueryReply) {
         }
     }
 }
-

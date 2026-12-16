@@ -69,22 +69,20 @@ impl StorageProvider for GDriveProvider {
             LocationKind::Recovery => self.config.folders.recovery.clone(),
         };
         Box::pin(async move {
-            let root = self.ensure_named("root", &root_name).await.map_err(|error| {
+            let root = self.ensure_named("root", &root_name).await.inspect_err(|error| {
                 tracing::warn!(
                     folder_name = %root_name,
                     code = error.code(),
                     "ensure_location.root_folder_failed"
                 );
-                error
             })?;
-            self.ensure_named(root.as_str(), &kind_name).await.map_err(|error| {
+            self.ensure_named(root.as_str(), &kind_name).await.inspect_err(|error| {
                 tracing::warn!(
                     folder_name = %kind_name,
                     parent = root.as_str(),
                     code = error.code(),
                     "ensure_location.kind_folder_failed"
                 );
-                error
             })
         })
     }
