@@ -7,6 +7,7 @@ pub mod error_banner;
 pub mod input;
 pub mod list_item;
 pub mod password_input;
+pub mod page_frame;
 pub mod theme;
 
 pub use button::{button, ButtonSize, ButtonVariant};

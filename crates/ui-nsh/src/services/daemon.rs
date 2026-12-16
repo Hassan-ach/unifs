@@ -50,10 +50,13 @@ impl DaemonClient {
     }
 
     pub async fn connect(&self) -> Result<(), DaemonError> {
+        if self.handle.borrow().is_some() {
+            debug!("already connected to the daemon");
+            return Ok(());
+        }
         let endpoint = self.endpoint_label();
         debug!(%endpoint, "opening the daemon connection");
         let endpoint_value = self.endpoint.borrow().clone();
-        self.disconnect();
         match Self::open(&endpoint_value).await {
             Ok(handle) => {
                 *self.handle.borrow_mut() = Some(handle);
@@ -65,6 +68,11 @@ impl DaemonClient {
                 Err(e)
             }
         }
+    }
+
+    pub async fn reconnect(&self) -> Result<(), DaemonError> {
+        self.disconnect();
+        self.connect().await
     }
 
     pub fn query(&self, query: Query) -> Result<QueryHandle, DaemonError> {

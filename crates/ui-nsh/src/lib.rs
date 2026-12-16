@@ -28,6 +28,17 @@ pub fn App() -> impl IntoElement {
     let events_state = state.clone();
     effect(move || events_state.poll_events());
 
+    let session_state = state.clone();
+    effect(move || {
+        let status = session_state.connection_status().get();
+        let _epoch = session_state.session_epoch().get();
+        if status.is_connected() {
+            session_state.refresh_session();
+        } else {
+            session_state.clear_session();
+        }
+    });
+
     app_window().id("main").content(move || {
         debug!("rendering the main window");
         view()

@@ -1,7 +1,7 @@
 use nsh_core::prelude::*;
 use tracing::{info, warn};
 
-use protocol::GlobalEvent;
+use protocol::{GlobalEvent, SessionStateReport};
 
 use crate::services::daemon::DaemonClient;
 use crate::services::transport::Endpoint;
@@ -18,6 +18,9 @@ pub struct AppState {
     session_epoch: Signal<u32>,
     operations_epoch: Signal<u32>,
     status_line: Signal<Option<String>>,
+    session_report: Signal<Option<SessionStateReport>>,
+    session_error: Signal<Option<String>>,
+    session_loading: Signal<bool>,
 }
 
 impl AppState {
@@ -30,6 +33,9 @@ impl AppState {
             session_epoch: signal(0),
             operations_epoch: signal(0),
             status_line: signal(None),
+            session_report: signal(None),
+            session_error: signal(None),
+            session_loading: signal(false),
         }
     }
 
@@ -57,6 +63,48 @@ impl AppState {
         self.status_line
     }
 
+    pub fn session_report(&self) -> Signal<Option<SessionStateReport>> {
+        self.session_report
+    }
+
+    pub fn session_error(&self) -> Signal<Option<String>> {
+        self.session_error
+    }
+
+    pub fn session_loading(&self) -> Signal<bool> {
+        self.session_loading
+    }
+
+    pub fn clear_session(&self) {
+        self.session_report.set(None);
+        self.session_error.set(None);
+        self.session_loading.set(false);
+    }
+
+    pub fn refresh_session(&self) {
+        if !self.connection_status.get().is_connected() {
+            self.clear_session();
+            return;
+        }
+        let client = self.daemon_client();
+        let state = self.clone();
+        self.session_loading.set(true);
+        self.session_error.set(None);
+        spawn(async move {
+            match crate::services::protocol_ui::fetch_session_report(&client).await {
+                Ok(report) => {
+                    state.session_report.set(Some(report));
+                    state.session_error.set(None);
+                }
+                Err(message) => {
+                    state.session_report.set(None);
+                    state.session_error.set(Some(message));
+                }
+            }
+            state.session_loading.set(false);
+        });
+    }
+
     pub fn bump_session(&self) {
         self.session_epoch.update(|epoch| *epoch += 1);
     }
@@ -75,6 +123,18 @@ impl AppState {
         spawn(async move {
             state.set_connecting();
             match client.connect().await {
+                Ok(()) => state.set_connected(),
+                Err(e) => state.set_failed(e.to_string()),
+            }
+        });
+    }
+
+    pub fn reconnect(&self) {
+        let client = self.daemon_client();
+        let state = self.clone();
+        spawn(async move {
+            state.set_connecting();
+            match client.reconnect().await {
                 Ok(()) => state.set_connected(),
                 Err(e) => state.set_failed(e.to_string()),
             }

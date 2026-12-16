@@ -53,36 +53,20 @@ pub fn vault_unlock(props: VaultUnlockProps) -> View {
     };
 
     view()
-        .flex_1()
         .flex_col()
-        .items_center()
-        .justify_center()
-        .bg(move || nsh_base::theme().background)
-        .text_color(move || nsh_base::theme().foreground)
-        .child(
-            view()
-                .flex_col()
-                .gap_4()
-                .w(px(320.0))
-                .p_6()
-                .bg(move || nsh_base::theme().card)
-                .rounded(move || nsh_base::theme().radius)
-                .border_1()
-                .border_color(move || nsh_base::theme().border)
-                .child(text("Unlock Vault").text_lg().font_weight(FontWeight::SEMIBOLD))
-                .child(
-                    text("Enter your vault password")
-                        .text_sm()
-                        .text_color(move || nsh_base::theme().muted_foreground),
-                )
-                .child(password_input(crate::ui::PasswordInputProps {
+        .gap_4()
+        .w(px(360.0))
+        .p_6()
+        .bg(move || nsh_base::theme().card)
+        .rounded(move || nsh_base::theme().radius)
+        .border_1()
+        .border_color(move || nsh_base::theme().border)
+        .child(password_input(crate::ui::PasswordInputProps {
                     label: "Password".to_owned(),
                     placeholder: "Enter password".to_owned(),
-                    value: password.get(),
-                    on_change: Box::new(move |v| password.set(v)),
+                    value: password,
                     confirm: false,
-                    confirm_value: String::new(),
-                    on_confirm_change: Box::new(|_| {}),
+                    confirm_value: signal(String::new()),
                 }))
                 .when_some(error.get(), |this, message| this.child(error_banner(message)))
                 .when_some(busy.get().then_some(()), |this, _| {
@@ -98,6 +82,5 @@ pub fn vault_unlock(props: VaultUnlockProps) -> View {
                     busy.get(),
                     on_unlock,
                     text("Unlock"),
-                )),
-        )
+                ))
 }

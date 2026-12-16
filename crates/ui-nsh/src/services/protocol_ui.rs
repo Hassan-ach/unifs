@@ -123,6 +123,20 @@ pub fn sync_state_label(state: SyncState) -> &'static str {
     }
 }
 
+pub async fn fetch_session_report(
+    client: &DaemonClient,
+) -> Result<protocol::SessionStateReport, String> {
+    let handle = client
+        .query(Query::GetSessionState)
+        .map_err(|e| format!("session query failed: {e}"))?;
+    match handle.reply_receiver().recv().await {
+        Ok(QueryReply::Ok(QueryResult::SessionState(report))) => Ok(report),
+        Ok(QueryReply::Failed(error)) => Err(structured_error(&error).message()),
+        Ok(_) => Err("unexpected session state reply".to_owned()),
+        Err(_) => Err("session query channel closed".to_owned()),
+    }
+}
+
 pub async fn run_query<T, F>(
     client: &DaemonClient,
     query: Query,

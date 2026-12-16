@@ -67,36 +67,20 @@ pub fn vault_create(props: VaultCreateProps) -> View {
     };
 
     view()
-        .flex_1()
         .flex_col()
-        .items_center()
-        .justify_center()
-        .bg(move || nsh_base::theme().background)
-        .text_color(move || nsh_base::theme().foreground)
-        .child(
-            view()
-                .flex_col()
-                .gap_4()
-                .w(px(320.0))
-                .p_6()
-                .bg(move || nsh_base::theme().card)
-                .rounded(move || nsh_base::theme().radius)
-                .border_1()
-                .border_color(move || nsh_base::theme().border)
-                .child(text("Create Vault").text_lg().font_weight(FontWeight::SEMIBOLD))
-                .child(
-                    text("Set a password to encrypt your vault")
-                        .text_sm()
-                        .text_color(move || nsh_base::theme().muted_foreground),
-                )
-                .child(password_input(crate::ui::PasswordInputProps {
+        .gap_4()
+        .w(px(360.0))
+        .p_6()
+        .bg(move || nsh_base::theme().card)
+        .rounded(move || nsh_base::theme().radius)
+        .border_1()
+        .border_color(move || nsh_base::theme().border)
+        .child(password_input(crate::ui::PasswordInputProps {
                     label: "Password".to_owned(),
                     placeholder: "Enter password".to_owned(),
-                    value: password.get(),
-                    on_change: Box::new(move |v| password.set(v)),
+                    value: password,
                     confirm: true,
-                    confirm_value: confirm.get(),
-                    on_confirm_change: Box::new(move |v| confirm.set(v)),
+                    confirm_value: confirm,
                 }))
                 .child(
                     text("Encryption default for new files")
@@ -124,8 +108,7 @@ pub fn vault_create(props: VaultCreateProps) -> View {
                     busy.get(),
                     on_create,
                     text("Create Vault"),
-                )),
-        )
+                ))
 }
 
 fn encryption_toggle(

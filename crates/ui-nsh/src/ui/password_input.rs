@@ -5,23 +5,13 @@ use crate::ui::input;
 pub struct PasswordInputProps {
     pub label: String,
     pub placeholder: String,
-    pub value: String,
-    pub on_change: Box<dyn Fn(String)>,
+    pub value: Signal<String>,
     pub confirm: bool,
-    pub confirm_value: String,
-    pub on_confirm_change: Box<dyn Fn(String)>,
+    pub confirm_value: Signal<String>,
 }
 
 pub fn password_input(props: PasswordInputProps) -> impl IntoElement {
-    let PasswordInputProps {
-        label,
-        placeholder,
-        value,
-        on_change,
-        confirm,
-        confirm_value,
-        on_confirm_change,
-    } = props;
+    let PasswordInputProps { label, placeholder, value, confirm, confirm_value } = props;
 
     view()
         .flex_col()
@@ -38,7 +28,6 @@ pub fn password_input(props: PasswordInputProps) -> impl IntoElement {
                 .child(input(input::InputProps {
                     placeholder,
                     value,
-                    on_change: Box::new(move |v| on_change(v)),
                     masked: true,
                 })),
         )
@@ -55,7 +44,6 @@ pub fn password_input(props: PasswordInputProps) -> impl IntoElement {
                     .child(input(input::InputProps {
                         placeholder: "Confirm password".to_owned(),
                         value: confirm_value,
-                        on_change: Box::new(move |v| on_confirm_change(v)),
                         masked: true,
                     })),
             )

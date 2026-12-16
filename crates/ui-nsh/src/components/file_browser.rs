@@ -516,8 +516,7 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                         .gap_2()
                         .child(input(input::InputProps {
                             placeholder: "New folder name".to_owned(),
-                            value: create_name.get(),
-                            on_change: Box::new(move |v| create_name.set(v)),
+                            value: create_name,
                             masked: false,
                         }))
                         .child(ui_button(
@@ -538,8 +537,7 @@ pub fn file_browser(props: FileBrowserProps) -> impl IntoElement {
                                 .gap_2()
                                 .child(input(input::InputProps {
                                     placeholder: "Rename selected item".to_owned(),
-                                    value: rename_name.get(),
-                                    on_change: Box::new(move |v| rename_name.set(v)),
+                                    value: rename_name,
                                     masked: false,
                                 }))
                                 .child(ui_button(
