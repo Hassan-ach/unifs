@@ -62,6 +62,10 @@ impl AppState {
         self.status_line
     }
 
+    pub fn events(&self) -> Signal<Vec<GlobalEvent>> {
+        self.events
+    }
+
     pub fn session_report(&self) -> Signal<Option<SessionStateReport>> {
         self.session_report
     }
