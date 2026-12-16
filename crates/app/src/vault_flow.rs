@@ -17,7 +17,10 @@ pub(crate) async fn create(
 ) -> Result<CommandResult, AppError> {
     let context = prepare_create_context(state)?;
     let vault_id = context.vault_id;
-    let mut rebinds = RebindSession::begin(state, vault_id, context.master)?;
+    let mut rebinds = RebindSession::begin(state, vault_id, context.master).map_err(|error| {
+        tracing::warn!(code = error.code(), "create_vault.rebind_begin_failed");
+        error
+    })?;
     rebinds.commit(state)?;
     rebinds.update_pending_providers(state);
     rebinds.snapshot_finalizations();
