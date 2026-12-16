@@ -1,11 +1,16 @@
+use std::time::Duration;
+
 use protocol::{
-    CommandHandle, ErrorDto, GlobalEvent, OperationKind, OperationState, Query, QueryReply,
-    QueryResult, RequestEvent, SyncState,
+    CommandHandle, ErrorDto, GlobalEvent, OperationKind, OperationState, Query, QueryHandle,
+    QueryReply, QueryResult, RequestEvent, SyncState,
 };
 use types::{ErrorKind, NodeId};
 use uuid::Uuid;
 
 use crate::services::daemon::DaemonClient;
+
+const IPC_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const IPC_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StructuredError {
@@ -17,6 +22,20 @@ pub struct StructuredError {
 impl StructuredError {
     pub fn message(&self) -> String {
         format!("{} ({})", self.hint, self.code)
+    }
+}
+
+pub fn user_facing_error(error: &ErrorDto) -> String {
+    match error.code.as_str() {
+        "app.account.none_connected" => {
+            "Connect local storage below before creating a vault.".to_owned()
+        }
+        "app.vault.exists" => {
+            "A vault already exists on this device. Choose Refresh status in the header — \
+             you should see the unlock screen."
+                .to_owned()
+        }
+        _ => structured_error(error).message(),
     }
 }
 
@@ -82,13 +101,32 @@ pub fn operation_state_label(state: OperationState) -> &'static str {
 }
 
 pub async fn await_terminal_command(handle: &CommandHandle) -> Result<RequestEvent, String> {
-    let receiver = handle.event_receiver();
+    let deadline = tokio::time::Instant::now() + IPC_TIMEOUT;
     loop {
-        match receiver.recv().await {
-            Ok(event) if event.is_terminal() => return Ok(event),
-            Ok(_) => {}
+        match handle.try_next_event() {
+            Ok(Some(event)) if event.is_terminal() => return Ok(event),
+            Ok(Some(_)) | Ok(None) => {}
             Err(_) => return Err("command event stream closed".to_owned()),
         }
+        if tokio::time::Instant::now() >= deadline {
+            return Err("Timed out waiting for the daemon to finish this action.".to_owned());
+        }
+        tokio::time::sleep(IPC_POLL_INTERVAL).await;
+    }
+}
+
+async fn await_query_reply(handle: &QueryHandle) -> Result<QueryReply, String> {
+    let deadline = tokio::time::Instant::now() + IPC_TIMEOUT;
+    loop {
+        match handle.try_receive() {
+            Ok(Some(reply)) => return Ok(reply),
+            Ok(None) => {}
+            Err(_) => return Err("query reply channel closed".to_owned()),
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err("Timed out waiting for a daemon reply.".to_owned());
+        }
+        tokio::time::sleep(IPC_POLL_INTERVAL).await;
     }
 }
 
@@ -129,11 +167,10 @@ pub async fn fetch_session_report(
     let handle = client
         .query(Query::GetSessionState)
         .map_err(|e| format!("session query failed: {e}"))?;
-    match handle.reply_receiver().recv().await {
-        Ok(QueryReply::Ok(QueryResult::SessionState(report))) => Ok(report),
-        Ok(QueryReply::Failed(error)) => Err(structured_error(&error).message()),
-        Ok(_) => Err("unexpected session state reply".to_owned()),
-        Err(_) => Err("session query channel closed".to_owned()),
+    match await_query_reply(&handle).await? {
+        QueryReply::Ok(QueryResult::SessionState(report)) => Ok(report),
+        QueryReply::Failed(error) => Err(structured_error(&error).message()),
+        _ => Err("unexpected session state reply".to_owned()),
     }
 }
 
@@ -146,10 +183,9 @@ where
     F: FnOnce(QueryResult) -> Result<T, String>,
 {
     let handle = client.query(query).map_err(|e| format!("query failed: {e}"))?;
-    match handle.reply_receiver().recv().await {
-        Ok(QueryReply::Ok(result)) => map(result),
-        Ok(QueryReply::Failed(error)) => Err(structured_error(&error).message()),
-        Err(_) => Err("query reply channel closed".to_owned()),
+    match await_query_reply(&handle).await? {
+        QueryReply::Ok(result) => map(result),
+        QueryReply::Failed(error) => Err(structured_error(&error).message()),
     }
 }
 
@@ -161,6 +197,16 @@ mod tests {
     #[test]
     fn root_id_is_nil_uuid() {
         assert_eq!(vault_root_id(), NodeId::from_uuid(Uuid::nil()));
+    }
+
+    #[test]
+    fn user_facing_error_maps_no_account() {
+        let dto = ErrorDto::new(
+            ErrorCode::new("app.account.none_connected").expect("code"),
+            ErrorKind::UserActionRequired,
+            protocol::ErrorContext::new(),
+        );
+        assert!(user_facing_error(&dto).contains("Connect local"));
     }
 
     #[test]
