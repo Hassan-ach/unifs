@@ -1,55 +1,35 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use ipc::IpcdError;
 use protocol::{CoreHandle, GlobalEvent, ProtocolError, Query, QueryHandle};
 use tracing::{debug, error, info, warn};
 
-#[cfg(not(target_arch = "wasm32"))]
-use ipc::Client;
+use crate::services::transport::{connect, Endpoint};
 
 #[cfg(target_arch = "wasm32")]
 use ipc::BrowserClient;
 
-#[cfg(not(target_arch = "wasm32"))]
-type DaemonEndpoint = PathBuf;
-
-#[cfg(target_arch = "wasm32")]
-type DaemonEndpoint = String;
-
 #[derive(Clone)]
 pub struct DaemonClient {
-    endpoint: DaemonEndpoint,
+    endpoint: Endpoint,
     handle: Rc<RefCell<Option<CoreHandle>>>,
 }
 
 impl DaemonClient {
-    fn new(endpoint: DaemonEndpoint) -> Self {
+    fn new(endpoint: Endpoint) -> Self {
         Self { endpoint, handle: Rc::new(RefCell::new(None)) }
     }
 
     fn endpoint_label(&self) -> String {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.endpoint.display().to_string()
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.endpoint.clone()
+        match &self.endpoint {
+            Endpoint::Unix(path) => path.display().to_string(),
+            Endpoint::WebSocket(addr) => addr.to_string(),
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    async fn open(endpoint: &DaemonEndpoint) -> Result<CoreHandle, DaemonError> {
-        let token = std::env::var("UNIFS_DAEMON_TOKEN").ok();
-        Ok(Client::connect(endpoint, token.as_deref()).await?.into_handle())
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    async fn open(endpoint: &DaemonEndpoint) -> Result<CoreHandle, DaemonError> {
-        let token = std::env::var("UNIFS_DAEMON_TOKEN").ok();
-        Ok(BrowserClient::connect(endpoint, token.as_deref()).await?.into_handle())
+    async fn open(endpoint: &Endpoint, token: Option<&str>) -> Result<CoreHandle, DaemonError> {
+        connect(endpoint, token).await.map_err(DaemonError::Transport)
     }
 
     pub async fn connect(&self) -> Result<(), DaemonError> {
@@ -59,7 +39,8 @@ impl DaemonClient {
         }
         let endpoint = self.endpoint_label();
         debug!(%endpoint, "opening the daemon connection");
-        match Self::open(&self.endpoint).await {
+        let token = std::env::var("UNIFS_DAEMON_TOKEN").ok();
+        match Self::open(&self.endpoint, token.as_deref()).await {
             Ok(handle) => {
                 *self.handle.borrow_mut() = Some(handle);
                 info!("connected to the daemon");
@@ -109,14 +90,14 @@ impl DaemonClient {
 #[cfg(not(target_arch = "wasm32"))]
 impl Default for DaemonClient {
     fn default() -> Self {
-        Self::new(ipc::default_socket_path())
+        Self::new(Endpoint::Unix(ipc::default_socket_path()))
     }
 }
 
 #[cfg(target_arch = "wasm32")]
 impl Default for DaemonClient {
     fn default() -> Self {
-        Self::new("ws://localhost/ipc".to_owned())
+        Self::new(Endpoint::WebSocket(std::net::SocketAddr::from(([127, 0, 0, 1], 8080))))
     }
 }
 
@@ -130,4 +111,7 @@ pub enum DaemonError {
 
     #[error("ipc error: {0}")]
     Ipcd(#[from] IpcdError),
+
+    #[error("transport error: {0}")]
+    Transport(#[from] crate::services::transport::ConnectError),
 }

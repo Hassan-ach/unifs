@@ -107,16 +107,13 @@ pub(crate) fn build_daemon_core(data_dir: PathBuf) -> TestCore {
         .into_handle();
     TestCore {
         core,
-        _guard: DaemonGuard {
-            _runtime: runtime,
-            _server: server,
-            _data_dir: data_dir,
-            _app,
-        },
+        _guard: DaemonGuard { _runtime: runtime, _server: server, _data_dir: data_dir, _app },
     }
 }
 
-async fn spawn_ipc_server(app: app::UnifsApp) -> (PathBuf, app::UnifsApp, tokio::task::JoinHandle<()>) {
+async fn spawn_ipc_server(
+    app: app::UnifsApp,
+) -> (PathBuf, app::UnifsApp, tokio::task::JoinHandle<()>) {
     let n = SOCKET_COUNTER.fetch_add(1, Ordering::Relaxed);
     let socket = std::env::temp_dir().join(format!("unifs-cli-{}-{n}.sock", std::process::id()));
     let server = Server::bind(app.handle(), socket.clone(), 64, Some("test-token".to_owned()))

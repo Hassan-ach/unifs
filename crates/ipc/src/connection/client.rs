@@ -41,27 +41,24 @@ where
         let (ws_tx, ws_rx) = ws.split();
         let (event_tx, event_rx) = bounded(256);
 
-        let mut event_handle = handle.clone();
+        let event_handle = handle.clone();
         let event_tx_poller = event_tx.clone();
         let poller_correlation = correlation_id;
         let poller = tokio::spawn(async move {
-            loop {
-                match event_handle.try_next_event() {
-                    Ok(Some(event)) => {
-                        let _ = event_tx_poller.try_send(CoreToUi::GlobalEvent(event));
-                    }
-                    Ok(None) => {
-                        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                    }
-                    Err(_) => {
-                        tracing::debug!(
-                            correlation = %poller_correlation,
-                            "event stream closed, poller exiting"
-                        );
-                        return;
-                    }
+            let (_, _, mut event_receiver) = event_handle.into_parts();
+            while let Some(event) = event_receiver.next().await {
+                if event_tx_poller.try_send(CoreToUi::GlobalEvent(event)).is_err() {
+                    tracing::debug!(
+                        correlation = %poller_correlation,
+                        "event channel closed, poller exiting"
+                    );
+                    return;
                 }
             }
+            tracing::debug!(
+                correlation = %poller_correlation,
+                "event stream closed, poller exiting"
+            );
         });
 
         let conn = Self {
