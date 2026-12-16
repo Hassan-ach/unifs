@@ -1,9 +1,9 @@
 use nsh_core::element::View;
 use nsh_core::prelude::*;
-use protocol::{Command, RequestEvent, SecretString};
-use types::EncryptionMode;
+use protocol::{Command, Query, QueryResult, RequestEvent, SecretString};
+use types::{EncryptionMode, ProviderId};
 
-use crate::services::protocol_ui::{await_terminal_command, structured_error};
+use crate::services::protocol_ui::{await_terminal_command, run_query, user_facing_error};
 use crate::state::AppState;
 use crate::ui::{button as ui_button, error_banner, password_input, ButtonSize, ButtonVariant};
 
@@ -19,51 +19,120 @@ pub fn vault_create(props: VaultCreateProps) -> View {
     let encryption = signal(true);
     let error = signal(None::<String>);
     let busy = signal(false);
+    let connect_busy = signal(false);
+    let storage_ready = signal(false);
+    let list_error = signal(None::<String>);
 
-    let on_create = move || {
-        let p = password.get();
-        let c = confirm.get();
-        error.set(None);
-        if p != c {
-            error.set(Some("Passwords do not match".to_owned()));
+    let state_probe = state.clone();
+    effect(move || {
+        let connected = state_probe.connection_status().get().is_connected();
+        let epoch = state_probe.session_epoch().get();
+        if !connected {
+            storage_ready.set(false);
             return;
         }
-        if p.is_empty() {
-            error.set(Some("Password cannot be empty".to_owned()));
-            return;
-        }
-        let client = state.daemon_client();
-        let state = state.clone();
-        let mode = if encryption.get() {
-            EncryptionMode::Encrypted
-        } else {
-            EncryptionMode::Plain
-        };
-        busy.set(true);
+        let _ = epoch;
+        let client = state_probe.daemon_client();
+        let storage_ready = storage_ready;
+        let list_error = list_error;
         spawn(async move {
-            let command =
-                Command::CreateVault { password: SecretString::new(p), encryption_default: mode };
-            let result = match client.submit_command(command) {
-                Ok(handle) => await_terminal_command(&handle).await,
-                Err(e) => {
-                    busy.set(false);
-                    error.set(Some(format!("cannot create vault: {e}")));
-                    return;
+            match run_query(&client, Query::ListAccounts, |result| match result {
+                QueryResult::Accounts(accounts) => Ok(accounts.accounts),
+                _ => Err("unexpected accounts reply".to_owned()),
+            })
+            .await
+            {
+                Ok(accounts) => {
+                    storage_ready.set(!accounts.is_empty());
+                    list_error.set(None);
                 }
-            };
-            busy.set(false);
-            match result {
-                Ok(RequestEvent::Completed(_)) => {
-                    state.clear_error();
-                    state.bump_session();
-                }
-                Ok(RequestEvent::Failed(dto)) => {
-                    error.set(Some(structured_error(&dto).message()));
-                }
-                Ok(_) => error.set(Some("Unexpected create-vault response".to_owned())),
-                Err(message) => error.set(Some(message)),
+                Err(message) => list_error.set(Some(message)),
             }
         });
+    });
+
+    let connect_local = {
+        let error = error;
+        let connect_busy = connect_busy;
+        let storage_ready = storage_ready;
+        move |state: AppState| {
+            let client = state.daemon_client();
+            error.set(None);
+            connect_busy.set(true);
+            spawn(async move {
+                let result = match client.submit_command(Command::ConnectAccount {
+                    provider: ProviderId::Local,
+                    reconnect_account_id: None,
+                }) {
+                    Ok(handle) => await_terminal_command(&handle).await,
+                    Err(e) => {
+                        connect_busy.set(false);
+                        error.set(Some(format!("cannot connect local storage: {e}")));
+                        return;
+                    }
+                };
+                connect_busy.set(false);
+                match result {
+                    Ok(RequestEvent::Completed(_)) => {
+                        storage_ready.set(true);
+                        state.bump_session();
+                    }
+                    Ok(RequestEvent::Failed(dto)) => error.set(Some(user_facing_error(&dto))),
+                    Ok(_) => error.set(Some("Unexpected connect-account response".to_owned())),
+                    Err(message) => error.set(Some(message)),
+                }
+            });
+        }
+    };
+
+    let on_create = {
+        let error = error;
+        let busy = busy;
+        move |state: AppState| {
+            let p = password.get();
+            let c = confirm.get();
+            error.set(None);
+            if p != c {
+                error.set(Some("Passwords do not match".to_owned()));
+                return;
+            }
+            if p.is_empty() {
+                error.set(Some("Password cannot be empty".to_owned()));
+                return;
+            }
+            let client = state.daemon_client();
+            let mode = if encryption.get() {
+                EncryptionMode::Encrypted
+            } else {
+                EncryptionMode::Plain
+            };
+            busy.set(true);
+            spawn(async move {
+                let command = Command::CreateVault {
+                    password: SecretString::new(p),
+                    encryption_default: mode,
+                };
+                let result = match client.submit_command(command) {
+                    Ok(handle) => await_terminal_command(&handle).await,
+                    Err(e) => {
+                        busy.set(false);
+                        error.set(Some(format!("cannot create vault: {e}")));
+                        return;
+                    }
+                };
+                busy.set(false);
+                match result {
+                    Ok(RequestEvent::Completed(_)) => {
+                        state.clear_error();
+                        state.bump_session();
+                        state.refresh_session();
+                    }
+                    Ok(RequestEvent::Failed(dto)) => error.set(Some(user_facing_error(&dto))),
+                    Ok(_) => error.set(Some("Unexpected create-vault response".to_owned())),
+                    Err(message) => error.set(Some(message)),
+                }
+            });
+        }
     };
 
     view()
@@ -75,40 +144,94 @@ pub fn vault_create(props: VaultCreateProps) -> View {
         .rounded(move || nsh_base::theme().radius)
         .border_1()
         .border_color(move || nsh_base::theme().border)
-        .child(password_input(crate::ui::PasswordInputProps {
-                    label: "Password".to_owned(),
-                    placeholder: "Enter password".to_owned(),
-                    value: password,
-                    confirm: true,
-                    confirm_value: confirm,
-                }))
-                .child(
-                    text("Encryption default for new files")
-                        .text_sm()
-                        .text_color(move || nsh_base::theme().muted_foreground),
-                )
-                .child(
+        .when_some(list_error.get(), |this, message| this.child(error_banner(message)))
+        .child(when(
+            move || !storage_ready.get(),
+            {
+                let state = state.clone();
+                move || {
                     view()
-                        .flex_row()
-                        .gap_2()
-                        .child(encryption_toggle(true, "Encrypted", encryption))
-                        .child(encryption_toggle(false, "Plain", encryption)),
-                )
-                .when_some(error.get(), |this, message| this.child(error_banner(message)))
-                .when_some(busy.get().then_some(()), |this, _| {
-                    this.child(
-                        text("Creating vault…")
-                            .text_sm()
-                            .text_color(move || nsh_base::theme().muted_foreground),
-                    )
-                })
-                .child(ui_button(
-                    ButtonVariant::Primary,
-                    ButtonSize::Medium,
-                    busy.get(),
-                    on_create,
-                    text("Create Vault"),
-                ))
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            text("Step 1 — Connect storage")
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || nsh_base::theme().foreground),
+                        )
+                        .child(
+                            text("Unifs needs at least one storage account before it can create a vault.")
+                                .text_sm()
+                                .text_color(move || nsh_base::theme().muted_foreground),
+                        )
+                        .when_some(error.get(), |this, message| this.child(error_banner(message)))
+                        .child(ui_button(
+                            ButtonVariant::Primary,
+                            ButtonSize::Medium,
+                            connect_busy.get(),
+                            {
+                                let state = state.clone();
+                                move || connect_local(state.clone())
+                            },
+                            text("Connect local storage"),
+                        ))
+                }
+            },
+        ))
+        .child(when(
+            move || storage_ready.get(),
+            {
+                let state = state.clone();
+                move || {
+                    view()
+                        .flex_col()
+                        .gap_4()
+                        .child(
+                            text("Step 2 — Choose a vault password")
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || nsh_base::theme().foreground),
+                        )
+                        .child(password_input(crate::ui::PasswordInputProps {
+                            label: "Password".to_owned(),
+                            placeholder: "Enter password".to_owned(),
+                            value: password,
+                            confirm: true,
+                            confirm_value: confirm,
+                        }))
+                        .child(
+                            text("Encryption default for new files")
+                                .text_sm()
+                                .text_color(move || nsh_base::theme().muted_foreground),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .gap_2()
+                                .child(encryption_toggle(true, "Encrypted", encryption))
+                                .child(encryption_toggle(false, "Plain", encryption)),
+                        )
+                        .when_some(error.get(), |this, message| this.child(error_banner(message)))
+                        .when_some(busy.get().then_some(()), |this, _| {
+                            this.child(
+                                text("Creating vault…")
+                                    .text_sm()
+                                    .text_color(move || nsh_base::theme().muted_foreground),
+                            )
+                        })
+                        .child(ui_button(
+                            ButtonVariant::Primary,
+                            ButtonSize::Medium,
+                            busy.get(),
+                            {
+                                let state = state.clone();
+                                move || on_create(state.clone())
+                            },
+                            text("Create Vault"),
+                        ))
+                }
+            },
+        ))
 }
 
 fn encryption_toggle(

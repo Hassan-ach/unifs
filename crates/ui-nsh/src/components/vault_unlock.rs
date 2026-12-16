@@ -2,7 +2,7 @@ use nsh_core::element::View;
 use nsh_core::prelude::*;
 use protocol::{Command, RequestEvent, SecretString};
 
-use crate::services::protocol_ui::{await_terminal_command, structured_error};
+use crate::services::protocol_ui::{await_terminal_command, user_facing_error};
 use crate::state::AppState;
 use crate::ui::{button as ui_button, error_banner, password_input, ButtonSize, ButtonVariant};
 
@@ -42,10 +42,9 @@ pub fn vault_unlock(props: VaultUnlockProps) -> View {
                 Ok(RequestEvent::Completed(_)) => {
                     state.clear_error();
                     state.bump_session();
+                    state.refresh_session();
                 }
-                Ok(RequestEvent::Failed(dto)) => {
-                    error.set(Some(structured_error(&dto).message()));
-                }
+                Ok(RequestEvent::Failed(dto)) => error.set(Some(user_facing_error(&dto))),
                 Ok(_) => error.set(Some("Unexpected unlock response".to_owned())),
                 Err(message) => error.set(Some(message)),
             }
