@@ -11,6 +11,8 @@ use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const FIELDS: &str = "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed";
+const LIST_FIELDS: &str =
+    "nextPageToken,files(id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed)";
 const NOW: i64 = 1_700_000_000_000;
 
 fn raw_q(name: &str, parent: &str) -> String {
@@ -85,7 +87,7 @@ async fn matches_are_ordered_by_creation_then_name_then_id() {
     Mock::given(method("GET"))
         .and(path("/drive/v3/files"))
         .and(query_param("q", &q))
-        .and(query_param("fields", FIELDS))
+        .and(query_param("fields", LIST_FIELDS))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "files": [
                 object("id-c", "part-1", "2026-01-02T00:00:00Z", "2026-01-02T00:00:00Z", false),

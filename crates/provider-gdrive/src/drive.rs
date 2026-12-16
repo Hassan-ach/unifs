@@ -3,8 +3,15 @@ use serde::Deserialize;
 
 pub(crate) const FOLDER_MIME_TYPE: &str = "application/vnd.google-apps.folder";
 
-pub(crate) const FILE_FIELDS: &str =
-    "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed";
+macro_rules! file_fields {
+    () => {
+        "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed"
+    };
+}
+
+pub(crate) const FILE_FIELDS: &str = file_fields!();
+
+pub(crate) const LIST_FIELDS: &str = concat!("nextPageToken,files(", file_fields!(), ")");
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

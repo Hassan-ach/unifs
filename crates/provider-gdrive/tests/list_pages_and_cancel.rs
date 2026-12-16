@@ -10,7 +10,11 @@ use serde_json::json;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const FIELDS: &str = "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed";
+const LIST_FIELDS: &str = concat!(
+    "nextPageToken,files(",
+    "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed",
+    ")"
+);
 const NOW: i64 = 1_700_000_000_000;
 
 fn raw_parent_q(parent: &str) -> String {
@@ -90,7 +94,7 @@ async fn pages_advance_with_the_drive_next_token() {
         .and(path("/drive/v3/files"))
         .and(query_param("q", &q))
         .and(query_param("pageSize", "2"))
-        .and(query_param("fields", FIELDS))
+        .and(query_param("fields", LIST_FIELDS))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "files": [object("id-1", false), object("id-2", false)],
             "nextPageToken": "token-2"

@@ -6,7 +6,7 @@ use reqwest::Client;
 use crate::auth::Auth;
 use crate::body::read_text;
 use crate::config::GDriveConfig;
-use crate::drive::{DriveFile, DriveList, FILE_FIELDS, FOLDER_MIME_TYPE};
+use crate::drive::{DriveFile, DriveList, FILE_FIELDS, FOLDER_MIME_TYPE, LIST_FIELDS};
 use crate::error_map::{
     drive_reason, map_drive_error_with_retry, retry_after_from, DriveOperation,
 };
@@ -83,7 +83,7 @@ impl GDriveProvider {
         page_size: u64,
     ) -> Result<DriveList, Error> {
         let mut url = self.config.api_url(&format!(
-            "/drive/v3/files?q={q}&pageSize={page_size}&fields={FILE_FIELDS}"
+            "/drive/v3/files?q={q}&pageSize={page_size}&fields={LIST_FIELDS}"
         ));
         if let Some(token) = page_token {
             let encoded: String = url::form_urlencoded::byte_serialize(token.as_bytes()).collect();
