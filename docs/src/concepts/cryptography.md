@@ -169,7 +169,7 @@ Rustdoc entry points: [`derive_envelope_key`](../api/crypto/fn.derive_envelope_k
 ## Limitations and trade-offs
 
 - **Vault Key rotation does not re-encrypt files.** Files are encrypted under per-file keys derived from the File Key, not under the Vault Key. Rotation rewrites vault objects only; see [Vault Key rotation and password change](vault-key-rotation.md).
-- **The File Key cannot be rotated in this release.** Vault Key rotation copies the File Key list unchanged (`crates/app/src/vault_rotation/rotate.rs`). Anyone who obtains the File Key can derive the per-file key for any file whose node id they know; the node id is also the plaintext binding id in the container header.
+- **The File Key is not rotated.** Vault Key rotation copies the File Key list unchanged (`crates/app/src/vault_rotation/rotate.rs`). Anyone who obtains the File Key can derive the per-file key for any file whose node id they know; the node id is also the plaintext binding id in the container header.
 - **Authentication failure is one error.** `crypto.integrity.aead` means a wrong key or altered ciphertext; the crate cannot tell which. The caller's context, such as an unlock attempt, supplies the meaning.
 - **An older genuine envelope is still authentic.** The tag proves who sealed the envelope and that its bytes are intact, not that it is the newest revision. Rollback detection belongs to sync and selection.
 - **The recovery checksum is two bytes.** It catches typing mistakes. It does not resist a deliberate forgery; the recovery copy's AEAD does that.

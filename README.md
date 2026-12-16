@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/Hassan-ach/unifs/actions/workflows/ci.yml/badge.svg)](https://github.com/Hassan-ach/unifs/actions/workflows/ci.yml)
 
-Unifs is a Rust daemon and CLI that present several cloud storage accounts as one virtual drive. File metadata lives in a single encrypted vault stored in the user's own cloud accounts, and file contents can be encrypted per file or stored unencrypted. Google Drive is the only production provider in this release.
+Unifs is a Rust daemon with a CLI and a native desktop client. They present several cloud storage accounts as one virtual drive. File metadata lives in a single encrypted vault stored in the user's own cloud accounts, and file contents can be encrypted per file or stored unencrypted. Google Drive is the cloud provider the daemon wires for real accounts.
 
-The core is a set of single-purpose crates connected by a typed message bus. `unifs-cli` talks to a running `unifsd` process over IPC.
+The core is a set of single-purpose crates connected by a typed message bus. `unifs-cli` and `unifs-ui` talk to a running `unifsd` process over IPC.
 
 ## Status
 
@@ -21,7 +21,7 @@ Early development, pre-release. The first full implementation exists but has not
 
 ## Workspace layout
 
-A Cargo workspace of small crates. `app` wires the engines together, `daemon` is the composition root (`unifsd`), and `ui-cli` talks to the core only through `protocol` over IPC.
+A Cargo workspace of small crates. `app` wires the engines together, `daemon` is the composition root (`unifsd`), and `ui-cli` / `ui-nsh` talk to the core only through `protocol` over IPC.
 
 | Layer | Crate | Responsibility |
 | --- | --- | --- |
@@ -42,9 +42,10 @@ A Cargo workspace of small crates. `app` wires the engines together, `daemon` is
 | Adapter | `provider-local` | On-disk fake provider with fault injection for tests and dev |
 | Support | `testkit` | Provider contract suite, fixtures, fake clock and RNG |
 | Orchestration | `app` | Runtime, command dispatch, vault flows, sync task, wiring |
-| Transport | `ipc` | WebSocket IPC between CLI and daemon |
+| Transport | `ipc` | WebSocket IPC between clients and daemon (Unix socket, optional TCP) |
 | Binary | `daemon` | Owns the core and serves IPC (`unifsd`) |
 | Client | `ui-cli` | Command-line client (`unifs-cli`) |
+| Client | `ui-nsh` | Native desktop client (`unifs-ui`) on Linux and macOS |
 
 Crate dependency rules are enforced by `scripts/check-dependency-rules.sh`.
 
@@ -65,6 +66,7 @@ cargo build --workspace
 cargo run -p daemon           # Core daemon (unifsd): loads config.toml, opens
                               # <data>/unifs.sqlite, serves IPC on Unix socket
 cargo run -p ui-cli           # CLI (unifs-cli)
+cargo run -p ui-nsh           # Desktop client (unifs-ui), Linux and macOS
 ```
 
 `unifsd` loads `config.toml` from the OS configuration directory and opens a
@@ -74,12 +76,12 @@ session state survive restarts.
 Without Google Drive credentials the daemon still starts, but connecting an
 account reports that Google Drive is not configured.
 
-`unifs-cli` does not embed the core: it connects to a running `unifsd` over a Unix socket (WebSocket framing, like Docker CLI to `dockerd`) and sends bus commands (`connect-account`, `upload-files`, `download-file`, `create-vault`, `unlock-vault`, etc.). Start `unifsd` first, then point the CLI at it:
+Clients do not embed the core: they connect to a running `unifsd` over a Unix socket (WebSocket framing) and send bus commands (`connect-account`, `upload-files`, `download-file`, `create-vault`, `unlock-vault`, etc.). Start `unifsd` first, then point the CLI or desktop app at it:
 
 - `--socket <PATH>` — socket file (default `$XDG_RUNTIME_DIR/unifs.sock`, or `UNIFS_SOCKET`)
 - `--data-dir <PATH>` — data directory (default OS data dir, or `UNIFS_DATA_DIR`)
 
-Configuration and data directories belong to `unifsd`. The CLI only talks to the daemon socket.
+Configuration and data directories belong to `unifsd`. Clients only talk to the daemon socket.
 
 ### Run with the development provider
 
@@ -104,7 +106,7 @@ RUST_LOG=info cargo run -p daemon
 
 ## Testing and quality gate
 
-CI is split into focused jobs (fmt, daemon, cli, ipc, app, core, providers, security, coverage, dependency-rules). Locally you can run the same checks:
+CI is split into focused jobs (fmt, daemon, cli, ipc, app, core, providers, ui-nsh, security, coverage, dependency-rules). Locally you can run the same checks:
 
 ```sh
 make fmt-check
@@ -114,6 +116,7 @@ make check-ipc
 make check-app
 make check-core
 make check-providers
+make check-ui-nsh
 make check-security
 ```
 

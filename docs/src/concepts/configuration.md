@@ -12,7 +12,7 @@ Tunables such as piece size, retry backoff, sync interval and Argon2 cost must c
 
 ### File location
 
-`desktop` chooses a profile first. The cloud profile is used in normal builds; `LocalDevelopment` is used when the `dev-local-provider` feature is enabled. The two profiles use separate directories so a development vault never mixes with a real one.
+`app::config_path` and `app::data_dir` choose the cloud directories. Development builds with `dev-local-provider` use the `unifs-dev` / `UnifsDev` directories so a development vault never mixes with a real one.
 
 | Platform | Cloud config | Cloud data | Dev config | Dev data |
 | --- | --- | --- | --- | --- |
@@ -21,7 +21,7 @@ Tunables such as piece size, retry backoff, sync interval and Argon2 cost must c
 
 If the platform root variable is missing, the data directory falls back to `<temp>/unifs` or `<temp>/unifs-dev`, and the config directory falls back to the relative names `unifs` or `unifs-dev`. `app::config_path()` implements the cloud path; a test pins it equal to `RuntimeProfile::Cloud.config_path()`.
 
-The data directory holds `unifs.sqlite` and `cache/`. `desktop` creates it before building the app and passes both paths to the builder.
+The data directory holds `unifs.sqlite` and `cache/`. `bootstrap_daemon` creates it before building the app and passes both paths to the builder.
 
 ### Loading a file
 
@@ -36,7 +36,7 @@ The data directory holds `unifs.sqlite` and `cache/`. `desktop` creates it befor
 7. Build the final `AppConfig`. If that unexpectedly fails, the whole configuration falls back to `AppConfig::defaults()` with a warning.
 8. Read the optional `[gdrive]` and `[local]` sections separately.
 
-A warning renders as `<path>: <code> for <key>`, or `<path>: <code>` when no key applies. `desktop` writes each warning to stderr through `tracing::warn!` and continues.
+A warning renders as `<path>: <code> for <key>`, or `<path>: <code>` when no key applies. `daemon` writes each warning to stderr through `tracing::warn!` and continues.
 
 The diagram shows the load path from the file to `AppConfig`, including the per-key fallback that turns a rejected value into a warning.
 
@@ -108,11 +108,11 @@ Cross-key rule: `transport.backoff_base <= transport.backoff_cap`.
 | `[gdrive]` | `client_id`, `client_secret` | Strings, trimmed. Both must be non-empty. Otherwise `gdrive` is `None` and the app starts without Google Drive. |
 | `[local]` | `authorize_delay_ms` | Integer from 0 to 3,600,000, default 3,000. Used only by the `dev-local-provider` build; parsed and validated in normal builds but unused. |
 
-A missing Google Drive identity is not an error at startup. `desktop` logs a warning, and a later `ConnectAccount` fails with `app.config.gdrive_missing`. An empty or partial `[gdrive]` pair likewise yields no identity.
+A missing Google Drive identity is not an error at startup. A later `ConnectAccount` fails with `app.config.gdrive_missing`. An empty or partial `[gdrive]` pair likewise yields no identity.
 
 ### Builder-only settings
 
-These are not configuration keys. `desktop` or a test passes them directly to `UnifsAppBuilder`.
+These are not configuration keys. `bootstrap_daemon` or a test passes them directly to `UnifsAppBuilder`.
 
 | Setting | Default | Rule |
 | --- | --- | --- |
@@ -120,7 +120,7 @@ These are not configuration keys. `desktop` or a test passes them directly to `U
 | Query channel capacity | 64 | Zero is rejected with `app.config.bus` |
 | Event broadcast capacity | 256 | Zero is rejected with `app.config.bus`; overflow is enabled |
 | Database path | none, in memory | `Some(path)` opens a file; `with_local_database(true)` selects the local flavor |
-| Cache directory | `<temp>/unifs-cache` | `desktop` overrides it with `<data>/cache` |
+| Cache directory | `<temp>/unifs-cache` | `bootstrap_daemon` overrides it with `<data>/cache` |
 | Password at launch | false | Restores an unlocked session only when false |
 
 ### Persisted vault configuration
@@ -142,13 +142,13 @@ Changes travel as `VaultOp::ConfigChanged` with a `StorageConfigPatch`. The UI c
 | Key table, defaults, ranges, setters | `crates/support/src/config/` | [support](../crates/support.md) |
 | TOML loading, warnings, gdrive and local sections | `crates/app/src/config_file.rs` | [app](../crates/app.md) |
 | Builder settings and bus capacities | `crates/app/src/builder/mod.rs` | [app](../crates/app.md) |
-| Profile directories | `crates/desktop/src/profile.rs` | [desktop](../architecture.md) |
-| Startup path selection and warning logging | `crates/desktop/src/main.rs` | [desktop](../architecture.md) |
+| Config and data directories | `crates/app/src/config_file.rs` | [app](../crates/app.md) |
+| Startup path selection and warning logging | `crates/daemon/src/main.rs` | [daemon](../crates/daemon.md) |
 | Example file | `config.toml.example` | — |
 | Google Drive client identity | `crates/provider-gdrive/src/config.rs` | [provider-gdrive](../crates/provider-gdrive.md) |
 | Persisted vault configuration | `crates/types/src/config.rs` | [types](../crates/types.md) |
 
-Key rustdoc entries: [AppConfig](../api/support/struct.AppConfig.html), [build_config](../api/support/fn.build_config.html), [ConfigValue](../api/support/enum.ConfigValue.html), [argon2_bounds](../api/support/fn.argon2_bounds.html), [LoadedConfig](../api/app/struct.LoadedConfig.html), [ConfigWarning](../api/app/struct.ConfigWarning.html), [load_config_from](../api/app/fn.load_config_from.html), [config_path](../api/app/fn.config_path.html), [UnifsAppBuilder](../api/app/struct.UnifsAppBuilder.html), [RuntimeProfile](../api/unifs_desktop/profile/enum.RuntimeProfile.html), [data_dir_from_root](../api/unifs_desktop/profile/fn.data_dir_from_root.html), [GDriveConfig](../api/provider_gdrive/struct.GDriveConfig.html), [StorageConfig](../api/types/config/struct.StorageConfig.html), [RetryPolicy](../api/support/struct.RetryPolicy.html).
+Key rustdoc entries: [AppConfig](../api/support/struct.AppConfig.html), [build_config](../api/support/fn.build_config.html), [ConfigValue](../api/support/enum.ConfigValue.html), [argon2_bounds](../api/support/fn.argon2_bounds.html), [LoadedConfig](../api/app/struct.LoadedConfig.html), [ConfigWarning](../api/app/struct.ConfigWarning.html), [load_config_from](../api/app/fn.load_config_from.html), [config_path](../api/app/fn.config_path.html), [UnifsAppBuilder](../api/app/struct.UnifsAppBuilder.html), [GDriveConfig](../api/provider_gdrive/struct.GDriveConfig.html), [StorageConfig](../api/types/config/struct.StorageConfig.html), [RetryPolicy](../api/support/struct.RetryPolicy.html).
 
 ## Rules and invariants
 
@@ -165,7 +165,7 @@ Key rustdoc entries: [AppConfig](../api/support/struct.AppConfig.html), [build_c
 ## Limitations and trade-offs
 
 - There is no runtime reload and no configuration command. A changed file takes effect on the next start.
-- Warnings are written to stderr only. The UI does not display them, so a user who starts the desktop from a launcher may not see a rejected key.
+- Warnings are written to stderr only. The desktop client does not display them, so a user who starts `unifsd` from a launcher may not see a rejected key.
 - Unknown keys and typos are silent. `sync.pollinterval` is ignored and the default interval stays in effect.
 - A backoff relation failure discards both supplied values, not just the larger one. A user who sets only `transport.backoff_base` above the default cap loses that value and gets the default base and cap.
 - `gdrive.client_secret` is stored as plaintext in `config.toml`. There is no secret manager for the OAuth client identity. The example file warns never to commit real credentials.

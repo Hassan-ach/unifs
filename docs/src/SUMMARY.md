@@ -63,7 +63,10 @@
 - [provider-gdrive](crates/provider-gdrive.md)
 - [testkit](crates/testkit.md)
 - [app](crates/app.md)
+- [ipc](crates/ipc.md)
+- [daemon](crates/daemon.md)
 - [ui-cli](crates/ui-cli.md)
+- [ui-nsh](crates/ui-nsh.md)
 
 # Reference
 

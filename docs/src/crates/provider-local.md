@@ -4,7 +4,7 @@
 
 `provider-local` is an in-memory provider with fault injection. It implements the `provider-api` traits without a network, a real account or Google Drive, and it can persist its state to a directory for manual development runs. The production implementation is [provider-gdrive](provider-gdrive.md).
 
-It is never a release provider. Normal builds do not use it, release builds refuse to enable it, and its credentials and object encryption are for development only.
+It is a development and test provider. Normal production wiring uses Google Drive; debug builds may enable `dev-local-provider`.
 
 ## Position in the workspace
 
@@ -14,7 +14,7 @@ It is used by:
 
 - [`app`](app.md), which declares it as a normal dependency and constructs one only in `crates/app/tests`;
 - [`storage`](storage.md), [`sync`](sync.md) and [`testkit`](testkit.md), as a dev-dependency, where the pipelines and the contract suite run against it;
-- [`desktop`](app.md), as an optional dependency behind the `dev-local-provider` Cargo feature and as a dev-dependency for its restart tests.
+- [`daemon`](daemon.md), as an optional dependency behind the `dev-local-provider` Cargo feature and as a dev-dependency for its restart tests.
 
 `scripts/check-dependency-rules.sh` treats it as a provider implementation: an engine crate that depends on it fails the check. The script's engine list excludes `app`, which is why the normal dependency above passes.
 
@@ -33,10 +33,10 @@ flowchart LR
     support --> provider_local
     types --> provider_local
     provider_local --> app
-    provider_local -.-> desktop
+    provider_local -.-> daemon
     app["app"]
     crypto["crypto"]
-    desktop["desktop"]
+    daemon["daemon"]
     provider_api["provider-api"]
     provider_local["provider-local"]
     support["support"]
@@ -269,7 +269,7 @@ Crate constants:
 | `KEY_VERSION` (private) | 1 |
 | `SEGMENT_SIZE` (private) | 65 536 bytes |
 
-Desktop configuration, in `crates/desktop/src/dev_local.rs`:
+Desktop configuration, in `crates/app/src/bootstrap.rs`:
 
 | Value | Setting |
 | --- | --- |
@@ -278,7 +278,7 @@ Desktop configuration, in `crates/desktop/src/dev_local.rs`:
 | Root | `<data dir>/local-provider` |
 | Legacy root | `<data dir>/mock-provider`, renamed on first start |
 
-The `dev-local-provider` Cargo feature enables it and is rejected in release builds by `compile_error!` at `crates/desktop/src/main.rs:3-4`.
+The `dev-local-provider` Cargo feature on `daemon` and `app` enables it for development builds.
 
 `[local] authorize_delay_ms` in `config.toml` controls the simulated sign-in delay. The default is 3000 ms and the maximum is 3 600 000 ms; an out-of-range or wrongly typed value produces a configuration warning and falls back to the default (`crates/app/src/config_file.rs:32-33,191-223`).
 

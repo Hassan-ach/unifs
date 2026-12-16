@@ -127,7 +127,7 @@ The status bar text comes from `SyncModel::line`: the state label plus "Synced .
 
 Concepts: [Sync protocol](../concepts/sync-protocol.md), [Local projection](../concepts/local-projection.md), [Operation journals](../concepts/operation-journals.md), [Vault lifecycle](../concepts/vault-lifecycle.md), [Master Vault](../concepts/master-vault.md), [Unified virtual drive](../concepts/unified-drive.md), [Error model](../concepts/error-model.md), [UI and core message bus](../concepts/ui-bus.md).
 
-Crates: [app](../crates/app.md), [sync](../crates/sync.md), [vault](../crates/vault.md), [db](../crates/db.md), [crypto](../crates/crypto.md), [provider-api](../crates/provider-api.md), [provider-gdrive](../crates/provider-gdrive.md), [protocol](../crates/protocol.md), [ui-gpui](../crates/ui-cli.md).
+Crates: [app](../crates/app.md), [sync](../crates/sync.md), [vault](../crates/vault.md), [db](../crates/db.md), [crypto](../crates/crypto.md), [provider-api](../crates/provider-api.md), [provider-gdrive](../crates/provider-gdrive.md), [protocol](../crates/protocol.md), [ui-nsh](../crates/ui-nsh.md).
 
 Related flows: [Delete](delete.md) and [Upload](upload.md) both commit through the commit path in Steps.
 

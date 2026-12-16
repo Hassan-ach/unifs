@@ -10,11 +10,11 @@ The encryption choice is *use vault default*, *encrypt these files* or *store th
 
 Pressing **Upload** in the form submits `Command::UploadFiles { parent_id, paths, encryption }` with a new `RequestId`. Cancel in the form only discards the selection; it does not cancel a running command.
 
-Any core client can submit the same command. The GPUI window is one client, not a requirement.
+Any core client can submit the same command.
 
 ## Steps
 
-1. **ui-gpui → protocol.** `Bus::submit` wraps the command in a `CommandEnvelope` with a new `RequestId`, records a `Pending` `UiOperation`, and starts listening on the request event stream. The core answers `RequestEvent::Accepted` before doing work.
+1. **client → protocol.** The client wraps `Command::UploadFiles` in a `CommandEnvelope` with a new `RequestId` and listens on the request event stream. The core answers `RequestEvent::Accepted` before doing work.
 
 2. **protocol → app.** `dispatch::run_command` registers the operation and calls `commands::execute`, which routes to `files::upload_files`. That function requires an unlocked session and an existing parent folder.
 
@@ -40,7 +40,7 @@ Any core client can submit the same command. The GPUI window is one client, not 
 
 13. **app → storage → db.** `finish_upload` moves the journal to `VaultCommitted`, releases the reservations and moves it to `Complete`. The database adapter then deletes the journal row.
 
-14. **app → protocol → ui-gpui.** `CommandResult::UploadCompleted { files }` closes the form, refreshes the listing and shows "Upload complete."
+14. **app → protocol → ui-nsh.** `CommandResult::UploadCompleted { files }` closes the form, refreshes the listing and shows "Upload complete."
 
 ### Part, piece and reservation
 
@@ -130,6 +130,6 @@ A failed command leaves the upload form open with the Upload button still disabl
 
 Concepts: [Placement and splitting](../concepts/placement.md), [File encryption](../concepts/file-encryption.md), [Provider abstraction](../concepts/provider-abstraction.md), [Transport, retries and quota](../concepts/transport.md), [Integrity verification](../concepts/integrity.md), [Operation journals](../concepts/operation-journals.md), [UI and core message bus](../concepts/ui-bus.md).
 
-Crates: [app](../crates/app.md), [storage](../crates/storage.md), [crypto](../crates/crypto.md), [provider-api](../crates/provider-api.md), [provider-gdrive](../crates/provider-gdrive.md), [db](../crates/db.md), [vault](../crates/vault.md), [vfs](../crates/vfs.md), [media](../crates/media.md), [protocol](../crates/protocol.md), [ui-gpui](../crates/ui-cli.md).
+Crates: [app](../crates/app.md), [storage](../crates/storage.md), [crypto](../crates/crypto.md), [provider-api](../crates/provider-api.md), [provider-gdrive](../crates/provider-gdrive.md), [db](../crates/db.md), [vault](../crates/vault.md), [vfs](../crates/vfs.md), [media](../crates/media.md), [protocol](../crates/protocol.md), [ui-nsh](../crates/ui-nsh.md).
 
 Rustdoc: [`upload_stream`](../api/storage/fn.upload_stream.html), [`plan_placement`](../api/storage/fn.plan_placement.html), [`reserve_plan`](../api/storage/fn.reserve_plan.html), [`UploadJournal`](../api/storage/struct.UploadJournal.html), [`UploadState`](../api/storage/enum.UploadState.html), [`verify_uploaded_part`](../api/storage/fn.verify_uploaded_part.html), [`finish_upload`](../api/storage/fn.finish_upload.html), [`abort_upload`](../api/storage/fn.abort_upload.html), [`ObjectProfile`](../api/storage/struct.ObjectProfile.html), [`ContainerTransform`](../api/storage/struct.ContainerTransform.html), [`ContainerEncoder`](../api/crypto/struct.ContainerEncoder.html), [`derive_file_key`](../api/crypto/fn.derive_file_key.html), [`StorageProvider`](../api/provider_api/trait.StorageProvider.html), [`UploadSession`](../api/provider_api/trait.UploadSession.html), [`ObjectInfo`](../api/provider_api/struct.ObjectInfo.html), [`Command`](../api/protocol/enum.Command.html), [`CommandResult`](../api/protocol/enum.CommandResult.html), [`PartRecord`](../api/types/struct.PartRecord.html), [`NodeRecordPatch`](../api/types/struct.NodeRecordPatch.html).

@@ -71,7 +71,7 @@ When the platform root is unavailable, the data directory falls back to `<temp>/
 
 | Path | Written by | Content |
 | --- | --- | --- |
-| `<data>/unifs.sqlite` | `desktop::prepare_data_dir` and `db` | Projection, journals, reservations, markers, search index |
+| `<data>/unifs.sqlite` | `bootstrap_daemon` and `db` | Projection, journals, reservations, markers, search index |
 | `<data>/unifs.sqlite-wal`, `<data>/unifs.sqlite-shm` | SQLite | WAL mode companions while the database is open |
 | `<data>/cache/thumbs/<node-id>.thumb` | `app::commit::write_thumbnails` and rebuild | Thumbnail bytes, path built as `thumbs/{node_id}.thumb` |
 | `<data>/local-provider/` | dev provider | `local-state`, `object.key`, `objects/*.unfc`, `objects/.staging/*.unfc` |

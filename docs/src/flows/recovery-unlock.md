@@ -6,11 +6,11 @@ Recovery unlock opens the vault with one recovery key and a new password. It rea
 
 The user is on the unlock screen because the core reports `SessionState::Locked`. They click "Use a recovery key", enter one recovery key, a new password and the confirmation, then click Unlock.
 
-The form refuses to submit when the key is empty, when either password field is empty, or when the two passwords differ. Those checks send no command (`crates/ui-gpui/src/shell/boot_flow.rs:281`). A valid submit sends `Command::UnlockWithRecoveryKey { recovery_key, new_password }` with `Intent::UnlockWithRecoveryKey`.
+The form refuses to submit when the key is empty, when either password field is empty, or when the two passwords differ. Those checks send no command (`crates/ui-nsh/src/components/vault_create.rs:281`). A valid submit sends `Command::UnlockWithRecoveryKey { recovery_key, new_password }` with `Intent::UnlockWithRecoveryKey`.
 
 ## Steps
 
-1. **ui-gpui → protocol** — `submit_recovery_unlock` trims the key text, validates the two password fields, sets `submitting`, and submits the command. Both values are `SecretString`. The UI records the request id and keeps the form open.
+1. **ui-nsh → protocol** — `submit_recovery_unlock` trims the key text, validates the two password fields, sets `submitting`, and submits the command. Both values are `SecretString`. The UI records the request id and keeps the form open.
 
 2. **protocol → app** — `dispatch::serve` registers the request, sends `RequestEvent::Accepted`, and runs it on the command worker. Recovery unlock is not a mutation, so the registry keeps the request in memory only. `commands::execute` calls `vault_flow::unlock_with_recovery`, which calls `prepare_recovery_unlock`.
 
@@ -32,9 +32,9 @@ The form refuses to submit when the key is empty, when either password field is 
 
 11. **app → provider-gdrive** — `delete_envelopes_except` deletes every Key Envelope except the new revision from the Master account. The old password no longer finds an envelope there. A mirrored old envelope on the Backup account stays until a later mirror run removes it.
 
-12. **app → protocol → ui-gpui** — The rebuild ends in `publish_rebuilt`, which broadcasts `VaultUnlocked`, `RecoveryStatusChanged` and `SyncStateChanged`. After the envelope deletion the core sets `copies_present` to 5, broadcasts `RecoveryStatusChanged` again, and returns `CommandResult::VaultUnlocked { method: UnlockMethod::RecoveryKey, recovery_keys: Some(..) }`. The UI opens the workspace and shows the five new keys in a dialog that cannot be dismissed.
+12. **app → protocol → ui-nsh** — The rebuild ends in `publish_rebuilt`, which broadcasts `VaultUnlocked`, `RecoveryStatusChanged` and `SyncStateChanged`. After the envelope deletion the core sets `copies_present` to 5, broadcasts `RecoveryStatusChanged` again, and returns `CommandResult::VaultUnlocked { method: UnlockMethod::RecoveryKey, recovery_keys: Some(..) }`. The UI opens the workspace and shows the five new keys in a dialog that cannot be dismissed.
 
-13. **ui-gpui → app** — "I saved the keys" sends `Command::ConfirmRecoveryKeysSaved`. The core checks that every new lookup id still has a copy, deletes the copies named by the previous lookup list, stores the new list, and journals `user_confirmed`, `old_copies_deleted` and `done`. It marks the set acknowledged and emits `RecoveryStatusChanged`. The UI closes the dialog.
+13. **ui-nsh → app** — "I saved the keys" sends `Command::ConfirmRecoveryKeysSaved`. The core checks that every new lookup id still has a copy, deletes the copies named by the previous lookup list, stores the new list, and journals `user_confirmed`, `old_copies_deleted` and `done`. It marks the set acknowledged and emits `RecoveryStatusChanged`. The UI closes the dialog.
 
 One-time use is enforced by deletion, not by cryptography. The used copy stays on the provider until confirmation, so the same key opens the vault again before that step. After confirmation, when this device stored the old lookup list, the Master account has no object for that lookup and the command fails with `app.recovery.copy_missing`.
 
@@ -99,7 +99,7 @@ A failure after the envelope is published changes the password even though the c
 ## Links
 
 - Concepts: [Recovery keys](../concepts/recovery-keys.md), [Key hierarchy](../concepts/key-hierarchy.md), [Vault lifecycle](../concepts/vault-lifecycle.md), [Master Vault](../concepts/master-vault.md), [Operation journals](../concepts/operation-journals.md), [UI and core message bus](../concepts/ui-bus.md), [Error model](../concepts/error-model.md).
-- Crates: [ui-gpui](../crates/ui-cli.md), [protocol](../crates/protocol.md), [app](../crates/app.md), [crypto](../crates/crypto.md), [provider-gdrive](../crates/provider-gdrive.md), [sync](../crates/sync.md), [vault](../crates/vault.md), [db](../crates/db.md), [credstore](../crates/credstore.md).
+- Crates: [ui-nsh](../crates/ui-nsh.md), [protocol](../crates/protocol.md), [app](../crates/app.md), [crypto](../crates/crypto.md), [provider-gdrive](../crates/provider-gdrive.md), [sync](../crates/sync.md), [vault](../crates/vault.md), [db](../crates/db.md), [credstore](../crates/credstore.md).
 - Architecture: [Architecture](../architecture.md), [Runtime](../runtime.md), [Data layout](../data-layout.md), [Glossary](../glossary.md).
 - Rustdoc: [`RecoveryKey`](../api/crypto/struct.RecoveryKey.html), [`derive_recovery_lookup`](../api/crypto/fn.derive_recovery_lookup.html), [`open_recovery_copy`](../api/crypto/fn.open_recovery_copy.html), [`seal_recovery_copy`](../api/crypto/fn.seal_recovery_copy.html), [`seal_envelope`](../api/crypto/fn.seal_envelope.html), [`RecoveryReplacementJournal`](../api/crypto/struct.RecoveryReplacementJournal.html), [`RecoveryKeySet`](../api/protocol/struct.RecoveryKeySet.html), [`RecoveryStatusChanged`](../api/protocol/struct.RecoveryStatusChanged.html), [`CommandResult`](../api/protocol/enum.CommandResult.html), [`UnlockMethod`](../api/protocol/enum.UnlockMethod.html), [`Database`](../api/db/struct.Database.html).
 

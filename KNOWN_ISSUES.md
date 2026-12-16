@@ -42,16 +42,16 @@ Impact: these phase implementations are hard to review and reason about; the fil
 These describe deliberate product behavior or externally observable properties and are not defects. Items marked "design statement" are recorded as product intent rather than independently testable code facts.
 
 - Envelope rollback to an older but genuine revision is not detected. (Design statement; selection uses `sync::select_envelope`, for example `crates/app/src/vault_recovery/unlock.rs:57`.)
-- The File Key cannot be rotated in this release; an exposed File Key stays valid, and old vault snapshots remain readable with the old Vault Key. Confirmed: `crates/app/src/vault_rotation/rotate.rs:144,205` copy `keys.file_keys()` unchanged into dual and single envelopes.
+- The File Key is not rotated; an exposed File Key stays valid, and old vault snapshots remain readable with the old Vault Key. Confirmed: `crates/app/src/vault_rotation/rotate.rs:144,205` copy `keys.file_keys()` unchanged into dual and single envelopes.
 - Recovery-key one-time use is enforced by deleting copies, not by cryptography. The deletion is deferred to confirmation: `crates/app/src/vault_recovery/keys.rs:84-93` deletes only `previous_lookups` after `new_copies_uploaded`; a used copy can persist in provider history or trash until then.
 - Password plus all five recovery keys lost means the vault and encrypted files are permanently unrecoverable. (Design statement; consistent with the key-sealed envelope.)
 - Losing the master account without a backup location loses the vault, envelope and recovery copies. (Design statement.)
 - Externally modified or deleted files are detected and flagged, but no automatic resolution is defined; changes are noticed only when the file is used, as there are no scheduled integrity checks. (Design statement.)
-- No redundancy in the first release; losing an account can lose the files stored in it. Five recovery copies exist (`crates/app/src/vault_create.rs:122-128`, `set_recovery_present(5)` at `:262`) but are key copies, not redundant vault copies.
+- There is no redundancy across accounts; losing an account can lose the files stored in it. Five recovery copies exist (`crates/app/src/vault_create.rs:122-128`, `set_recovery_present(5)` at `:262`) but are key copies, not redundant vault copies.
 - Unencrypted files expose their contents to the provider; split files cannot be opened directly in the provider, and cloud objects cannot be found by their real name. (Design statement.)
 - Providers can observe object sizes, timing and traffic patterns, and can see that five recovery copies exist (`crates/app/src/vault_create.rs:122-128`).
 - A compromised unlocked device is out of scope. (Design statement.)
-- Snapshot size grows with inline thumbnails, so the first release targets modest libraries. The `inline_thumbnail` field exists on `NodeRecord` (`crates/app/src/vault_create.rs:148`); exact growth is not measured.
+- Snapshot size grows with inline thumbnails, so libraries with many inline thumbnails grow the snapshot. The `inline_thumbnail` field exists on `NodeRecord` (`crates/app/src/vault_create.rs:148`); exact growth is not measured.
 - Delete is permanent; there is no recycle bin. (Design statement.)
 - The OAuth client ID is fixed for the life of the account/build, but it is configurable rather than hard-coded: `config.toml.example:56-58` and the parsing in `crates/app/src/config_file.rs`.
 - Encrypted partial reads cannot detect damage in segments that were not fetched; those are checked on later accesses. Consistent with the decoder at `crates/crypto/src/container/streaming.rs:102-128`, which processes only pushed segments.

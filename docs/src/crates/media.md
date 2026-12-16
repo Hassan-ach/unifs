@@ -10,7 +10,7 @@ It does not open files, fetch from a provider, decode video frames, store result
 
 The only workspace dependency is [`types`](types.md), for `MediaMetadata`, `ErrorKind` and `THUMBNAIL_MAX_BYTES`. External dependencies are `image` 0.25 with default features off and `png`, `jpeg`, `gif`, `webp`, `bmp`, `tiff` enabled, plus `infer`, `kamadak-exif` and `thiserror` (`crates/media/Cargo.toml`).
 
-[`app`](app.md) is the only dependent. `crates/app/src/files/upload.rs` reads the first `transport.piece_size` bytes, then calls `detect_mime`, `probe_media` and `render_thumbnail`, and stores the resulting `MediaMetadata` and thumbnail. For video, `app` decodes a frame through the `VideoFrameDecoder` port and renders it with `RgbFrame` and `render_frame_thumbnail` (`crates/app/src/files/mod.rs::video_thumbnail`). [`ui-gpui`](ui-cli.md) never links `media`; it receives thumbnail bytes in protocol messages.
+[`app`](app.md) is the only dependent. `crates/app/src/files/upload.rs` reads the first `transport.piece_size` bytes, then calls `detect_mime`, `probe_media` and `render_thumbnail`, and stores the resulting `MediaMetadata` and thumbnail. For video, `app` decodes a frame through the `VideoFrameDecoder` port and renders it with `RgbFrame` and `render_frame_thumbnail` (`crates/app/src/files/mod.rs::video_thumbnail`). [`ui-nsh`](ui-nsh.md) never links `media`; it receives thumbnail bytes in protocol messages.
 
 <!-- dependency-graph -->
 
@@ -137,7 +137,7 @@ flowchart TD
 | `media.thumbnail.encode_failed` | `Bug` | The JPEG encoder failed. |
 | `media.thumbnail.budget_unreachable` | `Bug` | A 1x1 JPEG still exceeds the byte budget. |
 
-`app` treats probe and thumbnail failures during upload as non-fatal: it keeps the file, stores whatever metadata was obtained, and falls back to `application/octet-stream` when `detect_mime` returns `None` (`crates/app/src/files/upload.rs`). If a caller propagates the error, `AppError::Media` forwards `code()` and `kind()` into `ErrorDto`, and `ui-gpui` maps the `media` namespace to "The media information could not be read for this file." `ErrorDetail` is read only by this crate's tests. See [Error model](../concepts/error-model.md).
+`app` treats probe and thumbnail failures during upload as non-fatal: it keeps the file, stores whatever metadata was obtained, and falls back to `application/octet-stream` when `detect_mime` returns `None` (`crates/app/src/files/upload.rs`). If a caller propagates the error, `AppError::Media` forwards `code()` and `kind()` into `ErrorDto`, and `ui-nsh` shows the kind hint plus the code. `ErrorDetail` is read only by this crate's tests. See [Error model](../concepts/error-model.md).
 
 ## Configuration and features
 

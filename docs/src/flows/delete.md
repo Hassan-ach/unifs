@@ -12,11 +12,11 @@ The command carries only the node id, so the affected set is whatever sits under
 
 Delete is a mutation. The operation registry records its request id, so a repeated id returns the cached terminal event. The core broadcasts `GlobalEvent::SyncStateChanged` before and after the command, and the window adds a `Delete` row to the activity list.
 
-Any core client can submit the same command; the GPUI window is one client.
+Any core client can submit the same command.
 
 ## Steps
 
-1. **ui-gpui → protocol.** `Workspace::submit` stores the intent `Delete(node_id)` and a `Pending` `UiOperation` labelled `Delete`, and starts the listener on the request stream; `Bus::submit` allocates the `RequestId` and enqueues the envelope. The core answers `RequestEvent::Accepted`.
+1. **client → protocol.** The client submits `Command::Delete { node_id }` with a new `RequestId` and listens on the request stream. The core answers `RequestEvent::Accepted`.
 
 2. **protocol → app.** `dispatch::run_command` marks the operation running and calls `commands::execute`, which routes `Delete` to `files::delete`. The function first requires an unlocked session (`app.vault.locked`).
 
@@ -36,7 +36,7 @@ Any core client can submit the same command; the GPUI window is one client.
 
 10. **app → db.** `finish_delete` moves each successful journal from `NodeRemoved` to `Done`. The database adapter marks the row applied only at `Done`.
 
-11. **app → protocol → ui-gpui.** `CommandResult::Deleted { node_id }` clears any incomplete-delete banner, and the window reloads the current folder or search.
+11. **app → protocol → ui-nsh.** `CommandResult::Deleted { node_id }` clears any incomplete-delete banner, and the window reloads the current folder or search.
 
 Both commits end with `after_commit`. It mirrors vault objects to the Backup account, where a failure only sets an internal flag, and then runs compaction, where a failure is logged. Compaction can write a snapshot and remove the change record, which forces a device that has not yet applied that revision to rebuild.
 
@@ -120,10 +120,10 @@ The banner text comes from the stale row list, or from the node id when the row 
 
 Concepts: [Unified virtual drive](../concepts/unified-drive.md), [Master Vault](../concepts/master-vault.md), [Local projection](../concepts/local-projection.md), [Operation journals](../concepts/operation-journals.md), [Sync protocol](../concepts/sync-protocol.md), [Error model](../concepts/error-model.md), [UI and core message bus](../concepts/ui-bus.md).
 
-Crates: [ui-gpui](../crates/ui-cli.md), [protocol](../crates/protocol.md), [app](../crates/app.md), [vfs](../crates/vfs.md), [storage](../crates/storage.md), [vault](../crates/vault.md), [db](../crates/db.md), [provider-api](../crates/provider-api.md), [provider-gdrive](../crates/provider-gdrive.md).
+Crates: [ui-nsh](../crates/ui-nsh.md), [protocol](../crates/protocol.md), [app](../crates/app.md), [vfs](../crates/vfs.md), [storage](../crates/storage.md), [vault](../crates/vault.md), [db](../crates/db.md), [provider-api](../crates/provider-api.md), [provider-gdrive](../crates/provider-gdrive.md).
 
 Related flow: [Sync poll and conflict](sync-poll-and-conflict.md) describes the commit path and the revision race in full.
 
 Rustdoc: [`Tree`](../api/vfs/tree/struct.Tree.html), [`DeletedSubtree`](../api/vfs/struct.DeletedSubtree.html), [`delete_objects`](../api/storage/delete/fn.delete_objects.html), [`DeleteJournal`](../api/storage/journal/delete/struct.DeleteJournal.html), [`DeleteState`](../api/storage/journal/delete/enum.DeleteState.html), [`DeleteEvent`](../api/storage/journal/delete/enum.DeleteEvent.html), [`finish_delete`](../api/storage/delete/fn.finish_delete.html), [`resume_delete`](../api/storage/delete/fn.resume_delete.html), [`DeleteRequest`](../api/storage/delete/struct.DeleteRequest.html), [`VaultState`](../api/vault/state/struct.VaultState.html), [`Command`](../api/protocol/enum.Command.html), [`CommandResult`](../api/protocol/enum.CommandResult.html), [`AppError`](../api/app/enum.AppError.html), [`RecoveryReport`](../api/app/struct.RecoveryReport.html).
 
-Tests: `crates/vfs/tests/delete.rs` pins the post-order list and the root and missing-node errors. `crates/storage/tests/journal.rs` and `crates/storage/tests/pipeline.rs` cover the delete state machine. `crates/app/tests/core_bus/file_transfers.rs` covers a full upload, download and delete. `crates/app/tests/core_bus/restart_recovery.rs` fails a provider delete and resumes it after a restart. `crates/ui-gpui/src/shell/tests/files.rs` covers the confirmation dialog and the incomplete-delete banner.
+Tests: `crates/vfs/tests/delete.rs` pins the post-order list and the root and missing-node errors. `crates/storage/tests/journal.rs` and `crates/storage/tests/pipeline.rs` cover the delete state machine. `crates/app/tests/core_bus/file_transfers.rs` covers a full upload, download and delete. `crates/app/tests/core_bus/restart_recovery.rs` fails a provider delete and resumes it after a restart. `crates/ui-nsh/src/components/file_browser.rs` covers the confirmation dialog and the incomplete-delete banner.

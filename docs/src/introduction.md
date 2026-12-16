@@ -1,6 +1,6 @@
 # Introduction
 
-Unifs is a Rust daemon and CLI that present several cloud storage accounts as one virtual drive. File metadata lives in a single encrypted vault stored in the user's cloud accounts. File contents can be encrypted per file or stored unencrypted. Google Drive is the only production provider in this release.
+Unifs is a Rust daemon with a CLI and a native desktop client. They present several cloud storage accounts as one virtual drive. File metadata lives in a single encrypted vault stored in the user's cloud accounts. File contents can be encrypted per file or stored unencrypted. Google Drive is the cloud provider the daemon wires for real accounts.
 
 These pages are for developers who build and maintain Unifs. They describe what the code does, not what a user sees. The API reference is rustdoc: signatures, fields and trait methods live there, and these pages link to it. To generate it locally, run `cargo doc --workspace --no-deps`.
 
@@ -18,12 +18,16 @@ These pages are for developers who build and maintain Unifs. They describe what 
 
 ## Crate map
 
-The workspace is a set of single-purpose crates. `app` is the only crate that wires engines together; `daemon` owns the running core and `ui-cli` talks to it over IPC. The dependency rules are checked by `scripts/check-dependency-rules.sh`.
+The workspace is a set of single-purpose crates. `app` is the only crate that wires engines together; `daemon` owns the running core and `ui-cli` / `ui-nsh` talk to it over IPC. The dependency rules are checked by `scripts/check-dependency-rules.sh`.
 
 ```mermaid
 flowchart TB
     subgraph UI["Client layer"]
         UI_CLI["ui-cli<br/>CLI binary"]
+        UI_NSH["ui-nsh<br/>desktop binary"]
+    end
+    subgraph Transport["Transport layer"]
+        IPC["ipc<br/>Unix socket / optional TCP"]
     end
     subgraph Binary["Binary layer"]
         DAEMON["daemon<br/>Composition root (unifsd)"]
@@ -58,8 +62,11 @@ flowchart TB
     end
 
     UI_CLI -->|protocol / ipc| PROTOCOL
+    UI_NSH -->|protocol / ipc| PROTOCOL
+    UI_CLI --> IPC
+    UI_NSH --> IPC
     DAEMON --> APP
-    DAEMON --> UI_CLI
+    DAEMON --> IPC
     APP --> SYNC
     APP --> VAULT
     APP --> DB
@@ -112,6 +119,7 @@ flowchart TB
     classDef orchestration fill:#ffebee,stroke:#333;
     classDef ui fill:#fce4ec,stroke:#333;
     classDef binary fill:#eceff1,stroke:#333;
+    classDef transport fill:#e8eaf6,stroke:#333;
 
     class TYPES,SUPPORT base;
     class PROTOCOL,PROVIDER_API contract;
@@ -119,8 +127,9 @@ flowchart TB
     class SYNC,VAULT,DB,STORAGE,MEDIA,VFS logic;
     class OAUTH,CREDSTORE,GDRIVE,LOCAL adapter;
     class APP orchestration;
-    class UI_CLI ui;
+    class UI_CLI,UI_NSH ui;
     class DAEMON binary;
+    class IPC transport;
 ```
 
 | Layer | Crate | Responsibility |
@@ -142,5 +151,7 @@ flowchart TB
 | Adapter | [provider-local](crates/provider-local.md) | On-disk fake provider with fault injection for tests and dev builds. |
 | Support | [testkit](crates/testkit.md) | Provider contract suite, fixtures, fake clock and RNG. Dev-dependency only. |
 | Orchestration | [app](crates/app.md) | Runtime, command dispatch, vault flows, sync task, persistence wiring. |
-| Binary | `daemon` | Owns `UnifsApp` and serves IPC clients (`unifsd`). |
+| Transport | [ipc](crates/ipc.md) | WebSocket IPC between clients and `unifsd` (Unix socket, optional TCP). |
+| Binary | [daemon](crates/daemon.md) | Owns `UnifsApp` and serves IPC clients (`unifsd`). |
 | Client | [ui-cli](crates/ui-cli.md) | Command-line client for the daemon (`unifs-cli`). |
+| Client | [ui-nsh](crates/ui-nsh.md) | Native desktop client (`unifs-ui`) on Linux and macOS. |

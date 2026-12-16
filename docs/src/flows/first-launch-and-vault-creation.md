@@ -2,27 +2,27 @@
 
 ## Trigger
 
-The flow starts on a device with no vault yet. `desktop` builds the core against the local database and `ui-gpui` asks the core for the session state and the account list.
+The flow starts on a device with no vault yet. `unifsd` builds the core against the local database. A client asks for session state and the account list.
 
-`BootSurface` follows the two replies:
+`Query::GetSessionState` decides the desktop surface:
 
-- `NoVault` with no accounts gives `FirstUse`, the "Welcome to Unifs" screen.
-- `NoVault` with at least one account gives `InterruptedOnboarding`, the "Finish setting up your vault" screen. Accounts are restored at startup. An account whose provider cannot be restored becomes deferred: its database row still appears in the account list, but it has no provider and is not pending.
-- A stored vault id is not this flow. The app goes to `Unlock` or `Workspace`.
+- `NoVault` shows Create your vault. Step 1 connects Google Drive; step 2 chooses a password and the encryption default.
+- `Locked` is the unlock flow, not this page.
+- `Unlocked` is Files, Accounts, Settings and Operations.
 
-The `CreateVault` command starts from the "Create a new vault" button (`boot-create`) on the interrupted screen. The first-use screen offers only "Connect account", so at least one account must be connected first. That connection is described in [Connect an account](connect-account.md).
+At least one account must be connected before `CreateVault` succeeds (`app.account.none_connected` otherwise). That connection is described in [Connect an account](connect-account.md). Accounts restored at daemon startup still appear in `Query::ListAccounts`. An account whose provider cannot be restored becomes deferred: its database row still appears, but it has no provider and is not pending.
 
 ## Steps
 
-1. **`desktop`.** The compiled `RuntimeProfile` selects the config path and data directory. `desktop` loads `config.toml`, creates the data directory, and builds the core with the database at `<data>/unifs.sqlite` and the cache directory beside it. Configuration warnings go to stderr and the default stays in effect. A build failure renders "Unifs cannot start" with a catalog sentence and the error code, then exits with status 1.
+1. **`daemon`.** `unifsd` loads `config.toml`, creates the data directory, and builds the core with the database at `<data>/unifs.sqlite` and the cache directory beside it. Configuration warnings go to stderr and the default stays in effect. A build failure is reported on stderr and the process exits.
 
-2. **`ui-gpui` → `protocol`.** `boot::load` sends `Query::GetSessionState` and `Query::ListAccounts`. The reply is `SessionStateReport` plus `AccountList`, and `boot::decide` maps the pair to a `BootSurface`. The account list is read from the local database, so accounts connected before the vault exists already appear here.
+2. **`ui-nsh` → `protocol`.** After connecting to `unifsd`, the app sends `Query::GetSessionState`. `NoVault` renders Create your vault. The create screen also sends `Query::ListAccounts` to decide whether storage is ready.
 
-3. **`ui-gpui` → `protocol` → `app`.** The user connects an account. `Command::ConnectAccount` stores a pending account and a credential under the bootstrap vault id. On `AccountConnected` the workspace calls `start_boot`, the account list is no longer empty, and the surface becomes `InterruptedOnboarding`. The full path is on [Connect an account](connect-account.md).
+3. **`ui-nsh` → `protocol` → `app`.** Connect Google Drive submits `Command::ConnectAccount`. That stores a pending account and a credential under the bootstrap vault id. The full path is on [Connect an account](connect-account.md).
 
-4. **`ui-gpui`.** "Create a new vault" calls `begin_create`: it creates the password and confirmation inputs, seeds the form with `Query::GetSettings`, and shows the form "Create your vault". The switch "Encrypt files by default" changes `encryption_default`. `submit_create` sends `Command::CreateVault { password, encryption_default }` only when the password is non-empty and equal to the confirmation.
+4. **`ui-nsh`.** With at least one account, the form asks for password, confirmation and encryption default. It sends `Command::CreateVault { password, encryption_default }` only when the password is non-empty and equal to the confirmation.
 
-5. **`protocol`.** `Bus::submit` takes a new `RequestId`, wraps the command in a `CommandEnvelope`, and submits it on the command channel. The core records the operation as a mutation and sends `RequestEvent::Accepted`. One command runs at a time on the command worker. `commands::execute` routes `CreateVault` to `vault_flow::create`.
+5. **`protocol`.** The client wraps the command in a `CommandEnvelope` with a new `RequestId` and submits it. The core records the operation as a mutation and sends `RequestEvent::Accepted`. One command runs at a time on the command worker. `commands::execute` routes `CreateVault` to `vault_flow::create`.
 
 6. **`app`.** `prepare_create_context` refuses when a session exists or the database already stores a vault id, with `app.vault.exists`. It restores deferred accounts first and logs a warning per account that stays unavailable. With no pending and no connected account it returns `app.account.none_connected`, or the deferred-restore error when one occurred. The Master account is the first pending account in `pending_order`, then the first pending account, then the first connected account. The ordered pending list and the roles `Master`, `Backup` (second entry, when it is not the Master) and `Secondary` are fixed here, together with a new random `VaultId`.
 
@@ -32,7 +32,7 @@ The `CreateVault` command starts from the "Create a new vault" button (`boot-cre
 
 9. **`app` → `crypto`.** The core generates the Vault Key and the File Key at version 1 and seals the `EnvelopeKeys` with `seal_envelope` at `EnvelopeRevision(1)`, using the Argon2id policy and limits from configuration. It generates five `RecoveryKey` values and builds the metadata root node (nil UUID, name `Unifs`). Account records carry the roles from step 6, the provider identity and the reported quota; a deferred account's existing record is copied from the database. `StorageConfig::new_vault_default` holds the chosen encryption default. The snapshot has `vault_id`, format version 1, vault revision 0, Vault Key version 1, the account records, the root node, no parts and no pending operations, and is encoded with `vault::encode_snapshot` under the Vault Key.
 
-10. **`app` → `db`.** Before any upload, `set_recovery_acknowledged(vault_id, false)` writes the device-local marker. A crash after the database write and before `Done` leaves the set unacknowledged: the Security screen warns when all five copies are present, and the five keys are not shown again.
+10. **`app` → `db`.** Before any upload, `set_recovery_acknowledged(vault_id, false)` writes the device-local marker. A crash after the database write and before `Done` leaves the set unacknowledged. The five keys from that create are not shown again on the create screen.
 
 11. **`app` → `provider-gdrive`.** `upload_fresh_vault` uploads in this order: `envelope-00000000000000000001`, then for each recovery key its sealed copy under the 32-hex lookup id in `Unifs/Recovery`, then `snapshot-00000000000000000000`. Any failure deletes every object uploaded so far and returns the provider error.
 
@@ -40,13 +40,9 @@ The `CreateVault` command starts from the "Create a new vault" button (`boot-cre
 
 13. **`app`.** `publish_created` installs the session and the account runtimes, finishes the rebind (deletes the bootstrap credential slots, and clears the bootstrap vault id when no pending or deferred account remains). It mirrors the vault to the Backup account when one exists, and broadcasts `VaultUnlocked`, `RecoveryStatusChanged` (5 of 5) and `SyncStateChanged` (idle, revision 0). The terminal event is `CommandResult::VaultCreated` with the vault id, the encryption default and the five recovery keys. The local database stores the lookup ids, never the keys themselves.
 
-14. **`ui-gpui`.** On `Completed(VaultCreated)` the workspace stores the vault id, drops the form, sets the session to `Unlocked`, and opens the non-closable dialog "Save your recovery keys". The dialog warns "Save these five keys now. They will not be shown again.", lists the five keys with a copy button each, and offers "Done".
+14. **`ui-nsh`.** On `Completed(VaultCreated)` the app reloads session state. The session is `Unlocked` and the window shows Files, Accounts, Settings and Operations. Recovery keys from this command are not shown on this screen; Settings can regenerate or download a later set.
 
-15. **`ui-gpui` → `protocol` → `app`.** "Done" sends `Command::AcknowledgeRecoveryKeys` (`Intent::AcknowledgeRecoveryKeys`). The core requires an unlocked session (`app.vault.locked` otherwise), resolves the vault id, calls `set_recovery_acknowledged(vault_id, true)`, and returns `CommandResult::RecoveryKeysAcknowledged`.
-
-16. **`ui-gpui`.** On `RecoveryKeysAcknowledged` the dialog is dismissed, the recovery keys held by the UI are dropped, and the workspace stays `Unlocked`.
-
-Only accounts that were pending before creation receive a role. With the current screens a vault created on first launch has one `Master` and no `Backup`, because the interrupted screen has no "Connect account" action. Later accounts are connected from the Accounts screen as `Secondary`.
+Only accounts that were pending before creation receive a role. A vault created after a single Google Drive connect has one `Master` and no `Backup`. Later accounts are connected from the Accounts screen as `Secondary`.
 
 ## Sequence diagram
 
@@ -138,8 +134,8 @@ Architecture and layout:
 
 Crates:
 
-- [desktop](../architecture.md)
-- [ui-gpui](../crates/ui-cli.md)
+- [daemon](../crates/daemon.md)
+- [ui-nsh](../crates/ui-nsh.md)
 - [app](../crates/app.md)
 - [protocol](../crates/protocol.md)
 - [crypto](../crates/crypto.md)
@@ -157,6 +153,4 @@ Key API items:
 | `seal_recovery_copy`, `derive_recovery_lookup` | [fn.seal_recovery_copy.html](../api/crypto/fn.seal_recovery_copy.html), [fn.derive_recovery_lookup.html](../api/crypto/fn.derive_recovery_lookup.html) |
 | `SnapshotPayload` | [struct.SnapshotPayload.html](../api/types/struct.SnapshotPayload.html) |
 | `Database` | [struct.Database.html](../api/db/struct.Database.html) |
-| `BootSurface`, `CreateVault` | [enum.BootSurface.html](../api/ui_gpui/boot/enum.BootSurface.html), [struct.CreateVault.html](../api/ui_gpui/onboarding/struct.CreateVault.html) |
-| `Onboarding`, `RecoveryKeys` | [struct.Onboarding.html](../api/ui_gpui/onboarding/struct.Onboarding.html), [struct.RecoveryKeys.html](../api/ui_gpui/recovery_keys/struct.RecoveryKeys.html) |
-| `Workspace` | [struct.Workspace.html](../api/ui_gpui/shell/struct.Workspace.html) |
+| `SessionState` | [enum.SessionState.html](../api/protocol/enum.SessionState.html) |

@@ -122,13 +122,14 @@ graph TD
     testkit["testkit"]
     types["types"]
     ui_cli["ui-cli"]
+    ui_nsh["ui-nsh"]
     vault["vault"]
     vfs["vfs"]
 ```
 
 ## Startup
 
-`daemon` parses configuration, builds `UnifsApp` through `UnifsAppBuilder`, and serves `CoreHandle` to CLI clients over IPC. The builder creates:
+`daemon` parses configuration, builds `UnifsApp` through `UnifsAppBuilder`, and serves `CoreHandle` to clients over IPC. The builder creates:
 
 - the tokio multi-thread runtime that lives inside `UnifsApp`;
 - the SQLite `Database`, either file-backed or in memory;
@@ -145,7 +146,7 @@ A command is one unit of user intent that can produce progress and always ends w
 
 ```mermaid
 sequenceDiagram
-    participant UI as ui-cli
+    participant UI as client
     participant Bus as protocol::CoreHandle
     participant Dispatch as app::dispatch
     participant Reg as OperationRegistry
@@ -178,7 +179,7 @@ An upload shows the full path; the same shape applies to a download, a vault com
 
 ```mermaid
 sequenceDiagram
-    participant UI as ui-cli
+    participant UI as client
     participant Bus as protocol
     participant App as app::dispatch
     participant St as storage
@@ -229,7 +230,7 @@ State that changes outside a request is published on one broadcast channel as `G
 
 ## Design constraints visible in the layout
 
-- `ui-cli` cannot call the core directly; every interaction is a `Command` or `Query` value sent over IPC. This keeps a headless test harness possible.
+- Clients cannot call the core directly; every interaction is a `Command` or `Query` value sent over IPC. This keeps a headless test harness possible.
 - `app` is the only crate that knows both a provider factory and the vault. Engines receive ports as trait objects or as data.
 - `provider-api` has no dependency on `crypto`, `vault` or `db`, so a provider cannot read vault metadata or encryption keys.
 - Time, randomness, network, filesystem, credential store, browser and dialogs enter through traits. Decision functions in `sync`, `storage` and `vault` take their inputs as plain values and return plans.

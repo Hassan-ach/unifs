@@ -7,6 +7,7 @@ flowchart TB
     Build["cargo build --workspace"]
     RunDaemon["cargo run -p daemon<br/>unifsd"]
     RunCLI["cargo run -p ui-cli<br/>unifs-cli"]
+    RunUI["cargo run -p ui-nsh<br/>unifs-ui"]
     Config["Copy config.toml.example<br/>to OS config path"]
     Test["cargo nextest run --workspace"]
     Gate["cargo fmt, clippy, deny, audit"]
@@ -15,6 +16,7 @@ flowchart TB
     Prereq --> Build
     Build --> RunDaemon
     Build --> RunCLI
+    Build --> RunUI
     Build --> Config
     Build --> Test
     Test --> Gate
@@ -49,6 +51,14 @@ cargo run -p ui-cli
 ```
 
 The CLI (`unifs-cli`) connects to a running daemon over IPC. It supports 24 subcommands including `connect-account`, `upload-files`, `download-file`, `create-vault`, `unlock-vault`, `search`, `storage-stats` and `operations`. For development against the local provider, build tests with the `local-provider` feature.
+
+### Run the desktop client
+
+```sh
+cargo run -p ui-nsh
+```
+
+`unifs-ui` is the native desktop client on Linux and macOS. It connects to the same Unix socket as the CLI. Start `unifsd` first. Theme tokens live in `crates/ui-nsh/src/ui/theme.json`.
 
 The local provider keeps its state in `local-provider/` under the development data directory. It reports a 10 GiB quota and aligns object sizes to 256 KiB. `[local] authorize_delay_ms` delays the fake authorization; it defaults to `3000` and accepts `0` through `3_600_000` (`crates/app/src/config_file.rs`).
 
@@ -105,6 +115,7 @@ Some tests need a feature:
 - `support/test-util` for the fake clock and RNG tests.
 - `testkit/test-util` for the fixed and failing RNG tests.
 - `ui-cli` command tests stand up an in-process daemon with `provider-local`.
+- `ui-nsh` unit tests plus `crates/ui-nsh/tests/daemon_ipc.rs` connect a client to an in-process daemon.
 
 The full gate is format check, clippy, tests, `cargo deny check` and the dependency-rule script. Run `cargo audit` and coverage before merging to `main`. The commands are listed in [Testing approach](concepts/testing.md).
 

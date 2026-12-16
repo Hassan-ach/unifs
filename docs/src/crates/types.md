@@ -7,7 +7,7 @@
 ## Position in the workspace
 
 - Depends on no workspace crate. External dependencies: `serde`, `thiserror`, `time`, `uuid`, `unicode-normalization`.
-- Every other workspace crate has `types` in its dependency list, including [`ui-gpui`](ui-cli.md), which may depend only on [`protocol`](protocol.md) and `types`; [`provider-gdrive`](provider-gdrive.md) uses it only as a dev-dependency.
+- Every other workspace crate has `types` in its dependency list, including [`ui-nsh`](ui-nsh.md) and [`ui-cli`](ui-cli.md); [`provider-gdrive`](provider-gdrive.md) uses it only as a dev-dependency.
 - The crate is listed in the `ENGINE` set in `scripts/check-dependency-rules.sh`; it must not depend on [`provider-gdrive`](provider-gdrive.md) or [`provider-local`](provider-local.md).
 - It exists so that `protocol`, [`vault`](vault.md), [`db`](db.md), [`storage`](storage.md), [`sync`](sync.md) and the providers exchange one definition of a record instead of importing each other.
 
@@ -19,7 +19,7 @@ Direct workspace dependencies and dependents, read from the Cargo manifests.
 
 ```mermaid
 flowchart LR
-    types --> USERS["workspace dependents: app, credstore, crypto, db, desktop, media, oauth-kit, protocol, provider-api, provider-local, storage, support, sync, testkit, ui-gpui, vault, vfs"]
+    types --> USERS["workspace dependents: app, credstore, crypto, db, daemon, ipc, media, oauth-kit, protocol, provider-api, provider-local, storage, support, sync, testkit, ui-cli, ui-nsh, vault, vfs"]
 
 ```
 

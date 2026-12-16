@@ -17,7 +17,7 @@ Every project term, one or two lines each, with the page that explains it. Terms
 | Backup account | The account that receives a best-effort mirror of the Master Vault's vault and recovery objects after a commit. | [Master Vault](concepts/master-vault.md) |
 | Binding id | The 16-byte value in a container header that binds the encrypted object to its logical owner. | [File encryption](concepts/file-encryption.md) |
 | Bootstrap vault id | Temporary credential namespace used by accounts connected before a vault exists; a rebind moves the credentials to the real vault id. | [Vault lifecycle](concepts/vault-lifecycle.md) |
-| Bus | The channels connecting `ui-cli` to `app` (in-process in tests, over IPC in production): one command channel, one query channel and one global event broadcast. | [UI and core message bus](concepts/ui-bus.md) |
+| Bus | The channels connecting clients to `app` (in-process in tests, over IPC in production): one command channel, one query channel and one global event broadcast. | [UI and core message bus](concepts/ui-bus.md) |
 | Cancel flag | `provider_api::CancelFlag`, the shared atomic that running flows and provider calls check. | [UI and core message bus](concepts/ui-bus.md) |
 | Canonical CBOR | CBOR with map keys sorted at every level, so equal payloads encode to equal bytes. Vault snapshots and change records use it. | [Master Vault](concepts/master-vault.md) |
 | Change record | One vault revision's ordered `VaultOp` list plus its base revision and device id, stored as an encrypted object. | [Master Vault](concepts/master-vault.md) |
@@ -100,7 +100,7 @@ Every project term, one or two lines each, with the page that explains it. Terms
 | Provider abstraction | The `StorageProvider` and `ProviderFactory` boundary that hides provider details. | [Provider abstraction](concepts/provider-abstraction.md) |
 | Provider checksum | The provider's own hash of an object (MD5 for the Google Drive path), checked after transfer. | [Integrity verification](concepts/integrity.md) |
 | Provider object id | The provider-native identifier of an object, at most 256 bytes. | [Provider abstraction](concepts/provider-abstraction.md) |
-| Query | One of the 10 read requests the UI can send. | [UI and core message bus](concepts/ui-bus.md) |
+| Query | One of the 12 read requests a client can send. | [UI and core message bus](concepts/ui-bus.md) |
 | Quota state | The provider's reported capacity and usage: `Finite`, `Unlimited` or `Unknown`, used for placement headroom. | [Provider abstraction](concepts/provider-abstraction.md) |
 | Range read | Decryption of only the container segments that cover a requested plaintext range. | [File encryption](concepts/file-encryption.md) |
 | Rate-limit escalation | The Google Drive rule that turns repeated rate-limited uploads into a daily-limit error with a fixed retry delay. | [Transport, retries and quota](concepts/transport.md) |

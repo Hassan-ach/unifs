@@ -197,7 +197,7 @@ The restored session is a cache. It starts with an empty applied-log winner map.
 - A poisoned database lock in the query path maps to `app.error.code_invalid` instead of `app.database.unavailable` (`crates/app/src/queries/source.rs`, recorded as issue 14 in `KNOWN_ISSUES.md`).
 - Search covers names only. There is no content index, no stemming, no path search and no fuzzy match; every term must match as a prefix.
 - A failed provider delete leaves the file marked `deleting`. Queries hide it, but its row and parts remain, and resuming the delete depends on the journal recovery path.
-- `UnifsApp::recover_interrupted` is exposed but not called by the desktop composition root. Pending upload, delete, migration and relocation journals are therefore recovered by tests and by any host that calls the method, not automatically at launch.
+- `UnifsApp::recover_interrupted` is exposed but not called by `daemon`. Pending upload, delete, migration and relocation journals are therefore recovered by tests and by any host that calls the method, not automatically at launch.
 - Thumbnail bytes are a cache outside the database. Clearing the cache leaves rows with `thumb_ref` values that read as missing images until a later write or rebuild restores them.
 - Device-local rows are not synced and are lost when the database file is deleted: device id, reservations, command results, recovery acknowledgement and journals. Vault metadata is rebuilt from the provider; the other state is not.
 - A launch restore starts the applied log with no winner names, so it cannot detect a late earlier winner at or below the restored revision until a rebuild.

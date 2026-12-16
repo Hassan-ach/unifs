@@ -34,22 +34,22 @@ Engine crates (`vault`, `crypto`, `storage`, `sync`, `db`, `vfs`, `media`) must 
 flowchart LR
     D["daemon::main"] -->|AppConfig, paths, factory| B["UnifsAppBuilder"]
     B --> C["CoreState: clock, rng, files, browser, credstore, decoder"]
-    D -->|IPC| U["ui-cli"]
+    D -->|IPC| U["ui-cli / ui-nsh"]
     C --> E["engine calls with plain values or port references"]
     C --> P["ProviderFactory: Google Drive or local"]
 ```
 
-1. `desktop::main` reads `config.toml`, creates the data directory, and selects a provider: `GDriveFactory` when `[gdrive]` is complete, or the dev local factory when the `dev-local-provider` feature is enabled.
-2. It calls `UnifsAppBuilder` setters for the values it owns: config, database path, cache directory, and the factory. Tests call the same setters for clock, RNG, files, browser, credential store and video decoder.
+1. `daemon::main` reads `--data-dir` / `UNIFS_DATA_DIR` (else `app::data_dir()`), creates the data directory, and calls `bootstrap_daemon`. Google Drive is used when `[gdrive]` is complete; the local factory is installed when the `dev-local-provider` feature is enabled.
+2. The bootstrap calls `UnifsAppBuilder` setters for config, database path, cache directory, and the factory. Tests call the same setters for clock, RNG, files, browser, credential store and video decoder.
 3. `UnifsAppBuilder::build` fills each port that was not supplied with its system adapter. An injected value always wins. A zero bus capacity is rejected before any adapter is built.
 4. `build` constructs `CoreState`, which holds the ports for the whole application lifetime.
-5. `desktop` builds `UiPorts` separately and passes it with the `CoreHandle` to `ui_gpui::run_with_outcome`. The UI has no default implementations; `desktop` supplies the required ports, and environment and metadata are optional additions.
+5. `ipc::Server` serves `CoreHandle` on the Unix socket. Clients do not receive app ports.
 6. A connect command wraps the core browser, the request's `CancelFlag` and the core clock in `ConnectHost`, which implements `AuthHost` for the provider factory.
 7. Command flows borrow the ports from `CoreState`. They pass plain values into engine functions and pass `&mut dyn Rng` only where randomness is required.
 
-### Multiple composition roots
+### Clients
 
-`desktop` is not the only composition root. `crates/ui-cli/src/main.rs` also builds `UnifsApp` through `UnifsAppBuilder`, obtains `CoreHandle`, and submits `Command` values through the same bus protocol. It uses the same ports (clock, RNG, files, browser, credential store) and the same profile selection (`Cloud` or `LocalDevelopment` via the `local-provider` feature). The two UIs differ only in how they render progress and results: `ui-gpui` renders in a GPUI window, while `ui-cli` polls the per-request event stream and prints to stdout/stderr.
+`ui-cli` and `ui-nsh` connect over IPC. They submit `Command` values and poll request events. The CLI prints progress and results; the desktop client renders screens from the same protocol. Integration tests may stand up an in-process daemon instead of a socket.
 
 ### Retry and cancellation
 
@@ -79,7 +79,7 @@ Video thumbnails are the only media path with a port. `app::files::upload_files`
 | Manual clock and fixed RNG | `crates/testkit/src/clock.rs`, `rng.rs` | [testkit](../crates/testkit.md) |
 | Local provider fake and fault controls | `crates/provider-local/src/factory/` | [provider-local](../crates/provider-local.md) |
 
-Key rustdoc entries: [support::Clock](../api/support/trait.Clock.html), [support::Rng](../api/support/trait.Rng.html), [retry_decision](../api/support/fn.retry_decision.html), [LocalFiles](../api/app/trait.LocalFiles.html), [Browser](../api/app/trait.Browser.html), [VideoFrameDecoder](../api/app/trait.VideoFrameDecoder.html), [UnifsAppBuilder](../api/app/struct.UnifsAppBuilder.html), [UiPorts](../api/ui_gpui/ports/struct.UiPorts.html), [FileDialogs](../api/ui_gpui/ports/trait.FileDialogs.html), [IdentifierSource](../api/ui_gpui/ports/trait.IdentifierSource.html), [FileMetadata](../api/ui_gpui/ports/trait.FileMetadata.html), [AuthHost](../api/provider_api/trait.AuthHost.html), [CancelFlag](../api/provider_api/struct.CancelFlag.html), [ProviderFactory](../api/provider_api/trait.ProviderFactory.html), [StorageProvider](../api/provider_api/trait.StorageProvider.html), [CommitSink](../api/storage/trait.CommitSink.html), [JournalStore](../api/storage/trait.JournalStore.html), [GDriveFactory](../api/provider_gdrive/struct.GDriveFactory.html), [ManualClock](../api/testkit/struct.ManualClock.html), [CredStore](../api/credstore/trait.CredStore.html), [LoopbackPort](../api/oauth_kit/trait.LoopbackPort.html), [DesktopClock](../api/unifs_desktop/ports/struct.DesktopClock.html).
+Key rustdoc entries: [support::Clock](../api/support/trait.Clock.html), [support::Rng](../api/support/trait.Rng.html), [retry_decision](../api/support/fn.retry_decision.html), [LocalFiles](../api/app/trait.LocalFiles.html), [Browser](../api/app/trait.Browser.html), [VideoFrameDecoder](../api/app/trait.VideoFrameDecoder.html), [UnifsAppBuilder](../api/app/struct.UnifsAppBuilder.html), [AuthHost](../api/provider_api/trait.AuthHost.html), [CancelFlag](../api/provider_api/struct.CancelFlag.html), [ProviderFactory](../api/provider_api/trait.ProviderFactory.html), [StorageProvider](../api/provider_api/trait.StorageProvider.html), [CommitSink](../api/storage/trait.CommitSink.html), [JournalStore](../api/storage/trait.JournalStore.html), [GDriveFactory](../api/provider_gdrive/struct.GDriveFactory.html), [ManualClock](../api/testkit/struct.ManualClock.html), [CredStore](../api/credstore/trait.CredStore.html), [LoopbackPort](../api/oauth_kit/trait.LoopbackPort.html).
 
 ## Rules and invariants
 
@@ -91,12 +91,11 @@ Key rustdoc entries: [support::Clock](../api/support/trait.Clock.html), [support
 - Cancellation is one `CancelFlag` shared by the UI request, the auth host and the provider calls.
 - Secrets cross ports as `SecretBytes` or `SecretString`; they are not logged and are not placed on the global event broadcast.
 - A zero command, query or event capacity is an error (`app.config.bus`), not a silent default.
-- The UI owns only its ports. It cannot construct an app port and cannot reach the core except through `CoreHandle`.
+- Clients cannot construct an app port and cannot reach the core except through IPC `CoreHandle`.
 
 ## Limitations and trade-offs
 
-- Two `Clock` traits exist. `support::Clock` is used for core decisions and validates timestamps; `ui_gpui::ports::Clock` is used for display and returns `ui_gpui::Error`. `DesktopClock` builds a `Timestamp` directly without the `support` validation.
-- The production binary does not inject a `VideoFrameDecoder`. `UnifsAppBuilder` defaults it to `None` and `desktop` never calls `with_video_decoder`, so video uploads get no thumbnail until a decoder is wired.
+- The production binary does not inject a `VideoFrameDecoder`. `UnifsAppBuilder` defaults it to `None` and `daemon` never calls `with_video_decoder`, so video uploads get no thumbnail until a decoder is wired.
 - Network access is expressed as provider calls, not as a separate HTTP port. `GDriveFactory` holds the concrete `reqwest::Client`; tests either replace the whole factory or intercept HTTP with `wiremock`.
 - `oauth_kit::default_loopback_port` requires a current multi-thread tokio runtime and fails with `listener_runtime_unavailable` otherwise. This constrains how the OAuth flow can be embedded.
 - `app::Browser` reports only success or failure. It cannot wait for the user to finish consent; the loopback listener does that.
@@ -105,4 +104,4 @@ Key rustdoc entries: [support::Clock](../api/support/trait.Clock.html), [support
 - Outside Linux, macOS and Windows the default credential store is in memory, so stored credentials do not survive a restart.
 - The app's `RetryControl` implementation ignores the delay argument (`crates/app/src/storage_adapters/mod.rs:51-56`). Retry loops call `plan_retry` and continue immediately, so the computed backoff does not pace retries in the core today.
 - `.with_rng(...)` feeds the app's `AppRng` but not a `GDriveFactory` that the builder constructs itself. That factory is created with `Box::new(SystemRng)` (`crates/app/src/builder/mod.rs:185-190`), so the injected RNG does not reach provider flow material on that path. Tests that need control there inject the whole factory.
-- Adapters and the composition root are the deliberate exceptions to the no-direct-I/O rule: `crates/app/src/config_file.rs` reads the config file with `std::fs`, `desktop` creates the data directory before the app exists, and the dev-only local provider persists its state with direct filesystem I/O.
+- Adapters and the composition root are the deliberate exceptions to the no-direct-I/O rule: `crates/app/src/config_file.rs` reads the config file with `std::fs`, `bootstrap_daemon` creates the data directory before the app exists, and the local provider persists its state with direct filesystem I/O.

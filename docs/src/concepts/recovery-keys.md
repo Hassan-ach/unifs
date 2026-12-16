@@ -127,7 +127,7 @@ Creation and rotation set the flag to false before their first destructive step.
 | Object listing and lookup | [`crates/app/src/objects.rs`](../crates/app.md) |
 | Lookup list and acknowledgment table | [`crates/db/src/database/vault_meta.rs`](../crates/db.md) |
 | Protocol command and result types | [`crates/protocol/src/secret.rs`](../crates/protocol.md), [`crates/protocol/src/dto.rs`](../crates/protocol.md) |
-| Dialog state and confirmation intent | [`crates/ui-gpui/src/recovery_keys.rs`](../crates/ui-cli.md), [`crates/ui-gpui/src/shell/commands.rs`](../crates/ui-cli.md) |
+| Settings recovery dialog | [`crates/ui-nsh/src/components/settings.rs`](../crates/ui-nsh.md) |
 
 Rustdoc: [`RecoveryKey`](../api/crypto/struct.RecoveryKey.html), [`derive_recovery_lookup`](../api/crypto/fn.derive_recovery_lookup.html), [`derive_recovery_copy_key`](../api/crypto/fn.derive_recovery_copy_key.html), [`seal_recovery_copy`](../api/crypto/fn.seal_recovery_copy.html), [`open_recovery_copy`](../api/crypto/fn.open_recovery_copy.html), [`recovery_checksum`](../api/crypto/fn.recovery_checksum.html), [`RecoveryKeySet`](../api/protocol/struct.RecoveryKeySet.html), [`RecoveryStatusReport`](../api/protocol/struct.RecoveryStatusReport.html), [`RecoveryReplacementJournal`](../api/crypto/struct.RecoveryReplacementJournal.html).
 
@@ -141,7 +141,7 @@ Rustdoc: [`RecoveryKey`](../api/crypto/struct.RecoveryKey.html), [`derive_recove
 - The stored lookup list decides which copies are current. `count_recovery` ignores objects outside the list once the list is non-empty.
 - Recovery-set regeneration deletes old copies only after the user confirms the new set; until then both sets are valid. Password change leaves the copies unchanged. Vault Key rotation replaces the lookup list without a recovery journal and invalidates the old copies immediately.
 - Recovery keys are never stored by the app. They exist in the command result, the dialog and the user's copy.
-- Key text and secret bytes are redacted in `Debug`. `SecretString` serializes as `[secret]`; the desktop UI receives the live value over the in-process bus, not through serialization.
+- Key text and secret bytes are redacted in `Debug`. `SecretString` serializes as `[secret]`; clients receive the live value on the request event stream, not through a serialized log.
 - The Master account's recovery location holds the copies. A recovery unlock searches other accounts only to find the Master's objects when the Master is not yet known.
 
 ## Limitations and trade-offs

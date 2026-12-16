@@ -2,15 +2,15 @@
 
 ## Trigger
 
-The user unlocks the vault, opens **Security → Rotate vault key**, and enters the current password. The form shows a warning about re-encrypting local metadata, deleting old-key objects, and leaving File Keys unchanged.
+The user unlocks the vault, opens Settings, and enters the current password to rotate the vault key.
 
-`ui-gpui` rejects an empty password locally. Otherwise Submit sends `Command::RotateVaultKey { password }` over the bus.
+`ui-nsh` rejects an empty password locally. Otherwise it sends `Command::RotateVaultKey { password }` over the bus.
 
 Rotation is the only operation that issues a new Vault Key version. It re-encrypts snapshots and change records under that version. It does not rotate the File Key.
 
 ## Steps
 
-1. **ui-gpui** — `submit_security` in `shell/security_view.rs` builds the `SecretString` and the `protocol::Command`; `shell::commands::submit` passes it to `Bus::submit`, which obtains the request id and builds the `CommandEnvelope`. It records the request id against the form generation and disables Submit while the request runs. A success closes the form and opens the new recovery keys as an acknowledgment dialog.
+1. **ui-nsh** — Settings builds the `SecretString` and submits `Command::RotateVaultKey` (`crates/ui-nsh/src/components/settings.rs`). The control is disabled while the request runs. A success can open a dialog with the new recovery keys.
 
 2. **app** — `commands::execute` routes to `vault_flow::rotate`, then `vault_rotation::rotate_inner(state, request_id, password, None, &[])`. The vault must be unlocked, otherwise `app.vault.locked`. With no resume string, `rotation_step(None)` returns step 0.
 
@@ -32,7 +32,7 @@ Rotation is the only operation that issues a new Vault Key version. It re-encryp
 
 11. **app → provider / db** — runs `prune_stale_recovery`, which deletes recovery objects whose lookup is not in the still-stored list. It generates five new recovery keys, seals one copy each under the single key list, uploads them, and replaces the stored lookup list. The journal passes through `recovery_set_replaced` and ends at `done`, which marks the row applied.
 
-12. **app → protocol → ui-gpui** — saves the single key list, sets `session.envelope_revision`, mirrors to the Backup account best-effort, sets recovery copies present to 5, and broadcasts `RecoveryStatusChanged { copies_present: 5, copies_total: 5 }` and `SyncStateChanged` with `SyncState::Idle`. The terminal event is `RequestEvent::Completed(CommandResult::VaultKeyRotated { key_version, envelope_revision, recovery_keys })`. The UI shows `Vault key rotated.` and the five new keys.
+12. **app → protocol → ui-nsh** — saves the single key list, sets `session.envelope_revision`, mirrors to the Backup account best-effort, sets recovery copies present to 5, and broadcasts `RecoveryStatusChanged { copies_present: 5, copies_total: 5 }` and `SyncStateChanged` with `SyncState::Idle`. The terminal event is `RequestEvent::Completed(CommandResult::VaultKeyRotated { key_version, envelope_revision, recovery_keys })`. The UI shows `Vault key rotated.` and the five new keys.
 
 The File Keys are not rotated. The same File Key list is copied byte for byte into the dual and the single envelope. Existing and future file parts derive their content keys from that same File Key; only snapshots and change records move to the new Vault Key version.
 
@@ -101,7 +101,7 @@ sequenceDiagram
 | A journal write fails | after any phase | A `db.*` code; completed phases are already durable | `The local index could not be read or updated. Restart the app.` |
 | Process dies with a pending journal | any phase | A pending `vault_key_rotation` row and its lookup ids; no startup scan resumes it | Nothing automatic; recovery is the manual API call below |
 
-`UnifsApp::resume_rotation(password)` reads the pending `vault_key_rotation` row. It unlocks with the supplied password if the session is gone, then calls `rotate_resume` with the persisted state string and lookup ids. `rotate_inner` skips every phase at or below the persisted step and re-runs the rest. The same request id is reused. The desktop and GPUI layers do not call this method, so a normal build has no control for it.
+`UnifsApp::resume_rotation(password)` reads the pending `vault_key_rotation` row. It unlocks with the supplied password if the session is gone, then calls `rotate_resume` with the persisted state string and lookup ids. `rotate_inner` skips every phase at or below the persisted step and re-runs the rest. The same request id is reused. Clients do not call this method, so a normal build has no control for it.
 
 An unknown state string maps to step 0. That cannot continue an already-open rotation: the fresh `RotationStarted` commit is rejected with `vault.replay.rotation_open`. If the journal row was never written after `RotationStarted` succeeded, the same dead end exists: the vault is open for rotation and no local journal records it.
 
@@ -114,6 +114,6 @@ The five new recovery keys are returned once in the result and displayed in an a
 ## Links
 
 - Concepts: [Vault Key rotation and password change](../concepts/vault-key-rotation.md), [Key hierarchy](../concepts/key-hierarchy.md), [Master Vault](../concepts/master-vault.md), [Recovery keys](../concepts/recovery-keys.md), [Operation journals](../concepts/operation-journals.md), [Sync protocol](../concepts/sync-protocol.md), [Error model](../concepts/error-model.md), [UI and core message bus](../concepts/ui-bus.md).
-- Crates: [ui-gpui](../crates/ui-cli.md), [app](../crates/app.md), [crypto](../crates/crypto.md), [sync](../crates/sync.md), [db](../crates/db.md), [vault](../crates/vault.md), [protocol](../crates/protocol.md), [provider-gdrive](../crates/provider-gdrive.md).
+- Crates: [ui-nsh](../crates/ui-nsh.md), [app](../crates/app.md), [crypto](../crates/crypto.md), [sync](../crates/sync.md), [db](../crates/db.md), [vault](../crates/vault.md), [protocol](../crates/protocol.md), [provider-gdrive](../crates/provider-gdrive.md).
 - Architecture: [Architecture](../architecture.md), [Runtime](../runtime.md), [Data layout](../data-layout.md), [Glossary](../glossary.md).
 - Rustdoc: [`Command`](../api/protocol/enum.Command.html), [`CommandResult`](../api/protocol/enum.CommandResult.html), [`RotationJournal`](../api/crypto/struct.RotationJournal.html), [`RotationState`](../api/crypto/enum.RotationState.html), [`EnvelopeKeys`](../api/crypto/struct.EnvelopeKeys.html), [`VersionedKey`](../api/crypto/struct.VersionedKey.html), [`rotation_guard`](../api/sync/fn.rotation_guard.html), [`RotationPhase`](../api/sync/enum.RotationPhase.html), [`KeyVersion`](../api/types/struct.KeyVersion.html), [`RotationScope`](../api/types/enum.RotationScope.html), [`EnvelopeObjectName`](../api/vault/struct.EnvelopeObjectName.html), [`RecoveryStatusChanged`](../api/protocol/struct.RecoveryStatusChanged.html), [`SyncState`](../api/protocol/enum.SyncState.html), [`JournalKind`](../api/db/enum.JournalKind.html), [`UnifsApp`](../api/app/struct.UnifsApp.html).

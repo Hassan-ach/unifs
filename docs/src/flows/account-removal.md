@@ -4,7 +4,7 @@ This flow covers the two account actions in the Accounts screen: disconnect, whi
 
 ## Trigger
 
-Disconnect is offered for every account whose status is not `Disconnected` **except the Master account** (`crates/ui-gpui/src/shell/accounts_view.rs`). `accounts::disconnect` returns `AppError::MasterDisconnectForbidden` when asked to disconnect the Master (`crates/app/src/accounts/removal.rs:22-24`). The confirmation says that Unifs keeps the account's files but stops using the account until it is reconnected. The command is `Command::DisconnectAccount { account_id }`.
+Disconnect is offered for every account whose status is not `Disconnected` **except the Master account** (`crates/ui-nsh/src/shell/accounts_view.rs`). `accounts::disconnect` returns `AppError::MasterDisconnectForbidden` when asked to disconnect the Master (`crates/app/src/accounts/removal.rs:22-24`). The confirmation says that Unifs keeps the account's files but stops using the account until it is reconnected. The command is `Command::DisconnectAccount { account_id }`.
 
 Remove is offered only for an account whose status is `Disconnected`. The user must type the account's `display_identifier` exactly. A Master account also gets a warning that removing it removes the vault entry point for every device. The command is `Command::RemoveAccount { account_id }`.
 
@@ -18,7 +18,7 @@ Remove has a no-vault form. An account connected before the vault exists lives i
 
 ## Steps
 
-1. **`ui-gpui` → `protocol` (entry).** The Accounts screen submits `Command::DisconnectAccount` or `Command::RemoveAccount` with a new `RequestId` and stores the matching `Intent`. Remove first checks the typed identifier locally; a mismatch produces “Type the account identifier exactly as shown.” and no command.
+1. **`ui-nsh` → `protocol` (entry).** The Accounts screen submits `Command::DisconnectAccount` or `Command::RemoveAccount` with a new `RequestId` and stores the matching `Intent`. Remove first checks the typed identifier locally; a mismatch produces “Type the account identifier exactly as shown.” and no command.
 
 2. **`protocol` → `app` (dispatch).** `dispatch::serve` registers the request in the `OperationRegistry`, sends `RequestEvent::Accepted`, and runs `commands::execute` on the single command worker. Commands are serialized, so no other mutation runs at the same time.
 
@@ -28,7 +28,7 @@ Remove has a no-vault form. An account connected before the vault exists lives i
 
 5. **`app` → `credstore` (disconnect credential).** It deletes `CredentialSlot::oauth_account(vault_id, account_id)`. If this fails, the command returns `credstore.unavailable`, but the status commit from step 3 is already durable.
 
-6. **`app` → `protocol` → `ui-gpui` (disconnect result).** It updates the runtime record to `Disconnected`, drops the provider and cached location ids, broadcasts `GlobalEvent::AccountStatusChanged`, and returns `CommandResult::AccountDisconnected`. The UI refreshes boot data, which re-reads `GetSessionState` and `ListAccounts`.
+6. **`app` → `protocol` → `ui-nsh` (disconnect result).** It updates the runtime record to `Disconnected`, drops the provider and cached location ids, broadcasts `GlobalEvent::AccountStatusChanged`, and returns `CommandResult::AccountDisconnected`. The UI refreshes boot data, which re-reads `GetSessionState` and `ListAccounts`.
 
 7. **`app` → `db` and `credstore` (no-vault removal).** When `state.vault_id` is none, `remove_bootstrap` deletes the bootstrap credential, deletes the account row, clears the bootstrap vault id when no account remains, asks the pending provider to revoke, and drops the pending and deferred entries. It returns `CommandResult::AccountRemoved`. There are no vault objects or parts to move.
 
@@ -60,7 +60,7 @@ Remove has a no-vault form. An account connected before the vault exists lives i
 
 21. **`app` → `credstore` and `app` (local cleanup).** It retries the credential deletions best-effort, logs any failure, and removes the account from the runtime account map and the pending map. It does not call the provider's `revoke`; a vault-account removal only deletes the local credential.
 
-22. **`app` → `protocol` → `ui-gpui` (remove result).** It returns `CommandResult::AccountRemoved`. No account status event is broadcast. The UI refreshes boot data from the command result, so the removed row disappears and the remaining roles are re-read. Removing the last bootstrap account leaves no vault and no accounts, so the UI moves to first use.
+22. **`app` → `protocol` → `ui-nsh` (remove result).** It returns `CommandResult::AccountRemoved`. No account status event is broadcast. The UI refreshes boot data from the command result, so the removed row disappears and the remaining roles are re-read. Removing the last bootstrap account leaves no vault and no accounts, so the UI moves to first use.
 
 ## Sequence diagram
 
@@ -148,7 +148,7 @@ Concept pages:
 
 Crate pages:
 
-- [ui-gpui](../crates/ui-cli.md): the Accounts screen and the remove confirmation.
+- [ui-nsh](../crates/ui-nsh.md): the Accounts screen and the remove confirmation.
 - [app](../crates/app.md): dispatch, disconnect, removal, Master move, migration and commit.
 - [protocol](../crates/protocol.md): `DisconnectAccount`, `RemoveAccount`, their results and `AccountStatusChanged`.
 - [vault](../crates/vault.md): the account role and part invariants applied by `AccountRemoved`.
