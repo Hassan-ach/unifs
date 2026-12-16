@@ -7,6 +7,10 @@ use protocol::RequestEvent;
 use std::path::PathBuf;
 use std::time::Duration;
 
+fn local_path(path: &str) -> Result<PathBuf, String> {
+    std::path::absolute(path).map_err(|error| format!("{path}: {error}"))
+}
+
 fn kind_label(kind: types::NodeKind) -> &'static str {
     match kind {
         types::NodeKind::File => "file",
@@ -20,7 +24,7 @@ pub fn handle(core: &CoreHandle, parent: Option<&str>, paths: &[String]) -> Resu
         Some(parent) => resolve_folder(core, root_node_id(), parent)?,
         None => root_node_id(),
     };
-    let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+    let paths = paths.iter().map(|path| local_path(path)).collect::<Result<Vec<_>, _>>()?;
     let handle = backend::submit_upload_files(core, parent_id, paths).map_err(|e| e.to_string())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(30)) else {
         return Err(
