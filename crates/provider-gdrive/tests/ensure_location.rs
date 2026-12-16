@@ -100,6 +100,15 @@ async fn mount_create(server: &MockServer, body: serde_json::Value) {
         .await;
 }
 
+async fn mount_get_file(server: &MockServer, id: &str, body: serde_json::Value) {
+    Mock::given(method("GET"))
+        .and(path(format!("/drive/v3/files/{id}")))
+        .and(query_param("fields", FIELDS))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(server)
+        .await;
+}
+
 #[test]
 fn q_string_rows_match_the_fixture() {
     let text = fs::read_to_string("tests/fixtures/q_escape_rows.txt").expect("the fixture exists");
@@ -118,6 +127,42 @@ fn q_string_rows_match_the_fixture() {
         rows += 1;
     }
     assert_eq!(rows, 4);
+}
+
+#[tokio::test]
+async fn ensure_location_fetches_timestamps_when_create_omits_them_and_list_lags() {
+    let server = MockServer::start().await;
+    mount_token(&server).await;
+    let root_q = raw_q("Unifs", "root");
+    let data_q = raw_q("Data", "root-id");
+    mount_list(&server, &root_q, list_body(vec![]), Some(1)).await;
+    mount_list(&server, &root_q, list_body(vec![]), Some(1)).await;
+    mount_create(
+        &server,
+        json!({
+            "id": "root-id",
+            "name": "Unifs",
+            "mimeType": "application/vnd.google-apps.folder",
+        }),
+    )
+    .await;
+    mount_get_file(
+        &server,
+        "root-id",
+        file("root-id", "Unifs", "2026-01-01T00:00:00Z", false),
+    )
+    .await;
+    mount_list(
+        &server,
+        &data_q,
+        list_body(vec![file("data-id", "Data", "2026-01-02T00:00:00Z", false)]),
+        None,
+    )
+    .await;
+
+    let provider = restored(&server, factory_config("Unifs", "Data"));
+    let id = provider.ensure_location(LocationKind::Data).await.expect("ensure succeeds");
+    assert_eq!(id.as_str(), "data-id");
 }
 
 #[tokio::test]

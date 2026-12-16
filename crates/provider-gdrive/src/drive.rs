@@ -69,6 +69,10 @@ impl DriveFile {
         self.size.is_some() && self.created_time.is_some() && self.modified_time.is_some()
     }
 
+    pub(crate) fn has_location_timestamps(&self) -> bool {
+        self.created_time.is_some() && self.modified_time.is_some()
+    }
+
     pub(crate) fn folder_election_info(&self) -> Result<ObjectInfo, Error> {
         let provider_object_id = ProviderObjectId::parse_bytes(self.id.as_bytes())
             .map_err(|_| Error::object_id_invalid())?;

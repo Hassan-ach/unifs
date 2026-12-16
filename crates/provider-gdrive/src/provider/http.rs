@@ -115,7 +115,9 @@ impl GDriveProvider {
         let response_body = checked_body(response, DriveOperation::Location).await?;
         let file: DriveFile =
             serde_json::from_str(&response_body).map_err(|_| Error::internal())?;
-        file.folder_election_info()?;
+        if !file.is_folder() {
+            return Err(Error::location_not_found());
+        }
         Ok(file)
     }
 
@@ -138,6 +140,30 @@ impl GDriveProvider {
         Ok(())
     }
 
+    async fn ensure_drive_timestamps(
+        &self,
+        file: DriveFile,
+        operation: DriveOperation,
+    ) -> Result<DriveFile, Error> {
+        if file.has_location_timestamps() {
+            return Ok(file);
+        }
+        self.fetch_file(file.id(), operation).await
+    }
+
+    pub(super) async fn resolve_folder_for_election(
+        &self,
+        file: DriveFile,
+    ) -> Result<ObjectInfo, Error> {
+        let file = self.ensure_drive_timestamps(file, DriveOperation::Location).await?;
+        file.folder_election_info()
+    }
+
+    pub(super) async fn resolve_object_info(&self, file: DriveFile) -> Result<ObjectInfo, Error> {
+        let file = self.ensure_drive_timestamps(file, DriveOperation::Other).await?;
+        file.object_info()
+    }
+
     pub(super) async fn ensure_named(
         &self,
         parent: &str,
@@ -155,10 +181,12 @@ impl GDriveProvider {
             tracing::warn!(parent, folder_name = name, "ensure_named found no folders after create");
             return Err(Error::internal());
         }
-        let infos: Vec<ObjectInfo> =
-            files.iter().map(DriveFile::folder_election_info).collect::<Result<_, _>>()?;
         for file in files.iter().filter(|file| file.is_trashed()) {
             self.untrash(file).await?;
+        }
+        let mut infos = Vec::with_capacity(files.len());
+        for file in &files {
+            infos.push(self.resolve_folder_for_election(file.clone()).await?);
         }
         let winners = earliest_objects(&infos);
         let winner = winners.first().ok_or_else(Error::internal)?;

@@ -14,7 +14,7 @@ use crate::body::read_text;
 use crate::config::{GDriveConfig, GDRIVE_PIECE_ALIGNMENT};
 use crate::display::pick_display_identifier;
 use crate::download::GDriveDownloadBody;
-use crate::drive::{DriveFile, FILE_FIELDS};
+use crate::drive::FILE_FIELDS;
 use crate::error_map::{map_drive_error_with_retry, retry_after_from, DriveOperation};
 use crate::q::{q_escape_name_eq, q_escape_parent};
 use crate::quota::map_quota;
@@ -286,8 +286,10 @@ impl StorageProvider for GDriveProvider {
             for file in files.iter().filter(|file| file.is_trashed()) {
                 self.untrash(file).await?;
             }
-            let mut infos: Vec<ObjectInfo> =
-                files.iter().map(DriveFile::object_info).collect::<Result<_, _>>()?;
+            let mut infos = Vec::new();
+            for file in files {
+                infos.push(self.resolve_object_info(file).await?);
+            }
             sort_find_infos(&mut infos);
             provider_api::validate_find_result(&infos)
         })
@@ -325,11 +327,10 @@ impl StorageProvider for GDriveProvider {
             if cancel.is_cancelled() {
                 return Err(Error::cancelled());
             }
-            let items: Vec<ObjectInfo> = files
-                .iter()
-                .filter(|file| !file.is_folder())
-                .map(DriveFile::object_info)
-                .collect::<Result<_, _>>()?;
+            let mut items = Vec::new();
+            for file in files.into_iter().filter(|file| !file.is_folder()) {
+                items.push(self.resolve_object_info(file).await?);
+            }
             provider_api::validate_list_page(&request, &items, next_token.as_deref())
         })
     }
