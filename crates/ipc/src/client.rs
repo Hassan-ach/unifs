@@ -233,7 +233,7 @@ async fn wait_for_pong(ws_rx: &mut WsReceiver) -> Result<(), IpcdError> {
                 }
             }
             Some(Ok(Message::Close(_))) => return Err(IpcdError::ClientDisconnected),
-            Some(Err(e)) => return Err(IpcdError::WebSocket(Box::new(e))),
+            Some(Err(e)) => return Err(IpcdError::WebSocket(e.to_string())),
             None => return Err(IpcdError::ClientDisconnected),
             _ => {}
         }

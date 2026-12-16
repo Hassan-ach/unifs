@@ -9,7 +9,7 @@ use types::{EncryptionMode, RequestId};
 
 #[tokio::test]
 async fn bridged_handle_reports_no_vault_session_state() {
-    let (socket, server_handle) = common::spawn_server(Some("test-token".to_owned())).await;
+    let (socket, _app, server_handle) = common::spawn_server(Some("test-token".to_owned())).await;
     let client = ipc::Client::connect(&socket, Some("test-token")).await.expect("connect");
     let core = client.handle();
 
@@ -27,7 +27,7 @@ async fn bridged_handle_reports_no_vault_session_state() {
 
 #[tokio::test]
 async fn bridged_handle_submits_command_and_receives_terminal_event() {
-    let (socket, server_handle) = common::spawn_server(Some("test-token".to_owned())).await;
+    let (socket, _app, server_handle) = common::spawn_server(Some("test-token".to_owned())).await;
     let client = ipc::Client::connect(&socket, Some("test-token")).await.expect("connect");
     let core = client.handle();
 

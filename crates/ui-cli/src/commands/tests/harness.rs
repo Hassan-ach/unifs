@@ -72,6 +72,7 @@ struct DaemonGuard {
     _runtime: tokio::runtime::Runtime,
     _server: tokio::task::JoinHandle<()>,
     _data_dir: PathBuf,
+    _app: app::UnifsApp,
 }
 
 pub(crate) struct TestCore {
@@ -99,27 +100,32 @@ pub(crate) fn build_daemon_core(data_dir: PathBuf) -> TestCore {
     let app = build_core_local(data_dir.clone()).expect("failed to build local test app");
     let runtime =
         tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
-    let (socket, server) = runtime.block_on(spawn_ipc_server(app));
+    let (socket, _app, server) = runtime.block_on(spawn_ipc_server(app));
     let core = runtime
         .block_on(async { Client::connect(&socket, Some("test-token")).await })
         .expect("ipc connect")
         .into_handle();
     TestCore {
         core,
-        _guard: DaemonGuard { _runtime: runtime, _server: server, _data_dir: data_dir },
+        _guard: DaemonGuard {
+            _runtime: runtime,
+            _server: server,
+            _data_dir: data_dir,
+            _app,
+        },
     }
 }
 
-async fn spawn_ipc_server(app: app::UnifsApp) -> (PathBuf, tokio::task::JoinHandle<()>) {
+async fn spawn_ipc_server(app: app::UnifsApp) -> (PathBuf, app::UnifsApp, tokio::task::JoinHandle<()>) {
     let n = SOCKET_COUNTER.fetch_add(1, Ordering::Relaxed);
     let socket = std::env::temp_dir().join(format!("unifs-cli-{}-{n}.sock", std::process::id()));
-    let server = Server::bind(app, socket.clone(), 64, Some("test-token".to_owned()))
+    let server = Server::bind(app.handle(), socket.clone(), 64, Some("test-token".to_owned()))
         .expect("bind daemon listener");
     let handle = tokio::spawn(async move {
         let _ = server.run().await;
     });
     tokio::time::sleep(Duration::from_millis(50)).await;
-    (socket, handle)
+    (socket, app, handle)
 }
 
 pub(crate) fn wait_for_query_result(

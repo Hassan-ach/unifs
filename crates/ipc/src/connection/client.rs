@@ -165,7 +165,7 @@ where
                                 error = %e,
                                 "websocket read error"
                             );
-                            return Err(IpcdError::WebSocket(Box::new(e)));
+                            return Err(IpcdError::WebSocket(e.to_string()));
                         }
                         None => {
                             tracing::info!(

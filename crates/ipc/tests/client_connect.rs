@@ -6,7 +6,7 @@ use ipc::{Client, IpcdError};
 
 #[tokio::test]
 async fn client_connect_authenticates_with_valid_token() {
-    let (socket, server_handle) = common::spawn_server(Some("secret".to_owned())).await;
+    let (socket, _app, server_handle) = common::spawn_server(Some("secret".to_owned())).await;
 
     let client = Client::connect(&socket, Some("secret")).await.expect("connect");
     drop(client);
@@ -16,7 +16,7 @@ async fn client_connect_authenticates_with_valid_token() {
 
 #[tokio::test]
 async fn client_connect_rejects_auth_when_no_token_configured() {
-    let (socket, server_handle) = common::spawn_server(None).await;
+    let (socket, _app, server_handle) = common::spawn_server(None).await;
 
     let result = Client::connect(&socket, Some("any-token")).await;
     server_handle.abort();
@@ -36,7 +36,7 @@ async fn client_connect_rejects_auth_when_no_token_configured() {
 
 #[tokio::test]
 async fn client_connect_rejects_invalid_token() {
-    let (socket, server_handle) = common::spawn_server(Some("secret".to_owned())).await;
+    let (socket, _app, server_handle) = common::spawn_server(Some("secret".to_owned())).await;
 
     let result = Client::connect(&socket, Some("wrong")).await;
     server_handle.abort();

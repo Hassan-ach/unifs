@@ -27,9 +27,9 @@ fn next_socket() -> PathBuf {
 async fn spawn_server(
     app: app::UnifsApp,
     token: Option<String>,
-) -> (PathBuf, tokio::task::JoinHandle<()>) {
+) -> (PathBuf, app::UnifsApp, tokio::task::JoinHandle<()>) {
     let path = next_socket();
-    let server = Server::bind(app, path.clone(), 64, token).expect("bind");
+    let server = Server::bind(app.handle(), path.clone(), 64, token).expect("bind");
     let handle = tokio::spawn(async move {
         match server.run().await {
             Ok(()) => {}
@@ -37,7 +37,7 @@ async fn spawn_server(
         }
     });
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    (path, handle)
+    (path, app, handle)
 }
 
 async fn connect_ws(path: &PathBuf) -> Ws {
@@ -97,7 +97,7 @@ async fn authenticate(ws: &mut Ws, token: &str) {
 #[tokio::test]
 async fn unauthenticated_ping_is_rejected() {
     let app = build_test_app().await;
-    let (socket, server_handle) = spawn_server(app, None).await;
+    let (socket, _app, server_handle) = spawn_server(app, None).await;
     let mut ws = connect_ws(&socket).await;
 
     let ping_json = ping_envelope();
@@ -118,7 +118,7 @@ async fn unauthenticated_ping_is_rejected() {
 #[tokio::test]
 async fn authenticated_ping_returns_pong() {
     let app = build_test_app().await;
-    let (socket, server_handle) = spawn_server(app, Some("test-token".to_owned())).await;
+    let (socket, _app, server_handle) = spawn_server(app, Some("test-token".to_owned())).await;
     let mut ws = connect_ws(&socket).await;
     authenticate(&mut ws, "test-token").await;
 
@@ -135,7 +135,7 @@ async fn authenticated_ping_returns_pong() {
 #[tokio::test]
 async fn authenticated_get_session_state() {
     let app = build_test_app().await;
-    let (socket, server_handle) = spawn_server(app, Some("test-token".to_owned())).await;
+    let (socket, _app, server_handle) = spawn_server(app, Some("test-token".to_owned())).await;
     let mut ws = connect_ws(&socket).await;
     authenticate(&mut ws, "test-token").await;
 
@@ -159,7 +159,7 @@ async fn authenticated_get_session_state() {
 #[tokio::test]
 async fn authenticated_list_accounts() {
     let app = build_test_app().await;
-    let (socket, server_handle) = spawn_server(app, Some("test-token".to_owned())).await;
+    let (socket, _app, server_handle) = spawn_server(app, Some("test-token".to_owned())).await;
     let mut ws = connect_ws(&socket).await;
     authenticate(&mut ws, "test-token").await;
 
@@ -188,7 +188,7 @@ async fn authenticated_list_accounts() {
 #[tokio::test]
 async fn invalid_auth_token_is_rejected() {
     let app = build_test_app().await;
-    let (socket, server_handle) = spawn_server(app, Some("correct-token".to_owned())).await;
+    let (socket, _app, server_handle) = spawn_server(app, Some("correct-token".to_owned())).await;
     let mut ws = connect_ws(&socket).await;
 
     let auth_json = auth_envelope("wrong-token");
@@ -212,7 +212,7 @@ async fn invalid_auth_token_is_rejected() {
 #[tokio::test]
 async fn websocket_close_frame_closes_connection() {
     let app = build_test_app().await;
-    let (socket, server_handle) = spawn_server(app, Some("test-token".to_owned())).await;
+    let (socket, _app, server_handle) = spawn_server(app, Some("test-token".to_owned())).await;
     let mut ws = connect_ws(&socket).await;
     authenticate(&mut ws, "test-token").await;
 
