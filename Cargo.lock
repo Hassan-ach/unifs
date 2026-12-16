@@ -4921,10 +4921,8 @@ dependencies = [
  "nsh-platform-windows",
  "protocol",
  "thiserror 2.0.21",
- "tokio",
  "tracing",
  "tracing-subscriber",
- "types",
 ]
 
 [[package]]
