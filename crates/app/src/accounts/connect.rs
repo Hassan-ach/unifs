@@ -131,12 +131,17 @@ async fn connect_new(state: &mut CoreState, cancel: CancelFlag) -> Result<Comman
                 record
             }
             None => {
+                let role = if state.pending.is_empty() && state.accounts.is_empty() {
+                    AccountRole::Master
+                } else {
+                    AccountRole::Secondary
+                };
                 let record = AccountRecord {
                     account_id,
                     provider: provider_id,
                     display_identifier: display.clone(),
                     status: AccountStatus::Active,
-                    role: AccountRole::Secondary,
+                    role,
                     total_capacity_bytes: total,
                     used_capacity_bytes: used,
                     provider_references: std::collections::HashMap::new(),

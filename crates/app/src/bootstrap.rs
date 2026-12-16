@@ -8,7 +8,9 @@ pub struct BootstrapResult {
 }
 
 #[cfg(feature = "dev-local-provider")]
-use provider_local::{build_dev_factory_with_reporter, PersistReporter, QuotaState, Sleeper};
+use provider_api::QuotaState;
+#[cfg(feature = "dev-local-provider")]
+use provider_local::{build_dev_factory_with_reporter, PersistReporter, Sleeper};
 
 #[cfg(feature = "dev-local-provider")]
 use crate::ports::{SystemClock, SystemRng};
@@ -70,10 +72,11 @@ pub fn bootstrap_daemon(data_dir: &Path) -> Result<BootstrapResult, Box<dyn std:
     {
         use provider_api::ProviderFactory;
         use std::sync::Arc;
+        use support::Clock;
 
         let root = data_dir.join(LOCAL_ROOT_NAME);
         let factory = build_dev_factory_with_reporter(
-            Arc::new(SystemClock) as Arc<dyn crate::ports::Clock>,
+            Arc::new(SystemClock) as Arc<dyn support::Clock>,
             LOCAL_ALIGNMENT,
             true,
             QuotaState::Finite { total_bytes: LOCAL_TOTAL_BYTES, used_bytes: 0 },
