@@ -7,7 +7,9 @@ use crate::auth::Auth;
 use crate::body::read_text;
 use crate::config::GDriveConfig;
 use crate::drive::{DriveFile, DriveList, FILE_FIELDS, FOLDER_MIME_TYPE};
-use crate::error_map::{map_drive_error_with_retry, retry_after_from, DriveOperation};
+use crate::error_map::{
+    drive_reason, map_drive_error_with_retry, retry_after_from, DriveOperation,
+};
 use crate::q::q_escape_name_eq;
 use crate::rate_limit::UploadRateLimiter;
 
@@ -81,7 +83,7 @@ impl GDriveProvider {
         page_size: u64,
     ) -> Result<DriveList, Error> {
         let mut url = self.config.api_url(&format!(
-            "/drive/v3/files?q={q}&orderBy=createdTime&pageSize={page_size}&fields={FILE_FIELDS}"
+            "/drive/v3/files?q={q}&pageSize={page_size}&fields={FILE_FIELDS}"
         ));
         if let Some(token) = page_token {
             let encoded: String = url::form_urlencoded::byte_serialize(token.as_bytes()).collect();
@@ -169,6 +171,23 @@ impl GDriveProvider {
         parent: &str,
         name: &str,
     ) -> Result<ProviderObjectId, Error> {
+        let outcome = self.ensure_named_inner(parent, name).await;
+        if let Err(ref error) = outcome {
+            tracing::warn!(
+                parent,
+                folder_name = name,
+                code = error.code(),
+                "ensure_named.failed"
+            );
+        }
+        outcome
+    }
+
+    async fn ensure_named_inner(
+        &self,
+        parent: &str,
+        name: &str,
+    ) -> Result<ProviderObjectId, Error> {
         let mut files = self.list_named(parent, name).await?;
         if files.is_empty() {
             let created = self.create_folder(parent, name).await?;
@@ -203,7 +222,16 @@ pub(super) async fn checked_body(
     let retry_after = retry_after_from(&response);
     let body = read_text(response).await?;
     if !(200..300).contains(&status) {
-        return Err(map_drive_error_with_retry(status, retry_after, &body, operation));
+        let error = map_drive_error_with_retry(status, retry_after, &body, operation);
+        if error.code() == "provider.internal" {
+            tracing::warn!(
+                status,
+                operation = ?operation,
+                reason = drive_reason(&body).as_deref().unwrap_or(""),
+                "drive.response_failed"
+            );
+        }
+        return Err(error);
     }
     Ok(body)
 }
