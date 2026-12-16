@@ -84,7 +84,7 @@ impl AppState {
         });
     }
 
-    fn set_connecting(&self) {
+    pub fn set_connecting(&self) {
         info!("connecting to the daemon");
         self.connection_status.set(ConnectionStatus::Connecting);
         self.error.set(None);

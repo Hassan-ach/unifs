@@ -1,5 +1,6 @@
 //! `VaultCreate`: form to create a new vault with password and encryption default.
 
+use nsh_core::element::View;
 use nsh_core::prelude::*;
 
 use crate::state::AppState;
@@ -11,7 +12,7 @@ pub struct VaultCreateProps {
 }
 
 /// A form to create a new vault.
-pub fn vault_create(props: VaultCreateProps) -> impl IntoElement {
+pub fn vault_create(props: VaultCreateProps) -> View {
     let state = props.state.clone();
 
     let password = signal(String::new());
@@ -74,8 +75,8 @@ pub fn vault_create(props: VaultCreateProps) -> impl IntoElement {
                     view()
                         .flex_row()
                         .gap_2()
-                        .child(encryption_toggle(true, "Encrypted".to_owned(), encryption.clone()))
-                        .child(encryption_toggle(false, "Plain".to_owned(), encryption.clone())),
+                        .child(encryption_toggle(true, "Encrypted".to_owned(), encryption))
+                        .child(encryption_toggle(false, "Plain".to_owned(), encryption)),
                 )
                 .when_some(error.get(), |this, message| {
                     this.child(

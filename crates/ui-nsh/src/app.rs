@@ -5,6 +5,8 @@ use protocol::{GlobalEvent, QueryReply, QueryResult, SessionState};
 
 use crate::components::connection_dialog::connection_dialog;
 use crate::components::connection_status::connection_status;
+use crate::components::vault_create::vault_create;
+use crate::components::vault_unlock::vault_unlock;
 use crate::services::daemon::DaemonClient;
 use crate::state::AppState;
 use crate::ui::{button as ui_button, ButtonSize, ButtonVariant};
@@ -14,20 +16,26 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
     let error = state.error();
     let session = session_resource(&state);
 
-    let vault = move || match (session.get(), session.error()) {
-        (Some(report), _) => format!("Vault: {}", session_label(report.state)),
-        (None, Some(message)) => format!("Vault: {message}"),
-        (None, None) if status.get().is_connected() => "Vault: loading\u{2026}".to_owned(),
-        (None, None) => "Vault: \u{2014}".to_owned(),
+    let state_header = state.clone();
+    let state_body = state.clone();
+    let state_dialog = state.clone();
+    let state_create = state.clone();
+    let state_unlock = state.clone();
+
+    let connect = move || {
+        let client = state.daemon_client();
+        let s = state.clone();
+        spawn(async move {
+            s.set_connecting();
+            match client.connect().await {
+                Ok(()) => s.set_connected(),
+                Err(e) => s.set_failed(e.to_string()),
+            }
+        });
     };
 
-    let reconnect_state = state.clone();
-
-    let is_connected = status.get().is_connected();
-    let connect = move || reconnect_state.connect();
-
-    let state_header = state.clone();
     let header = move || {
+        let is_connected = status.get().is_connected();
         view()
             .flex_row()
             .items_center()
@@ -48,7 +56,6 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
             ))
     };
 
-    let state_body = state.clone();
     let body = move || {
         view()
             .flex_1()
@@ -60,17 +67,15 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
                     .p_3()
                     .rounded(move || theme().radius)
                     .bg(move || theme().muted)
-                    .child(text(vault).text_sm()),
+                    .child(text("Vault").text_sm()),
             )
             .when_some(error.get(), |this, message| this.child(error_note(message)))
             .child(events_section(state_body.events()))
     };
 
-    let connected_content = move || -> View { view().child(header()).child(body()) };
-
     let disconnected_content = move || -> View {
         connection_dialog(crate::components::connection_dialog::ConnectionDialogProps {
-            state: state.clone(),
+            state: state_dialog,
         })
     };
 
@@ -79,8 +84,24 @@ pub fn app_shell(state: AppState) -> impl IntoElement {
         .flex_col()
         .bg(move || theme().background)
         .text_color(move || theme().foreground)
+        .child(header())
         .child(if status.get().is_connected() {
-            connected_content()
+            match session.get() {
+                Some(report) => match report.state {
+                    SessionState::NoVault => {
+                        vault_create(crate::components::vault_create::VaultCreateProps {
+                            state: state_create,
+                        })
+                    }
+                    SessionState::Locked => {
+                        vault_unlock(crate::components::vault_unlock::VaultUnlockProps {
+                            state: state_unlock,
+                        })
+                    }
+                    SessionState::Unlocked => body(),
+                },
+                None => body(),
+            }
         } else {
             disconnected_content()
         })
@@ -107,14 +128,6 @@ async fn fetch_session(client: &DaemonClient) -> Result<protocol::SessionStateRe
         Ok(QueryReply::Failed(error)) => Err(format!("session query failed: {:?}", error.code)),
         Ok(_) => Err("unexpected session state reply".to_owned()),
         Err(_) => Err("session query channel closed".to_owned()),
-    }
-}
-
-fn session_label(state: SessionState) -> &'static str {
-    match state {
-        SessionState::NoVault => "no vault",
-        SessionState::Locked => "locked",
-        SessionState::Unlocked => "unlocked",
     }
 }
 

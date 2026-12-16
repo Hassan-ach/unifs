@@ -4923,6 +4923,8 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
+ "types",
+ "uuid",
 ]
 
 [[package]]

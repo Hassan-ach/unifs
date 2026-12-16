@@ -18,6 +18,8 @@ nsh-core = "0.9.0"
 nsh-base = "0.9.0"
 ipc = { path = "../ipc" }
 protocol = { path = "../protocol" }
+types = { path = "../types" }
+uuid = { version = "1.11", features = ["v4"] }
 thiserror = "2.0.17"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

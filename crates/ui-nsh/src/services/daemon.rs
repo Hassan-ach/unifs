@@ -2,8 +2,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use ipc::IpcdError;
-use protocol::{CoreHandle, GlobalEvent, ProtocolError, Query, QueryHandle};
+use protocol::{
+    Command, CommandEnvelope, CommandHandle, CoreHandle, GlobalEvent, ProtocolError, Query,
+    QueryHandle,
+};
 use tracing::{debug, error, info, warn};
+use types::RequestId;
+use uuid::Uuid;
 
 use crate::services::transport::{connect, Endpoint};
 
@@ -74,6 +79,22 @@ impl DaemonClient {
         debug!("sending a query to the daemon");
         handle.query(query).map_err(|e| {
             error!(error = %e, "the daemon refused the query");
+            DaemonError::Protocol(e)
+        })
+    }
+
+    /// Submit a command to the daemon and return a handle for collecting terminal events.
+    pub fn submit_command(&self, command: Command) -> Result<CommandHandle, DaemonError> {
+        let handle = self.handle.borrow();
+        let handle = handle.as_ref().ok_or_else(|| {
+            warn!("cannot submit command: not connected to the daemon");
+            DaemonError::NotConnected
+        })?;
+        debug!("submitting a command to the daemon");
+        let request_id = RequestId::from_uuid(Uuid::new_v4());
+        let envelope = CommandEnvelope::new(request_id, command);
+        handle.submit(envelope).map_err(|e| {
+            error!(error = %e, "the daemon refused the command");
             DaemonError::Protocol(e)
         })
     }
