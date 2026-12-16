@@ -4,7 +4,6 @@ use tracing::{info, warn};
 use protocol::{GlobalEvent, SessionStateReport};
 
 use crate::services::daemon::DaemonClient;
-use crate::services::transport::Endpoint;
 
 const EVENT_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(200);
 const MAX_EVENTS: usize = 50;
@@ -27,7 +26,7 @@ impl AppState {
     pub fn new() -> Self {
         Self {
             daemon_client: DaemonClient::default(),
-            connection_status: signal(ConnectionStatus::Disconnected),
+            connection_status: signal(ConnectionStatus::Connecting),
             error: signal(None),
             events: signal(Vec::new()),
             session_epoch: signal(0),
@@ -124,7 +123,7 @@ impl AppState {
             state.set_connecting();
             match client.connect().await {
                 Ok(()) => state.set_connected(),
-                Err(e) => state.set_failed(e.to_string()),
+                Err(e) => state.set_failed(crate::services::connect_message::for_daemon_connect(&e)),
             }
         });
     }
@@ -136,20 +135,7 @@ impl AppState {
             state.set_connecting();
             match client.reconnect().await {
                 Ok(()) => state.set_connected(),
-                Err(e) => state.set_failed(e.to_string()),
-            }
-        });
-    }
-
-    pub fn connect_to_endpoint(&self, endpoint: Endpoint) {
-        let client = self.daemon_client();
-        client.set_endpoint(endpoint);
-        let state = self.clone();
-        spawn(async move {
-            state.set_connecting();
-            match client.connect().await {
-                Ok(()) => state.set_connected(),
-                Err(e) => state.set_failed(e.to_string()),
+                Err(e) => state.set_failed(crate::services::connect_message::for_daemon_connect(&e)),
             }
         });
     }

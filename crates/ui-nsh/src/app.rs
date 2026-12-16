@@ -3,7 +3,6 @@ use nsh_core::prelude::*;
 use protocol::SessionState;
 
 use crate::components::accounts::accounts;
-use crate::components::connection_dialog::connection_dialog;
 use crate::components::connection_status::connection_status;
 use crate::components::file_browser::file_browser;
 use crate::components::operations::operations;
@@ -119,24 +118,42 @@ fn main_stage(state: AppState, tab: Signal<UnlockedTab>) -> impl IntoElement {
             )
         },
     )).child(when(
-        move || {
-            matches!(
-                status.get(),
-                ConnectionStatus::Disconnected | ConnectionStatus::Failed(_)
+        move || matches!(status.get(), ConnectionStatus::Disconnected),
+        || {
+            page_frame::centered_stage(
+                "Starting",
+                "Preparing a connection to the Unifs daemon on this computer.",
+                text("Please wait…").text_sm().text_color(move || theme().muted_foreground),
             )
         },
+    )).child(when(
+        move || matches!(status.get(), ConnectionStatus::Failed(_)),
         {
             let state = state.clone();
             move || {
+                let message = user_error_for_connection(&state);
                 page_frame::centered_stage(
-                    "Connect to Unifs",
-                    "The desktop app talks to the unifsd daemon on your machine. \
-                     Start the daemon, then confirm the socket path below.",
-                    connection_dialog(
-                        crate::components::connection_dialog::ConnectionDialogProps {
-                            state: state.clone(),
-                        },
-                    ),
+                    "Cannot reach the daemon",
+                    "The desktop app could not connect automatically. \
+                     Fix the issue below, then try again.",
+                    view()
+                        .flex_col()
+                        .gap_3()
+                        .w(px(420.0))
+                        .child(error_banner(message))
+                        .child(ui_button(
+                            ButtonVariant::Primary,
+                            ButtonSize::Medium,
+                            false,
+                            {
+                                let state = state.clone();
+                                move || {
+                                    state.clear_error();
+                                    state.reconnect();
+                                }
+                            },
+                            text("Try again"),
+                        )),
                 )
             }
         },
@@ -335,6 +352,13 @@ fn unlocked_tab_content(
             })
         },
     ))
+}
+
+fn user_error_for_connection(state: &AppState) -> String {
+    state
+        .error()
+        .get()
+        .unwrap_or_else(|| "Connection failed.".to_owned())
 }
 
 fn tab_button(tab: Signal<UnlockedTab>, target: UnlockedTab, label: &'static str) -> impl IntoElement {
