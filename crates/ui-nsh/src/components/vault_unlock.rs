@@ -1,23 +1,21 @@
-//! `VaultUnlock`: form to unlock an existing vault with a password.
-
 use nsh_core::element::View;
 use nsh_core::prelude::*;
-use protocol::{Command, SecretString};
+use protocol::{Command, RequestEvent, SecretString};
 
+use crate::services::protocol_ui::{await_terminal_command, structured_error};
 use crate::state::AppState;
-use crate::ui::{button as ui_button, password_input, ButtonSize, ButtonVariant};
+use crate::ui::{button as ui_button, error_banner, password_input, ButtonSize, ButtonVariant};
 
-/// Props for [`vault_unlock`].
 pub struct VaultUnlockProps {
     pub state: AppState,
 }
 
-/// A form to unlock an existing vault.
 pub fn vault_unlock(props: VaultUnlockProps) -> View {
     let state = props.state.clone();
 
     let password = signal(String::new());
     let error = signal(None::<String>);
+    let busy = signal(false);
 
     let on_unlock = move || {
         let p = password.get();
@@ -28,32 +26,28 @@ pub fn vault_unlock(props: VaultUnlockProps) -> View {
         }
         let client = state.daemon_client();
         let state = state.clone();
+        busy.set(true);
         spawn(async move {
             let command = Command::UnlockVault { password: SecretString::new(p) };
-            match client.submit_command(command) {
-                Ok(handle) => {
-                    let receiver = handle.event_receiver();
-                    match receiver.recv().await {
-                        Ok(event) if event.is_terminal() => match event {
-                            protocol::RequestEvent::Completed(_) => {
-                                state.set_connected();
-                            }
-                            protocol::RequestEvent::Failed(error) => {
-                                state.set_failed(format!("{:?}", error.code));
-                            }
-                            _ => {}
-                        },
-                        Ok(_) => {
-                            state.set_failed("unexpected unlock event".to_owned());
-                        }
-                        Err(_) => {
-                            state.set_failed("unlock event stream closed".to_owned());
-                        }
-                    }
-                }
+            let result = match client.submit_command(command) {
+                Ok(handle) => await_terminal_command(&handle).await,
                 Err(e) => {
-                    state.set_failed(format!("cannot submit unlock: {e}"));
+                    busy.set(false);
+                    error.set(Some(format!("cannot submit unlock: {e}")));
+                    return;
                 }
+            };
+            busy.set(false);
+            match result {
+                Ok(RequestEvent::Completed(_)) => {
+                    state.clear_error();
+                    state.bump_session();
+                }
+                Ok(RequestEvent::Failed(dto)) => {
+                    error.set(Some(structured_error(&dto).message()));
+                }
+                Ok(_) => error.set(Some("Unexpected unlock response".to_owned())),
+                Err(message) => error.set(Some(message)),
             }
         });
     };
@@ -87,26 +81,21 @@ pub fn vault_unlock(props: VaultUnlockProps) -> View {
                     value: password.get(),
                     on_change: Box::new(move |v| password.set(v)),
                     confirm: false,
+                    confirm_value: String::new(),
+                    on_confirm_change: Box::new(|_| {}),
                 }))
-                .when_some(error.get(), |this, message| {
+                .when_some(error.get(), |this, message| this.child(error_banner(message)))
+                .when_some(busy.get().then_some(()), |this, _| {
                     this.child(
-                        view()
-                            .p_3()
-                            .rounded(move || nsh_base::theme().radius)
-                            .bg(move || nsh_base::theme().destructive.opacity(0.1))
-                            .border_1()
-                            .border_color(move || nsh_base::theme().destructive.opacity(0.5))
-                            .child(
-                                text(message)
-                                    .text_sm()
-                                    .text_color(move || nsh_base::theme().destructive),
-                            ),
+                        text("Unlocking…")
+                            .text_sm()
+                            .text_color(move || nsh_base::theme().muted_foreground),
                     )
                 })
                 .child(ui_button(
                     ButtonVariant::Primary,
                     ButtonSize::Medium,
-                    false,
+                    busy.get(),
                     on_unlock,
                     text("Unlock"),
                 )),

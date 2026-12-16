@@ -1,24 +1,24 @@
-//! `VaultCreate`: form to create a new vault with password and encryption default.
-
 use nsh_core::element::View;
 use nsh_core::prelude::*;
+use protocol::{Command, RequestEvent, SecretString};
+use types::EncryptionMode;
 
+use crate::services::protocol_ui::{await_terminal_command, structured_error};
 use crate::state::AppState;
-use crate::ui::{button as ui_button, password_input, ButtonSize, ButtonVariant};
+use crate::ui::{button as ui_button, error_banner, password_input, ButtonSize, ButtonVariant};
 
-/// Props for [`vault_create`].
 pub struct VaultCreateProps {
     pub state: AppState,
 }
 
-/// A form to create a new vault.
 pub fn vault_create(props: VaultCreateProps) -> View {
     let state = props.state.clone();
 
     let password = signal(String::new());
     let confirm = signal(String::new());
-    let encryption = signal(true); // true = encrypted, false = plain
+    let encryption = signal(true);
     let error = signal(None::<String>);
+    let busy = signal(false);
 
     let on_create = move || {
         let p = password.get();
@@ -32,8 +32,38 @@ pub fn vault_create(props: VaultCreateProps) -> View {
             error.set(Some("Password cannot be empty".to_owned()));
             return;
         }
-        // TODO: submit CreateVault command via DaemonClient when command submission is wired
-        state.set_failed("Vault creation not yet wired to daemon command".to_owned());
+        let client = state.daemon_client();
+        let state = state.clone();
+        let mode = if encryption.get() {
+            EncryptionMode::Encrypted
+        } else {
+            EncryptionMode::Plain
+        };
+        busy.set(true);
+        spawn(async move {
+            let command =
+                Command::CreateVault { password: SecretString::new(p), encryption_default: mode };
+            let result = match client.submit_command(command) {
+                Ok(handle) => await_terminal_command(&handle).await,
+                Err(e) => {
+                    busy.set(false);
+                    error.set(Some(format!("cannot create vault: {e}")));
+                    return;
+                }
+            };
+            busy.set(false);
+            match result {
+                Ok(RequestEvent::Completed(_)) => {
+                    state.clear_error();
+                    state.bump_session();
+                }
+                Ok(RequestEvent::Failed(dto)) => {
+                    error.set(Some(structured_error(&dto).message()));
+                }
+                Ok(_) => error.set(Some("Unexpected create-vault response".to_owned())),
+                Err(message) => error.set(Some(message)),
+            }
+        });
     };
 
     view()
@@ -65,9 +95,11 @@ pub fn vault_create(props: VaultCreateProps) -> View {
                     value: password.get(),
                     on_change: Box::new(move |v| password.set(v)),
                     confirm: true,
+                    confirm_value: confirm.get(),
+                    on_confirm_change: Box::new(move |v| confirm.set(v)),
                 }))
                 .child(
-                    text("Encryption default")
+                    text("Encryption default for new files")
                         .text_sm()
                         .text_color(move || nsh_base::theme().muted_foreground),
                 )
@@ -75,57 +107,54 @@ pub fn vault_create(props: VaultCreateProps) -> View {
                     view()
                         .flex_row()
                         .gap_2()
-                        .child(encryption_toggle(true, "Encrypted".to_owned(), encryption))
-                        .child(encryption_toggle(false, "Plain".to_owned(), encryption)),
+                        .child(encryption_toggle(true, "Encrypted", encryption))
+                        .child(encryption_toggle(false, "Plain", encryption)),
                 )
-                .when_some(error.get(), |this, message| {
+                .when_some(error.get(), |this, message| this.child(error_banner(message)))
+                .when_some(busy.get().then_some(()), |this, _| {
                     this.child(
-                        view()
-                            .p_3()
-                            .rounded(move || nsh_base::theme().radius)
-                            .bg(move || nsh_base::theme().destructive.opacity(0.1))
-                            .border_1()
-                            .border_color(move || nsh_base::theme().destructive.opacity(0.5))
-                            .child(
-                                text(message)
-                                    .text_sm()
-                                    .text_color(move || nsh_base::theme().destructive),
-                            ),
+                        text("Creating vault…")
+                            .text_sm()
+                            .text_color(move || nsh_base::theme().muted_foreground),
                     )
                 })
                 .child(ui_button(
                     ButtonVariant::Primary,
                     ButtonSize::Medium,
-                    false,
+                    busy.get(),
                     on_create,
                     text("Create Vault"),
                 )),
         )
 }
 
-fn encryption_toggle(encrypted: bool, label: String, selected: Signal<bool>) -> impl IntoElement {
-    let is_selected = selected.get() == encrypted;
-    view()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .p_2()
-        .rounded(move || nsh_base::theme().radius)
-        .bg(if is_selected {
-            move || nsh_base::theme().primary.opacity(0.1)
-        } else {
-            move || nsh_base::theme().background
-        })
-        .border_1()
-        .border_color(if is_selected {
-            move || nsh_base::theme().primary
-        } else {
-            move || nsh_base::theme().border
-        })
-        .child(text(label).text_sm())
-        .child(view().w(px(16.0)).h(px(16.0)).rounded_full().bg(if is_selected {
-            move || nsh_base::theme().primary
-        } else {
-            move || nsh_base::theme().background
-        }))
+fn encryption_toggle(
+    encrypted: bool,
+    label: &'static str,
+    selected: Signal<bool>,
+) -> impl IntoElement {
+    ui_button(
+        ButtonVariant::Secondary,
+        ButtonSize::Medium,
+        false,
+        move || selected.set(encrypted),
+        view()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(text(label).text_sm())
+            .child(
+                view()
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .rounded_full()
+                    .bg(move || {
+                        if selected.get() == encrypted {
+                            nsh_base::theme().primary
+                        } else {
+                            nsh_base::theme().border
+                        }
+                    }),
+            ),
+    )
 }
