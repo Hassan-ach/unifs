@@ -103,7 +103,7 @@ impl GDriveProvider {
         Ok(files.into_iter().filter(DriveFile::is_folder).collect())
     }
 
-    pub(super) async fn create_folder(&self, parent: &str, name: &str) -> Result<(), Error> {
+    pub(super) async fn create_folder(&self, parent: &str, name: &str) -> Result<DriveFile, Error> {
         let url = self.config.api_url(&format!("/drive/v3/files?fields={FILE_FIELDS}"));
         let body = serde_json::json!({
             "name": name,
@@ -116,7 +116,7 @@ impl GDriveProvider {
         let file: DriveFile =
             serde_json::from_str(&response_body).map_err(|_| Error::internal())?;
         file.folder_election_info()?;
-        Ok(())
+        Ok(file)
     }
 
     pub(super) async fn untrash(&self, file: &DriveFile) -> Result<(), Error> {
@@ -145,10 +145,14 @@ impl GDriveProvider {
     ) -> Result<ProviderObjectId, Error> {
         let mut files = self.list_named(parent, name).await?;
         if files.is_empty() {
-            self.create_folder(parent, name).await?;
+            let created = self.create_folder(parent, name).await?;
             files = self.list_named(parent, name).await?;
+            if files.is_empty() {
+                files.push(created);
+            }
         }
         if files.is_empty() {
+            tracing::warn!(parent, folder_name = name, "ensure_named found no folders after create");
             return Err(Error::internal());
         }
         let infos: Vec<ObjectInfo> =
