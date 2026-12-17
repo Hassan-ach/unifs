@@ -98,7 +98,7 @@ Copy [config.toml.example](config.toml.example) to the OS configuration path and
 
 Google Drive credentials are `gdrive.client_id` and `gdrive.client_secret` - a desktop OAuth client identity, not a user account. Never commit real credentials.
 
-Logs go to stderr; the default level is `warn`, override it with `RUST_LOG`:
+Logs go to stderr; the default level is `info`, override it with `RUST_LOG`:
 
 ```sh
 RUST_LOG=info cargo run -p daemon

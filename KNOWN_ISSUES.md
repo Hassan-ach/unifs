@@ -27,13 +27,11 @@ Impact: these phase implementations are hard to review and reason about; the fil
 
 **8. Test crates use broad lint allowances** — `crates/app/tests/bootstrap_onboarding.rs:2`, `bootstrap_removal.rs:2`, and `bootstrap_restart_reconnect.rs:2` use `#![allow(dead_code, unused_imports)]`; `crates/app/tests/common/mod.rs:2`, `connect_rollback.rs:2`, `crates/protocol/tests/common/mod.rs:1`, `crates/provider-gdrive/tests/common/mod.rs:1`, `crates/crypto/tests/fixtures/mod.rs:1`, `crates/media/tests/common/mod.rs:1`, `crates/vault/tests/fixtures/mod.rs:1`, and `crates/db/tests/fixtures/mod.rs:1` use `#![allow(dead_code)]`. Unused helpers in shared test modules are hidden and the lint signal is weakened. Most other test allowances are narrow clippy allows and are not affected. Narrow or remove where possible.
 
-**9. Rotation convergence limit is hard-coded** — `crates/app/src/vault_rotation/snapshot.rs:25` defines `MAX_ROTATION_CONVERGENCE: u32 = 8`, used at `:96`. It is a named const rather than an inline literal, but still hard-coded rather than configuration-driven.
+**9. Rotation convergence limit is hard-coded** — `crates/app/src/vault_rotation/snapshot.rs:12` defines `MAX_ROTATION_CONVERGENCE: u32 = 8`, used at `:96`. It is a named const rather than an inline literal, but still hard-coded rather than configuration-driven.
 
 **10. HTTP-date form of `Retry-After` is ignored** — `crates/provider-gdrive/src/error_map.rs:46-53` parses the header only with `text.trim().parse::<u64>()`; an RFC 7231 HTTP-date value is dropped, so the retry delay is lost. Related: `storageQuotaExceeded` drops retry-after at `:83`.
 
-**19. Event poller busy-waits at 50ms intervals** — `crates/ipc/src/connection/client.rs:53-54` — The background event poller sleeps 50ms when no events are available. Acceptable for small client counts but wastes CPU with many concurrent local WebUI connections. Should be revisited to use a wake-on-event mechanism.
-
-**20. `ConnectionGuard::drop` spins up to 50 times under lock contention** — `crates/ipc/src/server.rs` — The `Drop` implementation retries `try_lock()` up to 50 times with `std::thread::yield_now()` between attempts. Under heavy lock contention this delays task cleanup and keeps connection slots occupied longer than necessary.
+**20. `ConnectionGuard::drop` spins up to 50 times under lock contention** — `crates/ipc/src/connection/guard.rs:11-33` — The `Drop` implementation retries `try_lock()` up to 50 times with `std::thread::yield_now()` between attempts. Under heavy lock contention this delays task cleanup and keeps connection slots occupied longer than necessary.
 
 ---
 

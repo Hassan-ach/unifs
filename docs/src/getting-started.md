@@ -79,7 +79,7 @@ The keys and their ranges are listed in [Configuration](concepts/configuration.m
 
 ## Logging
 
-Logs go to stderr. The default level is `warn`; override it with `RUST_LOG`:
+Logs go to stderr. The default level is `info`; override it with `RUST_LOG`:
 
 ```sh
 RUST_LOG=info cargo run -p daemon

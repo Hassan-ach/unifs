@@ -141,7 +141,7 @@ Rustdoc: [`RecoveryKey`](../api/crypto/struct.RecoveryKey.html), [`derive_recove
 - The stored lookup list decides which copies are current. `count_recovery` ignores objects outside the list once the list is non-empty.
 - Recovery-set regeneration deletes old copies only after the user confirms the new set; until then both sets are valid. Password change leaves the copies unchanged. Vault Key rotation replaces the lookup list without a recovery journal and invalidates the old copies immediately.
 - Recovery keys are never stored by the app. They exist in the command result, the dialog and the user's copy.
-- Key text and secret bytes are redacted in `Debug`. `SecretString` serializes as `[secret]`; clients receive the live value on the request event stream, not through a serialized log.
+- Key text and secret bytes are redacted in `Debug`. `SecretString` carries its value through serde so the IPC client receives it, but never log the encoded envelope.
 - The Master account's recovery location holds the copies. A recovery unlock searches other accounts only to find the Master's objects when the Master is not yet known.
 
 ## Limitations and trade-offs
