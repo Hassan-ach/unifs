@@ -34,6 +34,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     run(Args::parse()).await
 }
 
+fn recover_interrupted(app: &app::UnifsApp) -> Option<app::RecoveryReport> {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
+                let Ok(runtime) = runtime else {
+                    tracing::error!("could not start the recovery runtime");
+                    return None;
+                };
+                match runtime.block_on(app.recover_interrupted()) {
+                    Ok(report) => Some(report),
+                    Err(error) => {
+                        tracing::error!(error = %error, "interrupted-operation recovery failed");
+                        None
+                    }
+                }
+            })
+            .join()
+            .ok()
+            .flatten()
+    })
+}
+
 async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
 
@@ -42,6 +65,11 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
 
     let bootstrap = bootstrap_daemon(&data_dir)?;
     let app = bootstrap.app;
+    if let Some(report) = recover_interrupted(&app) {
+        if report != app::RecoveryReport::default() {
+            tracing::info!(?report, "recovered interrupted operations");
+        }
+    }
     let handle = app.handle();
 
     tracing::info!(

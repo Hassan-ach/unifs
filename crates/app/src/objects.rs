@@ -87,7 +87,7 @@ impl VaultStore {
         keep: types::EnvelopeRevision,
     ) -> Result<(), AppError> {
         for candidate in self.envelopes().await? {
-            if candidate.name.revision() != keep {
+            if candidate.name.revision() < keep {
                 self.delete(&candidate.object).await?;
             }
         }

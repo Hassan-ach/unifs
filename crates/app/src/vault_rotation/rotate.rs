@@ -254,7 +254,7 @@ pub(crate) async fn rotate_inner(
     }
 
     for candidate in store.envelopes().await? {
-        if candidate.name.revision() != single_revision {
+        if candidate.name.revision() < single_revision {
             store.delete(&candidate.object).await?;
         }
     }

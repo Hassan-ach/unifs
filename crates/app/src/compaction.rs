@@ -22,10 +22,16 @@ pub(crate) async fn maybe_compact(state: &mut CoreState) -> Result<(), AppError>
     let snapshots = snapshot_list
         .iter()
         .map(|(name, object)| {
-            SnapshotRef::new(
-                *name,
-                types::Timestamp { unix_ms: object.created_at.parsed_unix_ms.unwrap_or(0) },
-            )
+            let unix_ms = match object.created_at.parsed_unix_ms {
+                Some(unix_ms) => unix_ms,
+                None => {
+                    tracing::warn!(
+                        "a snapshot timestamp could not be parsed; age-based compaction ignores it"
+                    );
+                    i64::MAX
+                }
+            };
+            SnapshotRef::new(*name, types::Timestamp { unix_ms })
         })
         .collect::<Vec<_>>();
     let candidates = store.change_records().await?;

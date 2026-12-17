@@ -15,8 +15,7 @@ use crate::error::IpcdError;
 use crate::framing::{deserialize_ui_to_core, serialize};
 
 use super::protocol_error_to_client_message;
-
-const MAX_MESSAGE_SIZE: usize = 1_048_576;
+use super::MAX_MESSAGE_SIZE;
 
 pub struct ClientConnection<S> {
     ws_tx: SplitSink<WebSocketStream<S>, Message>,
@@ -41,7 +40,7 @@ where
         let poller = tokio::spawn(async move {
             let (_, _, mut event_receiver) = event_handle.into_parts();
             while let Some(event) = event_receiver.next().await {
-                if event_tx_poller.try_send(CoreToUi::GlobalEvent(event)).is_err() {
+                if event_tx_poller.send(CoreToUi::GlobalEvent(event)).await.is_err() {
                     tracing::debug!(
                         correlation = %poller_correlation,
                         "event channel closed, poller exiting"
@@ -312,6 +311,8 @@ pub async fn serve_connection<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let (conn, _poller) = ClientConnection::new(ws, handle);
-    conn.run().await
+    let (conn, poller) = ClientConnection::new(ws, handle);
+    let result = conn.run().await;
+    poller.abort();
+    result
 }

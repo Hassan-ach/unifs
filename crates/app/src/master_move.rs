@@ -117,6 +117,9 @@ pub(crate) async fn remove_master(
     )?;
     mirror_all(&source_store, &target_store).await?;
     if cancel.is_cancelled() {
+        let at = now(state)?;
+        state.db.release_transaction(request_id)?;
+        state.db.mark_journal_failed(request_id, at)?;
         return Err(AppError::OperationCancelled);
     }
     state.persist_key_journal(request_id, db::JournalKind::MasterAccountMove, "copied", &[])?;

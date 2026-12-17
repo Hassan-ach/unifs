@@ -106,7 +106,13 @@ impl QuerySource for CoreState {
         let Some(vault_id) = self.context_vault_id() else {
             return false;
         };
-        self.db.recovery_acknowledged(vault_id).unwrap_or(false)
+        match self.db.recovery_acknowledged(vault_id) {
+            Ok(acknowledged) => acknowledged,
+            Err(error) => {
+                tracing::warn!(error = %error, "recovery acknowledgement could not be read");
+                false
+            }
+        }
     }
 
     fn password_at_launch(&self) -> bool {
@@ -148,8 +154,13 @@ impl QuerySource for QueryContext {
         let Some(vault_id) = self.vault_id() else {
             return false;
         };
-        self.with_db(|db| db.recovery_acknowledged(vault_id).map_err(AppError::from))
-            .unwrap_or(false)
+        match self.with_db(|db| db.recovery_acknowledged(vault_id).map_err(AppError::from)) {
+            Ok(acknowledged) => acknowledged,
+            Err(error) => {
+                tracing::warn!(error = %error, "recovery acknowledgement could not be read");
+                false
+            }
+        }
     }
 
     fn password_at_launch(&self) -> bool {

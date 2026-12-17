@@ -16,7 +16,13 @@ impl CoreState {
             let store_blob = StoreSecret::new(blob.expose().to_vec());
             match self.credstore.store(&self.key_slot(), &store_blob) {
                 Ok(()) => self.credstore_available = true,
-                Err(_) => self.credstore_available = false,
+                Err(error) => {
+                    self.credstore_available = false;
+                    tracing::warn!(
+                        error = %error,
+                        "the key blob could not be stored in the credential store"
+                    );
+                }
             }
         }
         self.key_blob = Some(blob);
