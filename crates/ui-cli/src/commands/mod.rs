@@ -8,8 +8,10 @@ use super::{Cli, Commands};
 use crate::backend;
 
 mod accounts;
+mod acknowledge_recovery_keys;
 mod cancel_operation;
 mod change_password;
+mod confirm_recovery_keys;
 mod connect_account;
 mod create_folder;
 mod create_vault;
@@ -21,20 +23,25 @@ mod folder;
 mod move_cmd;
 mod operations;
 mod recovery_status;
+mod regenerate_recovery_keys;
 mod remove_account;
 mod rename;
 mod resolve;
+mod rotate_vault_key;
 mod search;
 mod session_state;
 mod set_encryption_default;
 mod settings;
 mod storage_stats;
 mod unlock_vault;
+mod unlock_with_recovery_key;
 mod upload_files;
 
 use accounts::handle as handle_accounts;
+use acknowledge_recovery_keys::handle as handle_acknowledge_recovery_keys;
 use cancel_operation::handle as handle_cancel_operation;
 use change_password::handle as handle_change_password;
+use confirm_recovery_keys::handle as handle_confirm_recovery_keys;
 use connect_account::handle as handle_connect_account;
 use create_folder::handle as handle_create_folder;
 use create_vault::handle as handle_create_vault;
@@ -46,15 +53,18 @@ use folder::handle as handle_folder;
 use move_cmd::handle as handle_move;
 use operations::handle as handle_operations;
 use recovery_status::handle as handle_recovery_status;
+use regenerate_recovery_keys::handle as handle_regenerate_recovery_keys;
 use remove_account::handle as handle_remove_account;
 use rename::handle as handle_rename;
 use resolve::handle_resolve_path;
+use rotate_vault_key::handle as handle_rotate_vault_key;
 use search::handle as handle_search;
 use session_state::handle as handle_session_state;
 use set_encryption_default::handle as handle_set_encryption_default;
 use settings::handle as handle_settings;
 use storage_stats::handle as handle_storage_stats;
 use unlock_vault::handle as handle_unlock_vault;
+use unlock_with_recovery_key::handle as handle_unlock_with_recovery_key;
 use upload_files::handle as handle_upload_files;
 
 pub struct DaemonSession {
@@ -122,6 +132,15 @@ fn run_subcommand(core: &CoreHandle, command: Commands) -> Result<(), String> {
         }
         Commands::UnlockVault { password } => handle_unlock_vault(core, &password),
         Commands::ChangePassword { current, new } => handle_change_password(core, &current, &new),
+        Commands::UnlockWithRecoveryKey { recovery_key, new_password } => {
+            handle_unlock_with_recovery_key(core, &recovery_key, &new_password)
+        }
+        Commands::RegenerateRecoveryKeys { password } => {
+            handle_regenerate_recovery_keys(core, &password)
+        }
+        Commands::ConfirmRecoveryKeys => handle_confirm_recovery_keys(core),
+        Commands::AcknowledgeRecoveryKeys => handle_acknowledge_recovery_keys(core),
+        Commands::RotateVaultKey { password } => handle_rotate_vault_key(core, &password),
         Commands::SetEncryptionDefault { mode } => handle_set_encryption_default(core, &mode),
         Commands::UploadFiles { parent, paths } => {
             handle_upload_files(core, parent.as_deref(), &paths)
@@ -145,14 +164,16 @@ fn run_subcommand(core: &CoreHandle, command: Commands) -> Result<(), String> {
 
 pub(crate) fn require_unlocked_vault(core: &CoreHandle) -> Result<(), String> {
     let handle = backend::query_session_state(core).map_err(|e| e.to_string())?;
-    let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
-        return Err("could not check vault state: session-state query timed out.\n\
+    let result =
+        backend::wait_for_query_result(&handle, Duration::from_secs(10)).map_err(|failure| {
+            failure.describe(
+                "could not check vault state: session-state query timed out.\n\
              Make sure an account is connected and the vault is unlocked:\n\
               unifs-cli connect-account local\n\
               unifs-cli create-vault <password> encrypted\n\
-              unifs-cli unlock-vault <password>"
-            .to_owned());
-    };
+              unifs-cli unlock-vault <password>",
+            )
+        })?;
     match result {
         QueryResult::SessionState(report) => match report.state {
             SessionState::Unlocked => Ok(()),
@@ -174,3 +195,10 @@ mod daemon_ipc_tests;
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) fn print_recovery_keys(keys: &protocol::RecoveryKeySet) {
+    println!("recovery keys (store them somewhere safe):");
+    for key in keys.keys() {
+        println!("  {}", key.expose_secret());
+    }
+}

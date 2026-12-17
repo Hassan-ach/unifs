@@ -34,8 +34,11 @@ fn encryption_mode_label(mode: EncryptionMode) -> &'static str {
 fn print_command_result(event: RequestEvent, mode: &EncryptionMode) -> Result<(), String> {
     match event {
         RequestEvent::Completed(result) => match result {
-            CommandResult::VaultCreated { .. } => {
+            CommandResult::VaultCreated { recovery_keys, .. } => {
                 println!("encryption: {}", encryption_mode_label(*mode));
+                if let Some(keys) = recovery_keys {
+                    crate::commands::print_recovery_keys(&keys);
+                }
                 println!("status: created");
             }
             _ => {

@@ -5,9 +5,8 @@ use std::time::Duration;
 
 pub fn handle(core: &CoreHandle) -> Result<(), String> {
     let handle = backend::query_session_state(core).map_err(|e| e.to_string())?;
-    let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
-        return Err("session-state query timed out".to_owned());
-    };
+    let result = backend::wait_for_query_result(&handle, Duration::from_secs(10))
+        .map_err(|failure| failure.describe("session-state query timed out"))?;
     print_query_result(result)?;
     Ok(())
 }

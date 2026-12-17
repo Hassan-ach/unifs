@@ -70,6 +70,22 @@ pub(crate) enum Commands {
         #[arg(help = "New password")]
         new: String,
     },
+    UnlockWithRecoveryKey {
+        #[arg(help = "Recovery key")]
+        recovery_key: String,
+        #[arg(help = "New vault password")]
+        new_password: String,
+    },
+    RegenerateRecoveryKeys {
+        #[arg(help = "Vault password")]
+        password: String,
+    },
+    ConfirmRecoveryKeys,
+    AcknowledgeRecoveryKeys,
+    RotateVaultKey {
+        #[arg(help = "Vault password")]
+        password: String,
+    },
     SetEncryptionDefault {
         #[arg(help = "Encryption mode: encrypted or plain")]
         mode: String,

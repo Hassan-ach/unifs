@@ -5,6 +5,8 @@ mod change_password;
 mod disconnect_account;
 mod file;
 mod folder;
+mod query_errors;
+mod recovery;
 mod remove_account;
 mod rename;
 mod session_state;

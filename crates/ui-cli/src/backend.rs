@@ -146,6 +146,49 @@ pub fn submit_cancel_operation(
     core.submit(envelope)
 }
 
+pub fn submit_unlock_with_recovery_key(
+    core: &CoreHandle,
+    recovery_key: String,
+    new_password: String,
+) -> Result<CommandHandle, ProtocolError> {
+    let command = Command::UnlockWithRecoveryKey {
+        recovery_key: SecretString::new(recovery_key),
+        new_password: SecretString::new(new_password),
+    };
+    let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
+    core.submit(envelope)
+}
+
+pub fn submit_regenerate_recovery_keys(
+    core: &CoreHandle,
+    password: String,
+) -> Result<CommandHandle, ProtocolError> {
+    let command = Command::RegenerateRecoveryKeys { password: SecretString::new(password) };
+    let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
+    core.submit(envelope)
+}
+
+pub fn submit_confirm_recovery_keys(core: &CoreHandle) -> Result<CommandHandle, ProtocolError> {
+    let command = Command::ConfirmRecoveryKeysSaved;
+    let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
+    core.submit(envelope)
+}
+
+pub fn submit_acknowledge_recovery_keys(core: &CoreHandle) -> Result<CommandHandle, ProtocolError> {
+    let command = Command::AcknowledgeRecoveryKeys;
+    let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
+    core.submit(envelope)
+}
+
+pub fn submit_rotate_vault_key(
+    core: &CoreHandle,
+    password: String,
+) -> Result<CommandHandle, ProtocolError> {
+    let command = Command::RotateVaultKey { password: SecretString::new(password) };
+    let envelope = CommandEnvelope::new(RequestId::from_uuid(Uuid::new_v4()), command);
+    core.submit(envelope)
+}
+
 pub fn query_session_state(core: &CoreHandle) -> Result<QueryHandle, ProtocolError> {
     core.query(Query::GetSessionState)
 }
@@ -246,17 +289,52 @@ pub fn wait_for_command_terminal_until_done(handle: &CommandHandle) -> Option<Re
     }
 }
 
-pub fn wait_for_query_result(handle: &QueryHandle, timeout: Duration) -> Option<QueryResult> {
+pub fn wait_for_query_result(
+    handle: &QueryHandle,
+    timeout: Duration,
+) -> Result<QueryResult, QueryFailure> {
     let start = std::time::Instant::now();
     while start.elapsed() < timeout {
         match handle.try_receive() {
-            Ok(Some(QueryReply::Ok(result))) => return Some(result),
-            Ok(Some(QueryReply::Failed(_))) => return None,
+            Ok(Some(QueryReply::Ok(result))) => return Ok(result),
+            Ok(Some(QueryReply::Failed(error))) => {
+                return Err(QueryFailure::Failed(Box::new(error)));
+            }
             Ok(None) => {
                 std::thread::sleep(Duration::from_millis(10));
             }
-            Err(_) => return None,
+            Err(_) => return Err(QueryFailure::Closed),
         }
     }
-    None
+    Err(QueryFailure::Timeout)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QueryFailure {
+    Failed(Box<ErrorDto>),
+    Timeout,
+    Closed,
+}
+
+impl QueryFailure {
+    pub fn describe(&self, timeout_hint: &str) -> String {
+        match self {
+            Self::Failed(error) => format_query_error(error),
+            Self::Timeout => timeout_hint.to_owned(),
+            Self::Closed => "the daemon closed the connection before replying".to_owned(),
+        }
+    }
+}
+
+pub fn format_query_error(error: &ErrorDto) -> String {
+    let code = error.code.as_str();
+    let mut message = format!("query failed: code={code} kind={:?}", error.kind);
+    match code {
+        "app.vault.locked" => {
+            message.push_str("\nThe vault is locked. Run: unifs-cli unlock-vault <password>");
+        }
+        "app.node.not_found" => message.push_str("\nThe path does not exist in the vault."),
+        _ => {}
+    }
+    message
 }
