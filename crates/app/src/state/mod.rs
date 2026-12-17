@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU8;
 use std::sync::Arc;
@@ -82,7 +83,6 @@ pub(crate) struct VaultSession {
 }
 
 pub(crate) struct CoreState {
-    pub config: AppConfig,
     pub settings: CoreSettings,
     pub db: Database,
     pub factory: Option<Arc<dyn ProviderFactory>>,
@@ -104,12 +104,19 @@ pub(crate) struct CoreState {
     pub session: Option<VaultSession>,
     pub key_blob: Option<SecretBytes>,
     pub credstore_available: bool,
-    pub recovery_present: u8,
     pub recovery_shared: Arc<AtomicU8>,
     pub applied: AppliedLog,
     pub sync_paused: bool,
     pub backup_behind: bool,
     pub flag_reasons: BTreeMap<NodeId, FlagReason>,
+}
+
+impl Deref for CoreState {
+    type Target = CoreSettings;
+
+    fn deref(&self) -> &CoreSettings {
+        &self.settings
+    }
 }
 
 pub(crate) type PendingKeyJournal = (types::RequestId, String, Vec<String>, Vec<String>);

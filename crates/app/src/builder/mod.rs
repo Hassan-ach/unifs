@@ -218,14 +218,8 @@ impl UnifsAppBuilder {
         let (query_sender, query_receiver) = bounded(self.query_capacity);
         let (mut event_sender, event_receiver) = broadcast::<GlobalEvent>(self.event_capacity);
         event_sender.set_overflow(true);
-        let shared_db = self
-            .database_path
-            .as_ref()
-            .map(|path| {
-                open_database(Some(path), self.local_database)
-                    .map(|db| Arc::new(std::sync::Mutex::new(db)))
-            })
-            .transpose()?;
+        let shared_db =
+            self.database_path.as_ref().map(|_| Arc::new(std::sync::Mutex::new(database.clone())));
         let operations =
             Arc::new(OperationRegistry::with_persistence(shared_db.clone(), Arc::clone(&clock)));
         let recovery_shared = Arc::new(AtomicU8::new(0));

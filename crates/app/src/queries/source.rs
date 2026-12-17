@@ -99,7 +99,7 @@ impl QuerySource for CoreState {
     }
 
     fn recovery_present(&self) -> u8 {
-        self.recovery_present
+        self.recovery_shared.load(Ordering::Relaxed)
     }
 
     fn recovery_acknowledged(&self) -> Result<bool, AppError> {

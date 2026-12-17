@@ -162,7 +162,6 @@ impl CoreState {
             }
         }
         let mut state = Self {
-            config: settings.config.clone(),
             settings,
             db,
             factory,
@@ -184,7 +183,6 @@ impl CoreState {
             session: None,
             key_blob: None,
             credstore_available,
-            recovery_present: 0,
             recovery_shared,
             applied: AppliedLog::empty(),
             sync_paused: false,
