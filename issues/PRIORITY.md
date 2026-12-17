@@ -33,6 +33,6 @@ Only the partial outcome is kept here; completed fixes are in the branch history
 
 | ID | Outcome | Verification |
 |---|---|---|
-| IPC-01 | partial | self-locking `Database` and `AppRng` pieces, one transactional lock for the vault/account group; commands lock per command; upload/download, connect authorization, sync and backup/compaction maintenance do their I/O without the lock; only rebuild-from-cloud remains locked; `cargo test -p db -p app -p daemon` |
+| IPC-01 | partial | self-locking `Database` and `AppRng` pieces, one transactional lock for the vault/account group; commands lock per command; transfers, connect authorization, sync polls, rebuild downloads, backup/compaction maintenance do their I/O without the lock; vault lifecycle commands still hold it for their provider I/O; `cargo test -p db -p app -p daemon` |
 
 With SEC-02 deprioritized by the owner (the browser client is not implemented yet), the next items by rank are IPC-01's remaining long commands (rebuild-from-cloud, backup/compaction after commit), then the PERF/MEM cluster.
