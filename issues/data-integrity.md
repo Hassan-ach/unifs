@@ -177,13 +177,13 @@ Prefix `DATA`. Correctness, persisted state, corruption, loss and silent failure
 
 ---
 
-### DATA-18 · LOW · partial · E2
+### DATA-18 · LOW · fixed · E2
 **Recovery acknowledgement read error is reported as "not acknowledged"**
 
-- **Where:** `crates/app/src/queries/source.rs:109,152`
-- **Evidence:** `self.db.recovery_acknowledged(vault_id).unwrap_or(false)` turns a database error into `acknowledged: false`, so the UI re-prompts the user to save recovery keys and the real failure is invisible.
-- **Fix:** propagate the database error through the query result.
-- **Fix applied:** the error is now logged at `warn` instead of being silently discarded (`crates/app/src/queries/source.rs`). Propagation needs the `QuerySource` trait to return `Result<bool, _>`, which ripples into the session-state DTO and is left open.
+- **Where:** `crates/app/src/queries/source.rs:78`, `crates/app/src/queries/mod.rs:78`
+- **Evidence:** `self.db.recovery_acknowledged(vault_id).unwrap_or(false)` turned a database error into `acknowledged: false`, so the UI re-prompted the user to save recovery keys and the real failure was invisible.
+- **Fix applied:** the approved three-link chain was changed: `QuerySource::recovery_acknowledged` returns `Result<bool, AppError>`, both implementations (`CoreState` and `QueryContext`) map the database error, and the call site in `queries/mod.rs` propagates it with `?`, so the query fails with the real error code instead of reporting "not acknowledged". The protocol DTO field stays `bool`, so no UI change is needed.
+- **Tests:** `cargo test -p app`.
 
 ---
 

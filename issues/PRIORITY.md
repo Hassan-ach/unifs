@@ -13,7 +13,7 @@ Ordering rule, highest first:
 | Rank | ID | Severity | Status | Evidence | Why here |
 |---|---|---|---|---|---|
 | 1 | SEC-01 | CRITICAL | fixed | E1 | Secrets replaced by `"[secret]"` on the IPC wire: daemon unlock/create/change-password are non-functional or seal vaults with a public placeholder |
-| 2 | IPC-01 | HIGH | partial | E2 | Global state lock held across whole transfers and sync polls. Owner: split the lock; sync path now does remote I/O outside it |
+| 2 | IPC-01 | HIGH | partial | E2 | Global state lock held across whole transfers and sync polls. Owner: split the lock; transfers and sync now do remote I/O outside it |
 | 3 | DATA-01 | HIGH | fixed | E1 | Transient provider error silently drops download bytes and flags a healthy file as corrupt |
 | 4 | DATA-02 | HIGH | fixed | E2 | No crash recovery at startup: a pending journal wedges account operations permanently |
 | 5 | IPC-02 | HIGH | open | E2 | CLI uploads/downloads report failure after 30 s while the daemon keeps working |
@@ -43,7 +43,7 @@ Ordering rule, highest first:
 | DATA-05 | fixed | both deletion sites use `< keep`; existing app suite |
 | DATA-16 | fixed | unparseable snapshot timestamp no longer looks ancient; `cargo test -p app --lib` |
 | DATA-17 | fixed | quota falls back to `Unknown`; `cargo test -p provider-gdrive` |
-| DATA-18 | partial | error is logged; propagation needs a trait change |
+| DATA-18 | fixed | `QuerySource::recovery_acknowledged` returns `Result<bool, _>`, both impls map the DB error, the call site propagates it; `cargo test -p app` |
 | DATA-19 | fixed | credstore failure is logged; `cargo test -p app --lib` |
 | IPC-04 | fixed | poller uses `send().await`, aborted with the connection; `cargo test -p ipc` |
 | SEC-04 | fixed | shared `websocket_config()` on servers and clients; `cargo test -p ipc` |
@@ -51,7 +51,7 @@ Ordering rule, highest first:
 | DOC-02 | fixed | README and getting-started say `info` |
 | DOC-03 | fixed | `authorize_delay_ms` is now passed to the dev factory |
 | DOC-07 / KNOWN-06 | fixed | `KNOWN_ISSUES.md` count corrected and stale #19 removed |
-| IPC-01 | partial | sync poll split into prepare/plan/apply with the lock dropped around remote I/O; `cargo test -p app --lib` |
+| IPC-01 | partial | `Database` is a self-locking `Clone` piece; `commands::execute` locks per command; upload/download run prepare → unlocked transfer → finish; sync poll already prepare/plan/apply; `cargo test -p db -p app -p daemon` |
 | Lint gate | done | `indexing_slicing` promoted from `warn` to `deny`; workspace clippy is clean |
 
-Everything else in the inventory is still `open`. With SEC-02 deprioritized by the owner (the browser client is not implemented yet), the next items by rank are IPC-01's remaining command-lock split, IPC-02, IPC-03, then the PERF/MEM cluster.
+Everything else in the inventory is still `open`. With SEC-02 deprioritized by the owner (the browser client is not implemented yet), the next items by rank are IPC-01's remaining long commands (connect authorization, rebuild-from-cloud, backup/compaction after commit), IPC-02, IPC-03, then the PERF/MEM cluster.
