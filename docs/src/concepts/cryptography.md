@@ -6,11 +6,33 @@
 
 The Key Envelope is a sealed key blob. It is not a file container. Files and vault objects use the segmented container described in [File encryption](file-encryption.md).
 
+```mermaid
+flowchart LR
+    IN["inputs<br/>password or key, bytes, RNG"] --> CR["crypto crate"]
+    CR --> F1["key schedule"]
+    CR --> F2["Key Envelope"]
+    CR --> F3["segmented container"]
+    CR --> F4["recovery keys and copies"]
+    CR --> F5["BLAKE3 and zstd"]
+    CR --> OUT["outputs<br/>keys, bytes, journal effects"]
+    CR -. "no I/O, no config, no provider" .-> X["outside world"]
+```
+
 ## Why the project uses it
 
 Unifs keeps vault metadata and file bytes on providers it does not control. Every path that writes or reads those bytes must agree on how a password becomes a key, how a key list is sealed, and how a stored range is authenticated. Keeping those definitions in one crate means vault snapshots, change records, uploads, downloads, and recovery all use the same primitives.
 
 The crate is also the place where formats are pinned. Golden files under `crates/crypto/tests/fixtures` fix the envelope layout, the container layout, the header layout, the recovery copy, the Argon2id vectors, and the HKDF vectors. A change that alters output bytes fails those tests before it reaches the app; see [Testing approach](testing.md).
+
+```mermaid
+flowchart TD
+    A["vault snapshots"] --> D["one set of format definitions"]
+    B["change records"] --> D
+    C["uploads and downloads"] --> D
+    E["recovery"] --> D
+    F["golden fixtures"] -->|pin| D
+    D --> G["a format change fails tests early"]
+```
 
 ## How it works in Unifs
 
@@ -49,6 +71,13 @@ Every later derivation is HKDF-SHA256. A separate purpose label per output preve
 
 The only AEAD is XChaCha20-Poly1305. It uses a 24-byte nonce and appends a 16-byte tag to the ciphertext. The associated data is always the header of the object being sealed: the 67-byte envelope header for an envelope body, the 57-byte container header for every segment, and the 30-byte recovery-copy header for a recovery copy.
 
+```mermaid
+flowchart LR
+    EH["67-byte envelope header"] --> EB["sealed envelope body"]
+    CH["57-byte container header"] --> CS["each sealed segment"]
+    RH["30-byte recovery header"] --> RB["sealed recovery-copy body"]
+```
+
 `seal` and `open` are private to the crate. Callers use `seal_envelope`, `open_envelope`, `seal_recovery_copy`, `open_recovery_copy`, `encrypt_container`, `decrypt_container`, `decrypt_segment`, or the range-read functions.
 
 ### Key Envelope
@@ -81,11 +110,19 @@ Sealing works in five steps:
 
 Opening reverses the process. It parses the header, checks magic, format version, and KDF id, checks that the ciphertext is at least one tag and at most the body cap, derives the key using the policy from the header, opens the body, and decodes the key lists. The header is authenticated by the tag, so a changed revision, salt, or nonce, or a policy changed to another in-bounds value, fails with `crypto.integrity.aead`. An out-of-bounds policy fails earlier with `crypto.integrity.kdf_bounds`.
 
-The returned revision is authenticated but not compared with the session revision. Choosing the newest genuine envelope is a sync decision; see [Recovery keys](recovery-keys.md).
+The returned revision is authenticated but not compared with the session revision. Choosing the newest genuine envelope is a sync decision; see [Key hierarchy](key-hierarchy.md).
 
 ### Recovery material
 
 `RecoveryKey` holds a 35-byte payload: one version byte, a 32-byte secret, and a two-byte BLAKE3 checksum over the first 33 bytes. Its text form is 56 symbols from the Crockford Base32 alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, with a dash every four symbols, for 69 characters. Parsing ignores case, dashes, and whitespace, maps `O` to `0`, and maps `I` and `L` to `1`.
+
+```mermaid
+flowchart LR
+    P["payload 35 bytes<br/>version 1 + secret 32 + checksum 2"] --> B["Crockford Base32<br/>56 symbols"]
+    B --> T["69 characters<br/>dash every 4 symbols"]
+    T --> N["normalize<br/>case, dashes, whitespace, O/I/L"]
+    N --> V["verify version and BLAKE3 checksum"]
+```
 
 `derive_recovery_lookup` produces the 16-byte `LookupId` that can be published. `derive_recovery_copy_key` produces a separate 32-byte key for a recovery copy. A recovery copy is a `UNFR` object: a 30-byte header with magic, format version, and a 24-byte nonce, then the sealed CBOR key list. The body cap is 4096 bytes.
 
@@ -151,6 +188,16 @@ The crate is used by:
 
 Rustdoc entry points: [`derive_envelope_key`](../api/crypto/fn.derive_envelope_key.html), [`derive_file_key`](../api/crypto/fn.derive_file_key.html), [`seal_envelope`](../api/crypto/fn.seal_envelope.html), [`open_envelope`](../api/crypto/fn.open_envelope.html), [`encrypt_container`](../api/crypto/fn.encrypt_container.html), [`read_plaintext_range_stored`](../api/crypto/fn.read_plaintext_range_stored.html), [`EnvelopeKeys`](../api/crypto/struct.EnvelopeKeys.html), [`SecretKey`](../api/crypto/struct.SecretKey.html), and [`Error`](../api/crypto/enum.Error.html).
 
+```mermaid
+flowchart TD
+    T["types<br/>AppHash, KeyVersion, ids"] --> C["crypto"]
+    S["support<br/>AppConfig, Rng"] --> C
+    C --> V["vault<br/>snapshot and record codec"]
+    C --> ST["storage<br/>streaming, hashing"]
+    C --> A["app<br/>envelopes, recovery, per-file keys"]
+    C --> PL["provider-local<br/>header and ranges"]
+```
+
 ## Rules and invariants
 
 - A symmetric key is 32 bytes. A `LookupId` is 16 bytes. `AppHash` is 32 bytes.
@@ -166,6 +213,18 @@ Rustdoc entry points: [`derive_envelope_key`](../api/crypto/fn.derive_envelope_k
 - Errors carry a stable code and kind, never a password, key, recovery text, or provider response. The codes and their handling are described in [Error model](error-model.md).
 - Randomness is injected. The crate never calls the operating system RNG directly.
 
+```mermaid
+flowchart TD
+    A["stored bytes"] --> B["parse header<br/>magic, version, KDF id"]
+    B --> C["check limits<br/>body cap, segment size"]
+    C --> D["derive key<br/>Argon2 bounds first"]
+    D --> E["AEAD open<br/>header is associated data"]
+    B --> H["container only:<br/>content type and binding"]
+    H --> E
+    E --> F["decode CBOR or plaintext"]
+    F --> G["payload checks<br/>revision, vault id, size"]
+```
+
 ## Limitations and trade-offs
 
 - **Vault Key rotation does not re-encrypt files.** Files are encrypted under per-file keys derived from the File Key, not under the Vault Key. Rotation rewrites vault objects only; see [Vault Key rotation and password change](vault-key-rotation.md).
@@ -178,3 +237,15 @@ Rustdoc entry points: [`derive_envelope_key`](../api/crypto/fn.derive_envelope_k
 - **Argon2 cost is paid on every password open and every envelope seal.** The default policy is 65_536 KiB, 3 iterations, and 4 lanes. Raising it slows unlock and recovery on every device; lowering it weakens resistance to offline guessing.
 - **KDF bounds are code constants.** `Argon2Limits::from_config` ignores the configuration. If the constants are narrowed later, an envelope sealed under a now-out-of-range policy cannot be opened until the bounds change back. See [Configuration](configuration.md).
 - **Stored hashes detect corruption, not authorship.** BLAKE3 over stored bytes proves that the bytes match a recorded hash. The trust in that recorded hash comes from the vault, not from the hash function.
+
+```mermaid
+flowchart TD
+    A["AEAD"] --> A1["integrity under a key"]
+    A --> A2["not: wrong key vs tampering"]
+    B["BLAKE3 stored hash"] --> B1["bytes match a recorded digest"]
+    B --> B2["not: the digest is trustworthy"]
+    C["Vault Key rotation"] --> C1["new Vault Key"]
+    C --> C2["not: new File Key"]
+    D["Argon2"] --> D1["offline guessing cost"]
+    D --> D2["not: free unlocks"]
+```

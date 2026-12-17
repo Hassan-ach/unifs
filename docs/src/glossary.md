@@ -36,7 +36,7 @@ flowchart LR
 | Canonical CBOR | CBOR with map keys sorted at every level, so equal payloads encode to equal bytes. Vault snapshots and change records use it. | [Master Vault](concepts/master-vault.md) |
 | Change record | One vault revision's ordered `VaultOp` list plus its base revision and device id, stored as an encrypted object. | [Master Vault](concepts/master-vault.md) |
 | Change record header | The `types::ChangeRecordHeader` value inside a change-record payload: vault id, base revision, revision, device id and operations. | [Master Vault](concepts/master-vault.md) |
-| Command | One of the 19 operations the UI can request from the core. | [UI and core message bus](concepts/ui-bus.md) |
+| Command | One of the 20 operations the UI can request from the core. | [UI and core message bus](concepts/ui-bus.md) |
 | Command envelope | A `RequestId` paired with a `Command`; the unit submitted on the command channel. | [UI and core message bus](concepts/ui-bus.md) |
 | Command kind | The payload-free tag of a `Command`, used by the operation registry. | [UI and core message bus](concepts/ui-bus.md) |
 | Command replay | Re-submission of a request id that the core has already seen; the original outcome is replayed instead of executing again. | [UI and core message bus](concepts/ui-bus.md) |
@@ -51,7 +51,7 @@ flowchart LR
 | Crash decision | The journal answer after a restart: roll back, roll forward, resume or nothing. | [Operation journals](concepts/operation-journals.md) |
 | Credential blob | The versioned CBOR value the app stores for an account, containing the provider credential (the refresh token for Google Drive). | [OAuth with PKCE](concepts/oauth-pkce.md) |
 | Deferred account | A pending account whose provider could not be restored at startup; it keeps its record but has no runtime provider. | [Vault lifecycle](concepts/vault-lifecycle.md) |
-| Dev local provider | `provider-local`, the on-disk fake provider enabled by the `dev-local-provider` feature in debug builds. | [Testing approach](concepts/testing.md) |
+| Dev local provider | `provider-local`, the on-disk fake provider enabled by the `dev-local-provider` feature. | [Testing approach](concepts/testing.md) |
 | Device id | UUID of the device that authored a change record or started a pending operation. | [Master Vault](concepts/master-vault.md) |
 | Dispatch | The `app` ingress loop and single command worker that route bus messages. | [UI and core message bus](concepts/ui-bus.md) |
 | DTO | A shared data struct delivered over the bus, such as `NodeSummary` or `StorageStatsReport`. | [UI and core message bus](concepts/ui-bus.md) |
@@ -73,7 +73,6 @@ flowchart LR
 | Idempotency key | A newtype over `RequestId` used to recognize a repeated submission. | [UI and core message bus](concepts/ui-bus.md) |
 | Ingress loop | The `app::dispatch::serve` task that receives commands and queries from the bus. | [Runtime](runtime.md) |
 | Integrity verification | Comparing provider checksum, app hash and size to detect corruption or substitution. | [Integrity verification](concepts/integrity.md) |
-| Intent | The client-side tag stored next to a request id so a result can be routed back to the command that submitted it. | [ui-cli](crates/ui-cli.md) |
 | Jitter | A random delay in `0..=backoff_bound` added to a retry. | [Transport, retries and quota](concepts/transport.md) |
 | Journal | A durable state machine for an interrupted operation (upload, delete, relocation, password change, rotation, recovery replacement); download journals are in-memory only. | [Operation journals](concepts/operation-journals.md) |
 | Key Envelope | The password-sealed object holding the versioned Vault Keys and File Keys. | [Key hierarchy](concepts/key-hierarchy.md) |
@@ -134,7 +133,6 @@ flowchart LR
 | Retry-after | A provider-supplied delay before the next attempt, distinct from the locally computed backoff. | [Transport, retries and quota](concepts/transport.md) |
 | Root node | The single folder with no parent; rename, move and delete reject it. | [vfs](crates/vfs.md) |
 | Rotation phase | `Idle`, `OpenBySelf` or `OpenByOther`, derived from an open rotation and the device that started it. | [Vault Key rotation and password change](concepts/vault-key-rotation.md) |
-| Runtime profile | The compile-time choice between the cloud profile and the local development profile, which selects separate config and data directories. | [Configuration](concepts/configuration.md) |
 | Segment | One AEAD-protected chunk of a container, with a nonce built from the header prefix and the segment index. | [File encryption](concepts/file-encryption.md) |
 | Segment size | Plaintext bytes per full container segment, from `container.segment_size`. | [File encryption](concepts/file-encryption.md) |
 | Snapshot | A full encrypted vault state at one revision, stored as `snapshot-<20-digit revision>`. | [Master Vault](concepts/master-vault.md) |

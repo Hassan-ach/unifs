@@ -4,6 +4,13 @@
 
 Every failure that reaches the UI carries three things: a stable dotted code, one of nine shared error kinds, and a context with optional safe fields. Each crate defines its own error type that exposes a code and a kind. `app` converts any of them into `protocol::ErrorDto` for the bus, and `ui-nsh` turns the DTO into user copy (`user_facing_error`). The CLI prints the DTO as `unifs: {error}`.
 
+```mermaid
+flowchart LR
+    E["crate error"] --> DTO["ErrorDto: code, kind, context"]
+    DTO --> BUS["bus: Failed event or query reply"]
+    BUS --> UI["ui-nsh user_facing_error or ui-cli print"]
+```
+
 ## Why the project uses it
 
 - The UI cannot link the engine crates, so it cannot match on their error enums. A code string plus a kind is the only information that can cross the boundary.
@@ -12,29 +19,55 @@ Every failure that reaches the UI carries three things: a stable dotted code, on
 - Provider and system text must not become the message. Engine and provider failures are translated to a fixed sentence instead of forwarding server or OS text.
 - Tests can pin behavior per code. Fixtures assert code and kind pairs, and the catalog tests assert that every known code has a message.
 
+```mermaid
+flowchart LR
+    ENGINE["engine crate error enum"] -->|"cannot cross the boundary"| UI["UI crate"]
+    ENGINE --> DTO["stable code and kind"]
+    DTO --> UI
+```
+
 ## How it works in Unifs
 
 ### The nine error kinds
 
 `types::ErrorKind` is the shared classification. It serializes as PascalCase, so the wire spelling is the variant name.
 
-| Kind | Meaning | Retry decision | UI fallback |
+| Kind | Meaning | Retry decision | UI fallback hint |
 | --- | --- | --- | --- |
-| `Transient` | Temporary failure: network, I/O, a provider hiccup. | Retry below the attempt limit, then fail. | The request did not finish. Check your connection and try again. |
-| `RateLimited` | The provider is throttling requests. | Retry below the attempt limit, then fail. | The provider is rate limiting requests. Wait a moment, then try again. |
-| `AuthExpired` | Credentials are expired or rejected; a refresh did not help. | User action. | The account sign-in expired. Reconnect the account. |
-| `QuotaExceeded` | No space left, or a daily provider cap was hit. | Wait when a delay is known and attempts remain; otherwise fail. | The account is out of space. Free space or connect another account. |
-| `NotFound` | A referenced record or remote object does not exist. | Fail. | That item was not found. Refresh the view. |
-| `Integrity` | Stored or computed bytes disagree, or a structure is malformed. | Fail. | The data could not be verified. Try again, or restore from a recovery key. |
-| `Conflict` | A concurrent change, an existing record, or a state that forbids the action. | Fail. | Another device changed the same item. Refresh and try again. |
-| `UserActionRequired` | The user must change input, reconnect, unlock or acknowledge something. | User action. | This action needs your attention before it can continue. |
-| `Bug` | An invariant is broken or the app built invalid data. | Fail. | The app hit an internal error. Restart the app. |
+| `Transient` | Temporary failure: network, I/O, a provider hiccup. | Retry below the attempt limit, then fail. | Temporary problem, try again |
+| `RateLimited` | The provider is throttling requests. | Retry below the attempt limit, then fail. | Too many requests, wait and retry |
+| `AuthExpired` | Credentials are expired or rejected; a refresh did not help. | User action. | Sign in again |
+| `QuotaExceeded` | No space left, or a daily provider cap was hit. | Wait when a delay is known and attempts remain; otherwise fail. | Storage quota exceeded |
+| `NotFound` | A referenced record or remote object does not exist. | Fail. | Item not found |
+| `Integrity` | Stored or computed bytes disagree, or a structure is malformed. | Fail. | Data integrity problem |
+| `Conflict` | A concurrent change, an existing record, or a state that forbids the action. | Fail. | Conflict with another change |
+| `UserActionRequired` | The user must change input, reconnect, unlock or acknowledge something. | User action. | Check your input and try again |
+| `Bug` | An invariant is broken or the app built invalid data. | Fail. | Unexpected error |
 
 The kind is a classification, not a severity. `Bug` is used for impossible states and for invalid data the code itself produced; `Integrity` is used for data that arrived from storage or a provider and failed verification. Integrity failures themselves are described in [Integrity verification](integrity.md).
+
+```mermaid
+flowchart TD
+    K["ErrorKind"] --> RETRY{"retryable?"}
+    RETRY -- "Transient, RateLimited" --> R["Retry below the attempt limit"]
+    RETRY -- "QuotaExceeded with a delay" --> W["Wait"]
+    RETRY -- "AuthExpired, UserActionRequired" --> U["User action"]
+    RETRY -- "NotFound, Integrity, Conflict, Bug" --> F["Fail"]
+```
 
 ### Codes
 
 A code is a dot-separated token: lowercase ASCII letters, digits, `_` and `-`, no empty segment. `ErrorCode` allows at most 96 bytes and validates on construction and on deserialization. `ContextToken` uses the same rules for context field names and allows at most 64 bytes.
+
+```mermaid
+flowchart LR
+    A["input text"] --> B["split on dot"]
+    B --> C{"every segment non-empty and lowercase ASCII, digits, underscore or dash?"}
+    C -- no --> E["protocol.error_code.invalid"]
+    C -- yes --> D{"within the byte limit?"}
+    D -- yes --> OK["ErrorCode or ContextToken"]
+    D -- no --> E
+```
 
 Examples: `app.vault.invalid_password`, `provider.quota_exceeded`, `storage.verify.checksum`, `vault.replay.cycle`, `protocol.bus.command.full`.
 
@@ -63,6 +96,19 @@ Most types print only the code: `types`, `support`, `vfs`, `crypto`, `vault`, `d
 | `testkit` (dev only) | `testkit::Error` | `testkit.*` | `Bug` |
 
 `provider-local` reuses `provider_api::Error`. `daemon` reports startup failures on stderr.
+
+```mermaid
+flowchart LR
+    subgraph ENGINES["engine crates"]
+        T[types::Error]
+        DB[db::Error]
+        ST[storage::Error]
+        SY[sync::Error]
+        VA[vault::Error]
+    end
+    ENGINES --> APP[AppError]
+    APP --> DTO[ErrorDto]
+```
 
 ### From a crate error to an `ErrorDto`
 
@@ -106,6 +152,13 @@ flowchart LR
 | `EventStreamClosed` | `protocol.bus.event_stream.closed` | `Bug` |
 | `EventStreamOverflowed` | `protocol.bus.event_stream.overflowed` | `Transient` |
 
+```mermaid
+flowchart LR
+    P["ProtocolError"] --> B["Bug: invalid code, invalid context, closed buses and streams"]
+    P --> T["Transient: full command or query bus, closed query reply, event overflow"]
+    P --> U["UserActionRequired: invalid progress rate"]
+```
+
 ### Provider mapping
 
 `provider-gdrive` maps transport responses to `provider_api::Error`:
@@ -115,6 +168,16 @@ flowchart LR
 - 403 is split by Drive reason: rate-limit reasons become `rate_limited`, storage and file-limit reasons become `quota_exceeded`, `dailyLimitExceeded` becomes `daily_limit` (with the header delay or a one-hour fallback), and permission reasons become a not-found code for stat, download, location, delete and session operations, or `provider.internal` for uploads.
 - 404 becomes the not-found code for stat, download, delete, location or session operations; upload and other operations map it to `provider.internal`.
 - 408 and 5xx become `transient`; any other status becomes `provider.internal` (`Bug`). Network failures become `transient`.
+
+```mermaid
+flowchart TD
+    S["HTTP status"] --> S401["401: provider.auth.expired"]
+    S --> S429["429: provider.rate_limited with Retry-After"]
+    S --> S403["403: Drive reason decides rate limit, quota, daily limit or not found"]
+    S --> S404["404: not found for stat, download, delete, location, session, internal for upload"]
+    S --> S408["408 and 5xx: transient"]
+    S --> OTHER["other: provider.internal"]
+```
 
 ### Retry decisions
 
@@ -129,14 +192,36 @@ flowchart LR
 
 The default policy is `transport.max_retries = 5`, with backoff base 500 ms and cap 60 s. `retry_decision_with_jitter` replaces the zero delay with a jittered delay bounded by `base * 2^attempt`, capped. `storage::decide_retry` and `storage::plan_retry` apply this to upload, download and delete loops; `plan_retry` calls the injected `RetryControl` before waiting. The transport side of this is described in [Transport, retries and quota](transport.md).
 
+```mermaid
+flowchart TD
+    A["retry_decision kind, attempt, retry_after, policy"] --> B{"Transient or RateLimited?"}
+    B -- "below max" --> R["Retry with delay 0"]
+    B -- "at max" --> F["Fail"]
+    A --> Q{"QuotaExceeded with a delay?"}
+    Q -- "below max" --> W["Wait for the delay"]
+    Q -- else --> F
+    A --> U{"AuthExpired or UserActionRequired?"}
+    U -- yes --> UA["UserActionRequired"]
+```
+
 ### User copy in the desktop client
 
-`user_facing_error` in `crates/ui-nsh/src/services/protocol_ui.rs` resolves in this order:
+`user_facing_error` in `crates/ui-nsh/src/services/protocol_ui/errors.rs` resolves in this order:
 
 1. an exact sentence for each `app.*` code and for `provider.internal`;
 2. otherwise the kind hint plus the code, and an optional retry delay.
 
 Daemon connect failures use `connect_message`, not the DTO catalog. The CLI prints `ErrorDto` without that mapping table.
+
+```mermaid
+flowchart TD
+    D["ErrorDto"] --> E{"exact sentence for an app code or provider.internal?"}
+    E -- yes --> S["sentence"]
+    E -- no --> H["kind hint plus code"]
+    H --> R{"retry_after_ms?"}
+    R -- yes --> RA["append Retry after N ms"]
+    R -- no --> DONE["message"]
+```
 
 ## Where it lives in the code
 
@@ -159,8 +244,9 @@ Daemon connect failures use `connect_message`, not the DTO catalog. The CLI prin
 | `crates/media/src/error.rs` | Format, frame and thumbnail failures | [media](../crates/media.md) |
 | `crates/protocol/src/error.rs` | `ErrorCode`, `ContextToken`, `ErrorContext`, `ErrorDto`, `ProtocolError` | [protocol](../crates/protocol.md) |
 | `crates/app/src/error.rs` | `AppError`, engine forwarding, `to_dto` | [app](../crates/app.md) |
-| `crates/ui-nsh/src/services/protocol_ui.rs` | `user_facing_error`, kind hints | [ui-nsh](../crates/ui-nsh.md) |
-| `crates/ui-nsh/src/app.rs` | Connection and session error surfaces | [ui-nsh](../crates/ui-nsh.md) |
+| `crates/ui-nsh/src/services/protocol_ui/errors.rs` | `user_facing_error`, kind hints | [ui-nsh](../crates/ui-nsh.md) |
+| `crates/ui-nsh/src/services/connect_message.rs` | Daemon connect failure copy | [ui-nsh](../crates/ui-nsh.md) |
+| `crates/ui-nsh/src/app/mod.rs` | Connection and session error surfaces | [ui-nsh](../crates/ui-nsh.md) |
 | `crates/daemon/src/main.rs` | Startup failures on stderr | [daemon](../crates/daemon.md) |
 
 Rustdoc: [`ErrorKind`](../api/types/enum.ErrorKind.html), [`ErrorCode`](../api/protocol/struct.ErrorCode.html), [`ErrorContext`](../api/protocol/struct.ErrorContext.html), [`ErrorDto`](../api/protocol/struct.ErrorDto.html), [`ProtocolError`](../api/protocol/enum.ProtocolError.html), [`AppError`](../api/app/enum.AppError.html), [`RetryAction`](../api/support/enum.RetryAction.html).
@@ -173,7 +259,40 @@ Fixtures and tests:
 - `crates/support/tests/fixtures/retry_table.txt` pins the retry decision for every kind.
 - `crates/protocol/tests/error_dto.rs` pins code validation, context fields and CBOR round trips.
 - `crates/app/src/error/tests.rs` pins every `app.*` code and kind, and provider retry context.
-- `crates/ui-nsh/src/services/protocol_ui.rs` pins `app.*` copy and the kind-hint fallback.
+- `crates/ui-nsh/src/services/protocol_ui/errors.rs` pins `app.*` copy and the kind-hint fallback.
+
+```mermaid
+flowchart TB
+    subgraph BASE["types and support"]
+        TK["types: ErrorKind, ErrorDetail"]
+        SK["support: Error, ErrorKindOf, retry"]
+    end
+    subgraph ENGINE["engine crates"]
+        EK["vfs, crypto, vault, db, storage, sync"]
+        PA["provider-api: catalog and context"]
+        GDRIVE["provider-gdrive: error_map"]
+        OAUTH["oauth-kit, credstore, media"]
+    end
+    subgraph APPPROTO["app and protocol"]
+        APP["app: AppError and to_dto"]
+        PROTO["protocol: ErrorCode, ErrorContext, ErrorDto, ProtocolError"]
+    end
+    subgraph UI["clients"]
+        NSH["ui-nsh: user_facing_error, connect_message"]
+        CLI["ui-cli"]
+        DAEMON["daemon: stderr"]
+    end
+    TK --> EK
+    SK --> EK
+    EK --> APP
+    PA --> APP
+    GDRIVE --> PA
+    OAUTH --> APP
+    APP --> PROTO
+    PROTO --> NSH
+    PROTO --> CLI
+    APP --> DAEMON
+```
 
 ## Rules and invariants
 
@@ -190,6 +309,18 @@ Fixtures and tests:
 11. A failure is reported as data, not raised: a command ends in `Failed(ErrorDto)` and a query in `QueryReply::Failed`.
 12. Construction does not panic on bad input; invalid codes become a protocol error.
 
+```mermaid
+flowchart TD
+    E["failure"] --> CODE["one stable code"]
+    E --> KIND["one of nine kinds"]
+    CODE --> GRAMMAR["token grammar, 96 bytes; context field 64 bytes"]
+    CODE --> STABLE["renaming a variant is invisible, changing the code is a contract change"]
+    KIND --> RETRY["retry decision follows the kind"]
+    CTX["context"] --> SAFE["identifiers and counts only"]
+    SAFE --> NOSECRET["no paths, tokens, key material or free text"]
+    WRAP["wrapper"] --> PRESERVE["preserves code and kind, storage also the delay"]
+```
+
 ## Limitations and trade-offs
 
 - **One kind per error is coarse.** A failure can be both transient and a quota problem; the classification picks one meaning, and retry behavior follows it.
@@ -202,3 +333,15 @@ Fixtures and tests:
 - **Daemon startup failures go to stderr.** A data-directory failure in `crates/app/src/bootstrap.rs` includes the path and the OS error.
 - **Source chains do not cross the bus.** Only code, kind and context survive. Debugging a wrapped engine error therefore relies on logs, not on the DTO.
 - **`AppError::Protocol` drops the overflow count.** Going through `to_dto` keeps the code and kind but not `context.count`; only `ErrorDto::from_protocol_error` preserves it.
+
+```mermaid
+flowchart LR
+    L["error model"] --> K1["one kind per error is coarse"]
+    L --> K2["kind chosen by origin, not recoverability"]
+    L --> K3["exact sentences have no parameters; retry delay only on the hint path"]
+    L --> K4["engine codes share a kind hint"]
+    L --> K5["most context fields are unused"]
+    L --> K6["source chains do not cross the bus"]
+    L --> K7["AppError::Protocol drops the overflow count"]
+    L --> K8["English only; startup failures go to stderr"]
+```

@@ -4,9 +4,27 @@
 
 Unifs tests in layers: unit tests beside the code, integration tests against a crate's public API, a provider contract suite in `testkit`, and deterministic fakes for time, randomness, files, credentials, dialogs and the provider. Golden fixtures pin formats, property tests check invariants over generated inputs, and five libFuzzer targets cover parsers and decoders. Tests are the definition of expected behavior; a behavior without a test is not guaranteed.
 
+```mermaid
+flowchart TB
+    UNIT["unit tests beside the code"] --> INT["integration tests on the public API"]
+    INT --> CONTRACT["provider contract suite"]
+    INT --> GOLD["golden fixtures"]
+    INT --> PROP["property tests"]
+    FUZZ["fuzzing"] --> PARSE["parsers and decoders"]
+    FAKES["deterministic fakes"] --> UNIT
+    FAKES --> INT
+```
+
 ## Why the project uses it
 
 The real binary talks to Google Drive, the OS keyring and the file system, and it holds encryption keys. None of that can run in an ordinary test. The project needs to exercise the same command flows without a network or a user, and it needs failures to be reproducible. A manual clock and a fixed RNG give byte-identical results. A provider fake with fault injection reaches error branches that a real account reaches only by chance. Golden fixtures turn an accidental format change into a test failure instead of silent data corruption.
+
+```mermaid
+flowchart LR
+    REAL["real Drive, keyring, files, keys"] -->|"cannot run in a test"| NEED["same command flows without a network or user"]
+    NEED --> FAKES["manual clock, fixed RNG, fake provider with faults"]
+    FAKES --> REPRO["reproducible failures"]
+```
 
 ## How it works in Unifs
 
@@ -38,8 +56,9 @@ flowchart TB
     CONTRACT --> LOCAL
     INT --> GOLD
     INT --> PROP
-    GATE -.->|checks absence| UTIL
-    GUARD -.->|blocks in release| DEV
+    GATE -.->|"checks absence"| UTIL
+    GUARD -.->|"rejects other targets"| UNIT
+    APPH -.->|"feature-gated local factory"| DEV
 ```
 
 ### Layers
@@ -58,7 +77,7 @@ flowchart TB
 
 | Need | Fake | Where |
 | --- | --- | --- |
-| Time | `testkit::ManualClock` with `clock_set` and `clock_advance` | `crates/testkit/src/clock.rs` |
+| Time | `testkit::ManualClock`, adjusted with `clock_set` and `clock_advance` | `crates/testkit/src/clock.rs` |
 | Stepped time | `support::SteppedClock` | `crates/support/src/test_util.rs` behind `test-util` |
 | Random bytes | `testkit::FixedSeedRng`, `testkit::FailingRng` | `crates/testkit/src/rng.rs` behind `test-util` |
 | Files | `MemoryFiles` with read blocking and write failure | `crates/app/tests/common/mod.rs` |
@@ -69,6 +88,16 @@ flowchart TB
 | Desktop IPC | `DaemonClient` against an in-process `Server` | `crates/ui-nsh/tests/daemon_ipc.rs` |
 
 `ManualClock::now` never advances. `clock_advance` changes the shared instant, and clones observe the change. `FixedSeedRng` is SplitMix64, so the same seed produces the same bytes on every platform. `FailingRng` fails any non-empty fill with `support.rng.entropy_unavailable`.
+
+```mermaid
+flowchart LR
+    CLOCK["ManualClock"] --> P1[Clock]
+    RNG["FixedSeedRng or FailingRng"] --> P2[Rng]
+    FILES["MemoryFiles"] --> P3[LocalFiles]
+    BROWSER["RecordingBrowser"] --> P4[Browser]
+    CREDS["MemoryCredStore"] --> P5[CredStore]
+    PROV["MockFactory"] --> P6[ProviderFactory]
+```
 
 ### Provider contract suite
 
@@ -87,6 +116,20 @@ flowchart TB
 
 A case whose prerequisites did not pass is recorded with outcome `Failed` and detail `skipped_dependency`. A skip is therefore visible as a failure, not silently dropped. Each row carries `case`, `outcome`, `detail`, `expected` and `actual`, where the tokens are `Ok`, `Code`, `Equal` and `Differ`. Input rules are a prefix of 1 to 16 ASCII alphanumeric, dot, underscore or dash characters, and a page cap from 1 to 10,000.
 
+```mermaid
+flowchart TD
+    INPUT["ContractInput: factory, provider, credentials, prefix, page cap"] --> VALIDATE["validate"]
+    VALIDATE --> C1["identity"]
+    C1 --> C2["locations"]
+    C2 --> C3["upload"]
+    C3 --> C4["download"]
+    C4 --> C5["find and list"]
+    C5 --> C6["delete"]
+    C6 --> C7["cancel"]
+    C7 --> C8["cleanup"]
+    C8 --> REPORT["CaseRow per case, a skipped dependency is Failed"]
+```
+
 The suite is exercised against `provider-local` in `crates/testkit/tests/contract_*.rs`. The `contract_failures` tests wrap the fake in deliberately wrong providers ("quirks") and assert that the suite reports the defect, so the suite itself is tested.
 
 ### App integration harness
@@ -102,9 +145,22 @@ The suite is exercised against `provider-local` in `crates/testkit/tests/contrac
 
 Tests submit commands through `CoreHandle`, read `RequestEvent` values until a terminal event, and query through `QueryHandle`. Other files restart the app on the same SQLite file to test recovery and reconnect behavior.
 
+```mermaid
+flowchart LR
+    B["UnifsAppBuilder"] --> H["UnifsApp"]
+    CLK["ManualClock"] --> B
+    RNG["FixedSeedRng seed 42"] --> B
+    FILES["MemoryFiles"] --> B
+    BR["RecordingBrowser"] --> B
+    CS["MemoryCredStore"] --> B
+    MF["MockFactory"] --> B
+    CFG["test config: poll 20, one retry, piece 1, zero headroom, minimum Argon2"] --> B
+    H --> CORE["CoreHandle submit and QueryHandle"]
+```
+
 ### Fixtures and golden tests
 
-Each fixture directory has a small `mod.rs` that reads files from `CARGO_MANIFEST_DIR`, so the test works from any working directory.
+Fixture directories that tests read through code have a small `mod.rs` that reads files from `CARGO_MANIFEST_DIR`, so the test works from any working directory.
 
 | Crate | Fixtures |
 | --- | --- |
@@ -118,13 +174,36 @@ Each fixture directory has a small `mod.rs` that reads files from `CARGO_MANIFES
 
 `crates/vault/tests/fixtures/README` states the rule: a golden mismatch is a test failure, never an automatic update. Container goldens fix the key, nonce seed, segment size, compression level and object name used to produce the bytes.
 
+```mermaid
+flowchart LR
+    GEN["encoder or parser"] --> GOLD["golden file in tests/fixtures"]
+    GOLD --> TEST["test compares bytes"]
+    TEST -- match --> PASS["pass"]
+    TEST -- mismatch --> FAIL["test failure, never an automatic update"]
+```
+
 ### Property tests
 
-`proptest` is a dev-dependency of `types`, `support`, `crypto`, `vault`, `storage`, `sync`, `db`, `protocol`, `provider-api`, `provider-gdrive`, `provider-local`, `media` and `credstore`. Examples: piece acceptance invariants, revision-winner independence from listing order, replay equivalence of vault operations, config overrides surviving merge, and "last stored value wins" in the memory credential store.
+`proptest` is a dev-dependency of `types`, `support`, `crypto`, `vault`, `vfs`, `storage`, `sync`, `db`, `protocol`, `provider-api`, `provider-gdrive`, `provider-local`, `media`, `oauth-kit` and `credstore`. Examples: piece acceptance invariants, revision-winner independence from listing order, replay equivalence of vault operations, config overrides surviving merge, and "last stored value wins" in the memory credential store.
+
+```mermaid
+flowchart LR
+    GEN["proptest generator"] --> CASE["generated case"]
+    CASE --> PROP["invariant"]
+    PROP -- holds --> NEXT["next case"]
+    PROP -- fails --> SHRINK["shrink to a counterexample"]
+```
 
 ### Fuzzing
 
 `fuzz/` is excluded from the workspace. It has five targets: `envelope_header`, `container_header`, `recovery_key`, `snapshot_container` and `change_record_container`. Each parses untrusted bytes and ignores the result, so the only failure is a panic, abort or hang.
+
+```mermaid
+flowchart LR
+    FUZZ["libFuzzer input"] --> PARSE["parse untrusted bytes"]
+    PARSE --> IGNORE["ignore the result"]
+    IGNORE --> NEXT["no panic, abort or hang"]
+```
 
 ### Dev-only features
 
@@ -133,9 +212,16 @@ Each fixture directory has a small `mod.rs` that reads files from `CARGO_MANIFES
 | `test-util` | `support` | Exposes `support::test_util` | `required-features` on `support_micro_features`; probe test in `feature_gate.rs` |
 | `test-util` | `testkit` | Re-exports the fixed and failing RNGs; enables `support/test-util` | `required-features` on `fixed_rng` and `failing_rng`; probe test |
 | `test-util` | `credstore` | Exposes `MemoryCredStore::logical_keys` | Dev-dependency of `app` |
-| `dev-local-provider` | `daemon`, `app` | Installs the local factory in debug development builds | Feature on `daemon` and `app` |
+| `dev-local-provider` | `daemon`, `app` | Installs the local factory and selects the local database flavor | Feature on `daemon` and `app`; no debug-only guard |
 
 `testkit` is a dev-dependency only; `scripts/check-dependency-rules.sh` fails if any crate reaches it through normal dependencies. Linux and macOS are the supported targets (`compile_error!` in `crates/support/src/lib.rs` and `crates/ui-nsh/src/main.rs`).
+
+```mermaid
+flowchart LR
+    FEAT["test-util feature"] --> API["test-only API visible"]
+    NOFEAT["feature off"] --> PROBE["probe test expects a compile failure"]
+    DEV["dev-local-provider"] --> LOCAL["local factory and local database flavor"]
+```
 
 ### Running the tests
 
@@ -146,7 +232,17 @@ Each fixture directory has a small `mod.rs` that reads files from `CARGO_MANIFES
 | Coverage | `cargo llvm-cov --workspace --all-targets` |
 | Full gate | format check, clippy, nextest, `cargo deny check`, dependency rules |
 
-`.config/nextest.toml` prints failures at the end of a run. The project policy is at least 85% line coverage; this is a stated gate in `AGENTS.md`, not a number computed by the test code.
+`.config/nextest.toml` prints failures at the end of a run. Coverage is collected in CI with `cargo llvm-cov --workspace --all-targets --features testkit/test-util --lcov` and uploaded; the workflow sets no coverage threshold, and the repository has no coverage assertion. Treating coverage as a review gate is a project convention, not something the test code enforces.
+
+```mermaid
+flowchart LR
+    FMT["format check"] --> CLIPPY["clippy"]
+    CLIPPY --> NEXTEST["nextest"]
+    NEXTEST --> DENY["cargo deny check"]
+    DENY --> DEPS["dependency rules"]
+    COV["coverage"] -.-> MERGE["before merging to main"]
+    AUDIT["cargo audit"] -.-> MERGE
+```
 
 ## Where it lives in the code
 
@@ -163,7 +259,27 @@ Each fixture directory has a small `mod.rs` that reads files from `CARGO_MANIFES
 
 Key rustdoc entries: [run_provider_contract](../api/testkit/fn.run_provider_contract.html), [ContractInput](../api/testkit/struct.ContractInput.html), [ContractReport](../api/testkit/struct.ContractReport.html), [CaseRow](../api/testkit/struct.CaseRow.html), [Outcome](../api/testkit/enum.Outcome.html), [Token](../api/testkit/enum.Token.html), [build_manual_clock](../api/testkit/fn.build_manual_clock.html), [poll_once](../api/testkit/fn.poll_once.html), [MockFactory](../api/provider_local/struct.MockFactory.html), [build_factory](../api/provider_local/fn.build_factory.html), [MemoryCredStore](../api/credstore/struct.MemoryCredStore.html), [UnifsAppBuilder](../api/app/struct.UnifsAppBuilder.html).
 
-`SteppedClock`, `FixedSeedRng` and `FailingRng` are feature-gated and have no rustdoc page; see `crates/support/src/test_util.rs`. Desktop IPC coverage is `crates/ui-nsh/tests/daemon_ipc.rs`.
+`SteppedClock` is feature-gated in `crates/support/src/test_util.rs`; `FixedSeedRng` and `FailingRng` are feature-gated in `crates/testkit/src/rng.rs`. Desktop IPC coverage is `crates/ui-nsh/tests/daemon_ipc.rs`.
+
+```mermaid
+flowchart TB
+    subgraph TESTKIT["testkit and provider-local"]
+        TK["testkit/src: contract suite, manual clock, poll helper"]
+        TKT["testkit/tests: contract and feature probes"]
+        PL["provider-local: faults and fake factory"]
+    end
+    subgraph SUPPORTAPP["support and app"]
+        SU["support: test_util clock and rng"]
+        HARNESS["app/tests: harness and memory ports"]
+    end
+    NSH["ui-nsh/tests: daemon_ipc"]
+    TKT --> TK
+    TK --> PL
+    TKT --> PL
+    HARNESS --> PL
+    HARNESS --> SU
+    NSH --> HARNESS
+```
 
 ## Rules and invariants
 
@@ -177,6 +293,20 @@ Key rustdoc entries: [run_provider_contract](../api/testkit/fn.run_provider_cont
 - `test-util` APIs are absent unless the feature is enabled; the probe tests enforce this.
 - A skipped contract case counts as a failure, so an incomplete run cannot look green.
 
+```mermaid
+flowchart TD
+    NEW["new behavior"] --> FAIL["failing test first"]
+    BUG["bug fix"] --> REG["regression test that fails for the reported reason"]
+    FAIL --> LAYER["lowest layer that reproduces it"]
+    REG --> LAYER
+    LAYER --> NEVER["never weaken, skip or delete a test"]
+    NEVER --> FAKE["a fake must match the real adapter"]
+    FAKE --> TIGHTEN["tighten the fake or contract in the same change"]
+    GOLD["golden file"] --> MIGRATE["only for an accepted format change with a migration"]
+    GATE["test-util APIs absent without the feature"]
+    SKIP["a skipped contract case is a failure"]
+```
+
 ## Limitations and trade-offs
 
 - The contract suite runs against `provider-local`, not Google Drive. The real service is exercised manually with a real account; HTTP-level GDrive tests use `wiremock`, not the live API.
@@ -186,4 +316,16 @@ Key rustdoc entries: [run_provider_contract](../api/testkit/fn.run_provider_cont
 - Golden fixtures couple tests to the current encoding, including CBOR map order and container geometry. An intentional format change requires regenerating them under review.
 - UI unit tests run headless. Native window close, real file dialogs and the Linux title-bar button remain manual tests.
 - The app harness uses a database file or an in-memory database, but it does not reproduce real cloud latency or provider throttling; those paths are covered by fault injection and HTTP fixtures instead.
-- Coverage is enforced by project policy, not by a test assertion in the repository.
+- Coverage is reported by CI but not enforced by a threshold, so a drop is visible only in review.
+
+```mermaid
+flowchart LR
+    T["test suite"] --> L1["contract runs against provider-local, not Drive"]
+    T --> L2["page cap stops a runaway listing"]
+    T --> L3["property tests find counterexamples, not proofs"]
+    T --> L4["fuzz is outside nextest"]
+    T --> L5["goldens couple to the current encoding"]
+    T --> L6["UI tests are headless, some checks are manual"]
+    T --> L7["harness has no real cloud latency or throttling"]
+    T --> L8["coverage is reported, not enforced"]
+```

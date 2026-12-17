@@ -4,16 +4,51 @@
 
 `oauth-kit` implements the provider-independent half of an OAuth 2.0 authorization-code flow with PKCE and a loopback redirect: verifier and state generation, the S256 challenge, redirect path validation, a loopback HTTP listener behind a port, a browser launcher port, and a wait loop with timeout and cancellation. It does not know any provider. Authorization URLs, scopes, client IDs, token exchange and credential storage belong to the caller; [provider-gdrive](provider-gdrive.md) supplies them.
 
+```mermaid
+flowchart LR
+    subgraph kit["oauth-kit"]
+        PK["PKCE verifier + S256"]
+        ST["state generation + compare"]
+        LP["loopback listener"]
+        BL["browser launcher port"]
+        WM["wait loop: timeout, cancel"]
+    end
+    subgraph caller["caller: provider-gdrive"]
+        AU["authorization URL"]
+        SC["scopes, client id"]
+        TX["token exchange"]
+        CS["credential storage"]
+    end
+    SC --> AU
+    PK --> AU
+    AU --> BL
+    LP --> WM
+    ST --> WM
+    WM --> TX
+    TX --> CS
+```
+
 ## Position in the workspace
 
 The crate depends on [support](support.md) for `Clock`, `Rng`, `ErrorKindOf` and `Error`, and on [types](types.md) for `Timestamp` and `ErrorKind`. It uses `sha2` for S256, `subtle` for constant-time comparison, `base64` and `percent-encoding` for encoding, `tokio` for the socket and timers, `open` for the default browser launcher, and `zeroize` for secret buffers.
 
 Two crates depend on it:
 
-- [provider-gdrive](provider-gdrive.md) runs the consent flow: it generates PKCE material and state, builds the listener and the authorization URL, opens the browser, and waits for the code (`crates/provider-gdrive/src/factory.rs:72-75`).
+- [provider-gdrive](provider-gdrive.md) runs the consent flow: it generates PKCE material and state, builds the listener and the authorization URL, opens the browser, and waits for the code (`crates/provider-gdrive/src/factory.rs::consent`).
 - [app](app.md) imports `BrowserLauncher` and `DefaultBrowserLauncher` for its browser port (`crates/app/src/ports.rs:8`).
 
 The split keeps network and browser effects behind ports. The wait logic is a pure state machine, so tests drive it with scripted ports and no sockets. See [OAuth and PKCE](../concepts/oauth-pkce.md) and [Ports and injection](../concepts/ports-and-injection.md).
+
+```mermaid
+flowchart LR
+    G["provider-gdrive::consent"] --> PK["generate PKCE + state"]
+    G --> LB["begin_loopback"]
+    G --> URL["build authorization URL"]
+    G --> BR["BrowserLauncher::open"]
+    G --> W["await_callback"]
+    A["app::ports"] --> DB["BrowserLauncher / DefaultBrowserLauncher"]
+    DB -.-> BR
+```
 
 <!-- dependency-graph -->
 
@@ -59,13 +94,46 @@ flowchart LR
 | `RequestOutcome` | [enum.RequestOutcome](../api/oauth_kit/enum.RequestOutcome.html) | Malformed, not GET, wrong path, or a callback result. |
 | `CallbackOutcome` | [enum.CallbackOutcome](../api/oauth_kit/enum.CallbackOutcome.html) | Malformed, denied, state mismatch, or success with the code. |
 | `WaitMachine` | [struct.WaitMachine](../api/oauth_kit/struct.WaitMachine.html) | Pure two-state machine that turns port events into step results. |
+| `WaitContext` | [struct.WaitContext](../api/oauth_kit/struct.WaitContext.html) | Redirect path plus expected state; its `Debug` redacts the state. |
 | `WaitState`, `WaitEvent`, `WaitOutcome`, `StepResult` | [enum.WaitState](../api/oauth_kit/enum.WaitState.html), [enum.WaitEvent](../api/oauth_kit/enum.WaitEvent.html), [enum.WaitOutcome](../api/oauth_kit/enum.WaitOutcome.html), [enum.StepResult](../api/oauth_kit/enum.StepResult.html) | Machine inputs, internal state, final outcome and per-event result. |
 | `Response` | [enum.Response](../api/oauth_kit/enum.Response.html) | HTTP response variants: success page, failure page, 404, 405, 400. |
 | `success_page`, `failure_page` | [fn.success_page](../api/oauth_kit/fn.success_page.html), [fn.failure_page](../api/oauth_kit/fn.failure_page.html) | Static HTML bodies compiled into the binary. |
 | `build_redirect_uri`, `validate_redirect_path` | [fn.build_redirect_uri](../api/oauth_kit/fn.build_redirect_uri.html), [fn.validate_redirect_path](../api/oauth_kit/fn.validate_redirect_path.html) | Redirect path rules and the `http://127.0.0.1:{port}{path}` URI. |
 | `decode_form_component` | [fn.decode_form_component](../api/oauth_kit/fn.decode_form_component.html) | Strict form decoding: `+` is a space, malformed escapes are rejected. |
+| `MalformedComponent` | [struct.MalformedComponent](../api/oauth_kit/struct.MalformedComponent.html) | Error of `decode_form_component`: a bad percent escape or a non-UTF-8 value. |
+| `validate_cancel_poll_interval` | [fn.validate_cancel_poll_interval](../api/oauth_kit/fn.validate_cancel_poll_interval.html) | Checks the cancel poll interval, 10 to 5000 ms, and returns it. |
 | `Error`, `ErrorContext`, `ErrorDetail` | [struct.Error](../api/oauth_kit/struct.Error.html), [struct.ErrorContext](../api/oauth_kit/struct.ErrorContext.html), [enum.ErrorDetail](../api/oauth_kit/enum.ErrorDetail.html) | Stable code, detail token and numeric context. |
 | `ErrorKindOf` | [trait.ErrorKindOf](../api/oauth_kit/trait.ErrorKindOf.html) | Re-export of the support trait; `Error::kind()` is the direct accessor. |
+
+```mermaid
+classDiagram
+    class LoopbackPort {
+        <<trait>>
+        +bind_loopback()
+        +accept_until()
+        +read_request()
+        +write_response()
+        +close_connection()
+        +close_listener()
+    }
+    class TokioLoopbackPort
+    class BrowserLauncher {
+        <<trait>>
+        +open(url)
+    }
+    class DefaultBrowserLauncher
+    class LoopbackSession {
+        +redirect_uri()
+        +port_number()
+    }
+    class WaitMachine {
+        +step(event)
+    }
+    LoopbackPort <|.. TokioLoopbackPort
+    BrowserLauncher <|.. DefaultBrowserLauncher
+    LoopbackSession --> LoopbackPort
+    WaitMachine ..> LoopbackPort : turns events into steps
+```
 
 ## How it works
 
@@ -140,6 +208,25 @@ Requests that are malformed, not GET, or on the wrong path are answered with 400
 - **Deadlines are anchored once.** `TokioLoopbackPort` records `Instant::now()` and the clock value at construction, then maps a wall-clock deadline into a monotonic `Instant`. Later clock changes cannot move an open deadline.
 - **No logging dependency.** A test fails if a logging crate enters the resolved graph.
 
+```mermaid
+flowchart LR
+    subgraph pure["pure"]
+        CR["classify_request"]
+        WM["WaitMachine"]
+    end
+    subgraph ports["ports"]
+        LP["LoopbackPort"]
+        BL["BrowserLauncher"]
+        CL["Clock"]
+        RN["Rng"]
+    end
+    LP -->|"bytes and events"| WM
+    CR -->|"outcome"| WM
+    CL --> WM
+    RN --> PK["PKCE and state"]
+    WM -->|"response"| LP
+```
+
 ## Errors
 
 `Error` renders as `code detail` plus `actual=` and `maximum=` when present. `Debug` delegates to `Display`. No rendering contains a verifier, state, authorization code, URL or path.
@@ -162,6 +249,20 @@ Wrapped `support::Error` values keep their own code, detail token and kind, for 
 
 [provider-gdrive](provider-gdrive.md) maps the codes to provider errors (`crates/provider-gdrive/src/error_map.rs:122`): timeout, cancellation and denial become cancelled; browser failure becomes an authorization failure; bind and accept failures become transient; a bad redirect path becomes an invalid authorization URL; every other code becomes internal.
 
+```mermaid
+flowchart TD
+    E["oauth-kit::Error"] --> WAIT["wait, browser, denied"]
+    E --> RED["redirect malformed or state mismatch"]
+    E --> LIS["listener bind / accept / runtime"]
+    E --> PKCE["pkce verifier"]
+    WAIT --> UA["UserActionRequired"]
+    RED --> UA
+    RED --> I["Integrity"]
+    LIS --> T["Transient"]
+    LIS --> B["Bug"]
+    PKCE --> B
+```
+
 ## Configuration and features
 
 The crate has no Cargo features and no configuration keys. All tunables are arguments to `default_loopback_port` and `await_callback`.
@@ -174,11 +275,22 @@ The crate has no Cargo features and no configuration keys. All tunables are argu
 
 Private limits: 32 random bytes for the verifier and the state, 8192 bytes for a request, 4096 bytes for the request line. [provider-gdrive](provider-gdrive.md) stores the timeout and poll interval in `GDriveConfig` and initializes them from the constants above (`crates/provider-gdrive/src/config.rs:76`).
 
+```mermaid
+flowchart LR
+    C["CONSENT_TIMEOUT_DEFAULT_MS 300000"] --> A["await_callback"]
+    B1["1000..=3600000"] --> A
+    P["CANCEL_POLL_INTERVAL_DEFAULT_MS 250"] --> D["default_loopback_port"]
+    B2["10..=5000"] --> D
+    R["REDIRECT_PATH_MAX 128"] --> V["validate_redirect_path"]
+    G["GDriveConfig"] --> A
+    G --> D
+```
+
 ## Testing
 
 Run the crate tests with `cargo nextest run -p oauth-kit`.
 
-- `tests/pkce_verifier.rs` and `tests/pkce_s256_challenge.rs` cover generation, byte vectors, the RFC 7636 vector, length and alphabet rejection, and redaction.
+- `tests/pkce_verifier.rs` and `tests/pkce_s256_challenge.rs` cover generation, byte vectors from `tests/fixtures/pkce_vectors.txt`, the RFC 7636 vector, length and alphabet rejection, and redaction.
 - `tests/state_value_and_compare.rs` covers the 43-character state, empty and length cases, bit flips, symmetry and reflexivity, with `proptest`.
 - `tests/callback_parse.rs` covers the HTTP and query rules against `tests/fixtures/callback_cases.txt`, plus UTF-8, limit and purity cases.
 - `tests/form_decode.rs` covers decoding against `tests/fixtures/form_decode.txt`.
@@ -189,10 +301,23 @@ Run the crate tests with `cargo nextest run -p oauth-kit`.
 - `tests/timeout_and_cancel.rs` covers timeout bounds, cancellation before and during the wait, and listener closure.
 - `tests/default_loopback_adapter.rs` uses a real multi-thread runtime, real sockets and client threads for success, timeout, partial EOF, cancellation, port refusal and runtime rejection.
 - `tests/browser_launcher.rs` covers the launcher port and session closure after a failed open.
+- `tests/error_codes_and_kinds.rs` pins every code, kind and detail token, and covers wrapped `support::Error` values.
+- `tests/secret_values.rs` covers `SecretValue` redaction, explicit wipe, cloning and length accessors.
 - `crates/oauth-kit/src/base64url/tests.rs` covers the unpadded base64url encoder against `tests/fixtures/base64url_vectors.txt`.
 - `tests/security_and_dependency_gate.rs` checks redaction, no unsafe, the pinned dependency list, dev-only `test-util` and the absence of logging crates via `cargo tree --locked`.
 
 Helpers are local fakes: `ConstantRng` and `FailingRng`, `FixedClock`, `NormalClock`, `MaxClock`, `RecordingLauncher`, `ScriptedPort` and `SharedPort`.
+
+```mermaid
+flowchart LR
+    T["integration tests + local fakes"]
+    T --> U["pkce, state, form_decode, redirect_uri, response_pages"]
+    T --> W["wait_decision, scripted_port_driver, timeout_and_cancel"]
+    T --> D["default_loopback_adapter: real sockets, multithread runtime"]
+    T --> G["error_codes_and_kinds, secret_values, security_and_dependency_gate"]
+    F["fixtures: pkce vectors, callback cases, form decode, base64url, html pages"] --> U
+    FA["fakes: ConstantRng, FailingRng, FixedClock, RecordingLauncher, ScriptedPort"] --> W
+```
 
 ## Gotchas
 
@@ -208,3 +333,12 @@ Helpers are local fakes: `ConstantRng` and `FailingRng`, `FixedClock`, `NormalCl
 - `Error::detail()` returns a `&'static str` token, unlike `credstore`, which returns an enum.
 - Timeout and poll validation errors use `support.config.out_of_range`, not an `oauth.*` code. `provider-gdrive` maps unknown codes to an internal provider error.
 - The default launcher treats every failure as `oauth.browser.failed`; the underlying error is discarded.
+
+```mermaid
+flowchart LR
+    A["verifier is exactly 43 chars"] --> A1["challenge_of is not a general RFC 7636 validator"]
+    B["states_match rejects an empty expected"] --> B1["empty expected never matches"]
+    C["await_callback takes the session by value"] --> C1["cannot wait twice"]
+    D["failed response write is ignored"] --> D1["browser may show an error although the flow succeeded"]
+    E["timeout and poll errors use support.config.out_of_range"] --> E1["provider-gdrive maps them to internal"]
+```

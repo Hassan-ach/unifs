@@ -8,13 +8,33 @@ It is not the source of truth and does not read vault objects. It never decrypts
 
 Two flavors share one API: a cloud database (`Database::open`, `Database::open_in_memory`) and a local database (`Database::open_local`, `Database::open_in_memory_local`).
 
+```mermaid
+flowchart LR
+    V["validated snapshot and change records<br/>from app"] --> DB["db projection"]
+    T["caller-supplied timestamps"] --> DB
+    DB --> Q["queryable state<br/>nodes, accounts, parts, pending ops"]
+    DB --> TH["ThumbnailAsset<br/>caller persists"]
+    DB --> J["journal rows<br/>recovery"]
+```
+
 ## Position in the workspace
 
 - Depends on [`types`](types.md) for identifiers, records, `VaultOp`, revisions and `ErrorKind`, and on [`support`](support.md) for the `ErrorKindOf` trait. External dependencies: `rusqlite` (bundled SQLite), `rusqlite_migration`, `serde`, `ciborium`, `thiserror`. `proptest` is a dev-dependency only.
 - [`app`](app.md) is the only crate that depends on it. `app` opens the database in `crates/app/src/builder/mod.rs::open_database`, applies change records in `crates/app/src/commit.rs::apply_record`, and adapts it to the storage ports in `crates/app/src/storage_adapters/db_ports.rs`.
 - [`vault`](vault.md), [`sync`](sync.md) and [`storage`](storage.md) do not depend on `db`. The projection is fed from `vault` and `sync` output by `app`, not by those crates.
-- `scripts/check-dependency-rules.sh` lists `db` in `ENGINE`: it must not depend on [`provider-gdrive`](provider-gdrive.md) or [`provider-local`](provider-local.md), and [`ui-nsh`](ui-nsh.md) must not depend on it.
+- `scripts/check-dependency-rules.sh` lists `db` in `ENGINE`: it must not depend on [`provider-gdrive`](provider-gdrive.md) or [`provider-local`](provider-local.md).
 - It exists so that the expensive-to-recompute vault state has one durable, queryable copy with schema enforced by SQLite.
+
+```mermaid
+flowchart LR
+    APP["app"] --> O["open_database<br/>builder/mod.rs"]
+    APP --> A["apply_record<br/>commit.rs"]
+    APP --> P["db_ports<br/>storage adapters"]
+    O --> DB["Database"]
+    A --> DB
+    P --> DB
+    DB --> Q["projection queries<br/>search, stats, reservations"]
+```
 
 <!-- dependency-graph -->
 
@@ -53,9 +73,69 @@ flowchart LR
 | `Error` | [`Error`](../api/db/struct.Error.html) | Stable code, `ErrorKind` and `ErrorDetail`; `Display` prints the code. |
 | `ErrorDetail` | [`ErrorDetail`](../api/db/enum.ErrorDetail.html) | Machine-readable sub-reason, used mainly by tests. |
 
+```mermaid
+classDiagram
+    class Database {
+      +open() open_local()
+      +apply() commit_op()
+      +rebuild()
+      +search()
+    }
+    class Projection {
+      vault id, local revision, config
+      accounts, nodes, parts
+    }
+    class NodeRow {
+      NodeRecord plus thumb_ref
+    }
+    class ApplyOutcome {
+      optional ThumbnailAsset
+    }
+    class RebuildOutcome {
+      revision, record count, thumbnails
+    }
+    class JournalEntry {
+      operation id, kind, state
+    }
+    class RotationMarker
+    class SyncState
+    class Error {
+      code, ErrorKind, ErrorDetail
+    }
+    Database --> Projection : returns
+    Database --> ApplyOutcome
+    Database --> RebuildOutcome
+    Database --> JournalEntry
+    Database --> RotationMarker
+    Database --> SyncState
+    Database --> Error
+    ApplyOutcome --> ThumbnailAsset
+    RebuildOutcome --> ThumbnailAsset
+```
+
 ## How it works
 
 ### Opening and schema
+
+```mermaid
+flowchart TD
+    A["open / open_local"] --> B["foreign_keys = 1, journal_mode = WAL"]
+    B --> C{"flavor"}
+    C -->|cloud| D["rusqlite_migration applies SCHEMA_V1, SCHEMA_V2, SCHEMA_V3"]
+    D --> E{"user_version is 3"}
+    E -->|no| X["db.schema.unsupported"]
+    E -->|yes| F{"meta.schema_version"}
+    F -->|digit string up to 3| G["ok, mirror updated to 3"]
+    F -->|local-2 label or above 3| X
+    C -->|local| H{"user_version"}
+    H -->|0| I["run local_schema.sql in one transaction, set 3, write local-2"]
+    H -->|up to 3| J["additive recovery_ack, keep or set 3"]
+    H -->|above 3| X
+    I --> K{"meta.schema_version is local-2"}
+    J --> K
+    K -->|yes| G2["ok"]
+    K -->|no| X
+```
 
 1. `open` and `open_local` open the file; the `_in_memory` variants use `:memory:`.
 2. Both configure the connection: `PRAGMA foreign_keys = 1` and `journal_mode = WAL`.
@@ -66,6 +146,22 @@ flowchart LR
 ### Applying one vault op
 
 `VaultOp`s come from `types`. There are two phases:
+
+```mermaid
+sequenceDiagram
+    participant Caller
+    participant Database
+    participant Journal
+    participant Projection
+    Caller->>Database: append_vault_op(operation_id, revision, op, at)
+    Database->>Journal: insert pending row, payload = CBOR of JournaledOp
+    Caller->>Database: apply(revision, op, operation_id, at)
+    Database->>Journal: read row, require vault_apply, pending, revision match
+    Database->>Projection: apply_projection
+    Projection->>Projection: thumbnail bound, validate shape, revision not below local
+    Projection->>Projection: apply variant, raise local revision
+    Database->>Journal: mark applied
+```
 
 1. `append_vault_op(operation_id, revision, op, at)` validates the thumbnail size and inserts a `pending` journal row of kind `vault_apply`. The payload is CBOR of `JournaledOp { revision, op }`. A duplicate operation id returns `db.journal.entry_exists`.
 2. `apply(revision, op, operation_id, at)` requires that row: it must exist, be kind `vault_apply`, be `pending`, and its journaled revision must equal `revision`. The op is then applied to the projection and the row becomes `applied`, both in one transaction.
@@ -125,7 +221,17 @@ flowchart TD
 
 ### Search
 
-`search(query, limit)` tokenizes the query into runs of alphanumeric characters and builds an FTS5 expression of prefix terms, all required. It queries the `node_names` FTS5 table (`unicode61` tokenizer), joins back to `nodes` on `lower(hex(node_id))`, orders by `bm25(node_names)` then node id, and caps with `limit`. An empty query or `limit == 0` returns an empty list without touching SQLite.
+```mermaid
+flowchart LR
+    Q["query text"] --> T["runs of alphanumeric characters"]
+    T --> E["prefix terms, all required"]
+    E --> F["node_names MATCH"]
+    F --> J["join nodes on lower hex node id"]
+    J --> O["order by bm25 then node id"]
+    O --> L["limit"]
+```
+
+`search(query, limit)` tokenizes the query into runs of alphanumeric characters and builds an FTS5 expression of prefix terms, all required. It queries the `node_names` FTS5 table (`unicode61` tokenizer), joins back to `nodes` on `lower(hex(node_id))`, orders by `bm25(node_names)` then node id, and caps with `limit`. An empty query or `limit == 0` returns an empty list without running a query.
 
 `node_names` is maintained by triggers on `nodes`, so insert, rename and delete keep the index in step.
 
@@ -156,6 +262,16 @@ flowchart TD
 - **Opaque journal payloads except for `vault_apply`.** `append_journal` stores caller bytes for upload, delete, migration and key-operation kinds. Only `vault_apply` has a payload shape `db` itself encodes and decodes. The kinds and their owners are described in [operation journals](../concepts/operation-journals.md).
 - **Stable codes plus a semantic kind.** Every failure has a `db.*` code, an `ErrorKind` for retry decisions and an `ErrorDetail` for tests. Any SQLite failure that is not a constraint violation collapses to `db.storage.failed`.
 
+```mermaid
+flowchart LR
+    D1["projection is a cache"] --> P1["db never reads a vault object"]
+    D2["journal first, then apply"] --> P2["a crash leaves a named in-flight row"]
+    D3["one revision, several ops"] --> P3["equal revision accepted, lower rejected"]
+    D4["thumbnails outside SQLite"] --> P4["no file I/O in the database"]
+    D5["SQL constraints mirror Rust invariants"] --> P5["db.projection.constraint, no corruption"]
+    D6["opaque journal payloads"] --> P6["only vault_apply is encoded by db"]
+```
+
 ## Errors
 
 There is one error type, `Error`, with `code()`, `kind()` and `detail()`. `Display` prints only the code. Constructors are crate-private. The handling rules shared with the other crates are in [error model](../concepts/error-model.md).
@@ -178,7 +294,15 @@ There is one error type, `Error`, with `code()`, `kind()` and `detail()`. `Displ
 | `db.rebuild.record_sequence`, `db.rebuild.snapshot_invalid` | Snapshot malformed, records from another vault or with a revision gap. | `Integrity` |
 | `db.thumbnail.too_large` | Inline thumbnail above `THUMBNAIL_MAX_BYTES`. | `Integrity` |
 
-Callers handle errors by `kind`, not by text. `app` wraps the error as `AppError::Database` in `crates/app/src/error.rs`; its query layer treats a failed recovery acknowledgment read as `false`; operation registration turns a repeated mutation into `app.operation.finished`; the command path maps a poisoned database lock to `app.database.unavailable`. `support`'s retry policy sees `kind` through `ErrorKindOf`, so `Integrity` failures are not retried. The desktop client has no per-code text for `db.*`; it shows the kind hint plus the code. `app.database.unavailable` has an exact sentence.
+```mermaid
+flowchart TD
+    E["db::Error"] --> T["Transient<br/>db.open.failed, db.storage.failed"]
+    E --> I["Integrity<br/>schema, meta, journal, projection, rebuild"]
+    E --> C["Conflict<br/>already_initialized, device_mismatch,<br/>account_exists, rotation_open"]
+    E --> B["Bug<br/>serialization.encode, schema.migration"]
+```
+
+Callers handle errors by `kind`, not by text. `app` wraps the error as `AppError::Database` in `crates/app/src/error.rs`; its recovery-status query returns `false` when no vault is loaded and otherwise propagates the error; operation registration turns a repeated mutation into `app.operation.finished`; the command path maps a poisoned database lock to `app.database.unavailable`. `support`'s retry policy sees `kind` through `ErrorKindOf`, so `Integrity` failures are not retried. The desktop client has no per-code text for `db.*`; it shows the kind hint plus the code. `app.database.unavailable` has an exact sentence.
 
 `From<rusqlite::Error>` is the only conversion. A `ConstraintViolation` maps to `db.projection.constraint`; every other variant maps to `db.storage.failed`, so the original SQLite message is not preserved.
 
@@ -200,6 +324,26 @@ Other fixed values: thumbnail reference format `thumbs/{node_id}.thumb`; rebuild
 
 Values that look tunable but are contracts, not settings: the schema SQL, the wire text of the enum columns and the journal kind strings. Changing any of them is a migration, not a configuration change.
 
+```mermaid
+flowchart LR
+    subgraph FIXED["fixed constants"]
+        SV["SCHEMA_VERSION = 3"]
+        LL["LOCAL_SCHEMA_LABEL = local-2"]
+        TB["THUMBNAIL_MAX_BYTES = 8192"]
+    end
+    subgraph META["meta keys"]
+        M["vault_id, device_id,<br/>local_revision, storage_config"]
+    end
+    subgraph SYNC["sync_state keys"]
+        S["remote_revision, last_poll,<br/>envelope_revision"]
+    end
+    SV --> DB["Database"]
+    LL --> DB
+    TB --> DB
+    M --> DB
+    S --> DB
+```
+
 ## Testing
 
 - Unit tests in `crates/db/src/unit_tests.rs` cover schema objects against `tests/fixtures/schema_objects.txt`, the version mirror, foreign keys, idempotent opens, rejection of future versions and cross-flavor opens, bootstrap metadata, the local account/provider check, and a version 1 database migrating to 3 with its data.
@@ -207,6 +351,17 @@ Values that look tunable but are contracts, not settings: the schema SQL, the wi
 - `tests/fixtures/mod.rs` provides typed builders (`account_record`, `folder_node`, `file_node`, `part_record`, `snapshot_payload`, `change_record`), fixed timestamps `T0`–`T2`, and identifier helpers. `search_queries.txt` pins query-to-name results; `schema_objects.txt` pins the schema surface.
 - `tests/property_replay.rs` uses `proptest` (64 cases) to apply random op sequences live and through a rebuild, then asserts the two projections, revisions and repeated rebuild outcomes are equal.
 - Unit tests reach the connection through `Database::connection()`, defined only under `cfg(test)` in `crates/db/src/database/reservations/test_support.rs`. File-backed tests use a per-process temporary path and remove the database plus `-wal` and `-shm` files.
+
+```mermaid
+flowchart TD
+    T["cargo nextest run -p db"] --> U["unit_tests.rs<br/>schema objects, version mirror, opens"]
+    T --> M["integration tests in crates/db/tests"]
+    M --> A["micro_apply, micro_content, micro_control"]
+    M --> B["micro_lifecycle, micro_rebuild, micro_search"]
+    M --> P["property_replay: proptest 64 cases<br/>live vs rebuild"]
+    U --> FX["fixtures: schema_objects.txt,<br/>search_queries.txt, typed builders"]
+    M --> FX
+```
 
 ```sh
 cargo nextest run -p db
@@ -232,5 +387,14 @@ cargo nextest run -p db
 - `search` treats non-alphanumeric characters as separators, so `report OR notes` becomes three required terms and matches only a name that contains all three. Only prefix matching and implicit AND are available.
 - Search results are ordered by FTS5 `bm25`, then node id, so two names with equal score come back in id order.
 - Nodes read back from the database always have `inline_thumbnail: None`. The bytes are not stored; use `thumb_ref` and the assets returned by `apply` or `rebuild`.
-- `Database` owns one connection and is not `Sync`. Callers serialize access; `app` wraps it in `Mutex`.
+- `Database` is `Clone` and guards its one connection with an internal `Mutex`; `app` additionally holds it in `Arc<Mutex<Database>>` to serialize multi-step work.
 - `Error` keeps the stable code and kind but discards the underlying SQLite error. Log the code and the operation, not an expected SQLite message.
+
+```mermaid
+flowchart LR
+    A["apply uses the op argument"] --> A1["journaled bytes are not compared"]
+    B["revisions may be equal"] --> B1["only a lower revision is rejected"]
+    C["NodeDeleted on a missing node"] --> C1["Ok, journal still applied"]
+    D["folder delete relies on CASCADE"] --> D1["db does not walk the tree"]
+    E["Database is Clone with an internal Mutex"] --> E1["app wraps it in Arc Mutex<br/>for multi-step work"]
+```

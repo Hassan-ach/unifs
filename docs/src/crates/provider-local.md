@@ -6,6 +6,15 @@
 
 It is a development and test provider. Normal production wiring uses Google Drive; debug builds may enable `dev-local-provider`.
 
+```mermaid
+flowchart LR
+    API["provider-api traits"] --> PL["provider-local"]
+    PL --> MEM["in-memory accounts and objects"]
+    PL --> FAULT["fault injection: 429, revoked token, duplicates"]
+    PL --> PERSIST["optional dev persistence to a directory"]
+    PROD["provider-gdrive"] -.->|"production implementation"| API
+```
+
 ## Position in the workspace
 
 The crate depends on [`provider-api`](provider-api.md) for the traits, rules, validators and errors; on [`crypto`](crypto.md) for the encrypted container used by the dev object store; on [`types`](types.md) for provider ids, keys and timestamps; on [`support`](support.md) for `Clock` and `Rng`; and on `md-5` and `time` for checksums and formatted timestamps.
@@ -13,12 +22,22 @@ The crate depends on [`provider-api`](provider-api.md) for the traits, rules, va
 It is used by:
 
 - [`app`](app.md), which declares it as a normal dependency and constructs one only in `crates/app/tests`;
-- [`storage`](storage.md), [`sync`](sync.md) and [`testkit`](testkit.md), as a dev-dependency, where the pipelines and the contract suite run against it;
-- [`daemon`](daemon.md), as an optional dependency behind the `dev-local-provider` Cargo feature and as a dev-dependency for its restart tests.
+- [`storage`](storage.md), [`sync`](sync.md), [`testkit`](testkit.md) and [`ui-cli`](ui-cli.md), as a dev-dependency, where the pipelines and the contract suite run against it and the CLI test harness uses the persisted dev factory;
+- [`daemon`](daemon.md) only through `app`: its `dev-local-provider` feature forwards to `app/dev-local-provider`, and it has no direct dependency on this crate.
 
 `scripts/check-dependency-rules.sh` treats it as a provider implementation: an engine crate that depends on it fails the check. The script's engine list excludes `app`, which is why the normal dependency above passes.
 
 The reason it exists is test control. A real account cannot produce a 429 at a chosen call, a revoked token in the middle of an upload, or two objects with the same name; this provider can.
+
+```mermaid
+flowchart LR
+    PL["provider-local"] -->|"normal dependency, used only in app tests"| APP["app"]
+    PL -->|"dev-dependency"| ST["storage"]
+    PL -->|"dev-dependency"| SY["sync"]
+    PL -->|"dev-dependency"| TK["testkit"]
+    PL -->|"dev-dependency"| CLI["ui-cli"]
+    DAEMON["daemon"] -->|"through app: dev-local-provider"| APP
+```
 
 <!-- dependency-graph -->
 
@@ -33,10 +52,8 @@ flowchart LR
     support --> provider_local
     types --> provider_local
     provider_local --> app
-    provider_local -.-> daemon
     app["app"]
     crypto["crypto"]
-    daemon["daemon"]
     provider_api["provider-api"]
     provider_local["provider-local"]
     support["support"]
@@ -70,6 +87,31 @@ flowchart LR
 | `MockFactory::download_opens` | [struct.MockFactory.html#method.download_opens](../api/provider_local/struct.MockFactory.html#method.download_opens) | Every `(object id, range)` passed to a successful `open_download`. |
 
 The provider itself is a private `MockProvider` per account, with private `MockUploadSession` and `MockDownloadBody` values. Tests and the dev composition root use the public surface above; the private types have no rustdoc pages.
+
+```mermaid
+classDiagram
+    class MockFactory {
+      +build_factory()
+      +build_dev_factory()
+      +arm_failure()
+      +insert_folder()
+      +set_quota()
+    }
+    class MockProvider
+    class MockUploadSession
+    class MockDownloadBody
+    class PersistReporter {
+      <<interface>>
+    }
+    class Sleeper {
+      <<interface>>
+    }
+    MockFactory --> MockProvider : authorize
+    MockProvider --> MockUploadSession
+    MockProvider --> MockDownloadBody
+    MockFactory --> PersistReporter
+    MockFactory --> Sleeper
+```
 
 ## How it works
 
@@ -133,6 +175,21 @@ A duplicate folder is not an error and is not deleted. If an older folder with t
 
 ### Upload
 
+```mermaid
+flowchart TD
+    A["begin_upload"] --> A1["validate name and MIME, location is a folder"]
+    A1 --> A2["armed fault, quota check against the declared total"]
+    A2 --> A3["17-byte token, empty staging blob, session at offset 0"]
+    A3 --> B["send_piece"]
+    B --> B1["cancel, revoked, piece rules, offset equals confirmed"]
+    B1 --> B2["armed fault, quota, fail-after limit"]
+    B2 -->|limit crossed| X["store the aligned prefix, clear the limit, provider.transient"]
+    B2 -->|ok| B3["append the piece, rewrite the staging blob, return the confirmed offset"]
+    B3 --> C["finish"]
+    C --> C1["confirmed equals total, MD5, create the file with a clock stamp"]
+    C1 --> C2["promote the staging blob, remove the session"]
+```
+
 1. `begin_upload` re-validates the name and MIME type, requires the location to be an existing folder, applies the armed fault, checks the declared total against the quota, allocates a 17-byte token `[1, account, session]`, writes an empty staging blob when a store exists, and records the session with confirmed offset 0.
 2. `send_piece` checks the cancel flag, the revoked flag, the piece rules, then `offset == confirmed`, then the armed fault, then the quota, then the fail-after limit.
 3. On success it appends the piece to the session buffer, rewrites the staging blob, and returns the new confirmed offset.
@@ -143,6 +200,19 @@ A quota check adds the declared total to the reported used bytes and compares th
 When a `fail_after_upload` limit would be crossed, the provider stores the largest aligned prefix that fits and returns `provider.transient`. The limit is cleared, `confirmed_offset` reports the stored prefix, and a retry from that offset completes the object. This is how the mock models a connection that drops mid-piece.
 
 ### Download
+
+```mermaid
+flowchart TD
+    A["open_download"] --> B["build Capabilities, call download_plan"]
+    B --> C["record in download_opens, attach fail_after_download"]
+    C --> D["read_chunk"]
+    D --> E["cancel, revoked, chunk size, armed fault"]
+    E --> F{"sticky short flag set?"}
+    F -->|yes| X["provider.download.short"]
+    F -->|no| G["read the plan window from object bytes or the store"]
+    G -->|object missing or shrunken| Y["set the short flag, provider.download.short"]
+    G --> H["advance position, return the chunk"]
+```
 
 `open_download` requires the object id, builds `Capabilities` from the account, applies `download_plan`, records the pair in `download_opens`, and attaches the pending `fail_after_download` limit to the body. Taking the limit at open means it applies to exactly one body.
 
@@ -158,7 +228,7 @@ If the object disappears or shrinks below the plan, the body returns `provider.d
 
 ### Delete and revoke
 
-`delete_object` removes the metadata entry first and the blob second. A crash between the two leaves an orphan blob, which is harmless; the reverse order would leave metadata pointing at a missing blob. The code comment is at `crates/provider-local/src/provider.rs:338-340`.
+`delete_object` removes the metadata entry first and the blob second. A crash between the two leaves an orphan blob, which is harmless; the reverse order would leave metadata pointing at a missing blob. The ordering is at `crates/provider-local/src/provider.rs:337-340`.
 
 `revoke` sets a per-account flag. Every other operation, including `capabilities` and `confirmed_offset`, then returns `provider.auth.expired` while objects and sessions stay registered. A second `revoke` succeeds. `restore` still returns a provider for a revoked account, and that provider is already expired.
 
@@ -216,6 +286,16 @@ Out-of-band changes (`insert_folder`, `modify_object`, `delete_external`, `set_c
 
 **Upload failure stores an aligned prefix.** A simulated transfer cut leaves a legal resumed state, so the real resume path is exercised rather than a clean failure.
 
+```mermaid
+flowchart LR
+    D1["one mutex for the factory"] --> P1["operations atomic with the snapshot"]
+    D2["futures immediately ready"] --> P2["tests poll once, no runtime"]
+    D3["faults allow-listed"] --> P3["impossible errors cannot be armed"]
+    D4["metadata plus encrypted blobs"] --> P4["small state file, real container format"]
+    D5["persist on guard Drop"] --> P5["one write path, read-only calls also write"]
+    D6["metadata removed before blob"] --> P6["crash leaves a harmless orphan blob"]
+```
+
 ## Errors
 
 The crate defines no error codes. Every error is a `provider_api::Error` from the shared catalog.
@@ -238,6 +318,14 @@ Operations return the catalog codes their rules require:
 Control methods return `provider.credentials.rejected` for credentials this factory did not issue, `provider.stat.not_found` for an unknown object or parent, `provider.object_info.timestamp` for a creation string longer than 64 bytes, `provider.upload.session_missing` for an unknown token, and `provider.internal` for an invalid arm, a poisoned state lock or an impossible internal state.
 
 Persistence failures are not returned as errors. A provider call succeeds even when the state file could not be written; the message is stored in `persist_error()` and passed to the `PersistReporter`.
+
+```mermaid
+flowchart TD
+    E["provider_api::Error only"] --> F["factory constructors<br/>alignment, internal"]
+    E --> O["operations<br/>auth.expired, location, stat, upload,<br/>quota, download, list, cancelled"]
+    E --> C["control methods<br/>credentials.rejected, internal"]
+    E --> P["persistence failures<br/>not errors: persist_error plus reporter"]
+```
 
 ## Configuration and features
 
@@ -276,11 +364,25 @@ Desktop configuration, in `crates/app/src/bootstrap.rs`:
 | Alignment | 262 144 |
 | Quota | 10 GiB finite |
 | Root | `<data dir>/local-provider` |
-| Legacy root | `<data dir>/mock-provider`, renamed on first start |
+| State file | `<data dir>/local-provider/local-state`, a legacy `mock-state` file is renamed to it on first start |
 
 The `dev-local-provider` Cargo feature on `daemon` and `app` enables it for development builds.
 
-`[local] authorize_delay_ms` in `config.toml` controls the simulated sign-in delay. The default is 3000 ms and the maximum is 3 600 000 ms; an out-of-range or wrongly typed value produces a configuration warning and falls back to the default (`crates/app/src/config_file.rs:32-33,191-223`).
+`[local] authorize_delay_ms` in `config.toml` controls the simulated sign-in delay. The default is 3000 ms and the maximum is 3 600 000 ms; an out-of-range or wrongly typed value produces a configuration warning and falls back to the default (`crates/app/src/config_file.rs:32-33,210-242`).
+
+```mermaid
+flowchart LR
+    C1["clock"] --> F["build_factory"]
+    C2["piece_alignment"] --> F
+    C3["range_reads"] --> F
+    C4["initial_quota"] --> F
+    D1["root"] --> G["build_dev_factory"]
+    D2["authorize_delay_ms plus sleeper"] --> G
+    D3["rng"] --> G
+    D4["persist_reporter"] --> G
+    PC["app config: alignment 262144,<br/>quota 10 GiB, root, delay"] --> F
+    PC --> G
+```
 
 Test suites use `DEFAULT_ALIGNMENT` 262 144 and `DEFAULT_TOTAL` 16 106 127 360 in `crates/provider-local/tests/common/mod.rs:19-20`.
 
@@ -315,6 +417,15 @@ Coverage highlights: `armed_faults.rs` checks arming, one-shot behavior, staged 
 
 Tests use temporary directories and fabricated credentials. Nothing in the suite needs a network or a real account.
 
+```mermaid
+flowchart TD
+    T["cargo nextest run -p provider-local"] --> I["27 integration test files"]
+    T --> U["unit tests<br/>object_store, persist"]
+    I --> H["tests/common helpers<br/>TestClock, TestHost, StepSleeper, DevRng"]
+    I --> F["fixtures<br/>credentials, clock stamps, md5 vectors"]
+    I --> C["coverage: armed faults, fail-after, persistence,<br/>encrypted objects, quota, external modify, cancel"]
+```
+
 ## Gotchas
 
 - Credentials are `[1][account: u64 big-endian]` and upload tokens are `[1][account: u64][session: u64]`. They are predictable by design and are not secrets; a test can forge either one.
@@ -341,3 +452,13 @@ Tests use temporary directories and fabricated credentials. Nothing in the suite
 - `modify_object` writes the new blob before updating metadata, so a failed write leaves the old size and checksum in place. `delete_object` and `delete_external` remove metadata first.
 - `download_opens` records every successful open for the lifetime of the account and is never trimmed.
 - The crate emits no tracing events by design; persistence problems go to the reporter and to `persist_error()`, not to the log by themselves.
+
+```mermaid
+flowchart LR
+    A["any mutable guard borrow"] --> A1["state file rewritten, even on capabilities or stat"]
+    B["persistence failure"] --> B1["call succeeds, persist_error set"]
+    C["structural corruption"] --> C1["all accounts lost"]
+    D["missing blob"] --> D1["one object or session lost"]
+    E["restore outside the issuing factory"] --> E1["credentials rejected; dev factory accepts"]
+    F["send_piece with a store"] --> F1["whole staging blob rewritten: quadratic cost"]
+```

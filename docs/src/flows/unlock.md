@@ -8,15 +8,24 @@ The unlock screen appears when the core reports `SessionState::Locked`: a vault 
 
 The user types the password and clicks Unlock. An empty password stays in the form and sends no command (`crates/ui-nsh/src/components/vault_unlock.rs`).
 
+```mermaid
+flowchart TD
+    A["SessionState::Locked"] --> B["Unlock screen"]
+    C["No stored key blob, unrestorable credential store or password_at_launch"] --> A
+    B --> D{"Password empty?"}
+    D -->|"yes"| E["Stays in form; no command"]
+    D -->|"no"| F["Command::UnlockVault"]
+```
+
 ## Steps
 
 1. **ui-nsh → protocol** — Unlock submits `Command::UnlockVault { password }`. The password travels as `SecretString`. The UI polls the request until a terminal event.
 
-2. **protocol → app** — `dispatch::serve` registers the request id, sends `RequestEvent::Accepted`, and marks the operation running. Unlock is not a mutation, so the registry keeps the request in memory only (`crates/app/src/ops.rs:282`). `commands::execute` calls `vault_flow::unlock`.
+2. **protocol → app** — `dispatch::serve` registers the request id, sends `RequestEvent::Accepted`, and marks the operation running. Unlock is not a mutation, so the registry keeps the request in memory only (`crates/app/src/ops.rs:278-286`). `commands::execute` calls `vault_flow::unlock`.
 
 3. **app → provider-gdrive** — `discover_envelope` picks candidates: the Master account when the vault id is known, otherwise every pending and connected account sorted by id. For each account, `store_for` ensures the Vault and Recovery folders. `VaultStore::envelopes` lists the Vault folder and keeps objects named `envelope-<20 digits>`.
 
-4. **app → provider-gdrive** — Envelopes are tried newest revision first; ties use the earliest `created_at`, then the smallest provider object id. The core downloads each object through `open_download` in 8 MiB chunks.
+4. **app → provider-gdrive** — For each candidate account, envelopes are tried newest revision first; ties use the earliest `created_at`, then the smallest provider object id. The core downloads each object through `open_download` in 8 MiB chunks.
 
 5. **app → crypto** — `open_envelope` derives the envelope key with Argon2id, expands it with HKDF, authenticates the body and decodes the key lists. An authentication failure means this envelope does not match the password and the next one is tried. Any other crypto error stops discovery.
 
@@ -24,7 +33,7 @@ The user types the password and clicks Unlock. An empty password stays in the fo
 
 7. **app → crypto and vault** — For each snapshot the core decodes the container header, selects the Vault Key by the header's key version, and calls `vault::decode_snapshot`. The first snapshot that decodes becomes the base. Its `vault_id` is the vault id. The account that owns the store becomes the Master account of the rebind; if no connected runtime owns it, the core falls back to its Master account choice.
 
-8. **app → sync** — `prepare_rebuild` lists `change-<20 digits>-<8 hex>` objects and walks vault revisions from the base snapshot revision plus one. At each revision `select_revision_winner` picks the earliest creation time, then the smallest name suffix, then the smallest provider object id. A missing winner, a missing key version, or a failed decode stops the walk.
+8. **app → sync** — `download_rebuild` lists `change-<20 digits>-<8 hex>` objects and walks vault revisions from the base snapshot revision plus one. At each revision `select_revision_winner` picks the earliest creation time, then the smallest name suffix, then the smallest provider object id. A missing winner, a missing key version, or a failed decode stops the walk and sets `truncated`.
 
 9. **app → vault** — `vault::replay` applies the decoded records in order. The result is the session state at the last applied vault revision. `AppliedLog` stores the winning record name for each revision so polling does not apply it again.
 
@@ -32,7 +41,24 @@ The user types the password and clicks Unlock. An empty password stays in the fo
 
 11. **app → db** — `rebuild_with_sync_state` replaces the local projection in one SQLite transaction: accounts, nodes, parts, pending operations, sync state, one applied journal row per replayed operation, and one rebuild row. Thumbnails returned by the rebuild are written to the cache after the commit.
 
-12. **app → protocol → ui-nsh** — `publish_rebuilt` installs the session, finishes the account rebind, runs a best-effort Backup mirror, and broadcasts `VaultUnlocked`, `RecoveryStatusChanged` and `SyncStateChanged`. It returns `CommandResult::VaultUnlocked { vault_id, envelope_revision, method: UnlockMethod::Password, recovery_keys: None }`. The UI opens the workspace and loads the dashboard.
+12. **app → protocol → ui-nsh** — `publish_rebuilt` installs the session, finishes the account rebind, marks the Backup mirror due, and broadcasts `VaultUnlocked`, `RecoveryStatusChanged` and `SyncStateChanged`. It returns `CommandResult::VaultUnlocked { vault_id, envelope_revision, method: UnlockMethod::Password, recovery_keys: None }`. The UI opens the workspace and loads the dashboard.
+
+```mermaid
+flowchart TD
+    A["UnlockVault"] --> B["List envelopes, newest revision first"]
+    B --> C{"open_envelope succeeds?"}
+    C -->|"authentication failure"| T["Try next envelope"]
+    T --> C
+    C -->|"none opens"| D["app.vault.invalid_password"]
+    C -->|"yes"| E["Download snapshots; first decodes is base"]
+    E --> F["Walk revisions; select winner; replay"]
+    F --> G["save_keys"]
+    G --> H{"Gap, missing key or decode failure?"}
+    H -->|"yes"| I["Rebuild from records read; Conflict"]
+    H -->|"no"| J["Rebuild full projection; Idle"]
+    I --> K["publish_rebuilt"]
+    J --> K
+```
 
 ## Sequence diagram
 
@@ -76,7 +102,7 @@ sequenceDiagram
 
 | Failure | Core result | User sees |
 | --- | --- | --- |
-| Empty password | No request sent | Inline "Enter your password." |
+| Empty password | No request sent | Inline "Password cannot be empty" |
 | Bus full twice or closed | No request sent | Alert with the bus message |
 | No `envelope-*` object on any reachable account | `app.vault.not_found` | Alert: no vault was found |
 | Vault id is known but no Master account record exists | `app.account.master_missing` | Alert |
@@ -94,6 +120,21 @@ sequenceDiagram
 
 A wrong password and a tampered envelope both fail authentication. Only the discovery context turns that failure into `app.vault.invalid_password`. The database transaction is the commit point for local state: a failure before it leaves the previous projection and no session.
 
+```mermaid
+flowchart TD
+    A["Unlock failure"] --> B{"Failure"}
+    B -->|"empty password or bus"| C["No request sent"]
+    B -->|"no envelope or no Master record"| D["app.vault.not_found or app.account.master_missing"]
+    B -->|"all envelopes fail auth"| E["app.vault.invalid_password"]
+    B -->|"crypto integrity"| F["Discovery stops at that object"]
+    B -->|"provider list or download"| G["Discovery aborts; no next account"]
+    B -->|"no snapshot decodes"| H["app.vault.corrupt"]
+    B -->|"record missing, unknown key or decode"| I["Unlocks; sync line shows Conflict"]
+    B -->|"replay rejects record"| J["vault.*; no projection transaction"]
+    B -->|"SQLite rebuild"| K["db.*; previous projection remains"]
+    B -->|"credential store write"| L["Success; keys stay in memory"]
+```
+
 ## Links
 
 - Concepts: [UI and core message bus](../concepts/ui-bus.md), [Key hierarchy](../concepts/key-hierarchy.md), [Vault lifecycle](../concepts/vault-lifecycle.md), [Master Vault](../concepts/master-vault.md), [Sync protocol](../concepts/sync-protocol.md), [Local projection](../concepts/local-projection.md), [Integrity verification](../concepts/integrity.md), [Error model](../concepts/error-model.md).
@@ -101,4 +142,4 @@ A wrong password and a tampered envelope both fail authentication. Only the disc
 - Architecture: [Architecture](../architecture.md), [Runtime](../runtime.md), [Data layout](../data-layout.md), [Glossary](../glossary.md).
 - Rustdoc: [`Command`](../api/protocol/enum.Command.html), [`CommandResult`](../api/protocol/enum.CommandResult.html), [`UnlockMethod`](../api/protocol/enum.UnlockMethod.html), [`GlobalEvent`](../api/protocol/enum.GlobalEvent.html), [`open_envelope`](../api/crypto/fn.open_envelope.html), [`EnvelopeKeys`](../api/crypto/struct.EnvelopeKeys.html), [`EnvelopeObjectName`](../api/vault/struct.EnvelopeObjectName.html), [`select_envelope`](../api/sync/fn.select_envelope.html), [`select_revision_winner`](../api/sync/fn.select_revision_winner.html), [`replay`](../api/vault/fn.replay.html), [`Database`](../api/db/struct.Database.html).
 
-Pinned by `unlock_accepts_the_password_and_rejects_a_wrong_one`, `a_locked_vault_shows_the_unlock_gate_with_reconnect`, `a_wrong_password_stays_beside_the_field`, `unlocking_with_an_empty_password_submits_nothing` and `entering_the_password_commits_the_unlock_and_reaches_the_workspace`.
+Pinned by `unlock_accepts_the_password_and_rejects_a_wrong_one`.

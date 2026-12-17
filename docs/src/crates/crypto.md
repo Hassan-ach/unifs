@@ -4,6 +4,17 @@
 
 `crypto` owns the cryptographic formats of Unifs: the key schedule, the sealed Key Envelope, versioned key blobs, recovery keys and recovery copies, the XChaCha20-Poly1305 segmented container, zstd compression for vault objects, hashing helpers, and the pure state machines for password change, key rotation, and recovery replacement. It does not perform I/O, talk to providers or the database, read configuration files, or decide when a key rotates. It takes an injected `support::Rng` and returns bytes, keys, and effects.
 
+```mermaid
+flowchart TD
+    C["crypto"] --> F["formats: envelope, container, recovery copy"]
+    C --> K["key schedule: Argon2id + HKDF labels"]
+    C --> J["pure journals: password change, rotation, recovery"]
+    C --> H["hashing + zstd"]
+    C -.->|"not here"| X["I/O, providers, database, config"]
+    R["support::Rng injected"] --> K
+    J --> E["effects returned to the caller"]
+```
+
 ## Position in the workspace
 
 `crypto` depends on [`types`](types.md) for ids and error kinds, on [`support`](support.md) for `Rng`, `AppConfig`, `BoundedU32` and `ErrorKindOf`, and on the third-party crates `argon2`, `chacha20poly1305`, `hkdf`, `sha2`, `blake3`, `zstd` and `ciborium`. It has no other workspace dependency.
@@ -15,9 +26,18 @@ Four crates depend on it:
 | [`vault`](vault.md) | Compresses and encrypts snapshot and change-record objects, and reads them back. |
 | [`storage`](storage.md) | Streams containers during upload and download, and hashes stored bytes with BLAKE3. |
 | [`provider-local`](provider-local.md) | Decodes container headers and computes stored ranges when serving local objects. |
-| [`app`](app.md) | Seals and opens envelopes, creates recovery keys and copies, derives File Keys, and drives the password-change and recovery-replacement journals. |
+| [`app`](app.md) | Seals and opens envelopes, creates recovery keys and copies, derives File Keys, and drives the recovery-replacement journal. |
 
 The crate is an engine crate. `scripts/check-dependency-rules.sh` forbids it from depending on [`provider-gdrive`](provider-gdrive.md) or `provider-local`. The direction is one way: `crypto` knows nothing about vaults, providers, or storage layout.
+
+```mermaid
+flowchart LR
+    C["crypto"]
+    C --> V["vault: snapshot and change-record objects"]
+    C --> S["storage: container streaming, BLAKE3"]
+    C --> L["provider-local: container header, stored ranges"]
+    C --> A["app: envelopes, recovery, File Keys, journal"]
+```
 
 <!-- dependency-graph -->
 
@@ -61,9 +81,9 @@ flowchart LR
 | `ContainerEncoder` | [link](../api/crypto/struct.ContainerEncoder.html) | Incremental container encryption: `push` bytes, then `finish`. |
 | `ContainerDecoder` | [link](../api/crypto/struct.ContainerDecoder.html) | Incremental container decryption: `push` stored bytes, then `finish`. |
 | `StoredBytesHasher` | [link](../api/crypto/struct.StoredBytesHasher.html) | Incremental BLAKE3 hasher over stored bytes. |
-| `PasswordChangeJournal` | [link](../api/crypto/struct.PasswordChangeJournal.html) | Password-change state machine. |
-| `RotationJournal` | [link](../api/crypto/struct.RotationJournal.html) | Vault Key rotation state machine with six events. |
-| `RecoveryReplacementJournal` | [link](../api/crypto/struct.RecoveryReplacementJournal.html) | Recovery-set replacement state machine with rollback and crash decisions. |
+| `PasswordChangeJournal` | [link](../api/crypto/struct.PasswordChangeJournal.html) | Password-change state machine over `PasswordChangeState`, `PasswordChangeEvent` and `PasswordChangeEffect`. |
+| `RotationJournal` | [link](../api/crypto/struct.RotationJournal.html) | Vault Key rotation state machine over `RotationState`, the six `RotationEvent` values and `RotationEffect`. |
+| `RecoveryReplacementJournal` | [link](../api/crypto/struct.RecoveryReplacementJournal.html) | Recovery-set replacement state machine over `RecoveryReplacementState`, `RecoveryReplacementEvent` and `RecoveryReplacementEffect`; `after_crash` returns a `RecoveryCrashDecision`. |
 | `Error` | [link](../api/crypto/enum.Error.html) | The crate error type: a stable code string and an `ErrorKind`. |
 | `seal_envelope`, `open_envelope`, `open_envelope_header` | [link](../api/crypto/fn.seal_envelope.html), [link](../api/crypto/fn.open_envelope.html), [link](../api/crypto/fn.open_envelope_header.html) | Create, open, or inspect a Key Envelope. |
 | `derive_envelope_key`, `derive_file_key`, `derive_recovery_lookup`, `derive_recovery_copy_key`, `validate_argon2_policy` | [link](../api/crypto/fn.derive_envelope_key.html), [link](../api/crypto/fn.derive_file_key.html), [link](../api/crypto/fn.derive_recovery_lookup.html), [link](../api/crypto/fn.derive_recovery_copy_key.html), [link](../api/crypto/fn.validate_argon2_policy.html) | The key schedule. |
@@ -77,6 +97,48 @@ flowchart LR
 | `recovery_checksum` | [link](../api/crypto/fn.recovery_checksum.html) | The two-byte BLAKE3 checksum prefix used by `RecoveryKey`. |
 
 The crate defines no traits of its own.
+
+```mermaid
+classDiagram
+    class SecretKey
+    class VersionedKey {
+        +KeyVersion
+        +SecretKey
+    }
+    class EnvelopeKeys {
+        +1 to 2 Vault Keys
+        +exactly 1 File Key
+    }
+    class OpenedEnvelope {
+        +revision
+        +keys
+    }
+    class EnvelopeHeader {
+        +revision
+        +policy
+        +salt
+        +nonce
+    }
+    class ContainerHeader {
+        +content_type
+        +key_version
+        +segment_size
+        +binding
+        +nonce_prefix
+    }
+    class RecoveryKey {
+        +version
+        +secret
+        +checksum
+    }
+    class Error {
+        +code
+        +kind
+    }
+    EnvelopeKeys *-- VersionedKey
+    VersionedKey *-- SecretKey
+    OpenedEnvelope *-- EnvelopeKeys
+```
 
 ## How it works
 
@@ -165,6 +227,16 @@ The crate only returns effects such as `UploadDualKeyEnvelope` or `DeleteOldCopi
 - Journals return effects and hold no I/O: the state machine is testable without a database or network, and the caller owns persistence.
 - Secret types zeroize on drop, redact `Debug`, and compare in constant time: secrets do not leak through logs or timing.
 
+```mermaid
+flowchart LR
+    P["password"] --> A["Argon2id"]
+    A --> H["HKDF-SHA256"]
+    H -->|"unifs/envelope/v1"| E["envelope key"]
+    H -->|"unifs/file/v1"| F["File Key"]
+    H -->|"unifs/recovery/lookup/v1"| L["LookupId"]
+    H -->|"unifs/recovery/enc/v1"| R["recovery copy key"]
+```
+
 ## Errors
 
 `crypto::Error` has 27 variants. Every variant carries a stable code string and maps to a `types::ErrorKind`.
@@ -184,6 +256,19 @@ Callers handle errors in three ways:
 - Any `support::Error` becomes `crypto::Error::EntropyUnavailable` through `From`, because the crate only receives support errors from the RNG.
 
 `crates/crypto/tests/error_catalog.rs` pins every code and kind.
+
+```mermaid
+flowchart TD
+    E["crypto::Error: 27 variants"] --> I["Integrity"]
+    E --> U["UserActionRequired"]
+    E --> B["Bug"]
+    I --> I1["envelope, container, compression failures"]
+    U --> U1["recovery text input"]
+    B --> B1["size, level, journal, derivation, entropy faults"]
+    I --> H["app: Aead -> InvalidPassword, rest -> Crypto"]
+    U --> H
+    B --> H
+```
 
 ## Configuration and features
 
@@ -216,6 +301,17 @@ Tunable constants:
 | `MAX_RECOVERY_COPY_BODY_BYTES` | 4096 | Recovery copy ciphertext cap. |
 
 `RECOVERY_SET_SIZE` is a private constant of value 5 in `crates/crypto/src/journal.rs`. All configuration keys are listed in [Configuration](../concepts/configuration.md).
+
+```mermaid
+flowchart LR
+    A["AppConfig"] --> A1["argon2.memory_kib / iterations / parallelism"]
+    A --> A2["container.segment_size"]
+    A --> A3["compression.zstd_level"]
+    A1 --> P["Argon2Policy::from_config"]
+    A2 --> H["ContainerHeader::new"]
+    A3 --> C["compress_vault_object"]
+    T["dev-dependency support with test-util"] --> R["FixedSeedRng / FailingRng"]
+```
 
 ## Testing
 
@@ -251,6 +347,20 @@ cargo nextest run -p crypto
 
 A single test file can be selected with `cargo nextest run -p crypto --test container_tamper`.
 
+```mermaid
+flowchart LR
+    T["crates/crypto/tests + keys unit tests"]
+    T --> E["envelope, key_schedule, keys_blob"]
+    T --> R["recovery_key_text, recovery_copy"]
+    T --> C["container header, geometry, roundtrip, stream, tamper"]
+    T --> J["journal, error_catalog, secret types and hygiene"]
+    T --> P["property.rs: proptest"]
+    F["golden fixtures"] --> E
+    F --> R
+    F --> C
+    D["test doubles: FixedSeedRng, FailingRng"] --> T
+```
+
 ## Gotchas
 
 - The container header has no plaintext length. `decrypt_container` infers the final segment, but `read_plaintext_range` needs the exact plaintext length from the caller; a wrong length fails the stored-size check with `SegmentOrder`.
@@ -265,4 +375,13 @@ A single test file can be selected with `cargo nextest run -p crypto --test cont
 - `open_envelope` returns the authenticated revision from the header. It does not compare that revision with the caller's current session revision.
 - `ContainerHeader::verify_binding` compares content type, binding id, and binding number only. It does not compare key version, segment size, or nonce prefix.
 - `RecoveryReplacementJournal::start` rejects any set other than exactly five distinct `LookupId` values.
-- `RotationJournal` is exported and tested, but no crate outside `crypto` uses it yet. `app/vault_rotation.rs` persists its own step strings through the database journal.
+- `RotationJournal` and `PasswordChangeJournal` are exported and tested, but no crate outside `crypto` uses them yet. `app` persists its own step strings through the database journal (`crates/app/src/vault_rotation/rotate.rs`, `crates/app/src/vault_recovery/password.rs`); only `RecoveryReplacementJournal` is consumed by `app` (`crates/app/src/vault_recovery/keys.rs`).
+
+```mermaid
+flowchart LR
+    A["container header stores no plaintext length"] --> A1["read_plaintext_range needs the exact length or SegmentOrder"]
+    B["header is parsed before authentication"] --> B1["pass real Argon2Limits"]
+    C["push keeps exactly one segment buffered"] --> C1["output lags by one segment; finish seals it"]
+    D["final segment may equal segment_size"] --> D1["append or remove the final segment and auth fails"]
+    E["verify_binding ignores nonce prefix"] --> E1["the caller must compare it"]
+```

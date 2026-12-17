@@ -4,9 +4,28 @@
 
 The transport moves stored bytes between Unifs and a cloud provider. A file is divided into parts, and each part travels through its own resumable provider session as a sequence of pieces. The transport also turns every failed provider call into one of four decisions: retry after a delay, wait for a provider-supplied delay, fail, or ask the user.
 
+```mermaid
+flowchart TD
+    F["file"] --> P["parts<br/>one object, one session each"]
+    P --> S["resumable provider session"]
+    S --> PC["pieces<br/>send_piece"]
+    D["failed provider call"] --> D1["retry after delay"]
+    D --> D2["wait provider delay"]
+    D --> D3["fail"]
+    D --> D4["ask the user"]
+```
+
 ## Why the project uses it
 
 A single file can span several accounts, and each provider imposes its own rules: resumable sessions, a fixed piece alignment, a specific status for a full drive, a `Retry-After` header, a daily upload ban. Keeping those rules in one layer keeps placement, the vault and the UI free of HTTP details. The retry decision is a pure function of the error kind, the attempt number and the policy, so it can be tested without a network or a clock.
+
+```mermaid
+flowchart TD
+    A["provider rules"] --> B["one transport layer"]
+    B --> C["placement, vault, UI free of HTTP"]
+    D["error kind, attempt, policy"] --> E["pure retry decision"]
+    E --> F["tested without network or clock"]
+```
 
 ## How it works in Unifs
 
@@ -67,6 +86,18 @@ flowchart TD
 
 [`retry_decision`](../api/support/fn.retry_decision.html) is pure and reads only the error kind, the zero-based attempt, an optional retry-after value and the policy ([`RetryPolicy`](../api/support/struct.RetryPolicy.html)).
 
+```mermaid
+flowchart TD
+    A["error kind, attempt, retry-after"] --> B{"attempt below max_retries?"}
+    B -- no --> F["Fail, or UserActionRequired"]
+    B -- yes --> C{"kind"}
+    C -- "Transient or RateLimited" --> R["Retry with a jittered delay"]
+    C -- "QuotaExceeded with retry-after" --> W["Wait the provider delay"]
+    C -- "QuotaExceeded without" --> F
+    C -- "AuthExpired or UserActionRequired" --> U["UserActionRequired"]
+    C -- "NotFound, Integrity, Conflict, Bug" --> F
+```
+
 | Error kind | Below `max_retries` | At the limit or above |
 | --- | --- | --- |
 | `Transient` | `Retry` with a jittered delay | `Fail` |
@@ -105,7 +136,7 @@ The upload rate limiter escalates repeated throttling. Three consecutive rate-li
 
 ### Quota
 
-`map_quota` reads Drive's `storageQuota` object: `usage` is the used byte count, `limit` present and numeric means `Finite`, a null or missing `limit` means `Unlimited`, and an unparseable `limit` means `Unknown`. `app` converts that into placement capacity: `Finite` gives `total - used`, `Unlimited` gives `u64::MAX`, `Unknown` gives zero.
+`map_quota` reads Drive's `storageQuota` object: `usage` is the used byte count, `limit` present and numeric means `Finite`, a null or missing `limit` means `Unlimited` when `usage` parses, and an unparseable `limit` means `Unknown`. `app` converts that into placement capacity: `Finite` gives `total - used`, `Unlimited` gives `u64::MAX`, `Unknown` gives zero.
 
 Only `QuotaExceeded` consumes a retry-after value; `RateLimited` ignores it. This matters because a `429` with `Retry-After: 60` is retried with the jittered backoff, not after 60 seconds, and Drive's `storageQuotaExceeded` carries no retry-after at all, so it fails immediately.
 
@@ -133,6 +164,15 @@ Only `QuotaExceeded` consumes a retry-after value; `RateLimited` ignores it. Thi
 | Upload and download commands, configured sizes | `crates/app/src/files/upload.rs`, `crates/app/src/files/download.rs` |
 | Defaults and ranges | `crates/support/src/config/mod.rs`, `config.toml.example` ([configuration](configuration.md)) |
 
+```mermaid
+flowchart TD
+    SU["support<br/>RetryPolicy and jitter"] --> ST["storage<br/>upload, download, retry wrapper"]
+    PA["provider-api<br/>error kinds, piece rules"] --> ST
+    PA --> PG["provider-gdrive<br/>session, errors, rate limit, quota"]
+    ST --> AP["app<br/>RetryControl, quota to capacity"]
+    AP --> CM["app commands<br/>upload, download"]
+```
+
 ## Rules and invariants
 
 - One part is one provider object and one upload session. A part never continues into a second object.
@@ -145,6 +185,18 @@ Only `QuotaExceeded` consumes a retry-after value; `RateLimited` ignores it. Thi
 - The download chunk size is always between 1 and 16 MiB.
 - The transport reads no configuration file and opens no socket itself. Providers, clock, randomness, journal and retry control arrive as ports.
 
+```mermaid
+flowchart TD
+    A["configured piece_size"] --> B["divide by provider alignment, truncate"]
+    B --> C{"result zero?"}
+    C -- yes --> X["storage.transfer.piece_rule"]
+    C -- no --> D["aligned piece size"]
+    D --> E["send_piece"]
+    E --> F{"confirmed == offset + sent?"}
+    F -- no --> G["storage.transfer.offset"]
+    F -- yes --> H["journal and progress"]
+```
+
 ## Limitations and trade-offs
 
 - **The computed delay is not used by the app.** `CancelRetry` ignores the delay argument, so retries are immediate. The backoff policy exists and is tested, but it currently protects nothing in the real binary.
@@ -154,3 +206,12 @@ Only `QuotaExceeded` consumes a retry-after value; `RateLimited` ignores it. Thi
 - **Every download part is stat'ed, even for a small range.** The metadata pass covers all parts before the window path runs.
 - **A quota reading is a snapshot.** `account_spaces` calls `account_info` once per active account with no retry. A transient failure aborts the upload before any byte moves; a quota that changes afterwards is not noticed until the provider rejects a piece.
 - **Vault and recovery objects bypass this pipeline.** `sync::upload_object` sends the whole object in one piece with no retry wrapper; their integrity comes from the container format, not from these checks.
+
+```mermaid
+flowchart TD
+    A["transport"] --> B["wrapped calls<br/>upload, download, stat, delete"]
+    A --> C["not wrapped<br/>finish, confirmed_offset"]
+    A --> D["not applied<br/>vault and recovery objects"]
+    A --> E["delay ignored<br/>CancelRetry"]
+    A --> F["no concurrency<br/>sequential pieces"]
+```

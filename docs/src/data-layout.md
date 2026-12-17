@@ -36,7 +36,7 @@ flowchart LR
     DATA -->|"part metadata"| DB
     DB -.->|"thumbnail reference; bytes written by app"| CACHE
     DB -.->|"vault and account ids select keyring slots"| KEYRING
-    DEV -.->|"replaces the cloud provider in the dev profile"| DATA
+    DEV -.->|"replaces the cloud provider in a dev-local-provider build"| DATA
 ```
 
 ## Local storage
@@ -45,12 +45,12 @@ flowchart LR
 
 The daemon uses the configuration path and data directory from `app::config_file` and the platform roots.
 
-| Platform | Cloud config | Cloud data | Dev config | Dev data |
-| --- | --- | --- | --- | --- |
-| Linux and other non-Windows, non-macOS | `$XDG_CONFIG_HOME/unifs/config.toml`, else `~/.config/unifs/config.toml` | `$XDG_DATA_HOME/unifs`, else `~/.local/share/unifs` | `$XDG_CONFIG_HOME/unifs-dev/config.toml` | `$XDG_DATA_HOME/unifs-dev` |
-| macOS | `~/Library/Application Support/Unifs/config.toml` | `~/Library/Application Support/Unifs` | `~/Library/Application Support/UnifsDev/config.toml` | `~/Library/Application Support/UnifsDev` |
+| Platform | Config | Data |
+| --- | --- | --- |
+| Linux and other non-Windows, non-macOS | `$XDG_CONFIG_HOME/unifs/config.toml`, else `~/.config/unifs/config.toml` | `$XDG_DATA_HOME/unifs`, else `~/.local/share/unifs` |
+| macOS | `~/Library/Application Support/Unifs/config.toml` | `~/Library/Application Support/Unifs` |
 
-When the platform root is unavailable, the data directory falls back to `<temp>/unifs` or `<temp>/unifs-dev`, and the config directory to the relative names `unifs` or `unifs-dev`. On macOS the config file and the data directory share `~/Library/Application Support/Unifs`.
+When the platform root is unavailable, both fall back to the relative name `unifs`; only the IPC socket falls back to the temp directory. On macOS the config file and the data directory share `~/Library/Application Support/Unifs`. A `dev-local-provider` build uses the same paths as a cloud build.
 
 `app::load_config_from` parses `config.toml`; a missing file, a missing key or an invalid value falls back to the documented default, and an invalid value also emits a warning. The keys that change on-disk layout are:
 
@@ -76,7 +76,7 @@ When the platform root is unavailable, the data directory falls back to `<temp>/
 | `<data>/cache/thumbs/<node-id>.thumb` | `app::commit::write_thumbnails` and rebuild | Thumbnail bytes, path built as `thumbs/{node_id}.thumb` |
 | `<data>/local-provider/` | dev provider | `local-state`, `object.key`, `objects/*.unfc`, `objects/.staging/*.unfc` |
 
-`prepare_data_dir` creates only the data directory. The cache directory and the `thumbs` subdirectory are created on the first thumbnail write. Thumbnail reads go through the injected filesystem port; a missing or unreadable file yields no thumbnail and logs a warning, and no checksum is verified.
+`bootstrap_daemon` creates only the data directory. The cache directory and the `thumbs` subdirectory are created on the first thumbnail write. Thumbnail reads go through the injected filesystem port; a missing or unreadable file yields no thumbnail and logs a warning, and no checksum is verified.
 
 The dev provider stores its state in `<data>/local-provider/local-state` (magic `UMOL`, version 2, version 1 accepted; the legacy file name `mock-state` is renamed once). Object bytes are encrypted separately in `<data>/local-provider/objects/<hex-id>.unfc` with the key in `<data>/local-provider/object.key` (mode `0600` on Unix); every object, including an already-encrypted Unifs file part or a vault object, is wrapped again in a provider-local `UNFC` container with segment size 65,536, binding id `[7; 16]`, binding number 1 and key version 1. Uploads are written to `objects/.staging` and promoted by atomic rename.
 
@@ -91,13 +91,24 @@ The dev provider stores its state in `<data>/local-provider/local-state` (magic 
 
 The key blob is written after vault creation, rebuild, password change and rotation, unless `password_at_launch` is enabled; then the entry is deleted and the keys stay in memory for the session. On platforms without a supported keyring, `MemoryCredStore` is used and nothing persists across restarts. The account slot is derived from the vault id and account id stored in SQLite, so a lost database leaves orphaned keyring entries that startup cannot locate.
 
+```mermaid
+flowchart LR
+    DB["unifs.sqlite<br/>vault id, account ids"]
+    APP["app::CoreState"]
+    subgraph KEYRING["OS keyring, service unifs"]
+        VK["&lt;vault-id&gt;/keys<br/>CBOR key lists"]
+        OA["&lt;vault-id&gt;/oauth/&lt;account-id&gt;<br/>CredentialBlob"]
+    end
+    DB -->|"selects the slots"| KEYRING
+    APP -->|"store, load, delete"| KEYRING
+```
+
 ### Profile differences
 
-| Aspect | Cloud profile | Dev local profile |
+| Aspect | Cloud profile | Dev local provider build |
 | --- | --- | --- |
-| Data directory name | `unifs` (`Unifs` on macOS) | `unifs-dev` (`UnifsDev` on macOS) |
-| Config file | `<config root>/unifs/config.toml` (`Unifs` on macOS) | `<config root>/unifs-dev/config.toml` (`UnifsDev` on macOS) |
-| Selected by | absence of `dev-local-provider` | build feature `dev-local-provider`, refused in release builds |
+| Data and config directory | `unifs` (`Unifs` on macOS) | the same directory |
+| Selected by | absence of `dev-local-provider` | build feature `dev-local-provider` |
 | Provider | Google Drive | `provider-local` mock factory |
 | Database flavor | `Database::open`, `accounts.provider = 'gdrive'` | `Database::open_local`, `accounts.provider = 'local'` |
 | Database marker | `meta.schema_version = "3"` | `meta.schema_version = "local-2"` |
@@ -108,6 +119,25 @@ The key blob is written after vault creation, rebuild, password change and rotat
 ## SQLite schema
 
 The SQLite database is the [local projection](concepts/local-projection.md): queryable state derived from the vault, plus device-local operational rows.
+
+```mermaid
+flowchart LR
+    SNAP["snapshot + contiguous change records"]
+    subgraph PROJECTION["Projection, rebuilt"]
+        NODES["nodes"]
+        PARTS["parts"]
+        ACCOUNTS["accounts"]
+        NAMES["node_names"]
+    end
+    subgraph LOCAL["Local-only rows, kept on rebuild"]
+        JOURNAL["journal"]
+        RES["reservations"]
+        CR["command_results"]
+        ACK["recovery_ack"]
+        SYNC["sync_state"]
+    end
+    SNAP -->|"rebuild and replay"| PROJECTION
+```
 
 `db` opens the same file name in both profiles through [`Database`](api/db/struct.Database.html) and configures `PRAGMA foreign_keys = 1` and `journal_mode = WAL`. The cloud flavor migrates through `SCHEMA_V1`, `SCHEMA_V2` (`command_results`) and `SCHEMA_V3` (`recovery_ack`); the local flavor executes `crates/db/src/local_schema.sql` once and then adds `recovery_ack` to older files. Both set `PRAGMA user_version = 3`.
 
@@ -256,6 +286,23 @@ The core reaches every account through one [provider abstraction](concepts/provi
 
 In the cloud profile, each account has one managed root folder named `Unifs`; inside it, `Data`, `Vault` and `Recovery`. Google Drive names come from [`FolderNames`](api/provider_gdrive/struct.FolderNames.html) and [`GDriveConfig`](api/provider_gdrive/struct.GDriveConfig.html) installs the defaults; no `config.toml` key changes them. Folders are created on demand by `ensure_location` for a [`LocationKind`](api/provider_api/enum.LocationKind.html) and resolved by name on every start; folder ids are cached in memory only and are not persisted.
 
+```mermaid
+flowchart TB
+    ROOT["Unifs/"]
+    DATA["Data/<br/>flat file parts"]
+    VAULT["Vault/<br/>envelope, snapshots, change records"]
+    REC["Recovery/<br/>recovery copies"]
+    MASTER["Master account"]
+    BACKUP["Backup account"]
+    ROOT --> DATA
+    ROOT --> VAULT
+    ROOT --> REC
+    MASTER -->|"writes"| VAULT
+    MASTER -->|"writes"| REC
+    BACKUP -.->|"mirror"| VAULT
+    BACKUP -.->|"mirror"| REC
+```
+
 | Location | Object kinds | Accounts where present |
 | --- | --- | --- |
 | `Unifs/Data` | File parts, named by 32 lowercase hex characters | Every account used for uploads; a folder can remain empty after its parts are migrated away. Placement may split a file across accounts |
@@ -264,7 +311,7 @@ In the cloud profile, each account has one managed root folder named `Unifs`; in
 
 A vault normally contains one envelope, one or more snapshots, zero or more change records above the newest snapshot, and up to five recovery copies. Object names are parsed by [`VaultObjectName`](api/vault/enum.VaultObjectName.html). File parts are flat: there is no per-file folder or file name in the provider, and the directory tree exists only in the vault. [Placement and splitting](concepts/placement.md) decides which account receives each part.
 
-The Master account is the only producer of new vault objects. After every commit, `app::backup::mirror` copies missing vault and recovery objects from the Master to the Backup account and deletes objects that the Master no longer has; a failure sets `backup_behind` but does not roll back the commit. A Master move copies the vault and recovery folders to the target account before roles change.
+The Master account is the only producer of new vault objects. After every commit, the backup maintenance in `app::backup` copies missing vault and recovery objects from the Master to the Backup account and deletes objects that the Master no longer has; a failure sets `backup_behind` but does not roll back the commit. A Master move copies the vault and recovery folders to the target account before roles change.
 
 No journals are stored in the cloud. A `Data` part is uploaded with the detected media MIME type and the name is random; a vault object is uploaded as `application/octet-stream`.
 
@@ -398,6 +445,19 @@ Access tokens are held in memory with an expiry and refreshed from the stored re
 
 Vault revision counts accepted metadata states and starts at 0 with the creation snapshot. Envelope revision counts envelope writes: creation writes revision 1, a password change or recovery unlock adds one, and a Vault Key rotation writes a dual-key envelope and then a single-key envelope, so it adds two.
 
+```mermaid
+flowchart LR
+    subgraph FIXED["Format versions"]
+        OBJ["object formats: 1<br/>vault, container, envelope, recovery"]
+        SCH["SQLite schema: 3"]
+        DEV["dev provider metadata: 2<br/>1 accepted"]
+    end
+    ER["envelope revision<br/>creation writes 1"] -->|"password change or<br/>recovery unlock"| P["+1"]
+    ER -->|"Vault Key rotation,<br/>dual then single envelope"| R["+2"]
+    VR["vault revision<br/>starts at 0 with the<br/>creation snapshot"]
+    KV["key version<br/>starts at 1"]
+```
+
 ## Invariants
 
 - The Master's `Unifs/Vault` objects are the only authoritative metadata. The Backup account holds a mirror, not a second writer.
@@ -411,6 +471,18 @@ Vault revision counts accepted metadata states and starts at 0 with the creation
 - A file's `encryption_mode` and `key_version` are fixed at creation. For an encrypted file the object header must match the node's file id; decryption uses the key derived from the node's key version, but the header key version is not compared with it. A plain file has no header.
 - The vault's `storage_config.encryption_default` governs the default mode for new files; `config.toml` supplies the container segment size used for new containers and range calculations.
 - `recovery_ack` becomes 0 before the first destructive step of creation or rotation and 1 only after the displayed recovery set is confirmed; a missing row means unacknowledged.
+
+```mermaid
+flowchart TB
+    M["Master Unifs/Vault<br/>authoritative"]
+    B["Backup account<br/>mirror only"]
+    P["SQLite projection<br/>derived"]
+    L["Local-only state<br/>device id, journals, tokens,<br/>reservations, command ids,<br/>thumbnails, recovery_ack,<br/>keyring mapping"]
+    M -->|"snapshot + contiguous records"| P
+    M -.->|"mirror"| B
+    L -.->|"cannot be rebuilt from the cloud"| P
+    P --> C["cross-checked<br/>revision equals name and binding,<br/>base_revision lower, parts contiguous,<br/>one master, one root"]
+```
 
 ## Limitations
 
@@ -428,3 +500,14 @@ Vault revision counts accepted metadata states and starts at 0 with the creation
 - No scheduled file integrity scan exists. A changed or deleted provider object is noticed when the file is used, and it is flagged rather than repaired.
 - The SQLite schema enforces only metadata structure, not content: `parts` rows can refer to objects that no longer exist, and thumbnail bytes have no checksum.
 - The dev provider stores its encryption key beside the objects at `<data>/local-provider/object.key`; deleting or losing that file makes every dev object unreadable, and the whole directory is disposable test data.
+
+```mermaid
+flowchart LR
+    L["Known limits"]
+    L --> D["Durability<br/>parts on one account; metadata via Backup"]
+    L --> K["Leakage<br/>sizes, timing, MIME; plain files readable"]
+    L --> H["History<br/>compaction bounds it; no download resume"]
+    L --> T["Thumbnails<br/>inline in records; stale cache files"]
+    L --> V["Verification<br/>no scheduled scan; schema checks structure only"]
+    L --> DV["Dev provider<br/>key stored beside objects"]
+```

@@ -4,12 +4,31 @@
 
 `support` holds the small cross-cutting pieces the engine crates share: the `Clock` and `Rng` ports, the `ErrorKindOf` bridge, retry and backoff decisions, and the validated `AppConfig`. It does not implement system time, entropy, file loading, sleeping or persistence. The system clock and entropy source are supplied by `app`; `testkit` supplies a manual clock.
 
+```mermaid
+flowchart TD
+    S["support"] --> P["ports: Clock, Rng"]
+    S --> B["bridge: ErrorKindOf"]
+    S --> R["retry: decision, backoff, jitter"]
+    S --> C["config: AppConfig, build_config"]
+    P --> P1["no production impl: app and testkit supply them"]
+    R --> R1["pure decision; RNG only for jitter"]
+    C --> C1["validated once, private fields"]
+```
+
 ## Position in the workspace
 
 - Depends on [`types`](types.md) for `Timestamp`, `ValidateShape`, `ErrorKind` and `Error`. No other workspace dependency.
 - Direct dependents: [`app`](app.md), [`credstore`](credstore.md), [`crypto`](crypto.md), [`db`](db.md), [`oauth-kit`](oauth-kit.md), [`provider-api`](provider-api.md), [`provider-gdrive`](provider-gdrive.md), [`provider-local`](provider-local.md), [`storage`](storage.md), [`sync`](sync.md), [`testkit`](testkit.md) and [`vault`](vault.md). [`daemon`](daemon.md) reaches it through `app`.
-- Not used by [`protocol`](protocol.md), [`vfs`](vfs.md), [`media`](media.md) or [`ui-nsh`](ui-nsh.md). The first three depend on `types` alone; `ui-nsh` depends on `ipc`, `protocol` and `types`.
+- Not used by [`ipc`](ipc.md), [`protocol`](protocol.md), [`vfs`](vfs.md), [`media`](media.md), [`ui-cli`](ui-cli.md) or [`ui-nsh`](ui-nsh.md). `protocol`, `vfs` and `media` depend on `types` alone, `ipc` adds `protocol`, and `ui-nsh` depends on `ipc`, `protocol` and `types`.
 - It exists so that injected time, injected randomness, retry policy and tunables have one definition instead of one per engine crate. It is part of the `ENGINE` list in `scripts/check-dependency-rules.sh` and must not depend on a provider implementation.
+
+```mermaid
+flowchart LR
+    S["support"]
+    S --> A["app"] --> D["daemon: indirect"]
+    S --> E["engine crates, providers and testkit"]
+    N["ipc, protocol, vfs, media, ui-cli, ui-nsh"] -.->|"no dependency"| S
+```
 
 <!-- dependency-graph -->
 
@@ -48,6 +67,48 @@ flowchart LR
 | `argon2_bounds` | [fn.argon2_bounds.html](../api/support/fn.argon2_bounds.html) | Returns the fixed Argon2 memory, iteration and parallelism bounds. |
 
 `FixedSeedRng`, `SteppedClock` and `FailingRng` are test helpers behind the `test-util` feature. Rustdoc does not contain a page for them; see `crates/support/src/test_util.rs`.
+
+```mermaid
+classDiagram
+    class Clock {
+        <<trait>>
+        +now()
+    }
+    class Rng {
+        <<trait>>
+        +fill_bytes()
+        +next_u64()
+    }
+    class ErrorKindOf {
+        <<trait>>
+        +kind() ErrorKind
+    }
+    class RetryPolicy {
+        +max_retries
+        +backoff_base
+        +backoff_cap
+    }
+    class RetryAction {
+        Retry
+        Wait
+        Fail
+        UserActionRequired
+    }
+    class AppConfig {
+        +defaults()
+        +getters
+    }
+    class Error {
+        +code()
+        +detail()
+        +context()
+        +stable_kind()
+    }
+    RetryPolicy --> RetryAction : retry_decision
+    AppConfig --> RetryPolicy : From
+    Clock ..> Error : invalid_timestamp
+    Rng ..> Error : entropy_unavailable
+```
 
 ## How it works
 
@@ -110,9 +171,19 @@ flowchart TD
 - **Configuration is a table.** Each key's name, type, default, bounds and setter sit in one `FieldSpec`. Adding a key means one table row plus one getter, not a new parser branch.
 - **Fields are private.** Outside the crate an `AppConfig` can only come from `defaults`, `build_config` or `Deserialize`. Each path applies the same bounds, so a value that escapes the crate is valid.
 - **Errors carry codes, not sentences.** `code` is stable and machine-facing; `context` carries the key path and numeric bounds when they help. Rendering belongs to the caller.
-- **Error kinds are a shared classification, not a shared error enum.** `ErrorKindOf` lets `crypto`, `db`, `storage`, `sync` and `provider-api` keep their own error types and still expose one `types::ErrorKind` for retry decisions.
+- **Error kinds are a shared classification, not a shared error enum.** `ErrorKindOf` lets `crypto`, `db`, `oauth-kit`, `provider-api`, `storage`, `sync` and `vault` keep their own error types and still expose one `types::ErrorKind` for retry decisions.
 - **Retry waits are explicit.** The policy returns `Wait` for a provider-supplied retry-after, which is distinct from a computed backoff. The caller decides whether it can sleep.
 - **Test utilities are feature-gated.** Deterministic RNG and stepped clock code is absent from release builds unless `test-util` is enabled.
+
+```mermaid
+flowchart LR
+    F["FieldSpec row: name, type, default, bounds, setter"] --> B["build_config"]
+    F --> G["one getter on AppConfig"]
+    B --> A["AppConfig: private fields"]
+    A --> D["Deserialize via AppConfigWire"]
+    D --> B
+    A --> V["a valid value escapes the crate"]
+```
 
 ## Errors
 
@@ -136,6 +207,19 @@ Callers:
 - Clock callers propagate `support.clock.invalid_timestamp`; `app` wraps it in `AppError::Support`.
 
 `support::Error` does not implement `ErrorKindOf`. Use `stable_kind()`. The trait is implemented for `types::Error`.
+
+```mermaid
+flowchart TD
+    E["support::Error"] --> CFG["support.config.*"]
+    E --> CLK["support.clock.invalid_timestamp"]
+    E --> RNG["support.rng.entropy_unavailable"]
+    CFG --> K1["UserActionRequired"]
+    CLK --> K2["Bug"]
+    RNG --> K2
+    CFG --> CX["ErrorContext: key path, bounds"]
+    K1 --> H["caller asks the user to fix config"]
+    K2 --> H2["caller propagates the failure"]
+```
 
 ## Configuration and features
 
@@ -174,6 +258,15 @@ Cross-key rule: `transport.backoff_base <= transport.backoff_cap`.
 
 `argon2_bounds` ignores its `&AppConfig` argument and returns the fixed bounds `(19456..=524288, 2..=10, 1..=16)`. These match the table above. There are no other tunable constants in this crate.
 
+```mermaid
+flowchart LR
+    K["19 config keys in FIELDS"] --> V["validated AppConfig"]
+    K --> R["cross-key rule: backoff_base &lt;= backoff_cap"]
+    F["--features test-util"] --> TU["test_util: SteppedClock, FixedSeedRng, FailingRng"]
+    F --> MT["support_micro_features target runs"]
+    D["default build"] --> X["no test_util module"]
+```
+
 ## Testing
 
 - `crates/support/src/unit_tests.rs` covers defaults through `build_config`, backoff growth, `Integrity` never retrying, config error kinds, and deserialization with a hand-written serde deserializer.
@@ -189,6 +282,15 @@ cargo nextest run -p support --features test-util
 ```
 
 Without `--features test-util`, the `support_micro_features` target is skipped because of `required-features` in `crates/support/Cargo.toml`.
+
+```mermaid
+flowchart LR
+    U["src/unit_tests.rs"] --> U1["defaults, backoff growth, Integrity never retries, config kinds, deserialize"]
+    R["tests/config_ranges.rs"] --> R1["valid / below / above per key + zero piece_size"]
+    P["tests/config_proptest.rs"] --> P1["overrides survive, unknown keys ignored, empty build equals defaults"]
+    G["tests/feature_gate.rs"] --> G1["probe crates: no feature, test_util absent, private fields"]
+    M["tests/support_micro_features.rs with test-util"] --> M1["clocks, RNG, retry, merging, argon2, threads, redaction"]
+```
 
 ## Gotchas
 
@@ -206,3 +308,12 @@ Without `--features test-util`, the `support_micro_features` target is skipped b
 - `Clock` requires `Send + Sync`; `Rng` does not. Random sources are passed as `&mut dyn Rng`, and generic code cannot move one across threads because the trait does not require `Send`.
 - `SteppedClock::now` returns the current value without advancing. Only `step_now` advances, and it advances after returning the current millisecond.
 - `support::Error` has `stable_kind()` but does not implement `ErrorKindOf`. Import the trait only for error types that implement it, such as `types::Error`.
+
+```mermaid
+flowchart LR
+    A["attempt is zero-based"] --> A1["max_retries = 5 retries attempts 0 through 4"]
+    B["Retry has delay_ms = 0"] --> B1["caller must jitter or retries immediately"]
+    C["Serialize is flat, Deserialize expects nested tables"] --> C1["round trip silently yields defaults"]
+    D["unknown keys are ignored"] --> D1["a typo leaves the default in place"]
+    E["defaults exist twice"] --> E1["a new key must update defaults and FIELDS"]
+```

@@ -2,11 +2,26 @@
 
 ## What it is
 
-A port is a trait that marks a boundary where the program touches something outside its own memory. Time, random bytes, local files, browser launch, credential storage, the provider network, the OAuth loopback listener, file dialogs, request identifiers and video frame decoding are all ports. A production adapter implements the trait in `app`, `daemon` or an adapter crate; a fake implements it in tests. The composition root (`daemon`) decides which implementation is used. SQLite persistence is the one boundary that is not a trait: `db::Database` is a concrete handle that `app` opens and passes to the flows.
+A port is a trait that marks a boundary where the program touches something outside its own memory. Time, random bytes, local files, browser launch, credential storage, the provider network, the OAuth loopback listener and video frame decoding are all ports. A production adapter implements the trait in `app`, `daemon` or an adapter crate; a fake implements it in tests. The composition root (`daemon`) decides which implementation is used. SQLite persistence is the one boundary that is not a trait: `db::Database` is a concrete handle that `app` opens and passes to the flows.
+
+```mermaid
+flowchart LR
+    CORE["core logic"] --> PORT["port trait"]
+    PORT --> PROD["production adapter in app, daemon or adapter crate"]
+    PORT --> FAKE["test fake"]
+```
 
 ## Why the project uses it
 
 Engine crates (`vault`, `crypto`, `storage`, `sync`, `db`, `vfs`, `media`) must stay pure, because their decisions are tested without a network, a clock or a user. The dependency rules also stop engine crates from depending on a provider implementation. A trait boundary is the only way to satisfy both rules. It also makes tests deterministic: the same code that runs against Google Drive runs against an in-memory factory with a manual clock and a fixed RNG.
+
+```mermaid
+flowchart LR
+    ENGINE["engine crates"] -->|"depend on"| TRAIT["support, provider-api and storage traits"]
+    TRAIT --> APPAD["adapters in app"]
+    APPAD --> PROVIDER["provider implementation"]
+    ENGINE -.->|"must not depend on"| PROVIDER
+```
 
 ## How it works in Unifs
 
@@ -26,9 +41,31 @@ Engine crates (`vault`, `crypto`, `storage`, `sync`, `db`, `vfs`, `media`) must 
 
 `storage` re-exports `support::Clock` and `support::Rng`, so engines can name both without a second definition. The storage crate also takes non-time ports as arguments: `Providers` maps an `AccountId` to a `&dyn StorageProvider`, `CommitSink` receives committed changes, `JournalStore` and `ReservationStore` persist operation state, and `RetryControl` is called before a retry.
 
+```mermaid
+flowchart LR
+    subgraph TIME["time and entropy"]
+        CLOCK[Clock]
+        RNG[Rng]
+    end
+    subgraph LOCALIO["local I/O"]
+        FILES[LocalFiles]
+        BROWSER[Browser]
+        CREDS[CredStore]
+    end
+    subgraph NET["network"]
+        FACTORY[ProviderFactory]
+        PROVIDER[StorageProvider]
+        AUTH[AuthHost]
+        LOOP[LoopbackPort]
+    end
+    subgraph MEDIA["media"]
+        DECODER[VideoFrameDecoder]
+    end
+```
+
 ### Startup wiring
 
-`daemon` supplies every production port and serves the resulting handle over IPC.
+`daemon` selects the provider and the persistence paths, lets the builder fill every other port with its system adapter, and serves the resulting handle over IPC.
 
 ```mermaid
 flowchart LR
@@ -51,15 +88,43 @@ flowchart LR
 
 `ui-cli` and `ui-nsh` connect over IPC. They submit `Command` values and poll request events. The CLI prints progress and results; the desktop client renders screens from the same protocol. Integration tests may stand up an in-process daemon instead of a socket.
 
+```mermaid
+flowchart LR
+    CLI[ui-cli] --> IPC[IPC CoreHandle]
+    NSH[ui-nsh] --> IPC
+    IPC --> DAEMON[daemon app]
+    TESTS["integration tests"] --> INPROC["in-process daemon"]
+```
+
 ### Retry and cancellation
 
 Retry policy is a value: `RetryPolicy::from(&AppConfig)` copies three configuration keys. `retry_decision` maps an error kind and attempt to `Retry`, `Wait`, `Fail` or `UserActionRequired` without I/O. `jittered_delay` takes the RNG explicitly, so a caller can test the policy without entropy and can report an entropy failure where it occurs.
 
 Cancellation is one shared `CancelFlag`, an atomic boolean. Providers receive it in `list_page`, `send_piece` and `read_chunk`. The app exposes the same flag through `AuthHost::cancel_flag`. `CancelRetry::before_retry` checks it before another attempt and returns a cancelled error instead of continuing.
 
+```mermaid
+flowchart LR
+    P["RetryPolicy from AppConfig"] --> RD["retry_decision: Retry, Wait, Fail, UserActionRequired"]
+    RD --> JD["jittered_delay with Rng"]
+    CF["CancelFlag"] --> PROV["list_page, send_piece, read_chunk"]
+    CF --> AH["AuthHost::cancel_flag"]
+    CF --> CR["CancelRetry::before_retry"]
+```
+
 ### Frame decoding
 
 Video thumbnails are the only media path with a port. `app::files::upload_files` probes the file, and when the probe reports a video and a decoder is present, it calls `VideoFrameDecoder::decode_frame`, wraps the RGB bytes in `media::RgbFrame`, and renders the thumbnail through the media crate. Image thumbnails do not need a decoder and are rendered in-process. A missing decoder is not an error; the upload continues without a video thumbnail.
+
+```mermaid
+flowchart LR
+    F["uploaded video"] --> PROBE["probe"]
+    PROBE --> DEC{"decoder present?"}
+    DEC -- yes --> DF["decode_frame"]
+    DF --> RGB["media::RgbFrame"]
+    RGB --> THUMB["thumbnail"]
+    DEC -- no --> SKIP["upload continues without a video thumbnail"]
+    IMG["image"] --> THUMB
+```
 
 ## Where it lives in the code
 
@@ -81,6 +146,38 @@ Video thumbnails are the only media path with a port. `app::files::upload_files`
 
 Key rustdoc entries: [support::Clock](../api/support/trait.Clock.html), [support::Rng](../api/support/trait.Rng.html), [retry_decision](../api/support/fn.retry_decision.html), [LocalFiles](../api/app/trait.LocalFiles.html), [Browser](../api/app/trait.Browser.html), [VideoFrameDecoder](../api/app/trait.VideoFrameDecoder.html), [UnifsAppBuilder](../api/app/struct.UnifsAppBuilder.html), [AuthHost](../api/provider_api/trait.AuthHost.html), [CancelFlag](../api/provider_api/struct.CancelFlag.html), [ProviderFactory](../api/provider_api/trait.ProviderFactory.html), [StorageProvider](../api/provider_api/trait.StorageProvider.html), [CommitSink](../api/storage/trait.CommitSink.html), [JournalStore](../api/storage/trait.JournalStore.html), [GDriveFactory](../api/provider_gdrive/struct.GDriveFactory.html), [ManualClock](../api/testkit/struct.ManualClock.html), [CredStore](../api/credstore/trait.CredStore.html), [LoopbackPort](../api/oauth_kit/trait.LoopbackPort.html).
 
+```mermaid
+flowchart TB
+    subgraph SUPPORT["support"]
+        CLOCK["clock.rs, rng.rs, retry.rs"]
+        TESTUTIL["test_util.rs behind test-util"]
+    end
+    subgraph APP["app"]
+        PORTS["ports.rs: LocalFiles, Browser, VideoFrameDecoder"]
+        BUILDER["builder: default wiring"]
+        AUTH["accounts: AuthHost"]
+        ADAPT["storage_adapters: journal, reservation, commit"]
+    end
+    subgraph EXTERNAL["external crates"]
+        PROV["provider-api: traits and CancelFlag"]
+        OAUTH["oauth-kit: launcher, loopback"]
+        CRED["credstore: store"]
+        GDRIVE["provider-gdrive: factory"]
+    end
+    DAEMON["daemon: composition root"]
+    TESTKIT["testkit and provider-local fakes"]
+    DAEMON --> BUILDER
+    BUILDER --> PORTS
+    BUILDER --> CLOCK
+    BUILDER --> GDRIVE
+    BUILDER --> CRED
+    AUTH --> PROV
+    OAUTH --> AUTH
+    PORTS --> ADAPT
+    TESTKIT --> BUILDER
+    TESTUTIL --> CLOCK
+```
+
 ## Rules and invariants
 
 - Outside the adapters and the composition root, production code reaches the operating system only through the listed ports. Persistence is the exception: `db::Database` owns a SQLite connection.
@@ -93,6 +190,17 @@ Key rustdoc entries: [support::Clock](../api/support/trait.Clock.html), [support
 - A zero command, query or event capacity is an error (`app.config.bus`), not a silent default.
 - Clients cannot construct an app port and cannot reach the core except through IPC `CoreHandle`.
 
+```mermaid
+flowchart TD
+    R["port rule"] --> OS["production code reaches the OS only through ports"]
+    OS --> EXC["exception: db::Database owns SQLite"]
+    R --> INJECT["injected port wins, the builder fills only None"]
+    R --> PURE["decision functions take values, randomness is a parameter"]
+    R --> SHARED["one shared clock, one CancelFlag"]
+    R --> SECRET["secrets cross as SecretBytes or SecretString"]
+    R --> CLIENT["clients cannot construct a port, only IPC"]
+```
+
 ## Limitations and trade-offs
 
 - The production binary does not inject a `VideoFrameDecoder`. `UnifsAppBuilder` defaults it to `None` and `daemon` never calls `with_video_decoder`, so video uploads get no thumbnail until a decoder is wired.
@@ -101,7 +209,20 @@ Key rustdoc entries: [support::Clock](../api/support/trait.Clock.html), [support
 - `app::Browser` reports only success or failure. It cannot wait for the user to finish consent; the loopback listener does that.
 - `LocalFiles` models whole-file and stream access, size, rename and remove. It has no permissions, ownership, fsync or atomic-replace operation. `SystemFiles::remove` treats a missing file as success.
 - `AppRng` serializes every random draw behind a mutex. This keeps one RNG instance across threads and gives up parallel entropy drawing.
-- Outside Linux, macOS and Windows the default credential store is in memory, so stored credentials do not survive a restart.
-- The app's `RetryControl` implementation ignores the delay argument (`crates/app/src/storage_adapters/mod.rs:51-56`). Retry loops call `plan_retry` and continue immediately, so the computed backoff does not pace retries in the core today.
-- `.with_rng(...)` feeds the app's `AppRng` but not a `GDriveFactory` that the builder constructs itself. That factory is created with `Box::new(SystemRng)` (`crates/app/src/builder/mod.rs:185-190`), so the injected RNG does not reach provider flow material on that path. Tests that need control there inject the whole factory.
+- The OS keyring store exists only on Linux and macOS with the `os-keyring` feature. Without it, the only credential store is `MemoryCredStore`, so stored credentials do not survive a restart. Windows builds are rejected by `compile_error!` in `crates/support/src/lib.rs`.
+- The app's `RetryControl` implementation (`CancelRetry` in `crates/app/src/storage_adapters/mod.rs`) checks cancellation and ignores the delay argument. Retry loops call `plan_retry` and continue immediately, so the computed backoff does not pace retries in the core today.
+- `.with_rng(...)` feeds the app's `AppRng` but not a `GDriveFactory` that the builder constructs itself. That factory is created with `Box::new(SystemRng)`, so the injected RNG does not reach provider flow material on that path. Tests that need control there inject the whole factory.
 - Adapters and the composition root are the deliberate exceptions to the no-direct-I/O rule: `crates/app/src/config_file.rs` reads the config file with `std::fs`, `bootstrap_daemon` creates the data directory before the app exists, and the local provider persists its state with direct filesystem I/O.
+
+```mermaid
+flowchart LR
+    P["ports"] --> L1["no VideoFrameDecoder wired in daemon"]
+    P --> L2["network is provider calls, no separate HTTP port"]
+    P --> L3["loopback needs a multi-thread tokio runtime"]
+    P --> L4["Browser reports only success or failure"]
+    P --> L5["LocalFiles has no permissions, fsync or atomic replace"]
+    P --> L6["AppRng serializes draws behind a mutex"]
+    P --> L7["keyring only on Linux and macOS with os-keyring"]
+    P --> L8["CancelRetry ignores the delay, backoff does not pace retries"]
+    P --> L9["with_rng does not reach the builder-made GDriveFactory"]
+```

@@ -4,15 +4,25 @@ Delete removes one item and everything below it from the vault tree, deletes the
 
 ## Trigger
 
-On the Drive page, selecting a row enables **Delete**. With no selection the button is disabled.
+On the Drive page, each entry's row menu offers **Delete** (`FileRowAction::Delete` in `crates/ui-nsh/src/components/file_browser/entry_list.rs`). There is no separate selection-based Delete button.
 
-Pressing it opens a confirmation dialog titled `Delete "<name>"?`. The description names the item kind and warns that the delete is permanent. Confirm is the danger-styled **Delete** button; it submits `Command::Delete { node_id }` with a new `RequestId`.
+Choosing it opens a confirmation dialog titled `Delete “<name>”?` with the description `This removes the item from the vault.` (`dialogs::delete_dialog` in `crates/ui-nsh/src/components/file_browser/dialogs.rs`). Confirm is the danger-styled **Delete** button; it submits `Command::Delete { node_id }` with a new `RequestId`.
 
 The command carries only the node id, so the affected set is whatever sits under that node in the current tree. Deleting a folder deletes its whole subtree.
 
-Delete is a mutation. The operation registry records its request id, so a repeated id returns the cached terminal event. The core broadcasts `GlobalEvent::SyncStateChanged` before and after the command, and the window adds a `Delete` row to the activity list.
+Delete is a mutation. The operation registry records its request id, so a repeated id returns the cached terminal event. The core broadcasts `GlobalEvent::SyncStateChanged` before and after the command.
 
 Any core client can submit the same command.
+
+```mermaid
+flowchart TD
+    A["Drive row menu: Delete"] --> B["Confirmation dialog with the item name"]
+    B -->|"Cancel"| C["Nothing submitted"]
+    B -->|"Confirm Delete"| D["Command::Delete with node_id"]
+    D --> E["New RequestId; mutation recorded"]
+    E --> F["SyncStateChanged before and after"]
+    F --> G["Subtree under node_id in the current tree"]
+```
 
 ## Steps
 
@@ -26,7 +36,7 @@ Any core client can submit the same command.
 
 5. **app → vault → provider-api → db.** When the list is not empty, `commit_ops` seals it into one change record at the next vault revision, uploads it to the Master account's vault location, resolves the revision race and applies it. The projection then holds the files as `Deleting`, and queries hide `Deleting` rows.
 
-6. **app → storage.** For each affected file that has part rows, the flow calls `delete_objects` with a `DeleteRequest`: the file id, one `DeletePartLocation` per part, and the configured retry policy. The operation id is derived from the node id and the request id, which delete sets to the same UUID. Every delete therefore collapses to one operation id, and all files in one command share a journal id.
+6. **app → storage.** For each affected file that has part rows, the flow calls `delete_objects` with a `DeleteRequest`: the file id, one `DeletePartLocation` per part, and the configured retry policy. The operation id is `operation_id(request_id, node_id, 3)`, which XORs the request-id bytes with the node-id bytes and a tag, so every file in one command gets its own journal id.
 
 7. **storage → provider-api (provider-gdrive).** `DeleteJournal` starts at `Planned`, moves to `MarkedDeleting`, then deletes every part object on the account that holds it. A `provider.delete.not_found` answer counts as success, so repeating a delete is safe. Other errors are retried by kind (`Transient`, `RateLimited`, and a quota error with a known delay) and then returned.
 
@@ -36,20 +46,30 @@ Any core client can submit the same command.
 
 10. **app → db.** `finish_delete` moves each successful journal from `NodeRemoved` to `Done`. The database adapter marks the row applied only at `Done`.
 
-11. **app → protocol → ui-nsh.** `CommandResult::Deleted { node_id }` clears any incomplete-delete banner, and the window reloads the current folder or search.
+11. **app → protocol → ui-nsh.** `CommandResult::Deleted { node_id }` closes the confirmation and the window reloads the current folder or search.
 
 Both commits end with `after_commit`. It mirrors vault objects to the Backup account, where a failure only sets an internal flag, and then runs compaction, where a failure is logged. Compaction can write a snapshot and remove the change record, which forces a device that has not yet applied that revision to rebuild.
 
 A file with no parts, for example a node whose upload never finished, is skipped in steps 6 to 8 and removed by step 9 alone.
 
-The flow creates its own `CancelFlag` for storage retries and never cancels it. The window offers Cancel only for uploads and downloads.
+The flow creates its own `CancelFlag` for storage retries and never cancels it. The Operations page offers Cancel for any running operation, but delete does not watch the command flag; only upload and download pass it into their transfer loops.
+
+```mermaid
+flowchart TD
+    A["Delete node_id"] --> B["delete_subtree: post-order affected list"]
+    B --> C["Commit 1: NodeUpdated Deleting for files"]
+    C --> D["delete_objects per file: Planned, MarkedDeleting, PartsDeleted"]
+    D --> E["Commit 2: NodeDeleted for all nodes in post-order"]
+    E --> F["finish_delete: NodeRemoved to Done"]
+    F --> G["Deleted"]
+```
 
 ### Delete journal
 
 | State | Set after | Projection at that moment |
 | --- | --- | --- |
 | `Planned` | The journal row is written, before the first provider call. | The file is `Deleting`. |
-| `MarkedDeleting` | The `Deleting` commit has landed; each part is about to be deleted. | The file is `Deleting`. |
+| `MarkedDeleting` | The `Marked` event was applied; each part is about to be deleted. | The file is `Deleting`. |
 | `PartsDeleted` | Every part object is gone. | The file is `Deleting`. |
 | `NodeRemoved` | The captured `DeleteRemoved` change; no projection write. | The file is `Deleting`. |
 | `Done` | The removal commit has landed and `finish_delete` ran. | The node is gone. |
@@ -103,18 +123,30 @@ sequenceDiagram
 
 | Failure | What is kept or rolled back | What the user sees |
 | --- | --- | --- |
-| Vault locked (`app.vault.locked`) | Nothing changed. | The window does not offer Delete while locked; a direct client gets "Unlock the vault first." |
+| Vault locked (`app.vault.locked`) | Nothing changed. | The window does not offer Delete while locked; a direct client gets "Unlock the vault to continue." |
 | Node missing or it is the root (`vfs.node.not_found`, `vfs.node.root_protected`) | Nothing changed. | The vault-tree message; nothing is deleted. |
-| `Deleting` commit fails (`app.sync.paused`, `app.sync.rebase_conflict`, `app.sync.stale_key`, or a vault, provider or database code) | No marker is written and no provider object is touched. The file stays `Complete`. | The error alert and **Retry**; the row is still listed after **Retry**. A rebase conflict means another device changed the same nodes, and the pending operations are discarded. |
+| `Deleting` commit fails (`app.sync.paused`, `app.sync.rebase_conflict`, `app.sync.stale_key`, or a vault, provider or database code) | No marker is written and no provider object is touched. The file stays `Complete`. | The error notice; the row is still listed. A rebase conflict means another device changed the same nodes, and the pending operations are discarded. |
 | A foreign change touches any node in the subtree | The winner is applied first, then the local operations are rebased. Any local operation on a node the winner touched conflicts (`SameNode`), including a node the winner deleted; `NodeMissing` applies only when the node is absent from both the winner touch set and the local tree. | `app.sync.rebase_conflict`; the row is still listed. Repeat the delete on the current state. |
-| Provider delete fails (`provider.transient`, `provider.rate_limited`, `provider.auth.expired`, `provider.daily_limit`) | Earlier files in the same command keep their journals at `NodeRemoved` or `MarkedDeleting`; later files are not attempted. All files in the subtree stay `Deleting` and the removal commit never runs. | The provider message, **Retry**, and the banner `Deleting {name} may be incomplete. Refresh before retrying.` After a reload the rows are gone from the listing, because queries hide `Deleting` nodes. |
-| A part's account has no provider, for example a disconnected account (`storage.provider.missing`) | Same as a provider failure. | The storage message and the same banner. |
-| Removal commit fails after the provider objects are gone | The objects stay deleted; the nodes stay `Deleting`; the journals stay at `NodeRemoved`. | The error alert and the banner. A repeat of the delete finds the nodes still in the tree and deletes again. The pending journals are finished only by `UnifsApp::recover_interrupted`, which the window does not call. |
-| `finish_delete` fails (`db.*`, `storage.journal.store`) | The removal record is already applied, so the node is gone from the projection, and the journal stays pending at `NodeRemoved`. | The database or storage message and the banner. A repeat with the same node id fails with `vfs.node.not_found`; the journal stays pending unless `UnifsApp::recover_interrupted` is run. |
+| Provider delete fails (`provider.transient`, `provider.rate_limited`, `provider.auth.expired`, `provider.daily_limit`) | Earlier files in the same command keep their journals at `NodeRemoved` or `MarkedDeleting`; later files are not attempted. All files in the subtree stay `Deleting` and the removal commit never runs. | The provider message in the Drive notice. After a reload the rows are gone from the listing, because queries hide `Deleting` nodes. |
+| A part's account has no provider, for example a disconnected account (`storage.provider.missing`) | Same as a provider failure. | The storage message. |
+| Removal commit fails after the provider objects are gone | The objects stay deleted; the nodes stay `Deleting`; the journals stay at `NodeRemoved`. | The error notice. A repeat of the delete finds the nodes still in the tree and deletes again. The pending journals are finished by `UnifsApp::recover_interrupted`, which runs at daemon startup. |
+| `finish_delete` fails (`db.*`, `storage.journal.store`) | The removal record is already applied, so the node is gone from the projection, and the journal stays pending at `NodeRemoved`. | The database or storage message. A repeat with the same node id fails with `vfs.node.not_found`; the journal stays pending unless `UnifsApp::recover_interrupted` is run. |
 | Backup mirror or compaction fails after a commit | The commit stands. Compaction failure is logged; mirror failure only sets `backup_behind`. | Nothing; the command succeeds. |
-| Cancel while running | The command-level flag is checked before execution only, and the delete retry loop uses its own flag. | No effect; there is no Cancel button for delete. A `CancelOperation` that arrives first fails the command with `app.operation.cancelled`, and nothing is changed. |
+| Cancel while running | The command-level flag is checked before execution only, and the delete retry loop uses its own flag. | A `CancelOperation` sent before the command starts fails it with `app.operation.cancelled` and nothing changes. One sent while it runs does not stop the delete, but the registry rewrites the terminal event to `app.operation.cancelled` because the operation is marked cancelled. |
 
-The banner text comes from the stale row list, or from the node id when the row is already gone. It stays until a later delete completes.
+The Drive notice shows the last error and stays until the next action.
+
+```mermaid
+flowchart TD
+    A["Delete failure"] --> B{"Stage"}
+    B -->|"locked, missing node or root"| C["Nothing changed"]
+    B -->|"Deleting commit"| D["No marker, no object touched; file stays Complete"]
+    B -->|"provider delete"| E["Files stay Deleting; removal commit never runs"]
+    B -->|"removal commit after objects are gone"| F["Nodes stay Deleting; journals at NodeRemoved"]
+    B -->|"finish_delete"| G["Node gone; journal pending at NodeRemoved"]
+    B -->|"backup mirror or compaction"| H["Commit stands; command succeeds"]
+    B -->|"cancel"| I["Checked before execution only; a running delete continues"]
+```
 
 ## Links
 
@@ -126,4 +158,4 @@ Related flow: [Sync poll and conflict](sync-poll-and-conflict.md) describes the 
 
 Rustdoc: [`Tree`](../api/vfs/tree/struct.Tree.html), [`DeletedSubtree`](../api/vfs/struct.DeletedSubtree.html), [`delete_objects`](../api/storage/delete/fn.delete_objects.html), [`DeleteJournal`](../api/storage/journal/delete/struct.DeleteJournal.html), [`DeleteState`](../api/storage/journal/delete/enum.DeleteState.html), [`DeleteEvent`](../api/storage/journal/delete/enum.DeleteEvent.html), [`finish_delete`](../api/storage/delete/fn.finish_delete.html), [`resume_delete`](../api/storage/delete/fn.resume_delete.html), [`DeleteRequest`](../api/storage/delete/struct.DeleteRequest.html), [`VaultState`](../api/vault/state/struct.VaultState.html), [`Command`](../api/protocol/enum.Command.html), [`CommandResult`](../api/protocol/enum.CommandResult.html), [`AppError`](../api/app/enum.AppError.html), [`RecoveryReport`](../api/app/struct.RecoveryReport.html).
 
-Tests: `crates/vfs/tests/delete.rs` pins the post-order list and the root and missing-node errors. `crates/storage/tests/journal.rs` and `crates/storage/tests/pipeline.rs` cover the delete state machine. `crates/app/tests/core_bus/file_transfers.rs` covers a full upload, download and delete. `crates/app/tests/core_bus/restart_recovery.rs` fails a provider delete and resumes it after a restart. `crates/ui-nsh/src/components/file_browser.rs` covers the confirmation dialog and the incomplete-delete banner.
+Tests: `crates/vfs/tests/delete.rs` pins the post-order list and the root and missing-node errors. `crates/storage/tests/journal.rs` and `crates/storage/tests/pipeline.rs` cover the delete state machine. `crates/app/tests/core_bus/file_transfers.rs` covers a full upload, download and delete. `crates/app/tests/core_bus/restart_recovery.rs` fails a provider delete and resumes it after a restart. The confirmation dialog is `delete_dialog` in `crates/ui-nsh/src/components/file_browser/dialogs.rs`.
