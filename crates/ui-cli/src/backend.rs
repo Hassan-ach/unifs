@@ -236,6 +236,16 @@ pub fn wait_for_command_terminal(
     None
 }
 
+pub fn wait_for_command_terminal_until_done(handle: &CommandHandle) -> Option<RequestEvent> {
+    loop {
+        match handle.event_receiver().recv_blocking() {
+            Ok(event) if event.is_terminal() => return Some(event),
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+    }
+}
+
 pub fn wait_for_query_result(handle: &QueryHandle, timeout: Duration) -> Option<QueryResult> {
     let start = std::time::Instant::now();
     while start.elapsed() < timeout {

@@ -23,8 +23,20 @@ pub(crate) async fn execute(
     }
     match command {
         Command::ConnectAccount { provider, reconnect_account_id } => {
+            let context = {
+                let guard = state.lock().await;
+                accounts::connect_guard(&guard, *provider, *reconnect_account_id)?
+            };
+            let auth = accounts::authorize(&context, cancel.clone()).await?;
             let mut guard = state.lock().await;
-            accounts::connect(&mut guard, *provider, *reconnect_account_id, cancel.clone()).await
+            accounts::connect_finish(
+                &mut guard,
+                *provider,
+                *reconnect_account_id,
+                auth,
+                cancel.clone(),
+            )
+            .await
         }
         Command::DisconnectAccount { account_id } => {
             let mut guard = state.lock().await;

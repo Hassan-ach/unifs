@@ -5,36 +5,23 @@ use protocol::{CommandHandle, Query, QueryHandle, QueryReply, QueryResult, Reque
 use super::errors::user_facing_error;
 use crate::services::daemon::DaemonClient;
 
-const IPC_POLL_INTERVAL: Duration = Duration::from_millis(10);
-const IPC_TIMEOUT: Duration = Duration::from_secs(120);
+const QUERY_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub async fn await_terminal_command(handle: &CommandHandle) -> Result<RequestEvent, String> {
-    let deadline = tokio::time::Instant::now() + IPC_TIMEOUT;
     loop {
-        match handle.try_next_event() {
-            Ok(Some(event)) if event.is_terminal() => return Ok(event),
-            Ok(Some(_)) | Ok(None) => {}
+        match handle.event_receiver().recv().await {
+            Ok(event) if event.is_terminal() => return Ok(event),
+            Ok(_) => {}
             Err(_) => return Err("command event stream closed".to_owned()),
         }
-        if tokio::time::Instant::now() >= deadline {
-            return Err("Timed out waiting for the daemon to finish this action.".to_owned());
-        }
-        tokio::time::sleep(IPC_POLL_INTERVAL).await;
     }
 }
 
 async fn await_query_reply(handle: &QueryHandle) -> Result<QueryReply, String> {
-    let deadline = tokio::time::Instant::now() + IPC_TIMEOUT;
-    loop {
-        match handle.try_receive() {
-            Ok(Some(reply)) => return Ok(reply),
-            Ok(None) => {}
-            Err(_) => return Err("query reply channel closed".to_owned()),
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return Err("Timed out waiting for a daemon reply.".to_owned());
-        }
-        tokio::time::sleep(IPC_POLL_INTERVAL).await;
+    match tokio::time::timeout(QUERY_TIMEOUT, handle.reply_receiver().recv()).await {
+        Ok(Ok(reply)) => Ok(reply),
+        Ok(Err(_)) => Err("query reply channel closed".to_owned()),
+        Err(_) => Err("Timed out waiting for a daemon reply.".to_owned()),
     }
 }
 
