@@ -1,18 +1,6 @@
 # Security
 
-Prefix `SEC`. 6 entries: 1 critical, 1 high, 3 medium, 1 low.
-
----
-
-### SEC-01 · CRITICAL · fixed · E2
-**Secrets are silently replaced by the literal `"[secret]"` on the IPC wire**
-
-- **Where:** `crates/protocol/src/secret.rs:47-54` (serializer), `crates/ipc/src/client.rs:186`, `crates/ipc/src/browser_client.rs:190` (serialize), `crates/ipc/src/connection/client.rs:94-111` (deserialize + dispatch), `crates/app/src/commands.rs:33-35` (consumption)
-- **Evidence:** `SecretString` always serializes as `"[secret]"`, and the UI talks to the daemon only through serde-encoded WebSocket frames. Every secret-bearing command (`CreateVault`, `UnlockVault`, `UnlockWithRecoveryKey`, `ChangePassword`, `RegenerateRecoveryKeys`, `RotateVaultKey`) reaches the daemon with the placeholder; the daemon then runs e.g. `vault_flow::unlock(state, b"[secret]")`. The protocol test `crates/protocol/tests/secret_string.rs:70` asserts `restored.expose_secret() == "[secret]"`. `docs/src/crates/protocol.md:222` says the live bus passes values by move and warns not to add a byte-level hop for secret-bearing messages, but `crates/ui-nsh/src/services/daemon.rs:92-105` and `crates/ui-cli/src/commands/mod.rs:82-92` do exactly that byte-level hop. `Command::contains_secret` (`crates/protocol/src/command.rs:59-61`) exists but is only used in protocol tests (`crates/protocol/tests/command_messages.rs:144,182`).
-- **Impact:** a vault created through the daemon or CLI is effectively sealed with a publicly known placeholder password; a vault created in-process can never be unlocked through the daemon.
-- **Verify:** round-trip `Command::UnlockVault` through the WebSocket envelope and assert the daemon receives the real password. Today it receives `"[secret]"` (covered indirectly by the existing test at `crates/protocol/tests/secret_string.rs:70`).
-- **Fix:** either reject `contains_secret()` commands at the IPC boundary with an explicit error and route password entry to the daemon side (TTY/agent prompt), or carry the secret in a dedicated wire type that serializes the value but is excluded from logs and `Debug`. Silent substitution is the worst of the three options.
-- **Fix applied:** `SecretString` now serializes its value (`crates/protocol/src/secret.rs:47-54`); `Debug`/`Display` still redact. The protocol tests were inverted to assert the value survives the wire while formatting never shows it, and the docs gotchas were rewritten. Verified by `secret_value_survives_serialization_for_the_ipc_wire` (failed before the fix with `left: "[secret]"`).
+Prefix `SEC`. 4 entries: 1 high, 2 medium, 1 low.
 
 ---
 
@@ -35,17 +23,6 @@ Prefix `SEC`. 6 entries: 1 critical, 1 high, 3 medium, 1 low.
 - **Evidence:** `create_dir_all(data_dir)` and the SQLite file and thumbnail cache inherit umask (typically `0755`/`0644`). The cache contains decrypted inline thumbnails of user media and the DB contains vault metadata; on multi-user machines any local user can read them. The IPC socket is correctly `0600`, so file permissions are inconsistent with the project's own threat model.
 - **Verify:** integration test that bootstraps a data dir and asserts Unix mode `0o700` for directories and `0o600` for files; today `stat -c %a` reports the umask defaults.
 - **Fix:** create with `DirBuilderExt::mode(0o700)` / `OpenOptionsExt::mode(0o600)` (or `chmod` after creation on Unix).
-
----
-
-### SEC-04 · MEDIUM · fixed · E2
-**WebSocket message size limit is enforced only after 64 MiB is buffered**
-
-- **Where:** `crates/ipc/src/connection/client.rs:19,73`, `crates/ipc/src/server.rs:89`, `crates/ipc/src/tcp_server.rs:68`, `crates/ipc/src/client.rs:54,69`
-- **Evidence:** the app-level check (`MAX_MESSAGE_SIZE`, 1 MiB) runs on the parsed text, but servers and clients accept with tungstenite defaults (`max_message_size = 64 MiB`, `max_frame_size = 16 MiB`). With `max_connections = 64` (`crates/daemon/src/main.rs:54,64`) a misbehaving or hostile client can force multiple GiB of buffering before any app check runs.
-- **Verify:** send a 2 MiB frame to the socket and observe it is buffered and only then rejected by the app check.
-- **Fix:** `accept_async_with_config` / `client_async_with_config` with `max_message_size = 1 MiB` and `max_frame_size = 1 MiB`.
-- **Fix applied:** shared `websocket_config()` in `crates/ipc/src/connection/mod.rs` caps both at `MAX_MESSAGE_SIZE` and is used by both servers and both client connect paths. `cargo test -p ipc` passes.
 
 ---
 

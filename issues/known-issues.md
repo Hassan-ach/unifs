@@ -58,16 +58,6 @@ Prefix `KNOWN`. Mirror of the entries in [`KNOWN_ISSUES.md`](../KNOWN_ISSUES.md)
 
 ---
 
-### KNOWN-06 · LOW · **stale** · E1
-**Event poller busy-waits at 50 ms intervals** (`KNOWN_ISSUES.md` #19, now removed)
-
-- **Where:** `crates/ipc/src/connection/client.rs` (entry said `:53-54`)
-- **Evidence:** the poller now awaits `event_receiver.next()`; commit `507a95d` ("wake-on-event poller") replaced the sleep-based loop. There is no `sleep` in `crates/ipc/src` at all.
-- **Verify:** `rg -n 'sleep' crates/ipc/src` → no matches (run on 2026-12-17).
-- **Fix applied:** the entry was deleted from `KNOWN_ISSUES.md`. The remaining polling is UI-side and is tracked separately (PERF-12, IPC-03). The *new* poller bug (exit on `Full`) was IPC-04 and is fixed.
-
----
-
 ### KNOWN-07 · LOW · known · E2
 **`ConnectionGuard::drop` spins up to 50 times under lock contention** (`KNOWN_ISSUES.md` #20)
 

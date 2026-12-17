@@ -67,7 +67,6 @@ These are described in `docs/` as known limitations but are not in `KNOWN_ISSUES
 
 | ID | Limitation | Where documented | Code | Disposition |
 |---|---|---|---|---|
-| BOOK-01 | Crash recovery is not automatic at startup | `docs/src/concepts/operation-journals.md:151` | `crates/app/src/builder/app.rs:30-33` | Overlaps DATA-02 (filed as open, including the permanent-wedge consequence) |
 | BOOK-02 | Retry delays are ignored by `CancelRetry` | `docs/src/concepts/transport.md:83` | `crates/storage/src/upload/pieces.rs:73`, `download/retry.rs:63` | Overlaps CQ-07 (decorative cancel flags) |
 | BOOK-03 | Storage rollback errors are swallowed | `docs/src/concepts/operation-journals.md:154` | `crates/storage/src/upload/pieces.rs:169-184` | Overlaps DATA-14; the journal-save error is not covered by the doc |
 | BOOK-04 | Removing the master account with parts stored on it is not allowed | `docs/src/flows/account-removal.md:121` | `crates/app/src/master_move.rs` | Likely accept |

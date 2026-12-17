@@ -13,16 +13,6 @@ Prefix `CQ`. Contracts, lint gaps, dead code and maintainability. The broad test
 
 ---
 
-### CQ-02 · LOW · fixed · E2
-**`ProviderTimestamp` `Ord` is inconsistent with derived `Eq`**
-
-- **Where:** `crates/types/src/time.rs:61-77`
-- **Evidence:** two values that parse to the same millis but differ in `original_string` compare `Equal` yet are not `Eq`, violating the `Ord` contract; they can collapse distinct entries in ordered collections.
-- **Fix:** tie-break on `original_string`.
-- **Fix applied:** `Ord` now ties on `original_string` when the parsed instants are equal (`crates/types/src/time.rs`). Verified by `provider_timestamp_order_agrees_with_equality`, which failed before the fix (`left: Equal, right: Equal` on a pair that is not `Eq`). `cargo test -p types` passes.
-
----
-
 ### CQ-03 · LOW · open · E2
 **Duplicated magic constants that can drift**
 

@@ -148,7 +148,7 @@ Key journals are not processed by `recover_interrupted`. They are resumed by exp
 
 ## Limitations and trade-offs
 
-- **Nothing calls recovery automatically.** `recover_interrupted` is a public method on `UnifsApp` (`crates/app/src/builder/app.rs:30`); `daemon` and `ui-nsh` never call it. After a crash the pending rows and orphan objects stay until a host runs the pass. Reservations are the exception: `CoreState::new` releases orphaned ones at startup.
+- **Recovery at startup is host-driven.** `recover_interrupted` is a public method on `UnifsApp` (`crates/app/src/builder/app.rs:30`); the daemon runs it at startup, while `ui-nsh` does not. After a crash the pending rows and orphan objects stay until a host runs the pass. Reservations are the exception: `CoreState::new` releases orphaned ones at startup.
 - **Downloads are not durable.** A download journal drives the in-memory state machine but is dropped by the store, so an interrupted download is retried from the beginning by the next command.
 - **Interrupted uploads are rolled back, not resumed.** The token and confirmed offset are persisted and `resume_part` exists, but recovery deletes the partial objects and the caller re-uploads the file. No production path calls `resume_part` or `remaining_upload_parts`.
 - **Rollback errors are swallowed.** The storage rollback uses `let _ =` for deletion, release and save; `app` logs failed cleanups with `tracing::warn!`. A `RolledBack` or applied journal therefore does not prove the provider objects are gone.

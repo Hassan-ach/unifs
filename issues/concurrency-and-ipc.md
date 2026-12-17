@@ -39,17 +39,6 @@ Prefix `IPC`. Lock scope, async runtime, protocol, transport and database concur
 
 ---
 
-### IPC-04 · MEDIUM · fixed · E2
-**Per-connection event poller exits permanently when the event channel is full**
-
-- **Where:** `crates/ipc/src/connection/client.rs:41-56`
-- **Evidence:** `try_send` on the bounded(256) channel treats `Full` exactly like `Closed` and returns. While the connection task is busy with a long command, events pile up; after 256 the poller dies and that connection never receives another global event (including `VaultLocked`) until reconnect. The log message ("event channel closed") is wrong for `Full`.
-- **Fix:** match on `TrySendError::{Full, Closed}`; on `Full` use `send().await` (backpressure) or drop the event and continue.
-- **Fix applied:** the poller now awaits `send()` (natural backpressure, exits only when the receiver is gone), and `serve_connection` aborts the poller when the connection ends. `cargo test -p ipc` passes.
-- **Confirmed by:** two independent reviewers (core quality, memory).
-
----
-
 ### IPC-05 · MEDIUM · open · E2
 **Browser bridge starves inbound messages while idle**
 

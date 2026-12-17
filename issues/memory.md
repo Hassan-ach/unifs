@@ -58,15 +58,6 @@ Prefix `MEM`. Retention, leaks, unbounded growth and peak usage. `Arc`/`Rc` refe
 
 ---
 
-### MEM-07 · MEDIUM · open · E2
-**WebSocket message limits left at library defaults**
-
-- **Where:** `crates/ipc/src/server.rs:89`, `crates/ipc/src/tcp_server.rs:68`, `crates/ipc/src/client.rs:54,69`
-- **Evidence:** full entry in SEC-04. Up to 64 MiB buffered per message × 64 connections before the 1 MiB app check runs.
-- **Fix:** cap at 1 MiB via `WebSocketConfig`.
-
----
-
 ### MEM-08 · MEDIUM · open · E2
 **`AppliedLog.winners` is unbounded on pull-only clients, and cloned every poll**
 

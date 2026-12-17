@@ -4,32 +4,6 @@ Prefix `DATA`. Correctness, persisted state, corruption, loss and silent failure
 
 ---
 
-### DATA-01 · HIGH · fixed · E2
-**Transient download error discards buffered bytes, then flags a healthy file as corrupt**
-
-- **Where:** `crates/provider-gdrive/src/download.rs:55` (whole `39-85`), `crates/storage/src/download/retry.rs:56-79`, `crates/storage/src/download/mod.rs:278-281`
-- **Evidence:** `out` may already contain bytes drained from `self.buffer` at `:47` plus bytes read from `response`. The cancel path splices `out` back (`:50-54`), but the error path `response.chunk().await.map_err(...)?` drops them while `self.buffer` was already drained and the HTTP stream has advanced. `next_chunk_with_retry` retries `read_chunk` on `provider.transient`, so the retry resumes from the advanced position and the returned stream is short by the lost prefix. `download_to` then sees `part_completed != part.byte_length` and calls `flag_outcome(DownloadShort)`, marking the file `Flagged` in the vault even though the provider data is intact.
-- **Impact:** a flaky network converts into a persistent "file damaged" state, and the download fails anyway.
-- **Verify:** unit test with a body that yields one chunk and then a transient error; assert the concatenation of all reads equals the object bytes. Today the prefix is lost.
-- **Fix:** restore the partial data on every error path exactly like the cancel path (`self.buffer.splice(0..0, std::mem::take(&mut out))`), and on retry reopen the download with a Range starting at the confirmed offset instead of reusing the broken body.
-- **Fix applied:** the error path now restores the prefix into the buffer before returning `transient` (`crates/provider-gdrive/src/download.rs`). The chunk source was extracted behind a small trait so the unit tests `a_source_error_keeps_the_prefix_readable_on_the_next_call` can inject a failing source (it fails against the old code, which returned `download_short` with the prefix lost). Reopening with a Range on retry is still not implemented.
-- **Confirmed by:** two independent reviewers (undocumented-bug hunt, core quality).
-
----
-
-### DATA-02 · HIGH · fixed · E2
-**Crash recovery never runs in production; a pending journal can wedge the daemon permanently**
-
-- **Where:** `crates/daemon/src/main.rs:37-89`, `crates/app/src/builder/app.rs:30-33`, `crates/app/src/migration/mod.rs:30-37`, `crates/app/src/master_move.rs:81-88,119-121`
-- **Evidence:** `UnifsApp::recover_interrupted()` exists but is called only from tests (`crates/app/tests/core_bus/*`). `run()` goes bootstrap → bind → wait for signals; nothing touches the journal table. Pending journals therefore stay `Pending` forever after a crash: `remove_secondary`/`remove_master` refuse to run while a pending `Migration`/`MasterAccountMove` exists, and a user-cancelled master move returns after `OperationCancelled` without rolling its journal back (`master_move.rs:119-121`).
-- **Impact:** after a crash mid-migration, every later `RemoveAccount` or master move returns `app.operation.in_progress` with no recovery short of editing the SQLite DB.
-- **Verify:** integration test that inserts a `Pending` migration journal, starts the daemon, calls `RemoveAccount` and expects `operation.in_progress`, then calls `recover_interrupted` and expects success.
-- **Fix:** call `app.recover_interrupted().await` in `bootstrap_daemon`/`run` before binding the socket (fail closed on error), and make `remove_master` roll the journal back on cancellation.
-- **Note:** `docs/src/concepts/operation-journals.md:151` acknowledges that recovery is not automatic; the permanent-wedge consequence is not documented.
-- **Fix applied:** `unifsd` now runs recovery at startup before binding (`crates/daemon/src/main.rs`, on a dedicated thread with its own current-thread runtime because the recovery future holds a non-`Send` state guard). `remove_master` now releases the reservation and marks the journal failed when cancelled (`crates/app/src/master_move.rs`). Recovery failure is logged rather than fatal until DATA-10 is fixed. `cargo test -p daemon` and the `account_migration` app tests pass.
-
----
-
 ### DATA-03 · MEDIUM · open · E2
 **Commit resolution can delete parts of a change record that later wins**
 
@@ -48,17 +22,6 @@ Prefix `DATA`. Correctness, persisted state, corruption, loss and silent failure
 - **Evidence:** `state.db.apply_change_record(record, &ids, at)?` commits the projection, then `write_thumbnails(state, &assets)?` can fail (disk full, permissions), and only afterwards `session.state = next` runs. On failure the SQLite projection has advanced but `VaultState` has not. Every later `apply_record` for that revision is rejected by the DB (`record.revision.0 != current.0 + 1` → `db.schema.record_sequence`), so polling and committing stay broken until the process restarts or the vault is rebuilt.
 - **Verify:** unit test injecting a failing thumbnail writer; assert that applying the next revision still succeeds (or that state and DB stay consistent).
 - **Fix:** write thumbnails before the DB transaction, or make thumbnail failures non-fatal with a warning, so the in-memory state and the projection advance together.
-
----
-
-### DATA-05 · MEDIUM · fixed · E2
-**Envelope garbage collection deletes any envelope except the kept one**
-
-- **Where:** `crates/app/src/objects.rs:85-95`, used at `crates/app/src/vault_recovery/unlock.rs:109`, `crates/app/src/vault_recovery/password.rs:61`, `crates/app/src/vault_rotation/rotate.rs:256-260`
-- **Evidence:** `delete_envelopes_except(keep)` deletes every envelope whose revision differs from `keep`; it never checks that the candidate is older. If another device published a newer envelope (password change or rotation) between the local publish and the cleanup, that newer envelope is deleted and the other device's password change is lost. The rotation loop repeats the same pattern.
-- **Verify:** unit test with envelopes at revisions 3 and 4 and `keep = 3`; assert revision 4 survives. Today it is deleted.
-- **Fix:** delete only envelopes with `revision < keep`, and re-select the current envelope immediately before deleting.
-- **Fix applied:** both deletion sites now use `candidate.name.revision() < keep` (`crates/app/src/objects.rs:85-95`, `crates/app/src/vault_rotation/rotate.rs:256-260`). No dedicated test yet; covered by the existing app suite.
 
 ---
 
@@ -154,46 +117,6 @@ Prefix `DATA`. Correctness, persisted state, corruption, loss and silent failure
 - **Where:** `crates/app/src/migration/mod.rs:262-265,274,291-299` (releases at `:240,292`)
 - **Evidence:** `let _ = verified.apply(RelocationEvent::Reserve, at);` and the same for `Finish`, plus ignored `ReservationStore::release` results. A failed transition leaves a non-terminal journal row that blocks later account removals with `app.operation.in_progress` until restart recovery.
 - **Fix:** `?` the `apply` calls (the happy path never fails) and accumulate/return release errors.
-
----
-
-### DATA-16 · LOW · fixed · E2
-**Unparseable provider timestamp is treated as epoch 0 in compaction**
-
-- **Where:** `crates/app/src/compaction.rs:27`
-- **Evidence:** `parsed_unix_ms.unwrap_or(0)` makes a snapshot with an unreadable timestamp look decades old, so the age trigger can fire early and cause an extra snapshot upload/cleanup cycle, while hiding that the timestamp was never understood.
-- **Fix:** skip age-triggered compaction (or log a warning) when `parsed_unix_ms` is `None` instead of substituting 0.
-- **Fix applied:** an unparseable timestamp now logs a warning and uses `i64::MAX`, so age-based compaction never treats it as ancient (`crates/app/src/compaction.rs`). `cargo test -p app --lib` passes.
-
----
-
-### DATA-17 · LOW · fixed · E2
-**Missing Drive `usage` field is reported as zero used bytes**
-
-- **Where:** `crates/provider-gdrive/src/quota.rs:11`
-- **Evidence:** `quota.get("usage").and_then(parse_u64).unwrap_or(0)`. Placement then sees the full `limit` as free capacity and can overfill the account; the upload is rejected later with a quota error. An unknown reading is masked as a definite zero.
-- **Fix:** return `QuotaState::Unknown` when `usage` is absent or unparseable.
-- **Fix applied:** `crates/provider-gdrive/src/quota.rs` now only reports `Finite`/`Unlimited` when `usage` parses, otherwise `Unknown`. `cargo test -p provider-gdrive` passes.
-
----
-
-### DATA-18 · LOW · fixed · E2
-**Recovery acknowledgement read error is reported as "not acknowledged"**
-
-- **Where:** `crates/app/src/queries/source.rs:78`, `crates/app/src/queries/mod.rs:78`
-- **Evidence:** `self.db.recovery_acknowledged(vault_id).unwrap_or(false)` turned a database error into `acknowledged: false`, so the UI re-prompted the user to save recovery keys and the real failure was invisible.
-- **Fix applied:** the approved three-link chain was changed: `QuerySource::recovery_acknowledged` returns `Result<bool, AppError>`, both implementations (`CoreState` and `QueryContext`) map the database error, and the call site in `queries/mod.rs` propagates it with `?`, so the query fails with the real error code instead of reporting "not acknowledged". The protocol DTO field stays `bool`, so no UI change is needed.
-- **Tests:** `cargo test -p app`.
-
----
-
-### DATA-19 · LOW · fixed · E2
-**`save_keys` silently disables credential persistence on write failure**
-
-- **Where:** `crates/app/src/state/keys.rs:17-20`
-- **Evidence:** `Err(_) => self.credstore_available = false` with no log, and the function returns `Ok(())`. The caller believes the key blob is stored; after a restart the vault is locked and the failure cannot be diagnosed. A later successful store never sets the flag back to true.
-- **Fix:** log the error once and keep `credstore_available` truthful.
-- **Fix applied:** the store failure now logs at `warn` (`crates/app/src/state/keys.rs`). `cargo test -p app --lib` passes.
 
 ---
 

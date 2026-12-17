@@ -2,7 +2,7 @@
 
 Evidence-backed issue inventory for the Unifs workspace, organized by category.
 
-Every entry was produced by read-only static review of the current source tree on 2026-12-17 (six parallel reviews over all 22 crates) and is cross-checked against `KNOWN_ISSUES.md`. No production code was changed to produce this inventory. `KNOWN_ISSUES.md` remains the canonical short list of known open issues; this folder is the full superset, including known issues and accepted-by-design limitations.
+Every entry was produced by read-only static review of the current source tree on 2026-12-17 (six parallel reviews over all 22 crates) and is cross-checked against `KNOWN_ISSUES.md`. `KNOWN_ISSUES.md` remains the canonical short list of known open issues; this folder is the full superset, including known issues and accepted-by-design limitations. Fixed findings are removed from this folder once verified; their entries and verification live in the git history of `fix/audit-issues`. What remains here is open and partial work, plus the known and accepted-by-design lists.
 
 ## Files
 
@@ -28,7 +28,6 @@ Every entry was produced by read-only static review of the current source tree o
 | `stale` | Tracked, but no longer reproduces in the current tree |
 | `accepted` | Deliberate behavior or limitation, not a defect |
 | `partial` | Partially fixed or mitigated; the remaining part is named in the entry |
-| `fixed` | Fixed on branch `fix/audit-issues`; the entry names the test or verification |
 
 ## Evidence levels
 
@@ -49,13 +48,13 @@ Most entries are `E2`. `E3` entries are not confirmed by running code yet. No be
 
 ## Summary
 
-Counts are unique findings (a finding cross-referenced from two files is counted once).
+Counts are unique remaining findings in the seven category files (a finding cross-referenced from two files is counted once). Known issues and accepted-by-design entries are listed separately and not counted.
 
-| Severity | Count |
-|---|---|
-| CRITICAL | 1 |
-| HIGH | 14 |
-| MEDIUM | ~30 |
-| LOW | ~40 |
+| Severity | Open | Partial |
+|---|---|---|
+| CRITICAL | 0 | 0 |
+| HIGH | 12 | 1 |
+| MEDIUM | 38 | 0 |
+| LOW | 41 | 0 |
 
-The one CRITICAL is `SEC-01` (secrets replaced by `"[secret]"` on the IPC wire). Recommended order: `SEC-01` → `SEC-02` → `DATA-01`/`DATA-02` → lock scope (`IPC-01`) → memory/perf cluster (`PERF-01`, `PERF-02`, `PERF-03`, `MEM-02`) → documentation pass (`DOC-*`).
+No CRITICAL finding remains. The one partial is `IPC-01` (lock scope). Recommended order: finish `IPC-01` for the remaining long commands, then `IPC-02`/`IPC-03`, then the memory/perf cluster (`PERF-01`, `PERF-02`, `PERF-03`, `MEM-02`), then the documentation pass (`DOC-*`). `SEC-02` is deprioritized by the owner until the browser client ships.

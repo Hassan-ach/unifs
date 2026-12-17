@@ -15,26 +15,6 @@ Prefix `DOC`. Docs that disagree with the code, or code that is undocumented.
 
 ---
 
-### DOC-02 · MEDIUM · fixed · E2
-**Default log level is documented as `warn`; both binaries default to `info`**
-
-- **Where:** `README.md:101`, `docs/src/getting-started.md:82`
-- **Code reality:** `crates/daemon/src/main.rs:23-24` and `crates/ui-nsh/src/logging.rs:4` use `EnvFilter::new("info")` as the fallback.
-- **Fix:** change both docs to `info`, or change the code if `warn` is intended.
-- **Fix applied:** `README.md` and `docs/src/getting-started.md` now say `info`.
-
----
-
-### DOC-03 · MEDIUM · fixed · E2
-**`[local] authorize_delay_ms` is documented as controlling the dev provider delay, but nothing reads it**
-
-- **Where:** `config.toml.example:59-62`, `docs/src/getting-started.md:63`, `docs/src/concepts/configuration.md:109`, `docs/src/data-layout.md:66`, `docs/src/crates/provider-local.md:283`, `docs/src/crates/app.md:322,337`
-- **Code reality:** `LoadedConfig.local_authorize_delay_ms` is produced at `crates/app/src/config_file.rs:206` and its only consumers are tests asserting parsing (`crates/app/src/config_file/tests.rs:141-175`). `crates/app/src/bootstrap.rs:42,84` passes a hard-coded `LOCAL_AUTHORIZE_DELAY_MS = 0` to the dev factory; only tests pass a delay directly.
-- **Fix:** pass `loaded.local_authorize_delay_ms` in `bootstrap_daemon`, or document the key as parsed-but-unused and stop claiming it delays authorization.
-- **Fix applied:** `bootstrap_daemon` now passes `loaded.local_authorize_delay_ms` to the dev factory instead of the hard-coded `0` (`crates/app/src/bootstrap.rs`).
-
----
-
 ### DOC-04 · MEDIUM · open · E2
 **`ui-cli` page and Getting started describe the wrong CLI**
 
@@ -62,18 +42,6 @@ Prefix `DOC`. Docs that disagree with the code, or code that is undocumented.
 - **Docs claim:** `unifsd` opens `<data>/unifs_dir>/unifs.sqlite` at line 73, while line 67 says `<data>/unifs.sqlite`.
 - **Code reality:** `crates/app/src/bootstrap.rs:59` uses `data_dir.join("unifs.sqlite")`; `docs/src/data-layout.md:74` agrees. No `unifs_dir` exists anywhere.
 - **Fix:** change line 73 to `<data>/unifs.sqlite`.
-
----
-
-### DOC-07 · MEDIUM · fixed · E1
-**`KNOWN_ISSUES.md` header count is wrong and several entries no longer match the code**
-
-- **Where:** `KNOWN_ISSUES.md:7,30,34,36`
-- **Docs claim:** "Count: 6 open issues (1 medium, 5 low)" and "Every entry below is checked against the current source tree".
-- **Code reality:** seven entries are listed (#1 medium; #4, #8, #9, #10, #19, #20 low) → the count is 7 (1 medium, 6 low) unless #19 is deleted, in which case 6 is right again. #19's 50 ms poller no longer exists (see KNOWN-06). #20 points at `crates/ipc/src/server.rs` but the retry loop is `crates/ipc/src/connection/guard.rs:11-33`. #9 points at `snapshot.rs:25` but `MAX_ROTATION_CONVERGENCE` is at `crates/app/src/vault_rotation/snapshot.rs:12` (used at `:96`).
-- **Verify:** `rg -n 'sleep' crates/ipc/src` → no matches (run on 2026-12-17).
-- **Fix:** recount, remove #19, correct the #9/#20 locations. Details in [known-issues.md](known-issues.md).
-- **Fix applied:** `KNOWN_ISSUES.md` now lists six entries (#1, #4, #8, #9, #10, #20) matching its header, with #19 deleted and the #9/#20 locations corrected.
 
 ---
 
