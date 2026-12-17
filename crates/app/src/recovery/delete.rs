@@ -27,17 +27,21 @@ pub(super) async fn resume_delete(
     let retry = CancelRetry { cancel: CancelFlag::new() };
     let outcome = {
         let storage = DbStoragePorts::new(state.db.clone(), Arc::clone(&state.clock));
-        let clock = Arc::clone(&state.clock);
-        let retry_policy = support::RetryPolicy::from(&state.config);
         let ports = storage::DeletePorts {
             journal: &storage,
-            clock: clock.as_ref(),
+            clock: state.clock.as_ref(),
             rng: &mut state.rng,
             commit: &commit,
             progress: &NoProgress,
             retry: &retry,
         };
-        storage::resume_delete(operation_id, retry_policy, ports, &providers).await
+        storage::resume_delete(
+            operation_id,
+            support::RetryPolicy::from(&state.config),
+            ports,
+            &providers,
+        )
+        .await
     };
     let mut outcome = outcome?;
     if state.db.node(outcome.file_id)?.is_some() {

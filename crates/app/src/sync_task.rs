@@ -3,12 +3,12 @@ use std::time::Duration;
 
 use protocol::{GlobalEvent, SyncState, SyncStateChanged};
 use tokio::runtime::Handle;
-use tokio::sync::watch;
+use tokio::sync::{watch, Mutex};
 
-use crate::state::{AppState, CoreState};
+use crate::state::CoreState;
 
 pub(crate) async fn run(
-    state: Arc<AppState>,
+    state: Arc<Mutex<CoreState>>,
     runtime: Handle,
     mut shutdown: watch::Receiver<bool>,
 ) {
@@ -18,7 +18,7 @@ pub(crate) async fn run(
             break;
         }
         let interval_ms = {
-            let guard = state.mutable.lock().await;
+            let guard = state.lock().await;
             guard.config.sync_poll_interval()
         };
         let wait = Duration::from_millis(interval_ms.max(50));
@@ -38,7 +38,7 @@ pub(crate) async fn run(
         let was_offline = offline;
         if let Ok(next_offline) = tokio::task::spawn_blocking(move || {
             runtime.block_on(async move {
-                let mut guard = state.mutable.lock().await;
+                let mut guard = state.lock().await;
                 if guard.session.is_none() {
                     return was_offline;
                 }
@@ -53,7 +53,7 @@ pub(crate) async fn run(
                 };
                 drop(guard);
                 let planned = crate::sync_flow::plan(&snapshot).await;
-                let mut guard = state.mutable.lock().await;
+                let mut guard = state.lock().await;
                 let polled = match planned {
                     Ok(work) => crate::sync_flow::apply(&mut guard, snapshot, work).await,
                     Err(error) => Err(error),

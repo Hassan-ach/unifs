@@ -202,12 +202,11 @@ async fn commit_ops_inner(
             (session.state.clone(), session.state.vault_key_version())
         };
         let base_revision = base_state.revision();
-        let clock = Arc::clone(&state.clock);
         let intent = prepare_change_record(
             &base_state,
             state.device_id,
             pending_ops.clone(),
-            clock.as_ref(),
+            state.clock.as_ref(),
             &mut state.rng,
         )?;
         let key = match keys.key_for_version(KeyPurpose::Vault, key_version) {

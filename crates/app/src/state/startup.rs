@@ -21,7 +21,7 @@ use super::credentials::{
     PendingRestore,
 };
 use super::{
-    AccountRuntime, CoreSettings, CoreState, DeferredAccount, LocationIds, PendingAccount, Shared,
+    AccountRuntime, CoreSettings, CoreState, DeferredAccount, LocationIds, PendingAccount,
     VaultSession,
 };
 
@@ -161,25 +161,20 @@ impl CoreState {
                 }
             }
         }
-        let config = settings.config.clone();
-        let shared = Arc::new(Shared {
-            config,
+        let mut state = Self {
+            config: settings.config.clone(),
             settings,
+            db,
             factory,
             credstore,
             clock,
+            rng,
             files,
             browser,
             video_decoder,
             global,
             operations,
             device_id,
-            recovery_shared,
-        });
-        let mut state = Self {
-            shared,
-            db,
-            rng,
             vault_id,
             bootstrap_vault_id,
             accounts,
@@ -190,6 +185,7 @@ impl CoreState {
             key_blob: None,
             credstore_available,
             recovery_present: 0,
+            recovery_shared,
             applied: AppliedLog::empty(),
             sync_paused: false,
             backup_behind: false,

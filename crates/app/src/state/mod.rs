@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU8;
 use std::sync::Arc;
@@ -83,9 +82,19 @@ pub(crate) struct VaultSession {
 }
 
 pub(crate) struct CoreState {
-    shared: Arc<Shared>,
+    pub config: AppConfig,
+    pub settings: CoreSettings,
     pub db: Database,
+    pub factory: Option<Arc<dyn ProviderFactory>>,
+    pub credstore: Arc<dyn CredStore>,
+    pub clock: Arc<dyn Clock>,
     pub rng: AppRng,
+    pub files: Arc<dyn LocalFiles>,
+    pub browser: Arc<dyn Browser>,
+    pub video_decoder: Option<Arc<dyn crate::ports::VideoFrameDecoder>>,
+    pub global: Sender<GlobalEvent>,
+    pub operations: Arc<OperationRegistry>,
+    pub device_id: DeviceId,
     pub vault_id: Option<VaultId>,
     pub bootstrap_vault_id: VaultId,
     pub accounts: BTreeMap<AccountId, AccountRuntime>,
@@ -96,68 +105,32 @@ pub(crate) struct CoreState {
     pub key_blob: Option<SecretBytes>,
     pub credstore_available: bool,
     pub recovery_present: u8,
+    pub recovery_shared: Arc<AtomicU8>,
     pub applied: AppliedLog,
     pub sync_paused: bool,
     pub backup_behind: bool,
     pub flag_reasons: BTreeMap<NodeId, FlagReason>,
 }
 
-impl Deref for CoreState {
-    type Target = Shared;
-
-    fn deref(&self) -> &Shared {
-        &self.shared
-    }
-}
-
-pub(crate) struct Shared {
-    pub config: AppConfig,
-    pub settings: CoreSettings,
-    pub factory: Option<Arc<dyn ProviderFactory>>,
-    pub credstore: Arc<dyn CredStore>,
-    pub clock: Arc<dyn Clock>,
-    pub files: Arc<dyn LocalFiles>,
-    pub browser: Arc<dyn Browser>,
-    pub video_decoder: Option<Arc<dyn crate::ports::VideoFrameDecoder>>,
-    pub global: Sender<GlobalEvent>,
-    pub operations: Arc<OperationRegistry>,
-    pub device_id: DeviceId,
-    pub recovery_shared: Arc<AtomicU8>,
-}
-
-pub(crate) struct AppState {
-    pub shared: Arc<Shared>,
-    pub db: Database,
-    pub rng: AppRng,
-    pub mutable: tokio::sync::Mutex<CoreState>,
-}
-
-impl AppState {
-    pub(crate) fn new(core: CoreState) -> Self {
-        Self {
-            shared: Arc::clone(&core.shared),
-            db: core.db.clone(),
-            rng: core.rng.clone(),
-            mutable: tokio::sync::Mutex::new(core),
-        }
-    }
-
-    pub(crate) fn transfer_context(&self) -> TransferContext {
-        TransferContext {
-            shared: Arc::clone(&self.shared),
-            db: self.db.clone(),
-            rng: self.rng.clone(),
-        }
-    }
-}
-
 pub(crate) type PendingKeyJournal = (types::RequestId, String, Vec<String>, Vec<String>);
 
 #[derive(Clone)]
 pub(crate) struct TransferContext {
-    pub shared: Arc<Shared>,
     pub db: Database,
     pub rng: AppRng,
+    pub clock: Arc<dyn Clock>,
+    pub config: AppConfig,
+}
+
+impl CoreState {
+    pub(crate) fn transfer_context(&self) -> TransferContext {
+        TransferContext {
+            db: self.db.clone(),
+            rng: self.rng.clone(),
+            clock: Arc::clone(&self.clock),
+            config: self.config.clone(),
+        }
+    }
 }
 
 #[cfg(test)]

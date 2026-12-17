@@ -14,7 +14,7 @@ use types::{AccountId, EncryptionMode, NodeId, NodeKind, NodeRecordPatch, NodeSt
 use crate::commit::commit_ops;
 use crate::error::AppError;
 use crate::progress::{BusFlags, BusProgress};
-use crate::state::{AppState, CoreState, TransferContext};
+use crate::state::{CoreState, TransferContext};
 use crate::storage_adapters::{CancelRetry, DbStoragePorts};
 
 const DOWNLOAD_CHUNK_MAX: u64 = 16_777_216;
@@ -52,7 +52,6 @@ fn prepare_download(
     destination: PathBuf,
     events: &RequestEventSender,
     cancel: &CancelFlag,
-    context: TransferContext,
 ) -> Result<PreparedDownload, AppError> {
     state.session_state()?;
     let row = state.db.node(file_id)?.ok_or(AppError::FileNotFound)?;
@@ -108,7 +107,7 @@ fn prepare_download(
         flag_sink,
         progress,
         retry: CancelRetry { cancel: cancel.clone() },
-        context,
+        context: state.transfer_context(),
     })
 }
 
@@ -129,15 +128,13 @@ async fn run_download(
         parts: &prepared.parts,
         range: None,
         chunk_size: prepared.chunk_size,
-        retry_policy: RetryPolicy::from(&prepared.context.shared.config),
+        retry_policy: RetryPolicy::from(&prepared.context.config),
     };
-    let storage = DbStoragePorts::new(
-        prepared.context.db.clone(),
-        Arc::clone(&prepared.context.shared.clock),
-    );
+    let storage =
+        DbStoragePorts::new(prepared.context.db.clone(), Arc::clone(&prepared.context.clock));
     let ports = DownloadPorts {
         journal: &storage,
-        clock: prepared.context.shared.clock.as_ref(),
+        clock: prepared.context.clock.as_ref(),
         rng: &mut rng,
         hasher: &hasher,
         crypto: &crypto,
@@ -193,7 +190,7 @@ async fn finish_download(
 }
 
 pub(crate) async fn download_file(
-    state: &Arc<AppState>,
+    state: &Arc<tokio::sync::Mutex<CoreState>>,
     request_id: types::RequestId,
     file_id: NodeId,
     destination: std::path::PathBuf,
@@ -201,18 +198,10 @@ pub(crate) async fn download_file(
     cancel: &CancelFlag,
 ) -> Result<CommandResult, AppError> {
     let mut prepared = {
-        let guard = state.mutable.lock().await;
-        prepare_download(
-            &guard,
-            request_id,
-            file_id,
-            destination,
-            events,
-            cancel,
-            state.transfer_context(),
-        )?
+        let guard = state.lock().await;
+        prepare_download(&guard, request_id, file_id, destination, events, cancel)?
     };
     let result = run_download(&mut prepared).await;
-    let mut guard = state.mutable.lock().await;
+    let mut guard = state.lock().await;
     finish_download(&mut guard, prepared, result).await
 }
