@@ -50,6 +50,26 @@ pub(crate) async fn recover_interrupted(state: &mut CoreState) -> Result<Recover
             }
             continue;
         }
+        if entry.state == db::JournalState::Pending
+            && matches!(
+                entry.kind,
+                db::JournalKind::MasterAccountMove | db::JournalKind::RecoverySetReplacement
+            )
+        {
+            match entry.kind {
+                db::JournalKind::MasterAccountMove => tracing::warn!(
+                    request_id = ?entry.operation_id,
+                    "abandoning an interrupted master-account move"
+                ),
+                _ => tracing::warn!(
+                    request_id = ?entry.operation_id,
+                    "abandoning an unfinished recovery-set replacement; the previous recovery copies stay valid"
+                ),
+            }
+            state.db.release_transaction(entry.operation_id)?;
+            state.db.mark_journal_failed(entry.operation_id, entry.updated_at)?;
+            continue;
+        }
         if entry.state != db::JournalState::Pending {
             continue;
         }

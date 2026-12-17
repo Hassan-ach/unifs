@@ -272,3 +272,59 @@ async fn deleting_folder_records_distinct_delete_journals() {
     assert_eq!(journals.len(), 2);
     assert_ne!(journals[0].operation_id, journals[1].operation_id);
 }
+
+#[tokio::test]
+async fn startup_recovery_abandons_an_interrupted_master_move() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 1);
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let request_id = RequestId::from_uuid(Uuid::new_v4());
+    {
+        let mut database = db::Database::open(&path).unwrap();
+        database
+            .append_journal(
+                request_id,
+                db::JournalKind::MasterAccountMove,
+                b"interrupted",
+                Timestamp { unix_ms: common::START_MS },
+            )
+            .unwrap();
+    }
+    harness.app.recover_interrupted().await.unwrap();
+    let database = db::Database::open(&path).unwrap();
+    let entries = database.journal_entries(Some(db::JournalKind::MasterAccountMove)).unwrap();
+    assert!(
+        entries.iter().all(|entry| entry.state != db::JournalState::Pending),
+        "recovery must not leave the master move pending"
+    );
+}
+
+#[tokio::test]
+async fn startup_recovery_clears_an_unfinished_recovery_set() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path, 1);
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let keys = match common::completed(&created) {
+        CommandResult::VaultCreated { recovery_keys, .. } => recovery_keys.clone().unwrap(),
+        other => panic!("unexpected result {other:?}"),
+    };
+    let unlocked = harness
+        .submit_and_wait(Command::UnlockWithRecoveryKey {
+            recovery_key: keys.keys()[0].clone(),
+            new_password: SecretString::new(common::NEW_PASSWORD),
+        })
+        .await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+    harness.app.recover_interrupted().await.unwrap();
+    let regenerated = harness
+        .submit_and_wait(Command::RegenerateRecoveryKeys {
+            password: SecretString::new(common::NEW_PASSWORD),
+        })
+        .await;
+    assert!(
+        matches!(common::completed(&regenerated), CommandResult::RecoveryKeysRegenerated { .. }),
+        "{regenerated:?}"
+    );
+}
