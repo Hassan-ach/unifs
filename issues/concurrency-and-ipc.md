@@ -4,13 +4,15 @@ Prefix `IPC`. Lock scope, async runtime, protocol, transport and database concur
 
 ---
 
-### IPC-01 · HIGH · open · E2
+### IPC-01 · HIGH · partial · E2
 **Global `CoreState` lock is held across entire command execution and sync polls**
 
 - **Where:** `crates/app/src/dispatch.rs:251-254`, `crates/app/src/sync_task.rs:39-75`, `crates/app/src/dispatch.rs:57` (single command-worker thread), `crates/app/src/files/upload.rs:181`, `crates/app/src/files/download.rs:105`
 - **Evidence:** `execute()` takes `state.lock().await` and then awaits `commands::execute(&mut guard, …)` to completion. Every upload/download runs inside that guard, so a multi-GB transfer holds the single tokio `Mutex` for minutes. The sync task takes the same lock for its entire poll (`load_store`, listings, record downloads), and queries without a `QueryContext` need it too. One long transfer therefore stalls sync, session-state reads, recovery/rotation entry points and all other commands.
 - **Verify:** integration test that starts a slow upload (dev provider with delay) and issues a `Status`/listing query; assert the query returns in well under a second. Today it waits for the upload.
 - **Fix:** shard `CoreState` (session state, accounts/locations, DB are separable), or take what a command needs, drop the guard for provider I/O, and re-acquire to commit.
+- **Fix applied (sync path):** the sync poll is now three phases: `prepare` (short lock snapshot), `plan` (remote listings, downloads and record decoding with no lock at all), and `apply` (short lock to apply records). `sync_task` drops the guard between phases (`crates/app/src/sync_flow.rs`, `crates/app/src/sync_task.rs`). This is enforced by the type signatures: `plan` cannot touch `CoreState`. `cargo test -p app --lib` passes (65 tests).
+- **Remaining:** command execution still holds the lock for the whole command (`crates/app/src/dispatch.rs:251-254`). Removing that requires splitting `CoreState`, which is the multi-day refactor described above.
 - **Confirmed by:** two independent reviewers (performance, daemon/desktop quality).
 
 ---

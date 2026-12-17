@@ -13,20 +13,20 @@ Ordering rule, highest first:
 | Rank | ID | Severity | Status | Evidence | Why here |
 |---|---|---|---|---|---|
 | 1 | SEC-01 | CRITICAL | fixed | E1 | Secrets replaced by `"[secret]"` on the IPC wire: daemon unlock/create/change-password are non-functional or seal vaults with a public placeholder |
-| 2 | SEC-02 | HIGH | open | E2 | Unauthenticated TCP WebSocket endpoint exposing arbitrary read/write when `--ws-listen` is used |
+| 2 | IPC-01 | HIGH | partial | E2 | Global state lock held across whole transfers and sync polls. Owner: split the lock; sync path now does remote I/O outside it |
 | 3 | DATA-01 | HIGH | fixed | E1 | Transient provider error silently drops download bytes and flags a healthy file as corrupt |
 | 4 | DATA-02 | HIGH | fixed | E2 | No crash recovery at startup: a pending journal wedges account operations permanently |
-| 5 | IPC-01 | HIGH | open | E2 | Global state lock held across whole transfers and sync polls: multi-minute head-of-line blocking |
-| 6 | IPC-02 | HIGH | open | E2 | CLI uploads/downloads report failure after 30 s while the daemon keeps working |
-| 7 | IPC-03 | HIGH | open | E2 | Desktop UI 120 s deadline + 10 ms poll on one serialized connection: long transfers starve every query |
-| 8 | PERF-01 | HIGH | open | E2 | 6-12 full remote listings per mutation |
-| 9 | PERF-02 | HIGH | open | E2 | Journal re-encode + fsync per 8 MiB piece |
-| 10 | PERF-03 / MEM-01 | HIGH | open | E2 | Full `VaultState` deep clone per applied record and per commit |
-| 11 | MEM-02 | HIGH | open | E2 | Inline thumbnails inside `VaultState`, duplicated per clone |
-| 12 | MEM-03 | HIGH | open | E2 | Compaction peak of 3-5 vault copies |
-| 13 | MEM-04 | HIGH | open | E2 | Rebuild retains every change record since the snapshot |
-| 14 | MEM-05 | HIGH | open | E2 | `vault_apply` journal never pruned; recovery loads all of it |
-| 15 | DOC-01 | HIGH | open | E1 | Docs promise a dev/real data-directory isolation that does not exist |
+| 5 | IPC-02 | HIGH | open | E2 | CLI uploads/downloads report failure after 30 s while the daemon keeps working |
+| 6 | IPC-03 | HIGH | open | E2 | Desktop UI 120 s deadline + 10 ms poll on one serialized connection: long transfers starve every query |
+| 7 | PERF-01 | HIGH | open | E2 | 6-12 full remote listings per mutation |
+| 8 | PERF-02 | HIGH | open | E2 | Journal re-encode + fsync per 8 MiB piece |
+| 9 | PERF-03 / MEM-01 | HIGH | open | E2 | Full `VaultState` deep clone per applied record and per commit |
+| 10 | MEM-02 | HIGH | open | E2 | Inline thumbnails inside `VaultState`, duplicated per clone |
+| 11 | MEM-03 | HIGH | open | E2 | Compaction peak of 3-5 vault copies |
+| 12 | MEM-04 | HIGH | open | E2 | Rebuild retains every change record since the snapshot |
+| 13 | MEM-05 | HIGH | open | E2 | `vault_apply` journal never pruned; recovery loads all of it |
+| 14 | DOC-01 | HIGH | open | E1 | Docs promise a dev/real data-directory isolation that does not exist |
+| 15 | SEC-02 | HIGH | open (deprioritized) | E2 | Unauthenticated TCP WebSocket endpoint. Owner: unused until the browser client exists |
 | 16 | SEC-04 | MEDIUM | fixed | E2 | 64 MiB WebSocket buffers before the 1 MiB app check |
 | 17 | DATA-05 | MEDIUM | fixed | E2 | Envelope GC can delete a newer envelope (lost password change) |
 | 18 | IPC-04 | MEDIUM | fixed | E2 | Event poller dies on channel backpressure |
@@ -51,5 +51,7 @@ Ordering rule, highest first:
 | DOC-02 | fixed | README and getting-started say `info` |
 | DOC-03 | fixed | `authorize_delay_ms` is now passed to the dev factory |
 | DOC-07 / KNOWN-06 | fixed | `KNOWN_ISSUES.md` count corrected and stale #19 removed |
+| IPC-01 | partial | sync poll split into prepare/plan/apply with the lock dropped around remote I/O; `cargo test -p app --lib` |
+| Lint gate | done | `indexing_slicing` promoted from `warn` to `deny`; workspace clippy is clean |
 
-Everything else in the inventory is still `open`. The next items by rank are SEC-02, IPC-01, IPC-02, IPC-03, then the PERF/MEM cluster.
+Everything else in the inventory is still `open`. With SEC-02 deprioritized by the owner (the browser client is not implemented yet), the next items by rank are IPC-01's remaining command-lock split, IPC-02, IPC-03, then the PERF/MEM cluster.

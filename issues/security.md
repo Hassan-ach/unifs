@@ -23,6 +23,7 @@ Prefix `SEC`. 6 entries: 1 critical, 1 high, 3 medium, 1 low.
 - **Evidence:** `TcpServer::run` calls `accept_async(stream)` and then `serve_connection(ws, handle)` with no credential or Origin validation. The legacy `UiToCore::Auth { token }` envelope is explicitly ignored (`crates/ipc/src/connection/client.rs:190-193`). The command surface includes `DownloadFile { destination }` (arbitrary filesystem write), `UploadFiles { paths }` (arbitrary file read/exfiltration), `Delete`, `ChangePassword` and `UnlockVault`. The Unix socket is protected by `0600` permissions (`crates/ipc/src/socket.rs:38-39`); the TCP endpoint has no equivalent. Browsers permit cross-origin WebSocket connections, so a malicious page can reach `ws://127.0.0.1:<port>` while `--ws-listen` is enabled; binding non-loopback exposes it to the network.
 - **Verify:** integration test that connects to the TCP listener with no credentials and submits a command, asserting it is dispatched today (and rejected after the fix).
 - **Fix:** require a per-daemon bearer token (written to a user-only-readable file, sent in the first envelope), validate `Origin`, and default the bind address to loopback with an explicit warning when overridden.
+- **Owner decision (2026-12-17):** deprioritized. The TCP endpoint is not used yet because the browser client is still being implemented; revisit before shipping the browser client.
 - **Confirmed by:** two independent reviewers (daemon/desktop quality, core quality).
 
 ---
