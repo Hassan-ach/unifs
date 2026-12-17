@@ -1,14 +1,18 @@
+use crate::commit::decode_limits;
 use crate::error::AppError;
 use crate::objects::VaultStore;
 use crate::state::CoreState;
 use crate::vault_common::emit_recovery;
 use crate::vault_create::{prepare_create_context, prepare_fresh_vault, publish_created};
 use crate::vault_rebind::RebindSession;
-use crate::vault_rebuild::{begin_rebuild, discover_envelope, prepare_rebuild, publish_rebuilt};
+use crate::vault_rebuild::{
+    begin_rebuild, discover_envelope, download_rebuild, prepare_rebuild, publish_rebuilt,
+    RebuildDownload,
+};
 use crate::vault_recovery::prepare_recovery_unlock;
 use crypto::EnvelopeKeys;
 use protocol::{CommandResult, RecoveryKeySet, UnlockMethod};
-use types::{EncryptionMode, EnvelopeRevision};
+use types::{AccountId, AccountRecord, EncryptionMode, EnvelopeRevision, SnapshotPayload, VaultId};
 
 pub(crate) async fn create(
     state: &mut CoreState,
@@ -47,25 +51,85 @@ pub(crate) async fn create(
     publish_created(state, vault_id, encryption_default, prepared_create, &mut rebinds).await
 }
 
-pub(crate) async fn rebuild_from_cloud(
-    state: &mut CoreState,
-    store: &VaultStore,
-    keys: EnvelopeKeys,
+pub(crate) struct UnlockStart {
     envelope_revision: EnvelopeRevision,
+    vault_id: VaultId,
+    snapshot: SnapshotPayload,
+    snapshot_accounts: std::collections::BTreeMap<AccountId, AccountRecord>,
+    store: VaultStore,
+    keys: EnvelopeKeys,
+    limits: vault::DecodeLimits,
+    rebinds: RebindSession,
+}
+
+pub(crate) async fn unlock_start(
+    state: &mut CoreState,
+    password: &[u8],
+) -> Result<UnlockStart, AppError> {
+    let (_, store, keys, envelope_revision) = discover_envelope(state, password).await?;
+    let limits = decode_limits(state);
+    let (vault_id, snapshot, snapshot_accounts, rebinds) =
+        begin_rebuild(state, &store, &keys).await?;
+    state.rebuild_in_progress = true;
+    Ok(UnlockStart {
+        envelope_revision,
+        vault_id,
+        snapshot,
+        snapshot_accounts,
+        store,
+        keys,
+        limits,
+        rebinds,
+    })
+}
+
+pub(crate) async fn unlock_download(start: &UnlockStart) -> Result<RebuildDownload, AppError> {
+    download_rebuild(&start.store, &start.keys, start.vault_id, &start.snapshot, &start.limits)
+        .await
+}
+
+pub(crate) async fn unlock_finish(
+    state: &mut CoreState,
+    start: UnlockStart,
+    download: Result<RebuildDownload, AppError>,
+) -> Result<CommandResult, AppError> {
+    finish_rebuild(state, start, download, UnlockMethod::Password, None).await
+}
+
+async fn finish_rebuild(
+    state: &mut CoreState,
+    start: UnlockStart,
+    download: Result<RebuildDownload, AppError>,
     method: UnlockMethod,
     recovery_keys: Option<RecoveryKeySet>,
 ) -> Result<CommandResult, AppError> {
-    let (vault_id, snapshot, snapshot_accounts, mut rebinds) =
-        begin_rebuild(state, store, &keys).await?;
-    let rebuilt = prepare_rebuild(
-        state,
-        store,
-        &keys,
+    state.rebuild_in_progress = false;
+    let UnlockStart {
         envelope_revision,
         vault_id,
+        snapshot,
+        snapshot_accounts,
+        store,
+        keys,
+        mut rebinds,
+        ..
+    } = start;
+    let download = match download {
+        Ok(download) => download,
+        Err(error) => {
+            rebinds.rollback(state, vault_id);
+            return Err(error);
+        }
+    };
+    let rebuilt = prepare_rebuild(
+        state,
+        &store,
+        &keys,
+        envelope_revision,
         &snapshot,
         &snapshot_accounts,
         &mut rebinds,
+        download,
     )
     .await;
     let prepared_rebuild = match rebuilt {
@@ -91,22 +155,60 @@ pub(crate) async fn unlock(
     state: &mut CoreState,
     password: &[u8],
 ) -> Result<CommandResult, AppError> {
-    let (_, store, keys, revision) = discover_envelope(state, password).await?;
-    rebuild_from_cloud(state, &store, keys, revision, UnlockMethod::Password, None).await
+    let start = unlock_start(state, password).await?;
+    let download = unlock_download(&start).await;
+    unlock_finish(state, start, download).await
 }
 
-pub(crate) async fn unlock_with_recovery(
+pub(crate) struct RecoveryUnlockStart {
+    start: UnlockStart,
+    set: RecoveryKeySet,
+}
+
+pub(crate) async fn unlock_with_recovery_start(
     state: &mut CoreState,
     request_id: types::RequestId,
     recovery_text: &str,
     new_password: &[u8],
-) -> Result<CommandResult, AppError> {
-    let (store, keys, revision, set) =
+) -> Result<RecoveryUnlockStart, AppError> {
+    let (store, keys, envelope_revision, set) =
         prepare_recovery_unlock(state, request_id, recovery_text, new_password).await?;
+    let limits = decode_limits(state);
+    let (vault_id, snapshot, snapshot_accounts, rebinds) =
+        begin_rebuild(state, &store, &keys).await?;
+    state.rebuild_in_progress = true;
+    Ok(RecoveryUnlockStart {
+        start: UnlockStart {
+            envelope_revision,
+            vault_id,
+            snapshot,
+            snapshot_accounts,
+            store,
+            keys,
+            limits,
+            rebinds,
+        },
+        set,
+    })
+}
+
+pub(crate) async fn unlock_with_recovery_download(
+    start: &RecoveryUnlockStart,
+) -> Result<RebuildDownload, AppError> {
+    unlock_download(&start.start).await
+}
+
+pub(crate) async fn unlock_with_recovery_finish(
+    state: &mut CoreState,
+    start: RecoveryUnlockStart,
+    download: Result<RebuildDownload, AppError>,
+) -> Result<CommandResult, AppError> {
+    let RecoveryUnlockStart { start, set } = start;
+    let store = start.store.clone();
+    let envelope_revision = start.envelope_revision;
     let result =
-        rebuild_from_cloud(state, &store, keys, revision, UnlockMethod::RecoveryKey, Some(set))
-            .await?;
-    store.delete_envelopes_except(revision).await?;
+        finish_rebuild(state, start, download, UnlockMethod::RecoveryKey, Some(set)).await?;
+    store.delete_envelopes_except(envelope_revision).await?;
     state.set_recovery_present(5);
     emit_recovery(state, 5);
     Ok(result)

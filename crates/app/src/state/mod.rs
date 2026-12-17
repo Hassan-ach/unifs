@@ -107,6 +107,7 @@ pub(crate) struct CoreState {
     pub recovery_shared: Arc<AtomicU8>,
     pub applied: AppliedLog,
     pub sync_paused: bool,
+    pub rebuild_in_progress: bool,
     pub backup_behind: bool,
     pub backup_due: bool,
     pub compaction_due: bool,

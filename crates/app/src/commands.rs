@@ -52,18 +52,28 @@ pub(crate) async fn execute(
                 .await
         }
         Command::UnlockVault { password } => {
+            let start = {
+                let mut guard = state.lock().await;
+                vault_flow::unlock_start(&mut guard, password.expose_secret().as_bytes()).await?
+            };
+            let download = vault_flow::unlock_download(&start).await;
             let mut guard = state.lock().await;
-            vault_flow::unlock(&mut guard, password.expose_secret().as_bytes()).await
+            vault_flow::unlock_finish(&mut guard, start, download).await
         }
         Command::UnlockWithRecoveryKey { recovery_key, new_password } => {
+            let start = {
+                let mut guard = state.lock().await;
+                vault_flow::unlock_with_recovery_start(
+                    &mut guard,
+                    request_id,
+                    recovery_key.expose_secret(),
+                    new_password.expose_secret().as_bytes(),
+                )
+                .await?
+            };
+            let download = vault_flow::unlock_with_recovery_download(&start).await;
             let mut guard = state.lock().await;
-            vault_flow::unlock_with_recovery(
-                &mut guard,
-                request_id,
-                recovery_key.expose_secret(),
-                new_password.expose_secret().as_bytes(),
-            )
-            .await
+            vault_flow::unlock_with_recovery_finish(&mut guard, start, download).await
         }
         Command::ChangePassword { current_password, new_password } => {
             let mut guard = state.lock().await;

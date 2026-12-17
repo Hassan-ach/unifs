@@ -48,17 +48,26 @@ pub(crate) struct PollSnapshot {
     vault_id: VaultId,
     limits: DecodeLimits,
     envelope_revision: EnvelopeRevision,
+    revision: VaultRevision,
 }
 
 pub(crate) enum PollWork {
     PauseForRotation,
     ResumeAfterRotation,
-    Apply { revision: VaultRevision, name: ChangeRecordName, record: types::ChangeRecordHeader },
-    Rebuild { reason: RebuildReason },
+    Apply {
+        revision: VaultRevision,
+        name: ChangeRecordName,
+        record: types::ChangeRecordHeader,
+    },
+    Rebuild {
+        reason: RebuildReason,
+        snapshot: Box<types::SnapshotPayload>,
+        download: Box<crate::vault_rebuild::RebuildDownload>,
+    },
 }
 
 pub(crate) async fn prepare(state: &mut CoreState) -> Result<Option<PollSnapshot>, AppError> {
-    if state.session.is_none() {
+    if state.session.is_none() || state.rebuild_in_progress {
         return Ok(None);
     }
     let store = load_store(state).await?;
@@ -69,10 +78,12 @@ pub(crate) async fn prepare(state: &mut CoreState) -> Result<Option<PollSnapshot
     let applied = state.applied.clone();
     let keys = state.load_keys()?;
     let limits = decode_limits(state);
-    let (vault_id, envelope_revision) = state
+    let (vault_id, envelope_revision, revision) = state
         .session
         .as_ref()
-        .map(|session| (session.state.vault_id(), session.envelope_revision))
+        .map(|session| {
+            (session.state.vault_id(), session.envelope_revision, session.state.revision())
+        })
         .ok_or(AppError::VaultLocked)?;
     Ok(Some(PollSnapshot {
         store,
@@ -85,6 +96,7 @@ pub(crate) async fn prepare(state: &mut CoreState) -> Result<Option<PollSnapshot
         vault_id,
         limits,
         envelope_revision,
+        revision,
     }))
 }
 
@@ -125,7 +137,28 @@ pub(crate) async fn plan(snapshot: &PollSnapshot) -> Result<Vec<PollWork>, AppEr
                 )?;
                 work.push(PollWork::Apply { revision, name, record });
             }
-            PollAction::Rebuild { reason } => work.push(PollWork::Rebuild { reason }),
+            PollAction::Rebuild { reason } => {
+                let snapshot_payload = crate::vault_rebuild::find_bootstrap_snapshot(
+                    &snapshot.store,
+                    &snapshot.keys,
+                    Some(snapshot.vault_id),
+                    &snapshot.limits,
+                )
+                .await?;
+                let download = crate::vault_rebuild::download_rebuild(
+                    &snapshot.store,
+                    &snapshot.keys,
+                    snapshot.vault_id,
+                    &snapshot_payload,
+                    &snapshot.limits,
+                )
+                .await?;
+                work.push(PollWork::Rebuild {
+                    reason,
+                    snapshot: Box::new(snapshot_payload),
+                    download: Box::new(download),
+                });
+            }
         }
     }
     Ok(work)
@@ -136,6 +169,9 @@ pub(crate) async fn apply(
     snapshot: PollSnapshot,
     work: Vec<PollWork>,
 ) -> Result<(), AppError> {
+    if state.rebuild_in_progress {
+        return Ok(());
+    }
     if state.session.as_ref().map(|session| session.state.vault_id()) != Some(snapshot.vault_id) {
         return Ok(());
     }
@@ -162,7 +198,18 @@ pub(crate) async fn apply(
                 update_sync_state(state, revision, record.created_at)?;
                 emit(state, protocol::SyncState::Idle, Some(revision));
             }
-            PollWork::Rebuild { reason } => {
+            PollWork::Rebuild { reason, snapshot: payload, download } => {
+                let unchanged = state.session.as_ref().is_some_and(|session| {
+                    session.state.vault_id() == snapshot.vault_id
+                        && session.envelope_revision == snapshot.envelope_revision
+                        && session.state.revision() == snapshot.revision
+                });
+                if !unchanged {
+                    tracing::debug!(
+                        "discarding a rebuild because the vault changed while it was prepared"
+                    );
+                    continue;
+                }
                 if let RebuildReason::SnapshotAhead { applied_through, snapshot } = &reason {
                     tracing::warn!(
                         applied = applied_through.0,
@@ -171,13 +218,34 @@ pub(crate) async fn apply(
                     );
                 }
                 let keys = state.load_keys()?;
-                crate::vault_flow::rebuild_from_cloud(
+                let (vault_id, snapshot_accounts, mut rebinds) =
+                    crate::vault_rebuild::begin_rebind(state, &payload, &snapshot.store)?;
+                let rebuilt = crate::vault_rebuild::prepare_rebuild(
                     state,
                     &snapshot.store,
-                    keys,
+                    &keys,
+                    snapshot.envelope_revision,
+                    &payload,
+                    &snapshot_accounts,
+                    &mut rebinds,
+                    *download,
+                )
+                .await;
+                let prepared = match rebuilt {
+                    Ok(prepared) => prepared,
+                    Err(error) => {
+                        rebinds.rollback(state, vault_id);
+                        return Err(error);
+                    }
+                };
+                crate::vault_rebuild::publish_rebuilt(
+                    state,
+                    vault_id,
                     snapshot.envelope_revision,
                     protocol::UnlockMethod::Password,
                     None,
+                    prepared,
+                    &mut rebinds,
                 )
                 .await?;
                 if matches!(reason, RebuildReason::SnapshotAhead { .. }) {

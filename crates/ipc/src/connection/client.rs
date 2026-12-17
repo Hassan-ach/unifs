@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+
 use async_channel::{bounded, Receiver, Sender};
 use futures_util::sink::SinkExt;
 use futures_util::stream::{SplitSink, SplitStream, StreamExt};
@@ -66,8 +69,9 @@ where
         let Self { ws_tx, ws_rx, handle, event_rx, correlation_id } = self;
         let (outbound, outgoing) = bounded(OUTBOUND_CAPACITY);
         let writer = tokio::spawn(write_loop(ws_tx, outgoing));
-        let result = run_loop(ws_rx, handle, event_rx, outbound, correlation_id).await;
-        writer.abort();
+        let result = run_loop(ws_rx, handle, event_rx, outbound.clone(), correlation_id).await;
+        outbound.close();
+        let _ = writer.await;
         result
     }
 }
@@ -103,6 +107,7 @@ async fn run_loop<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    let active: Arc<Mutex<HashSet<RequestId>>> = Arc::new(Mutex::new(HashSet::new()));
     loop {
         tokio::select! {
             msg = ws_rx.next() => {
@@ -144,7 +149,7 @@ where
                             }
                         };
 
-                        dispatch(envelope.body, &handle, &outbound, correlation_id).await;
+                        dispatch(envelope.body, &handle, &outbound, &active, correlation_id).await;
                     }
                     Some(Ok(Message::Close(_))) => {
                         tracing::info!(
@@ -195,6 +200,7 @@ async fn dispatch(
     message: UiToCore,
     handle: &CoreHandle,
     outbound: &Sender<CoreToUi>,
+    active: &Arc<Mutex<HashSet<RequestId>>>,
     correlation_id: Uuid,
 ) {
     match message {
@@ -263,8 +269,25 @@ async fn dispatch(
             );
             match handle.submit(envelope) {
                 Ok(command_handle) => {
+                    let inserted = match active.lock() {
+                        Ok(mut set) => set.insert(request_id),
+                        Err(_) => true,
+                    };
+                    if !inserted {
+                        tracing::debug!(
+                            request_id = %request_id,
+                            "a forwarder already handles this request"
+                        );
+                        return;
+                    }
                     let outbound = outbound.clone();
-                    tokio::spawn(forward_request_events(request_id, command_handle, outbound));
+                    let active = Arc::clone(active);
+                    tokio::spawn(async move {
+                        forward_request_events(request_id, command_handle, outbound).await;
+                        if let Ok(mut set) = active.lock() {
+                            set.remove(&request_id);
+                        }
+                    });
                 }
                 Err(error) => {
                     tracing::warn!(

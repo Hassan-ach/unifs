@@ -186,6 +186,7 @@ impl CoreState {
             recovery_shared,
             applied: AppliedLog::empty(),
             sync_paused: false,
+            rebuild_in_progress: false,
             backup_behind: false,
             backup_due: false,
             compaction_due: false,

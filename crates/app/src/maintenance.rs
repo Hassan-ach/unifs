@@ -4,7 +4,7 @@ use tokio::sync::Mutex;
 
 use crate::state::CoreState;
 
-async fn run_backup(state: &Arc<Mutex<CoreState>>) {
+async fn backup_pass(state: &Arc<Mutex<CoreState>>) {
     let plan = {
         let mut guard = state.lock().await;
         crate::backup::prepare(&mut guard).await
@@ -27,7 +27,7 @@ async fn run_backup(state: &Arc<Mutex<CoreState>>) {
     }
 }
 
-async fn run_compaction(state: &Arc<Mutex<CoreState>>) {
+async fn compaction_pass(state: &Arc<Mutex<CoreState>>) {
     let context = {
         let mut guard = state.lock().await;
         crate::compaction::prepare(&mut guard).await
@@ -50,6 +50,19 @@ async fn run_compaction(state: &Arc<Mutex<CoreState>>) {
     }
 }
 
+pub(crate) async fn run_backup(state: &Arc<Mutex<CoreState>>) {
+    loop {
+        let backup_due = {
+            let mut guard = state.lock().await;
+            std::mem::take(&mut guard.backup_due)
+        };
+        if !backup_due {
+            break;
+        }
+        backup_pass(state).await;
+    }
+}
+
 pub(crate) async fn run(state: &Arc<Mutex<CoreState>>) {
     loop {
         let (backup_due, compaction_due) = {
@@ -60,10 +73,10 @@ pub(crate) async fn run(state: &Arc<Mutex<CoreState>>) {
             break;
         }
         if backup_due {
-            run_backup(state).await;
+            backup_pass(state).await;
         }
         if compaction_due {
-            run_compaction(state).await;
+            compaction_pass(state).await;
         }
     }
 }

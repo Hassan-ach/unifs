@@ -69,15 +69,16 @@ pub(crate) async fn discover_envelope(
 }
 
 pub(crate) async fn find_bootstrap_snapshot(
-    state: &CoreState,
     store: &VaultStore,
     keys: &EnvelopeKeys,
+    known_vault_id: Option<VaultId>,
+    limits: &vault::DecodeLimits,
 ) -> Result<SnapshotPayload, AppError> {
     let mut snapshot = None;
     for (name, object) in store.snapshots().await? {
         let bytes = store.download(&object).await?;
         let header = ContainerHeader::decode(&bytes)?;
-        let vault_id = match state.vault_id {
+        let vault_id = match known_vault_id {
             Some(vault_id) => vault_id,
             None => VaultId::from_uuid(uuid::Uuid::from_bytes(*header.binding_id().as_bytes())),
         };
@@ -85,7 +86,7 @@ pub(crate) async fn find_bootstrap_snapshot(
         let Ok(key) = keys.key_for_version(KeyPurpose::Vault, key_version) else {
             continue;
         };
-        match vault::decode_snapshot(&name, key, vault_id, &bytes, &decode_limits(state)) {
+        match vault::decode_snapshot(&name, key, vault_id, &bytes, limits) {
             Ok(payload) => {
                 snapshot = Some(payload);
                 break;
@@ -96,52 +97,21 @@ pub(crate) async fn find_bootstrap_snapshot(
     snapshot.ok_or(AppError::VaultCorrupt)
 }
 
-pub(crate) async fn begin_rebuild(
-    state: &mut CoreState,
-    store: &VaultStore,
-    keys: &EnvelopeKeys,
-) -> Result<(VaultId, SnapshotPayload, BTreeMap<AccountId, AccountRecord>, RebindSession), AppError>
-{
-    if let Err(error) = state.restore_deferred() {
-        tracing::warn!(
-            code = error.code(),
-            "deferred accounts could not be restored before the vault was rebuilt"
-        );
-    }
-    let snapshot = find_bootstrap_snapshot(state, store, keys).await?;
-    let vault_id = snapshot.vault_id;
-    let master = store_account_id(state, store)?;
-    let snapshot_accounts: BTreeMap<_, _> =
-        snapshot.accounts.iter().map(|record| (record.account_id, record.clone())).collect();
-    let mut rebinds = RebindSession::begin(state, vault_id, master)?;
-    rebinds.restrict_to_snapshot(&snapshot_accounts);
-    rebinds.commit(state)?;
-    rebinds.snapshot_finalizations();
-    rebinds.capture_key_state(state);
-    state.vault_id = Some(vault_id);
-    Ok((vault_id, snapshot, snapshot_accounts, rebinds))
-}
-
-pub(crate) struct PreparedRebuild {
-    pub(crate) count: u8,
+pub(crate) struct RebuildDownload {
+    pub(crate) records: Vec<types::ChangeRecordHeader>,
+    pub(crate) winners: BTreeMap<u64, vault::ChangeRecordName>,
     pub(crate) truncated: bool,
     pub(crate) last_revision: VaultRevision,
-    pub(crate) prepared: Vec<PreparedRebind>,
-    pub(crate) session: VaultSession,
-    pub(crate) applied: sync::AppliedLog,
+    pub(crate) replay: vault::VaultState,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn prepare_rebuild(
-    state: &mut CoreState,
+pub(crate) async fn download_rebuild(
     store: &VaultStore,
     keys: &EnvelopeKeys,
-    envelope_revision: EnvelopeRevision,
     vault_id: VaultId,
     snapshot: &SnapshotPayload,
-    snapshot_accounts: &BTreeMap<AccountId, AccountRecord>,
-    rebinds: &mut RebindSession,
-) -> Result<PreparedRebuild, AppError> {
+    limits: &vault::DecodeLimits,
+) -> Result<RebuildDownload, AppError> {
     let candidates = store.change_records().await?;
     let max_revision = candidates
         .iter()
@@ -165,14 +135,8 @@ pub(crate) async fn prepare_rebuild(
             truncated = true;
             break;
         };
-        match vault::decode_change_record(
-            &winner.name,
-            key,
-            key_version,
-            vault_id,
-            &bytes,
-            &decode_limits(state),
-        ) {
+        match vault::decode_change_record(&winner.name, key, key_version, vault_id, &bytes, limits)
+        {
             Ok(record) => {
                 winners.insert(revision, winner.name);
                 records.push(record);
@@ -186,6 +150,66 @@ pub(crate) async fn prepare_rebuild(
     }
     let replay = vault::replay(snapshot, &records)?;
     let last_revision = replay.revision();
+    Ok(RebuildDownload { records, winners, truncated, last_revision, replay })
+}
+
+pub(crate) fn begin_rebind(
+    state: &mut CoreState,
+    snapshot: &SnapshotPayload,
+    store: &VaultStore,
+) -> Result<(VaultId, BTreeMap<AccountId, AccountRecord>, RebindSession), AppError> {
+    if let Err(error) = state.restore_deferred() {
+        tracing::warn!(
+            code = error.code(),
+            "deferred accounts could not be restored before the vault was rebuilt"
+        );
+    }
+    let vault_id = snapshot.vault_id;
+    let master = store_account_id(state, store)?;
+    let snapshot_accounts: BTreeMap<_, _> =
+        snapshot.accounts.iter().map(|record| (record.account_id, record.clone())).collect();
+    let mut rebinds = RebindSession::begin(state, vault_id, master)?;
+    rebinds.restrict_to_snapshot(&snapshot_accounts);
+    rebinds.commit(state)?;
+    rebinds.snapshot_finalizations();
+    rebinds.capture_key_state(state);
+    state.vault_id = Some(vault_id);
+    Ok((vault_id, snapshot_accounts, rebinds))
+}
+
+pub(crate) async fn begin_rebuild(
+    state: &mut CoreState,
+    store: &VaultStore,
+    keys: &EnvelopeKeys,
+) -> Result<(VaultId, SnapshotPayload, BTreeMap<AccountId, AccountRecord>, RebindSession), AppError>
+{
+    let limits = decode_limits(state);
+    let snapshot = find_bootstrap_snapshot(store, keys, state.vault_id, &limits).await?;
+    let (vault_id, snapshot_accounts, rebinds) = begin_rebind(state, &snapshot, store)?;
+    Ok((vault_id, snapshot, snapshot_accounts, rebinds))
+}
+
+pub(crate) struct PreparedRebuild {
+    pub(crate) count: u8,
+    pub(crate) truncated: bool,
+    pub(crate) last_revision: VaultRevision,
+    pub(crate) prepared: Vec<PreparedRebind>,
+    pub(crate) session: VaultSession,
+    pub(crate) applied: sync::AppliedLog,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn prepare_rebuild(
+    state: &mut CoreState,
+    store: &VaultStore,
+    keys: &EnvelopeKeys,
+    envelope_revision: EnvelopeRevision,
+    snapshot: &SnapshotPayload,
+    snapshot_accounts: &BTreeMap<AccountId, AccountRecord>,
+    rebinds: &mut RebindSession,
+    download: RebuildDownload,
+) -> Result<PreparedRebuild, AppError> {
+    let RebuildDownload { records, winners, truncated, last_revision, replay } = download;
     let at = now(state)?;
     let count = count_recovery(state, store).await?;
     let session = VaultSession { state: replay, envelope_revision };

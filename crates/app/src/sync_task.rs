@@ -78,7 +78,7 @@ pub(crate) async fn run(
                     }
                 };
                 drop(guard);
-                crate::maintenance::run(&state).await;
+                crate::maintenance::run_backup(&state).await;
                 offline
             })
         })
