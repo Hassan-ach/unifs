@@ -318,6 +318,12 @@ pub(crate) async fn upload_files(
     events: &RequestEventSender,
     cancel: &CancelFlag,
 ) -> Result<CommandResult, AppError> {
+    {
+        let guard = state.lock().await;
+        for path in &paths {
+            guard.files.size(path)?;
+        }
+    }
     let total = u32::try_from(paths.len()).unwrap_or(u32::MAX);
     let mut uploaded = Vec::new();
     for (index, path) in paths.iter().enumerate() {
