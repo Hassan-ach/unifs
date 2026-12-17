@@ -149,7 +149,7 @@ Only `QuotaExceeded` consumes a retry-after value; `RateLimited` ignores it. Thi
 
 - **The computed delay is not used by the app.** `CancelRetry` ignores the delay argument, so retries are immediate. The backoff policy exists and is tested, but it currently protects nothing in the real binary.
 - **`RateLimited` ignores `Retry-After`.** `retry_decision` reads the value only for `QuotaExceeded` (`crates/support/src/retry.rs:64`). Drive's rate-limit header is parsed, attached to the error, and then unused.
-- **Only the numeric form of `Retry-After` is parsed.** An RFC 7231 HTTP-date is dropped (`crates/provider-gdrive/src/error_map.rs:46`, KNOWN_ISSUES 10). The same mapping passes no retry-after for `storageQuotaExceeded` (`crates/provider-gdrive/src/error_map.rs:83`).
+- **Only the numeric form of `Retry-After` is parsed.** An RFC 7231 HTTP-date is dropped (`crates/provider-gdrive/src/error_map.rs:46`; tracked as `KNOWN-05` in `issues/code-quality.md`). The same mapping passes no retry-after for `storageQuotaExceeded` (`crates/provider-gdrive/src/error_map.rs:83`).
 - **Transfers are sequential.** Parts run in plan order and pieces run one at a time; `transport.concurrency_per_account` is parsed and validated but no scheduler reads it. A slow round trip therefore limits throughput.
 - **Every download part is stat'ed, even for a small range.** The metadata pass covers all parts before the window path runs.
 - **A quota reading is a snapshot.** `account_spaces` calls `account_info` once per active account with no retry. A transient failure aborts the upload before any byte moves; a quota that changes afterwards is not noticed until the provider rejects a piece.

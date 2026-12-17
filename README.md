@@ -8,7 +8,7 @@ The core is a set of single-purpose crates connected by a typed message bus. `un
 
 ## Status
 
-Early development, pre-release. The first full implementation exists but has not yet been verified end to end against real accounts. Manual testing and hardening are ongoing toward a first working release. Active issues and limitations are tracked in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+Early development, pre-release. The first full implementation exists but has not yet been verified end to end against real accounts. Manual testing and hardening are ongoing toward a first working release. Active issues and limitations are tracked in the [issues inventory](issues/).
 
 ## How it works
 
@@ -127,7 +127,7 @@ make check-security
 - Developer book (mdBook): `mdbook serve docs --open` - architecture, runtime, data layout, per-crate pages, flows and concepts.
 - API reference (rustdoc): `cargo doc --workspace --no-deps`.
 - [AGENTS.md](AGENTS.md) - repository working rules and conventions.
-- [KNOWN_ISSUES.md](KNOWN_ISSUES.md) - active issues and accepted limitations.
+- [issues/](issues/) - active issues, known issues and accepted limitations.
 
 ## License
 

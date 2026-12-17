@@ -146,3 +146,11 @@ Prefix `IPC`. Lock scope, async runtime, protocol, transport and database concur
 - **Where:** `crates/ui-cli/src/commands/mod.rs` (session dropped at exit), `crates/ipc/src/connection/client.rs`
 - **Evidence:** every CLI invocation leaves a daemon log line `WARN ipc::connection::client: websocket read error ... Connection reset without closing handshake`, because the process exits without sending a Close frame. It is harmless but makes the daemon log noisy and hides real connection errors.
 - **Fix:** close the WebSocket (or the client handle) before exiting.
+
+### KNOWN-07 · LOW · known · E2
+**`ConnectionGuard::drop` spins up to 50 times under lock contention**
+
+- **Where:** `crates/ipc/src/connection/guard.rs:11-33` (the retry loop)
+- **Evidence:** `Drop` retries `try_lock()` up to 50 times with `std::thread::yield_now()` between attempts; under contention this delays task cleanup and keeps connection slots occupied longer.
+- **Fix:** replace the spin with a bounded blocking lock, or restructure so `Drop` does not need the lock.
+- **Still present:** yes.

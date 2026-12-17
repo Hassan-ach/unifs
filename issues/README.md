@@ -2,7 +2,7 @@
 
 Evidence-backed issue inventory for the Unifs workspace, organized by category.
 
-Every entry was produced by read-only static review of the current source tree on 2026-12-17 (six parallel reviews over all 22 crates) and is cross-checked against `KNOWN_ISSUES.md`. `KNOWN_ISSUES.md` remains the canonical short list of known open issues; this folder is the full superset, including known issues and accepted-by-design limitations. Fixed findings are removed from this folder once verified; their entries and verification live in the git history of `fix/audit-issues`. What remains here is open and partial work, plus the known and accepted-by-design lists.
+Every entry was produced by read-only static review of the current source tree on 2026-12-17 (six parallel reviews over all 22 crates). This folder is the single place for issue tracking: the issues are split by category file, including known issues (status `known`) and accepted-by-design limitations. The former root `KNOWN_ISSUES.md` and the separate known-issues list were consolidated into the category files. Fixed findings are removed from this folder once verified; their entries and verification live in the git history of `fix/audit-issues`. What remains here is open and partial work, plus the known and accepted-by-design lists.
 
 ## Files
 
@@ -15,7 +15,6 @@ Every entry was produced by read-only static review of the current source tree o
 | [memory.md](memory.md) | `MEM` | Retention, leaks, unbounded growth, peak usage |
 | [documentation.md](documentation.md) | `DOC` | Docs that disagree with the code, or are missing |
 | [code-quality.md](code-quality.md) | `CQ` | Contracts, lint gaps, dead code, maintainability |
-| [known-issues.md](known-issues.md) | `KNOWN` | Mirror of the `KNOWN_ISSUES.md` entries with evidence |
 | [accepted-by-design.md](accepted-by-design.md) | `DESIGN`, `BOOK` | Accepted limitations and book-documented limitations |
 | [PRIORITY.md](PRIORITY.md) | - | Ordering rule, the ranked queue and the session log of fixes |
 
@@ -23,8 +22,8 @@ Every entry was produced by read-only static review of the current source tree o
 
 | Status | Meaning |
 |---|---|
-| `open` | New finding from this review; not in `KNOWN_ISSUES.md` |
-| `known` | Already tracked in `KNOWN_ISSUES.md` |
+| `open` | New finding from this review; not previously tracked |
+| `known` | Already tracked as a known issue in one of the category files |
 | `stale` | Tracked, but no longer reproduces in the current tree |
 | `accepted` | Deliberate behavior or limitation, not a defect |
 | `partial` | Partially fixed or mitigated; the remaining part is named in the entry |

@@ -120,5 +120,5 @@ When a part list is applied to the projection, `validate_parts` requires contigu
 - **Plain files rely on these hashes alone.** No AEAD protects them; if the vault record is intact, a changed object is detected, but there is no second, independent proof.
 - **Detection happens on access.** There is no scheduled integrity scan; an object changed while the app is idle is found the next time the file is opened.
 - **Upload verification trusts the provider's answer.** There is no read-back of the object after `finish()`. A provider that reports the wrong size or checksum fails the upload, but a provider that reports nothing is accepted on size alone.
-- **Vault object download can overshoot its limit.** The limit is checked after a chunk is appended, so the buffer can exceed `vault.object_limit_bytes` by up to one 8 MiB read (`crates/app/src/objects.rs:200`, KNOWN_ISSUES 12).
+- **Vault object download can overshoot its limit.** The limit is checked after a chunk is appended, so the buffer can exceed `vault.object_limit_bytes` by up to one 8 MiB read (`crates/app/src/objects.rs:200`).
 - **A provider-side metadata change may look like tampering.** Any change to `modifiedTime` with unchanged content flags the file, because the comparison is exact.

@@ -232,5 +232,5 @@ cargo nextest run -p protocol
 - **`InvalidProgressRate` is `UserActionRequired`, not `Bug`.** The value comes from the user's configuration file, so the UI asks the user to fix a value between 1 and 1000.
 - **`MESSAGE_CATALOG` has no consumer yet.** Nothing outside this crate reads it; `ui-nsh` maps error codes in `user_facing_error`. The catalog's job is to fail when a variant is added without a name.
 - **`ProgressCoalescer::reset` has no production caller.** Only the tests call it. A new operation gets a new coalescer, so the first emission is already immediate; use `reset` only when reusing one coalescer across phases.
-- **Folder operations carry no encryption choice.** `CreateFolder`, `Rename` and `Move` have no encryption field, so per-file encryption cannot be overridden for them (recorded in `KNOWN_ISSUES.md`).
+- **Folder operations carry no encryption choice.** `CreateFolder`, `Rename` and `Move` have no encryption field, so per-file encryption cannot be overridden for them (recorded as `DESIGN-17` in `issues/accepted-by-design.md`).
 - **`AccountSummary`'s `Debug` redacts `display_identifier`.** It contains an email address. Use the field directly when the UI must display it; never log the struct.

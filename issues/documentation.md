@@ -56,7 +56,6 @@ Prefix `DOC`. Docs that disagree with the code, or code that is undocumented.
   - `docs/src/concepts/recovery-keys.md:130`, `docs/src/flows/vault-key-rotation.md:13`, `docs/src/flows/password-change.md:13`, `docs/src/concepts/vault-key-rotation.md:126` → `crates/ui-nsh/src/components/settings.rs` (now `components/settings/`)
   - `docs/src/flows/delete.md:129` → `crates/ui-nsh/src/components/file_browser.rs` (now `components/file_browser/`)
   - `docs/src/flows/account-removal.md:7` → `crates/ui-nsh/src/shell/accounts_view.rs` (no `shell/`; likely `components/accounts.rs`)
-  - `KNOWN_ISSUES.md:50,52,54` still cite `crates/app/src/vault_create.rs`.
 - **Fix:** update to the directory module path (`.../mod.rs`) or the actual new file.
 
 ---
@@ -177,15 +176,6 @@ Prefix `DOC`. Docs that disagree with the code, or code that is undocumented.
 
 ---
 
-### DOC-21 · LOW · open · E2
-**`open-questions.md` refers to a `KNOWN_ISSUES` entry that no longer exists**
-
-- **Where:** `docs/src/open-questions.md:61`
-- **Claim:** "Entry 15 points at `crates/app/src/builder/mod.rs`."
-- **Reality:** `KNOWN_ISSUES.md` has entries 1, 4, 8, 9, 10, 19, 20 only; entry 15 was deleted under the file's "delete fixed entries" policy.
-- **Fix:** remove the stale cross-reference.
-
----
 
 ### DOC-22 · LOW · open · E2
 **`AGENTS.md` is a tool catalog, not repository conventions, and it routes to git-ignored files**

@@ -1,12 +1,12 @@
 # Accepted by design
 
-Prefix `DESIGN` for the limitations `KNOWN_ISSUES.md` lists as accepted (status `accepted`, not counted as issues), and `BOOK` for limitations documented only in the `docs/` book, where the disposition still needs a decision.
+Prefix `DESIGN` for accepted limitations (status `accepted`, not counted as issues), and `BOOK` for limitations documented only in the `docs/` book, where the disposition still needs a decision. The `DESIGN` entries were consolidated here from the former root `KNOWN_ISSUES.md`.
 
-> Paths marked with `†` are quoted from `KNOWN_ISSUES.md` and have drifted after module splits (`crates/app/src/vault_create.rs` is now `vault_create/`). See DOC-08.
+> Paths marked with `†` were quoted from the former root `KNOWN_ISSUES.md` and have drifted after module splits (`crates/app/src/vault_create.rs` is now `vault_create/`). See DOC-08.
 
 ---
 
-## 1. Accepted by design (`KNOWN_ISSUES.md` §2)
+## 1. Accepted by design
 
 ### DESIGN-01 · accepted · E2
 **Envelope rollback to an older but genuine revision is not detected.** Design statement; selection uses `sync::select_envelope` (e.g. `crates/app/src/vault_recovery/unlock.rs:57`).
@@ -61,9 +61,9 @@ Prefix `DESIGN` for the limitations `KNOWN_ISSUES.md` lists as accepted (status 
 
 ---
 
-## 2. Documented in the book, not in `KNOWN_ISSUES.md`
+## 2. Documented in the book, not in the accepted list above
 
-These are described in `docs/` as known limitations but are not in `KNOWN_ISSUES.md` and not in its accepted list. Disposition is undecided: each should either be promoted to `KNOWN_ISSUES.md`, accepted here, or fixed.
+These are described in `docs/` as known limitations but were neither in the former root list nor in the accepted list above. Disposition is undecided: each should either be promoted into a category file as a known issue, accepted here, or fixed.
 
 | ID | Limitation | Where documented | Code | Disposition |
 |---|---|---|---|---|

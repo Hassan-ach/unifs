@@ -58,7 +58,7 @@ The code shows the decision; it does not show the reason. Answer in one or two s
 - After a recovery unlock, the Backup mirror runs before the old envelopes are deleted (`crates/app/src/vault_rebuild.rs:234`, then `crates/app/src/vault_flow.rs:114`), and confirmation deletes old copies only on the Master account. The old envelope and copies remain on the Backup account until a later mirror. Should the unlock delete from Backup as well?
 
 - `crates/db/src/apply/mod.rs:82-86` compares the journaled revision with the `revision` argument but applies the `op` argument without comparing the journaled operation.
-- Entry 15 points at `crates/app/src/builder/mod.rs`. The configuration-warning lines in the accepted-by-design section may be stale.
+- The configuration-warning lines in the accepted-by-design section may be stale.
 
 ## Unconfirmed behavior
 
