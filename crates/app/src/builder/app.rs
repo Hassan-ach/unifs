@@ -7,12 +7,12 @@ use tokio::task::JoinHandle;
 use protocol::CoreHandle;
 
 use crate::error::AppError;
-use crate::state::CoreState;
+use crate::state::AppState;
 
 pub struct UnifsApp {
     pub(super) runtime: Option<Runtime>,
     pub(super) handle: CoreHandle,
-    pub(super) state: Arc<tokio::sync::Mutex<CoreState>>,
+    pub(super) state: Arc<AppState>,
     pub(super) shutdown: watch::Sender<bool>,
     pub(super) service: JoinHandle<()>,
     pub(super) sync: JoinHandle<()>,
@@ -28,7 +28,7 @@ impl UnifsApp {
     }
 
     pub async fn recover_interrupted(&self) -> Result<crate::RecoveryReport, AppError> {
-        let mut state = self.state.lock().await;
+        let mut state = self.state.mutable.lock().await;
         crate::recovery::recover_interrupted(&mut state).await
     }
 
@@ -37,7 +37,7 @@ impl UnifsApp {
         current: &protocol::SecretString,
         new: &protocol::SecretString,
     ) -> Result<protocol::CommandResult, AppError> {
-        let mut state = self.state.lock().await;
+        let mut state = self.state.mutable.lock().await;
         let (request_id, _, _) = state
             .pending_key_journal(db::JournalKind::PasswordChange)?
             .ok_or(AppError::OperationNotFound)?;
@@ -51,7 +51,7 @@ impl UnifsApp {
     }
 
     pub async fn rollback_recovery_replacement(&self) -> Result<(), AppError> {
-        let mut state = self.state.lock().await;
+        let mut state = self.state.mutable.lock().await;
         let Some((request_id, _, lookups)) =
             state.pending_key_journal(db::JournalKind::RecoverySetReplacement)?
         else {
@@ -71,7 +71,7 @@ impl UnifsApp {
     }
 
     pub async fn scan_orphans(&self) -> Result<sync::OrphanPlan, AppError> {
-        let mut state = self.state.lock().await;
+        let mut state = self.state.mutable.lock().await;
         let mut listed = Vec::new();
         for account_id in state.accounts.keys().copied().collect::<Vec<_>>() {
             if let Ok(provider) = state.provider(account_id) {
@@ -106,14 +106,14 @@ impl UnifsApp {
     }
 
     pub async fn backup_behind(&self) -> bool {
-        self.state.lock().await.backup_behind
+        self.state.mutable.lock().await.backup_behind
     }
 
     pub async fn resume_rotation(
         &self,
         password: &protocol::SecretString,
     ) -> Result<protocol::CommandResult, AppError> {
-        let mut state = self.state.lock().await;
+        let mut state = self.state.mutable.lock().await;
         let (request_id, _, _) = state
             .pending_key_journal(db::JournalKind::VaultKeyRotation)?
             .ok_or(AppError::OperationNotFound)?;

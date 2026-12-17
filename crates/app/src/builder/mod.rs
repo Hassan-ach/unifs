@@ -19,7 +19,7 @@ use crate::ops::OperationRegistry;
 use crate::ports::{
     AppRng, Browser, LocalFiles, SystemBrowser, SystemClock, SystemFiles, SystemRng,
 };
-use crate::state::{CoreSettings, CoreState};
+use crate::state::{AppState, CoreSettings, CoreState};
 use crate::sync_task;
 
 mod app;
@@ -261,7 +261,7 @@ impl UnifsAppBuilder {
         if let Some(context) = &query_context {
             context.sync(&state);
         }
-        let state = Arc::new(tokio::sync::Mutex::new(state));
+        let state = Arc::new(AppState::new(state));
         let (shutdown_sender, shutdown_receiver) = watch::channel(false);
         let runtime_handle = runtime.handle().clone();
         let service = runtime.spawn(dispatch::serve(

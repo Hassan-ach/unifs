@@ -140,9 +140,10 @@ pub(crate) async fn delete(
         };
         let delete_result = {
             let storage = DbStoragePorts::new(state.db.clone(), Arc::clone(&state.clock));
+            let clock = Arc::clone(&state.clock);
             let ports = DeletePorts {
                 journal: &storage,
-                clock: state.clock.as_ref(),
+                clock: clock.as_ref(),
                 rng: &mut state.rng,
                 commit: &commit,
                 progress: &progress,

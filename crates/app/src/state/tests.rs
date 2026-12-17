@@ -47,12 +47,9 @@ fn bare_state() -> CoreState {
 
 #[tokio::test]
 async fn a_transfer_context_keeps_its_database_usable_while_the_state_is_locked() {
-    let state = tokio::sync::Mutex::new(bare_state());
-    let context = {
-        let guard = state.lock().await;
-        guard.transfer_context()
-    };
-    let guard = state.lock().await;
+    let state = AppState::new(bare_state());
+    let context = state.transfer_context();
+    let guard = state.mutable.lock().await;
     let entries = context.db.journal_entries(None).expect("the database piece stays usable");
     assert!(entries.is_empty());
     drop(guard);

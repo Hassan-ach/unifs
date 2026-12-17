@@ -5,7 +5,6 @@ use protocol::{CommandResult, OperationKind, Progress, ProgressUnit, RequestEven
 use provider_api::{CancelFlag, MimeType, StorageProvider};
 use storage::{Blake3HasherFactory, ContainerTransform, ObjectProfile, Providers, UploadPorts};
 use support::RetryPolicy;
-use tokio::sync::Mutex;
 use types::{
     AccountId, EncryptionMode, NodeId, NodeKind, NodeRecordPatch, NodeStatus, PartRecord, VaultOp,
 };
@@ -16,7 +15,7 @@ use crate::error::AppError;
 use crate::ids::new_uuid;
 use crate::progress::BusProgress;
 use crate::queries;
-use crate::state::{CoreState, TransferContext};
+use crate::state::{AppState, CoreState, TransferContext};
 use crate::storage_adapters::{
     account_spaces, committed_part, CancelRetry, CapturedCommit, DbStoragePorts,
 };
@@ -42,15 +41,19 @@ struct PreparedUpload {
     context: TransferContext,
 }
 
-async fn prepare_upload(
-    state: &mut CoreState,
+struct UploadJob {
     request_id: types::RequestId,
     parent_id: NodeId,
-    path: &std::path::Path,
+    path: std::path::PathBuf,
     encryption_override: Option<EncryptionMode>,
-    events: &RequestEventSender,
-    cancel: &CancelFlag,
-) -> Result<PreparedUpload, AppError> {
+    events: RequestEventSender,
+    cancel: CancelFlag,
+    context: TransferContext,
+}
+
+async fn prepare_upload(state: &mut CoreState, job: UploadJob) -> Result<PreparedUpload, AppError> {
+    let UploadJob { request_id, parent_id, path, encryption_override, events, cancel, context } =
+        job;
     state.session_state()?;
     let parent = state.db.node(parent_id)?.ok_or(AppError::NodeNotFound)?;
     if parent.record.kind != NodeKind::Folder {
@@ -69,10 +72,10 @@ async fn prepare_upload(
         path.file_name().and_then(|name| name.to_str()).ok_or(AppError::FileRead)?.to_owned();
     vfs::validate_node_name(&name)?;
     let mode = encryption_override.unwrap_or(default_mode);
-    let size = state.files.size(path)?;
+    let size = state.files.size(&path)?;
     let prefix_limit = usize::try_from(state.config.transport_piece_size()).unwrap_or(usize::MAX);
     let (prefix, handle) = {
-        let mut handle = state.files.open_read(path)?;
+        let mut handle = state.files.open_read(&path)?;
         let mut buffer = vec![0u8; prefix_limit];
         let mut filled = 0usize;
         while filled < buffer.len() {
@@ -161,7 +164,7 @@ async fn prepare_upload(
         progress,
         retry: CancelRetry { cancel: cancel.clone() },
         commit: CapturedCommit::default(),
-        context: state.transfer_context(),
+        context,
     })
 }
 
@@ -182,15 +185,17 @@ async fn run_upload(
         key: prepared.derived.as_ref(),
         mime: &prepared.mime,
         accounts,
-        piece_size: prepared.context.config.transport_piece_size(),
-        retry_policy: RetryPolicy::from(&prepared.context.config),
+        piece_size: prepared.context.shared.config.transport_piece_size(),
+        retry_policy: RetryPolicy::from(&prepared.context.shared.config),
     };
-    let storage =
-        DbStoragePorts::new(prepared.context.db.clone(), Arc::clone(&prepared.context.clock));
+    let storage = DbStoragePorts::new(
+        prepared.context.db.clone(),
+        Arc::clone(&prepared.context.shared.clock),
+    );
     let ports = UploadPorts {
         journal: &storage,
         reservations: &storage,
-        clock: prepared.context.clock.as_ref(),
+        clock: prepared.context.shared.clock.as_ref(),
         rng: &mut rng,
         hasher: &hasher,
         crypto: &crypto,
@@ -310,7 +315,7 @@ async fn finish_upload(
 }
 
 pub(crate) async fn upload_files(
-    state: &Arc<Mutex<CoreState>>,
+    state: &Arc<AppState>,
     request_id: types::RequestId,
     parent_id: NodeId,
     paths: Vec<std::path::PathBuf>,
@@ -330,26 +335,29 @@ pub(crate) async fn upload_files(
             unit: ProgressUnit::Items,
         };
         let prepared = {
-            let mut guard = state.lock().await;
+            let mut guard = state.mutable.lock().await;
             guard.operations.update_progress(request_id, progress);
             let _ = events.send(protocol::RequestEvent::Progress(progress));
-            prepare_upload(
-                &mut guard,
+            let job = UploadJob {
                 request_id,
                 parent_id,
-                path,
+                path: path.clone(),
                 encryption_override,
-                events,
-                cancel,
-            )
-            .await?
+                events: events.clone(),
+                cancel: cancel.clone(),
+                context: state.transfer_context(),
+            };
+            prepare_upload(&mut guard, job).await?
         };
-        let spaces =
-            account_spaces(&prepared.context.db, &prepared.context.config, &prepared.providers)
-                .await?;
+        let spaces = account_spaces(
+            &prepared.context.db,
+            &prepared.context.shared.config,
+            &prepared.providers,
+        )
+        .await?;
         let mut prepared = prepared;
         let outcome = run_upload(&mut prepared, spaces).await;
-        let mut guard = state.lock().await;
+        let mut guard = state.mutable.lock().await;
         let node_id = finish_upload(&mut guard, prepared, outcome).await?;
         let row = guard.db.node(node_id)?.ok_or(AppError::NodeNotFound)?;
         uploaded.push(queries::summary(&*guard, &row)?);
@@ -359,6 +367,6 @@ pub(crate) async fn upload_files(
         total: Some(u64::from(total)),
         unit: ProgressUnit::Items,
     };
-    state.lock().await.operations.update_progress(request_id, done);
+    state.mutable.lock().await.operations.update_progress(request_id, done);
     Ok(CommandResult::UploadCompleted { files: uploaded })
 }

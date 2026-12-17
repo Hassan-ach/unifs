@@ -7,14 +7,13 @@ use protocol::{
 };
 use tokio::runtime::Handle;
 use tokio::sync::watch;
-use tokio::sync::Mutex;
 use types::RequestId;
 
 use crate::commands;
 use crate::error::AppError;
 use crate::ops::{self, NewOperation, OperationRegistry, Registration};
 use crate::queries;
-use crate::state::CoreState;
+use crate::state::AppState;
 
 enum Prepared {
     New(NewOperation),
@@ -41,7 +40,7 @@ fn worker_capacity<T>(ingress: &Receiver<T>) -> usize {
 pub(crate) async fn serve(
     commands: Receiver<CommandRequest>,
     queries: Receiver<QueryEnvelope>,
-    state: Arc<Mutex<CoreState>>,
+    state: Arc<AppState>,
     operations: Arc<OperationRegistry>,
     query_context: Option<Arc<queries::QueryContext>>,
     runtime: Handle,
@@ -178,7 +177,7 @@ async fn replay_command(
 async fn run_command(
     request: CommandRequest,
     new_operation: NewOperation,
-    state: Arc<Mutex<CoreState>>,
+    state: Arc<AppState>,
     operations: Arc<OperationRegistry>,
     query_context: Option<Arc<queries::QueryContext>>,
 ) {
@@ -218,7 +217,7 @@ async fn run_command(
         emit_sync_change(&state, &operations).await;
     }
     if let Some(context) = &query_context {
-        let guard = state.lock().await;
+        let guard = state.mutable.lock().await;
         context.sync(&guard);
     }
     let _ = events.send(terminal.clone());
@@ -230,8 +229,8 @@ async fn run_command(
     }
 }
 
-async fn emit_sync_change(state: &Arc<Mutex<CoreState>>, operations: &OperationRegistry) {
-    let guard = state.lock().await;
+async fn emit_sync_change(state: &Arc<AppState>, operations: &OperationRegistry) {
+    let guard = state.mutable.lock().await;
     let sync = if guard.sync_paused { SyncState::PausedForRotation } else { SyncState::Idle };
     let revision = guard.applied.applied_through();
     let _ = guard.global.try_broadcast(GlobalEvent::SyncStateChanged(SyncStateChanged {
@@ -242,13 +241,13 @@ async fn emit_sync_change(state: &Arc<Mutex<CoreState>>, operations: &OperationR
 }
 
 async fn execute(
-    state: &Arc<Mutex<CoreState>>,
+    state: &Arc<AppState>,
     request_id: RequestId,
     command: &protocol::Command,
     events: &RequestEventSender,
     cancel: &provider_api::CancelFlag,
 ) -> RequestEvent {
-    let vault_id = { state.lock().await.context_vault_id() };
+    let vault_id = { state.mutable.lock().await.context_vault_id() };
     let result = commands::execute(state, request_id, command, events, cancel).await;
     match result {
         Ok(result) => RequestEvent::Completed(result),
@@ -258,14 +257,14 @@ async fn execute(
 
 async fn handle_query(
     envelope: QueryEnvelope,
-    state: Arc<Mutex<CoreState>>,
+    state: Arc<AppState>,
     query_context: Option<Arc<queries::QueryContext>>,
 ) {
     let (query, reply) = envelope.into_parts();
     let (result, vault_id) = match &query_context {
         Some(context) => (queries::execute(context.as_ref(), &query), context.vault_id()),
         None => {
-            let guard = state.lock().await;
+            let guard = state.mutable.lock().await;
             (queries::execute(&*guard, &query), guard.context_vault_id())
         }
     };

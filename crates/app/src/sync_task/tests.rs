@@ -25,7 +25,7 @@ use super::*;
 use crate::error::AppError;
 use crate::ops::OperationRegistry;
 use crate::ports::{AppRng, Browser, SystemFiles};
-use crate::state::{AccountRuntime, CoreSettings, LocationIds, VaultSession};
+use crate::state::{AccountRuntime, AppState, CoreSettings, LocationIds, VaultSession};
 
 struct NoBrowser;
 
@@ -143,7 +143,7 @@ impl StorageProvider for FailingOrSlowProvider {
 fn build_state(
     root: &std::path::Path,
     provider: Arc<dyn StorageProvider>,
-) -> (Arc<Mutex<CoreState>>, async_broadcast::Receiver<protocol::GlobalEvent>) {
+) -> (Arc<AppState>, async_broadcast::Receiver<protocol::GlobalEvent>) {
     std::fs::create_dir_all(root).expect("root");
     let db = db::Database::open(root.join("db.sqlite")).expect("db");
     let config = build_config([
@@ -244,7 +244,7 @@ fn build_state(
     state.key_blob = Some(key_blob);
     state.session =
         Some(VaultSession { state: vault_state, envelope_revision: types::EnvelopeRevision(1) });
-    (Arc::new(Mutex::new(state)), receiver)
+    (Arc::new(AppState::new(state)), receiver)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
