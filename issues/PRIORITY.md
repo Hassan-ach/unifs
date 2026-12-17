@@ -35,6 +35,6 @@ Only the partial outcome is kept here; completed fixes are in the branch history
 
 | ID | Outcome | Verification |
 |---|---|---|
-| IPC-01 | partial | grouped pieces: `AppState { shared (lock-free), db (own lock), rng (own lock), mutable (one transactional lock) }`; commands lock per command; upload/download run prepare → unlocked transfer → finish; sync poll already prepare/plan/apply; `cargo test -p db -p app -p daemon` |
+| IPC-01 | partial | self-locking `Database` and `AppRng` pieces, one transactional lock for the vault/account group; commands lock per command; upload/download run prepare → unlocked transfer → finish; sync poll already prepare/plan/apply; `cargo test -p db -p app -p daemon` |
 
 With SEC-02 deprioritized by the owner (the browser client is not implemented yet), the next items by rank are IPC-01's remaining long commands (connect authorization, rebuild-from-cloud, backup/compaction after commit), IPC-02, IPC-03, then the PERF/MEM cluster.
