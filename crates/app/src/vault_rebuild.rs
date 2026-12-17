@@ -227,7 +227,7 @@ pub(crate) async fn publish_rebuilt(
     state.applied = applied;
     state.set_recovery_present(count);
     rebinds.finish(state, prepared);
-    let _ = crate::backup::mirror(state).await;
+    state.backup_due = true;
     emit_unlocked(state, vault_id);
     emit_recovery(state, count);
     emit_sync(state, Some(last_revision));

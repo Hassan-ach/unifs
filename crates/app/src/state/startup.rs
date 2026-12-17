@@ -187,6 +187,8 @@ impl CoreState {
             applied: AppliedLog::empty(),
             sync_paused: false,
             backup_behind: false,
+            backup_due: false,
+            compaction_due: false,
             flag_reasons: BTreeMap::new(),
         };
         state.restore_launch_session();

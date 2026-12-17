@@ -303,7 +303,7 @@ pub(crate) async fn rotate_inner(
         session.envelope_revision = single_revision;
     }
     state.save_keys(&single)?;
-    let _ = crate::backup::mirror(state).await;
+    state.backup_due = true;
     state.set_recovery_present(5);
     emit_recovery(state, 5);
     let revision = state.session_state()?.revision();

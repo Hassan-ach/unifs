@@ -108,6 +108,8 @@ pub(crate) struct CoreState {
     pub applied: AppliedLog,
     pub sync_paused: bool,
     pub backup_behind: bool,
+    pub backup_due: bool,
+    pub compaction_due: bool,
     pub flag_reasons: BTreeMap<NodeId, FlagReason>,
 }
 

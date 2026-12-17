@@ -16,6 +16,7 @@ mod error;
 mod files;
 mod ids;
 mod journal_codec;
+mod maintenance;
 mod master_move;
 mod migration;
 mod objects;

@@ -217,6 +217,7 @@ async fn run_command(
     if mutates {
         emit_sync_change(&state, &operations).await;
     }
+    crate::maintenance::run(&state).await;
     if let Some(context) = &query_context {
         let guard = state.lock().await;
         context.sync(&guard);

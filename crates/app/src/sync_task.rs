@@ -58,7 +58,7 @@ pub(crate) async fn run(
                     Ok(work) => crate::sync_flow::apply(&mut guard, snapshot, work).await,
                     Err(error) => Err(error),
                 };
-                match polled {
+                let offline = match polled {
                     Ok(()) => {
                         if was_offline && !guard.sync_paused {
                             let _ = guard.global.try_broadcast(GlobalEvent::SyncStateChanged(
@@ -76,7 +76,10 @@ pub(crate) async fn run(
                         emit_offline(&guard);
                         true
                     }
-                }
+                };
+                drop(guard);
+                crate::maintenance::run(&state).await;
+                offline
             })
         })
         .await

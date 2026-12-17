@@ -28,8 +28,12 @@ impl UnifsApp {
     }
 
     pub async fn recover_interrupted(&self) -> Result<crate::RecoveryReport, AppError> {
-        let mut state = self.state.lock().await;
-        crate::recovery::recover_interrupted(&mut state).await
+        let report = {
+            let mut state = self.state.lock().await;
+            crate::recovery::recover_interrupted(&mut state).await
+        };
+        crate::maintenance::run(&self.state).await;
+        report
     }
 
     pub async fn resume_password_change(

@@ -66,7 +66,7 @@ pub(crate) async fn regenerate_recovery(
         &previous_lookups,
     )?;
     state.save_keys(&keys)?;
-    let _ = crate::backup::mirror(state).await;
+    state.backup_due = true;
     let secrets = recovery_keys.each_ref().map(|key| SecretString::new(key.encode()));
     Ok(CommandResult::RecoveryKeysRegenerated { keys: RecoveryKeySet::new(secrets) })
 }

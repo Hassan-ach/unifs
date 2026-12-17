@@ -160,10 +160,8 @@ fn mark_vault_commit_in_flight(
 }
 
 pub(crate) async fn after_commit(state: &mut CoreState) {
-    let _ = crate::backup::mirror(state).await;
-    if let Err(error) = crate::compaction::maybe_compact(state).await {
-        tracing::warn!(code = %error.code(), kind = ?error.kind(), "compaction failed");
-    }
+    state.backup_due = true;
+    state.compaction_due = true;
 }
 
 pub(crate) async fn commit_ops(
