@@ -51,7 +51,7 @@ Ordering rule, highest first:
 | DOC-02 | fixed | README and getting-started say `info` |
 | DOC-03 | fixed | `authorize_delay_ms` is now passed to the dev factory |
 | DOC-07 / KNOWN-06 | fixed | `KNOWN_ISSUES.md` count corrected and stale #19 removed |
-| IPC-01 | partial | `Database` is a self-locking `Clone` piece; `commands::execute` locks per command; upload/download run prepare → unlocked transfer → finish; sync poll already prepare/plan/apply; `cargo test -p db -p app -p daemon` |
+| IPC-01 | partial | grouped pieces: `AppState { shared (lock-free), db (own lock), rng (own lock), mutable (one transactional lock) }`; commands lock per command; upload/download run prepare → unlocked transfer → finish; sync poll already prepare/plan/apply; `cargo test -p db -p app -p daemon` |
 | Lint gate | done | `indexing_slicing` promoted from `warn` to `deny`; workspace clippy is clean |
 
 Everything else in the inventory is still `open`. With SEC-02 deprioritized by the owner (the browser client is not implemented yet), the next items by rank are IPC-01's remaining long commands (connect authorization, rebuild-from-cloud, backup/compaction after commit), IPC-02, IPC-03, then the PERF/MEM cluster.
