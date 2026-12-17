@@ -26,10 +26,10 @@ DAEMON_BIN_PATH := target/$(DAEMON_TARGET)/$(DAEMON_BIN)
 
 .PHONY: all help build build-release build-daemon build-daemon-release \
         install install-daemon uninstall \
-        test test-daemon test-ipc test-all \
-        clippy clippy-daemon clippy-ipc \
+        test test-daemon test-ipc test-all test-ui-nsh \
+        clippy clippy-daemon clippy-ipc clippy-ui-nsh \
         fmt fmt-check clean run-daemon run-daemon-release \
-        check
+        check check-ui-nsh
 
 all: help
 
@@ -76,7 +76,7 @@ install-daemon: build-daemon-release ## Install unifsd to $(PREFIX)/bin
 	install -m 0755 "$(DAEMON_BIN_PATH)" "$(DESTDIR)$(PREFIX)/bin/$(DAEMON_BIN)"
 	@echo "Installed $(DAEMON_BIN) to $(DESTDIR)$(PREFIX)/bin/$(DAEMON_BIN)"
 	@echo "Run: $(DAEMON_BIN) --help"
-	@echo "Config: UNIFS_SOCKET, UNIFS_DAEMON_TOKEN, RUST_LOG"
+	@echo "Config: UNIFS_SOCKET, RUST_LOG"
 
 uninstall: ## Remove unifsd from PREFIX/bin
 	rm -f "$(DESTDIR)$(PREFIX)/bin/$(DAEMON_BIN)"
@@ -109,6 +109,9 @@ test-core: ## Run core library crate tests
 test-providers: ## Run provider crate tests
 	$(CARGO) test -p provider-api -p provider-local -p provider-gdrive -p oauth-kit -p credstore -p testkit --all-targets --features testkit/test-util
 
+test-ui-nsh: ## Run the NSH desktop client tests
+	$(CARGO) test -p ui-nsh --all-targets
+
 # ---------------------------------------------------------------------------
 # Lint / clippy targets
 # ---------------------------------------------------------------------------
@@ -127,6 +130,9 @@ clippy-ipc: ## Run clippy on IPC
 
 clippy-app: ## Run clippy on app
 	$(CARGO) clippy -p app --all-targets --features testkit/test-util -- -D warnings
+
+clippy-ui-nsh: ## Run clippy on the NSH desktop client
+	$(CARGO) clippy -p ui-nsh --all-targets -- -D warnings
 
 # ---------------------------------------------------------------------------
 # Format targets
@@ -163,6 +169,9 @@ check-core: ## Clippy and test core libraries (CI core job)
 check-providers: ## Clippy and test providers (CI providers job)
 	bash scripts/ci/check-crate.sh --features testkit/test-util provider-api provider-local provider-gdrive oauth-kit credstore testkit
 
+check-ui-nsh: ## Clippy and test the NSH desktop client (CI ui-nsh job)
+	bash scripts/ci/check-crate.sh ui-nsh
+
 check-security: ## cargo deny and cargo audit (CI security job)
 	bash scripts/ci/security.sh
 
@@ -177,7 +186,6 @@ run-daemon-release: build-daemon-release ## Run the unifs daemon (release profil
 	$(DAEMON_BIN_PATH)
 
 run-daemon-env: ## Run daemon with example environment variables
-	UNIFS_DAEMON_TOKEN=dev-token \
 	UNIFS_SOCKET=/tmp/unifs.sock \
 	RUST_LOG=debug \
 	$(DAEMON_BIN_PATH)
@@ -201,14 +209,14 @@ clean-daemon: ## Clean daemon crate artifacts only
 
 dev: fmt-check clippy test build-daemon ## Full dev workflow: fmt, clippy, test, build
 
-ci: fmt-check check-daemon check-cli check-ipc check-app check-core check-providers ## Local stand-in for the split CI jobs
+ci: fmt-check check-daemon check-cli check-ipc check-app check-core check-providers check-ui-nsh ## Local stand-in for the split CI jobs
 
 release: build-release ## Build release profile for all crates
 
 .PHONY: all help build build-release build-daemon build-daemon-release \
         install install-daemon uninstall \
-        test test-all test-daemon test-cli test-ipc test-app test-core test-providers \
-        clippy clippy-daemon clippy-cli clippy-ipc clippy-app \
+        test         test-all test-daemon test-cli test-ipc test-app test-core test-providers test-ui-nsh \
+        clippy clippy-daemon clippy-cli clippy-ipc clippy-app clippy-ui-nsh \
         fmt fmt-check clean run-daemon run-daemon-release run-daemon-env \
         clean-daemon dev ci release check \
-        check-daemon check-cli check-ipc check-app check-core check-providers check-security
+        check-daemon check-cli check-ipc check-app check-core check-providers check-ui-nsh check-security

@@ -15,16 +15,27 @@ async-channel = "2.5.0"
 futures-util = "0.3"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "sync", "net"] }
-tokio-tungstenite = { version = "0.23", default-features = false, features = ["handshake"] }
 tracing = "0.1"
 thiserror = "1.0"
 types = { path = "../types" }
 protocol = { path = "../protocol" }
-app = { path = "../app" }
 uuid = { version = "1.29.3", features = ["v4"] }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+app = { path = "../app" }
+tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "sync", "net"] }
+tokio-tungstenite = { version = "0.23", default-features = false, features = ["connect"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
+uuid = { version = "1.29.3", features = ["v4", "js"] }
+web-sys = { version = "0.3", features = ["WebSocket", "MessageEvent", "BinaryType"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+
 [dev-dependencies]
+app = { path = "../app" }
 tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "net"] }
-tokio-tungstenite = { version = "0.23", default-features = false, features = ["handshake"] }
+tokio-tungstenite = { version = "0.23", default-features = false, features = ["connect"] }
 futures-util = "0.3"

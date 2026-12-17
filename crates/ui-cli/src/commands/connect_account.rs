@@ -2,15 +2,18 @@ use crate::backend;
 use protocol::CommandResult;
 use protocol::CoreHandle;
 use protocol::RequestEvent;
-use std::time::Duration;
 use types::ProviderId;
 
 pub fn handle(core: &CoreHandle, provider: &str) -> Result<(), String> {
     let provider = ProviderId::try_from(provider.to_string())
         .map_err(|e| format!("invalid provider '{provider}': {e}"))?;
     let handle = backend::submit_connect_account(core, provider).map_err(|e| e.to_string())?;
-    let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
-        return Err("connect-account timed out".to_owned());
+    let Some(event) = backend::wait_for_command_terminal(&handle, backend::CONNECT_ACCOUNT_TIMEOUT)
+    else {
+        return Err(
+            "connect-account timed out while waiting for Google sign-in to finish (up to ~5 minutes)"
+                .to_owned(),
+        );
     };
     print_command_result(event, &provider)?;
     Ok(())
@@ -45,7 +48,7 @@ fn print_command_result(event: RequestEvent, provider: &ProviderId) -> Result<()
                        unifs-cli connect-account gdrive"
                 ));
             }
-            return Err(format!("command failed: code={} kind={:?}", error.code, error.kind));
+            return Err(backend::format_command_error(&error));
         }
         _ => {
             eprintln!("unifs: unexpected command event");

@@ -11,7 +11,7 @@ The crate depends on [types](types.md) for `VaultId`, `AccountId` and `ErrorKind
 Two crates depend on it:
 
 - [app](app.md) holds an `Arc<dyn CredStore>`, stores its key blob and OAuth credentials, and probes the store at startup.
-- [desktop](app.md) builds the memory store in its tests.
+- [daemon](daemon.md) builds the memory store in its tests.
 
 The port exists so the core never calls a keyring directly. Tests and headless runs replace the keyring with `MemoryCredStore` and keep the same call path.
 

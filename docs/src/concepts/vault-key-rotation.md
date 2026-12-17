@@ -108,7 +108,7 @@ Nothing is uploaded over the Key Envelope and the envelope revision does not cha
 
 `resume_password_change` does not use the persisted journal state. It re-reads the newest envelope, so the caller must supply the password that currently opens it. After a crash that already published the new envelope, that is the new password, not the old one.
 
-The desktop app and the GPUI layer do not call the resume methods. They are public on `UnifsApp` and covered by the app tests. [Operation journals](operation-journals.md) covers the general journal model.
+Clients do not call the resume methods. They are public on `UnifsApp` and covered by the app tests. [Operation journals](operation-journals.md) covers the general journal model.
 
 ## Where it lives in the code
 
@@ -123,7 +123,7 @@ The desktop app and the GPUI layer do not call the resume methods. They are publ
 | Journal table and state values | [`crates/db/src/model.rs`](../crates/db.md) |
 | Key journal payload encoding | [`crates/app/src/journal_codec/key.rs`](../crates/app.md) |
 | Command and result types | [`crates/protocol/src/command.rs`](../crates/protocol.md), [`crates/protocol/src/result.rs`](../crates/protocol.md) |
-| Security dialog and command submission | [`crates/ui-gpui/src/shell/commands.rs`](../crates/ui-cli.md) |
+| Settings rotation and command submission | [`crates/ui-nsh/src/components/settings.rs`](../crates/ui-nsh.md) |
 
 Rustdoc: [`RotationJournal`](../api/crypto/struct.RotationJournal.html), [`PasswordChangeJournal`](../api/crypto/struct.PasswordChangeJournal.html), [`RecoveryReplacementJournal`](../api/crypto/struct.RecoveryReplacementJournal.html), [`rotation_guard`](../api/sync/fn.rotation_guard.html), [`RotationPhase`](../api/sync/enum.RotationPhase.html), [`JournalKind`](../api/db/enum.JournalKind.html), [`UnifsApp`](../api/app/struct.UnifsApp.html), [`KeyVersion`](../api/types/struct.KeyVersion.html), [`EnvelopeRevision`](../api/types/struct.EnvelopeRevision.html).
 
@@ -144,12 +144,12 @@ Rustdoc: [`RotationJournal`](../api/crypto/struct.RotationJournal.html), [`Passw
 
 ## Limitations and trade-offs
 
-- The File Key is never rotated in this release. An exposed File Key stays valid for existing and future encrypted files; rotation protects only vault objects.
+- The File Key is not rotated. An exposed File Key stays valid for existing and future encrypted files; rotation protects only vault objects.
 - Password change re-wraps the same keys. If someone copied an envelope and knows the old password, the new password does not revoke their access. Rotate the Vault Key as well.
 - Rotation rewrites the whole snapshot and may apply newer change records several times. Cost grows with vault size and with concurrent write activity.
 - Rotation deletes old snapshots, change records and envelopes, but provider trash, versioning or history may keep the bytes. Deleting an object is not a cryptographic erasure of the old Vault Key.
 - The new recovery set is uploaded at the end of rotation, and the previous copies are not deleted in that run. The next rotation's `prune_stale_recovery` removes objects outside the stored lookup list; until then, pre-rotation copies can remain on the provider.
 - Password-change resume is weaker than rotation resume. It re-runs the flow rather than continuing from a journal state, and it needs a password that opens the newest envelope.
 - Rotation resumption depends on exact journal strings. An unknown value is treated as step 0, which cannot continue an already-open rotation.
-- The resume and rollback methods are not wired into the desktop UI. A crash is recoverable through the API, but a normal build has no control for it.
+- The resume and rollback methods are not wired into the clients. A crash is recoverable through the API, but the CLI and desktop app have no control for it.
 - `MAX_ROTATION_CONVERGENCE` is hard-coded. A vault with continuous writes from other devices can hit `app.sync.paused` and need another attempt.

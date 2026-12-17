@@ -159,7 +159,7 @@ The provider also detects upload rate limiting. A rate-limited upload returns `p
 
 `build_factory` returns a factory that identifies as `ProviderId::Gdrive`. App tests use it to exercise the Google Drive code path without the network. `build_dev_factory` and `build_dev_factory_with_reporter` identify as `ProviderId::Local` and persist state under a directory.
 
-The desktop crate refuses a release build with the local provider: `dev-local-provider` combined with `not(debug_assertions)` is a `compile_error!`.
+The local provider is installed only when the `dev-local-provider` feature is enabled on `daemon`/`app`.
 
 `testkit::run_provider_contract` runs 26 named cases against a factory that identifies as Google Drive: identify, capabilities, account info, restore, the three locations, upload edge cases, resume, download, find duplicates, paging, delete, three cancellation cases and cleanup. The local provider implementation passes the same suite when built with `build_factory`.
 
@@ -184,7 +184,7 @@ At runtime `CoreState.factory` is the only factory. `connect` rejects a requeste
 | Local provider | `crates/provider-local/src/factory/mod.rs`, `crates/provider-local/src/provider.rs`, `crates/provider-local/src/state.rs`, `crates/provider-local/src/faults.rs` |
 | Contract suite | `crates/testkit/src/contract/mod.rs` |
 | Factory wiring | `crates/app/src/builder/mod.rs`, `crates/app/src/state/mod.rs`, `crates/app/src/state/session.rs` |
-| Release gate for the local provider | `crates/desktop/src/main.rs` |
+| Release gate for the local provider | `crates/daemon/src/main.rs` |
 
 Crate pages: [provider-api](../crates/provider-api.md), [provider-gdrive](../crates/provider-gdrive.md), [provider-local](../crates/provider-local.md), [testkit](../crates/testkit.md), [storage](../crates/storage.md), [app](../crates/app.md).
 

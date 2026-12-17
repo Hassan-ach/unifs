@@ -9,7 +9,7 @@ It does not own the vault, the database, provider credentials or the accounts th
 ## Position in the workspace
 
 - Depends on [`types`](types.md) (ids, `PartRecord`, `AppHash`, `ErrorKind`), [`support`](support.md) (`Clock`, `Rng`, `RetryPolicy`, retry decisions), [`provider-api`](provider-api.md) (`StorageProvider`, `ObjectInfo`, `UploadSession`, `ByteRange`) and [`crypto`](crypto.md) (container format, `SecretKey`, stored-byte hashing).
-- Direct dependent: [`app`](app.md), which wires the ports (`crates/app/src/storage_adapters/db_ports.rs`) and calls the pipelines from `crates/app/src/files/` and `crates/app/src/migration/`. [`desktop`](app.md) reaches it through `app`; [`ui-gpui`](ui-cli.md) never sees it.
+- Direct dependent: [`app`](app.md), which wires the ports (`crates/app/src/storage_adapters/db_ports.rs`) and calls the pipelines from `crates/app/src/files/` and `crates/app/src/migration/`. [`daemon`](daemon.md) reaches it through `app`; [`ui-nsh`](ui-nsh.md) never sees it.
 - Test-only dependencies: [`provider-local`](provider-local.md) (mock provider factory), [`testkit`](testkit.md) (manual clock) and `proptest`.
 - It is an `ENGINE` crate in `scripts/check-dependency-rules.sh`, so it must not depend on [`provider-gdrive`](provider-gdrive.md) or `provider-local` outside dev-dependencies. It also does not depend on [`vault`](vault.md), [`db`](db.md) or `app`, which keeps the transfer logic testable without a database or a vault.
 

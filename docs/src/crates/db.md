@@ -13,7 +13,7 @@ Two flavors share one API: a cloud database (`Database::open`, `Database::open_i
 - Depends on [`types`](types.md) for identifiers, records, `VaultOp`, revisions and `ErrorKind`, and on [`support`](support.md) for the `ErrorKindOf` trait. External dependencies: `rusqlite` (bundled SQLite), `rusqlite_migration`, `serde`, `ciborium`, `thiserror`. `proptest` is a dev-dependency only.
 - [`app`](app.md) is the only crate that depends on it. `app` opens the database in `crates/app/src/builder/mod.rs::open_database`, applies change records in `crates/app/src/commit.rs::apply_record`, and adapts it to the storage ports in `crates/app/src/storage_adapters/db_ports.rs`.
 - [`vault`](vault.md), [`sync`](sync.md) and [`storage`](storage.md) do not depend on `db`. The projection is fed from `vault` and `sync` output by `app`, not by those crates.
-- `scripts/check-dependency-rules.sh` lists `db` in `ENGINE`: it must not depend on [`provider-gdrive`](provider-gdrive.md) or [`provider-local`](provider-local.md), and [`ui-gpui`](ui-cli.md) must not depend on it.
+- `scripts/check-dependency-rules.sh` lists `db` in `ENGINE`: it must not depend on [`provider-gdrive`](provider-gdrive.md) or [`provider-local`](provider-local.md), and [`ui-nsh`](ui-nsh.md) must not depend on it.
 - It exists so that the expensive-to-recompute vault state has one durable, queryable copy with schema enforced by SQLite.
 
 <!-- dependency-graph -->
@@ -178,7 +178,7 @@ There is one error type, `Error`, with `code()`, `kind()` and `detail()`. `Displ
 | `db.rebuild.record_sequence`, `db.rebuild.snapshot_invalid` | Snapshot malformed, records from another vault or with a revision gap. | `Integrity` |
 | `db.thumbnail.too_large` | Inline thumbnail above `THUMBNAIL_MAX_BYTES`. | `Integrity` |
 
-Callers handle errors by `kind`, not by text. `app` wraps the error as `AppError::Database` in `crates/app/src/error.rs`; its query layer treats a failed recovery acknowledgment read as `false`; operation registration turns a repeated mutation into `app.operation.finished`; the command path maps a poisoned database lock to `app.database.unavailable`. `support`'s retry policy sees `kind` through `ErrorKindOf`, so `Integrity` failures are not retried. The UI has no per-code text for `db.*`; `crates/ui-gpui/src/catalog.rs::namespace_message` returns one fallback message for the `db` namespace.
+Callers handle errors by `kind`, not by text. `app` wraps the error as `AppError::Database` in `crates/app/src/error.rs`; its query layer treats a failed recovery acknowledgment read as `false`; operation registration turns a repeated mutation into `app.operation.finished`; the command path maps a poisoned database lock to `app.database.unavailable`. `support`'s retry policy sees `kind` through `ErrorKindOf`, so `Integrity` failures are not retried. The desktop client has no per-code text for `db.*`; it shows the kind hint plus the code. `app.database.unavailable` has an exact sentence.
 
 `From<rusqlite::Error>` is the only conversion. A `ConstraintViolation` maps to `db.projection.constraint`; every other variant maps to `db.storage.failed`, so the original SQLite message is not preserved.
 

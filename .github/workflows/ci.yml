@@ -21,7 +21,6 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: rustfmt
-      - uses: Swatinem/rust-cache@v2
       - run: bash scripts/ci/fmt.sh
 
   daemon:
@@ -38,6 +37,9 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
+          cache-on-failure: true
       - uses: taiki-e/install-action@nextest
       - run: cargo fetch --locked
       - run: bash scripts/ci/check-crate.sh daemon
@@ -56,6 +58,9 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
+          cache-on-failure: true
       - uses: taiki-e/install-action@nextest
       - run: cargo fetch --locked
       - run: bash scripts/ci/check-crate.sh ui-cli
@@ -74,6 +79,9 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
+          cache-on-failure: true
       - uses: taiki-e/install-action@nextest
       - run: cargo fetch --locked
       - run: bash scripts/ci/check-crate.sh ipc
@@ -92,6 +100,9 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
+          cache-on-failure: true
       - uses: taiki-e/install-action@nextest
       - run: cargo fetch --locked
       - run: bash scripts/ci/check-crate.sh --features testkit/test-util app
@@ -110,6 +121,9 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
+          cache-on-failure: true
       - uses: taiki-e/install-action@nextest
       - run: cargo fetch --locked
       - run: bash scripts/ci/check-crate.sh types protocol support crypto db vault storage sync vfs media
@@ -128,9 +142,36 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
+          cache-on-failure: true
       - uses: taiki-e/install-action@nextest
       - run: cargo fetch --locked
       - run: bash scripts/ci/check-crate.sh --features testkit/test-util provider-api provider-local provider-gdrive oauth-kit credstore testkit
+
+  ui-nsh:
+    name: ui-nsh (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GTK4 system dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
+          cache-on-failure: true
+      - uses: taiki-e/install-action@nextest
+      - run: cargo fetch --locked
+      - run: bash scripts/ci/check-crate.sh ui-nsh
 
   security:
     name: security
@@ -141,11 +182,12 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
+          cache-on-failure: true
+      - uses: taiki-e/install-action@cargo-deny
+      - uses: taiki-e/install-action@cargo-audit
       - run: cargo fetch --locked
-      - name: Install cargo-deny
-        run: cargo install cargo-deny --locked
-      - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
       - run: bash scripts/ci/security.sh
 
   coverage:
@@ -153,11 +195,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install GTK4 system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
+          cache-on-failure: true
       - uses: taiki-e/install-action@cargo-llvm-cov
       - run: cargo fetch --locked
       - run: cargo llvm-cov --workspace --all-targets --features testkit/test-util --lcov --output-path lcov.info
@@ -175,5 +222,8 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
+          cache-on-failure: true
       - run: cargo fetch --locked
       - run: bash scripts/check-dependency-rules.sh

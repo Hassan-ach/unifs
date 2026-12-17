@@ -4,12 +4,13 @@ use crate::builder::UnifsAppBuilder;
 use crate::config_file::{load_config, ConfigWarning};
 pub struct BootstrapResult {
     pub app: crate::UnifsApp,
-    pub token: String,
     pub warnings: Vec<ConfigWarning>,
 }
 
 #[cfg(feature = "dev-local-provider")]
-use provider_local::{build_dev_factory_with_reporter, PersistReporter, QuotaState, Sleeper};
+use provider_api::QuotaState;
+#[cfg(feature = "dev-local-provider")]
+use provider_local::{build_dev_factory_with_reporter, PersistReporter, Sleeper};
 
 #[cfg(feature = "dev-local-provider")]
 use crate::ports::{SystemClock, SystemRng};
@@ -44,10 +45,7 @@ const LOCAL_ROOT_NAME: &str = "local-provider";
 #[cfg(feature = "dev-local-provider")]
 const LOCAL_ALIGNMENT: u64 = 262_144;
 
-pub fn bootstrap_daemon(
-    data_dir: &Path,
-    token: Option<&str>,
-) -> Result<BootstrapResult, Box<dyn std::error::Error>> {
+pub fn bootstrap_daemon(data_dir: &Path) -> Result<BootstrapResult, Box<dyn std::error::Error>> {
     std::fs::create_dir_all(data_dir).map_err(|error| {
         Box::new(std::io::Error::other(format!("create data dir {data_dir:?}: {error}")))
             as Box<dyn std::error::Error>
@@ -74,10 +72,11 @@ pub fn bootstrap_daemon(
     {
         use provider_api::ProviderFactory;
         use std::sync::Arc;
+        use support::Clock;
 
         let root = data_dir.join(LOCAL_ROOT_NAME);
         let factory = build_dev_factory_with_reporter(
-            Arc::new(SystemClock) as Arc<dyn crate::ports::Clock>,
+            Arc::new(SystemClock) as Arc<dyn support::Clock>,
             LOCAL_ALIGNMENT,
             true,
             QuotaState::Finite { total_bytes: LOCAL_TOTAL_BYTES, used_bytes: 0 },
@@ -91,10 +90,7 @@ pub fn bootstrap_daemon(
         builder = builder.with_local_database(true);
     }
 
-    let token =
-        token.map(|value| value.to_owned()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-
     let app = builder.build().map_err(|error| Box::new(error) as Box<dyn std::error::Error>)?;
 
-    Ok(BootstrapResult { app, token, warnings: loaded.warnings })
+    Ok(BootstrapResult { app, warnings: loaded.warnings })
 }

@@ -8,7 +8,7 @@
 
 - Depends on every engine crate ([`types`](types.md), [`support`](support.md), [`protocol`](protocol.md), [`provider-api`](provider-api.md), [`oauth-kit`](oauth-kit.md), [`credstore`](credstore.md), [`crypto`](crypto.md), [`vault`](vault.md), [`db`](db.md), [`media`](media.md), [`storage`](storage.md), [`sync`](sync.md), [`vfs`](vfs.md)) and on both provider implementations ([`provider-gdrive`](provider-gdrive.md) as production wiring, [`provider-local`](provider-local.md) used only by integration tests).
 - External dependencies are `tokio` (multi-thread runtime, sync, time), `async-channel` and `async-broadcast` for the bus, `reqwest` with rustls for the GDrive factory, `ciborium` for journal payloads, `serde`, `toml`, `thiserror`, `tracing`, `uuid` and `getrandom`.
-- Workspace crates that depend on `app` are `daemon`, `ipc`, and the `ui-cli` test harness. The production CLI talks to `app` only through IPC.
+- Workspace crates that depend on `app` are `daemon`, `ipc`, and the `ui-cli` / `ui-nsh` test harnesses. Production clients talk to `app` only through IPC.
 - It exists because the dependency rules stop every engine crate from depending on a provider implementation, and stop the UI from depending on the core. `app` is the one place where engines, adapters, providers and ports meet. `scripts/check-dependency-rules.sh` lists `app` outside the `ENGINE` set for exactly this reason.
 
 <!-- dependency-graph -->
@@ -20,7 +20,7 @@ Direct workspace dependencies and dependents, read from the Cargo manifests.
 ```mermaid
 flowchart LR
     DEPS["workspace dependencies: credstore, crypto, db, media, oauth-kit, protocol, provider-api, provider-gdrive, provider-local, storage, support, sync, types, vault, vfs"] --> app
-    app --> USERS["workspace dependents: daemon, ipc"]
+    app --> USERS["workspace dependents: daemon, ipc; test harnesses: ui-cli, ui-nsh"]
 
 ```
 

@@ -15,8 +15,9 @@ The diagram shows the test layers, the one fake provider shared by the app harne
 ```mermaid
 flowchart TB
     UNIT["unit tests in crates/*/src"]
-    UI["ui-gpui FakeCore and fake ports"]
+    UI["ui-nsh unit tests and daemon_ipc"]
     CLI["ui-cli command tests"]
+    NSH["ui-nsh IPC integration tests"]
     INT["integration tests in crates/*/tests"]
     APPH["app harness: UnifsAppBuilder"]
     LOCAL["provider-local::MockFactory"]
@@ -24,12 +25,13 @@ flowchart TB
     GOLD["golden fixtures in tests/fixtures"]
     PROP["proptest properties"]
     GATE["feature_gate probe tests"]
-    GUARD["desktop release guard"]
+    GUARD["Linux/macOS compile guards"]
     UTIL["test-util"]
     DEV["dev-local-provider"]
 
     UNIT --> INT
     CLI --> APPH
+    NSH --> APPH
     UNIT --> UI
     INT --> APPH
     APPH --> LOCAL
@@ -64,7 +66,7 @@ flowchart TB
 | Credentials | `credstore::MemoryCredStore` with fault modes | `crates/credstore/src/memory.rs` |
 | Provider | `provider_local::MockFactory` and `MockProvider` | `crates/provider-local/src/factory/` |
 | OAuth listener | `ScriptedPort` | `crates/oauth-kit/tests/scripted_port_driver.rs` |
-| UI identifiers, dialogs, clock, metadata | `FakeIdentifiers`, `FakeDialogs`, `FakeClock`, `FakeMetadata` | `crates/ui-gpui/src/testing.rs` |
+| Desktop IPC | `DaemonClient` against an in-process `Server` | `crates/ui-nsh/tests/daemon_ipc.rs` |
 
 `ManualClock::now` never advances. `clock_advance` changes the shared instant, and clones observe the change. `FixedSeedRng` is SplitMix64, so the same seed produces the same bytes on every platform. `FailingRng` fails any non-empty fill with `support.rng.entropy_unavailable`.
 
@@ -131,10 +133,9 @@ Each fixture directory has a small `mod.rs` that reads files from `CARGO_MANIFES
 | `test-util` | `support` | Exposes `support::test_util` | `required-features` on `support_micro_features`; probe test in `feature_gate.rs` |
 | `test-util` | `testkit` | Re-exports the fixed and failing RNGs; enables `support/test-util` | `required-features` on `fixed_rng` and `failing_rng`; probe test |
 | `test-util` | `credstore` | Exposes `MemoryCredStore::logical_keys` | Dev-dependency of `app` |
-| `dev-local-provider` | `desktop` | Installs the local factory and selects `LocalDevelopment` paths | `compile_error!` when `not(debug_assertions)` |
-| `test-support` (dev-dependency) | `ui-gpui` | Enables gpui-kit test helpers for unit tests | Declared only under `[dev-dependencies]` |
+| `dev-local-provider` | `daemon`, `app` | Installs the local factory in debug development builds | Feature on `daemon` and `app` |
 
-The release guard is `crates/desktop/src/main.rs:3-4`: `dev-local-provider` together with a release profile is a compile error. `testkit` is a dev-dependency only; `scripts/check-dependency-rules.sh` fails if any crate reaches it through normal dependencies.
+`testkit` is a dev-dependency only; `scripts/check-dependency-rules.sh` fails if any crate reaches it through normal dependencies. Linux and macOS are the supported targets (`compile_error!` in `crates/support/src/lib.rs` and `crates/ui-nsh/src/main.rs`).
 
 ### Running the tests
 
@@ -156,13 +157,13 @@ The release guard is `crates/desktop/src/main.rs:3-4`: `dev-local-provider` toge
 | Deterministic clock and RNG | `crates/support/src/test_util.rs` | [support](../crates/support.md) |
 | Fault injection and fake provider | `crates/provider-local/src/faults.rs`, `factory/` | [provider-local](../crates/provider-local.md) |
 | App harness and memory ports | `crates/app/tests/common/mod.rs`, `crates/app/tests/support/` | [app](../crates/app.md) |
-| UI fakes | `crates/ui-gpui/src/testing.rs` | [ui-gpui](../crates/ui-cli.md) |
+| Desktop IPC tests | `crates/ui-nsh/tests/daemon_ipc.rs` | [ui-nsh](../crates/ui-nsh.md) |
 | Golden fixtures | `crates/*/tests/fixtures/` | Crate pages |
 | Fuzz targets | `fuzz/fuzz_targets/` | — |
 
 Key rustdoc entries: [run_provider_contract](../api/testkit/fn.run_provider_contract.html), [ContractInput](../api/testkit/struct.ContractInput.html), [ContractReport](../api/testkit/struct.ContractReport.html), [CaseRow](../api/testkit/struct.CaseRow.html), [Outcome](../api/testkit/enum.Outcome.html), [Token](../api/testkit/enum.Token.html), [build_manual_clock](../api/testkit/fn.build_manual_clock.html), [poll_once](../api/testkit/fn.poll_once.html), [MockFactory](../api/provider_local/struct.MockFactory.html), [build_factory](../api/provider_local/fn.build_factory.html), [MemoryCredStore](../api/credstore/struct.MemoryCredStore.html), [UnifsAppBuilder](../api/app/struct.UnifsAppBuilder.html).
 
-`SteppedClock`, `FixedSeedRng` and `FailingRng` are feature-gated and have no rustdoc page; see `crates/support/src/test_util.rs`. The UI fakes are private to `ui-gpui` unit tests; see `crates/ui-gpui/src/testing.rs`.
+`SteppedClock`, `FixedSeedRng` and `FailingRng` are feature-gated and have no rustdoc page; see `crates/support/src/test_util.rs`. Desktop IPC coverage is `crates/ui-nsh/tests/daemon_ipc.rs`.
 
 ## Rules and invariants
 

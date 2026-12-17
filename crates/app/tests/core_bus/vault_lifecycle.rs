@@ -18,7 +18,7 @@ async fn account_connection_uses_the_auth_host_and_credential_store() {
     };
     assert_eq!(accounts.len(), 1);
     assert_eq!(accounts[0].status, types::AccountStatus::Active);
-    assert_eq!(accounts[0].role, types::AccountRole::Secondary);
+    assert_eq!(accounts[0].role, types::AccountRole::Master);
 }
 #[tokio::test]
 async fn a_connected_account_is_pending_again_after_restart() {

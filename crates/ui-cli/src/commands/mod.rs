@@ -57,39 +57,43 @@ use storage_stats::handle as handle_storage_stats;
 use unlock_vault::handle as handle_unlock_vault;
 use upload_files::handle as handle_upload_files;
 
+pub struct DaemonSession {
+    _runtime: tokio::runtime::Runtime,
+    core: CoreHandle,
+}
+
+impl DaemonSession {
+    pub fn core(&self) -> &CoreHandle {
+        &self.core
+    }
+}
+
 pub fn run_cli(cli: Cli) -> Result<(), String> {
     let socket = cli.daemon_socket();
-    let token = cli.resolved_daemon_token();
-    let token_ref = token.as_deref();
-    let core = connect_daemon(&socket, token_ref)?;
+    let session = connect_daemon(&socket)?;
 
     if let Some(command) = cli.command {
-        run_subcommand(&core, command)?;
+        run_subcommand(session.core(), command)?;
     }
 
     Ok(())
 }
 
-pub(crate) fn connect_daemon(socket: &Path, token: Option<&str>) -> Result<CoreHandle, String> {
+pub(crate) fn connect_daemon(socket: &Path) -> Result<DaemonSession, String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|e| format!("failed to start async runtime: {e}"))?;
-    runtime
-        .block_on(Client::connect(socket, token))
+    let core = runtime
+        .block_on(Client::connect(socket))
         .map(|client| client.into_handle())
-        .map_err(|err| daemon_connect_error_message(socket, &err))
+        .map_err(|err| daemon_connect_error_message(socket, &err))?;
+    Ok(DaemonSession { _runtime: runtime, core })
 }
 
 pub(crate) fn daemon_connect_error_message(socket: &Path, err: &IpcdError) -> String {
     let detail = err.client_message();
     let display = socket.display();
-    if matches!(err, IpcdError::Protocol(msg) if msg.contains("authentication failed")) {
-        return format!(
-            "daemon at {display} rejected authentication ({detail})\n\
-             Check --daemon-token or UNIFS_DAEMON_TOKEN matches the running unifsd token."
-        );
-    }
     if matches!(err, IpcdError::Io(_) | IpcdError::WebSocket(_)) {
         return format!(
             "could not connect to daemon at {display} ({detail})\n\

@@ -11,7 +11,10 @@ use protocol::{
     CommandRequest, CoreHandle, CoreToUi, QueryEnvelope, QueryReply, QueryReplySender,
     RequestEventSender, UiToCore, WireEnvelope,
 };
-use tokio::net::UnixStream;
+use std::net::SocketAddr;
+
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{TcpStream, UnixStream};
 use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{client_async, tungstenite::Message, WebSocketStream};
@@ -25,9 +28,8 @@ const QUERY_CAPACITY: usize = 64;
 const EVENT_CAPACITY: usize = 256;
 const WS_URL: &str = "ws://localhost/ipc";
 
-type WsStream = WebSocketStream<UnixStream>;
-type WsSink = SplitSink<WsStream, Message>;
-type WsReceiver = SplitStream<WsStream>;
+type WsSink<S> = SplitSink<WebSocketStream<S>, Message>;
+type WsReceiver<S> = SplitStream<WebSocketStream<S>>;
 
 struct Pending {
     queries: HashMap<u64, QueryReplySender>,
@@ -54,18 +56,18 @@ pub async fn open_websocket(
 }
 
 impl Client {
-    pub async fn connect(socket: impl AsRef<Path>, token: Option<&str>) -> Result<Self, IpcdError> {
+    pub async fn connect(socket: impl AsRef<Path>) -> Result<Self, IpcdError> {
         let ws = open_websocket(socket).await?;
-        let (mut ws_tx, mut ws_rx) = ws.split();
+        Self::post_connect(ws).await
+    }
 
-        let auth_token = token.unwrap_or("");
-        let outbound =
-            serialize(&WireEnvelope::new(UiToCore::Auth { token: auth_token.to_owned() }))?;
-        ws_tx.send(Message::Text(outbound)).await?;
-        wait_for_pong(&mut ws_rx).await?;
-
-        let handle = start_bridge(ws_tx, ws_rx);
-        Ok(Self { handle })
+    /// Connect to the daemon over a TCP WebSocket listener (e.g. `127.0.0.1:PORT`).
+    /// Used when the daemon is reached via a network socket rather than a Unix domain socket.
+    pub async fn connect_tcp(addr: SocketAddr) -> Result<Self, IpcdError> {
+        let stream = TcpStream::connect(addr).await?;
+        let request = format!("ws://{}", addr).into_client_request()?;
+        let (ws, _) = client_async(request, stream).await?;
+        Self::post_connect(ws).await
     }
 
     pub fn handle(&self) -> &CoreHandle {
@@ -75,9 +77,21 @@ impl Client {
     pub fn into_handle(self) -> CoreHandle {
         self.handle
     }
+
+    async fn post_connect<S>(ws: WebSocketStream<S>) -> Result<Self, IpcdError>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let (ws_tx, ws_rx) = ws.split();
+        let handle = start_bridge(ws_tx, ws_rx);
+        Ok(Self { handle })
+    }
 }
 
-fn start_bridge(ws_tx: WsSink, ws_rx: WsReceiver) -> CoreHandle {
+fn start_bridge<S>(ws_tx: WsSink<S>, ws_rx: WsReceiver<S>) -> CoreHandle
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let (command_tx, command_rx) = bounded(COMMAND_CAPACITY);
     let (query_tx, query_rx) = bounded(QUERY_CAPACITY);
     let (mut global_tx, global_rx) = broadcast(EVENT_CAPACITY);
@@ -87,13 +101,15 @@ fn start_bridge(ws_tx: WsSink, ws_rx: WsReceiver) -> CoreHandle {
     handle
 }
 
-async fn run_bridge(
-    mut ws_tx: WsSink,
-    mut ws_rx: WsReceiver,
+async fn run_bridge<S>(
+    mut ws_tx: WsSink<S>,
+    mut ws_rx: WsReceiver<S>,
     command_rx: Receiver<CommandRequest>,
     query_rx: Receiver<QueryEnvelope>,
     global_tx: GlobalEventSender<protocol::GlobalEvent>,
-) {
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let pending = Arc::new(Mutex::new(Pending::new()));
     let next_correlation = AtomicU64::new(1);
 
@@ -107,7 +123,10 @@ async fn run_bridge(
                             &pending,
                             &next_correlation,
                             request,
-                        ).await.is_err() {
+                        )
+                        .await
+                        .is_err()
+                        {
                             break;
                         }
                     }
@@ -122,7 +141,10 @@ async fn run_bridge(
                             &pending,
                             &next_correlation,
                             envelope,
-                        ).await.is_err() {
+                        )
+                        .await
+                        .is_err()
+                        {
                             break;
                         }
                     }
@@ -148,12 +170,15 @@ async fn run_bridge(
     drop(global_tx);
 }
 
-async fn handle_outbound_command(
-    ws_tx: &mut WsSink,
+async fn handle_outbound_command<S>(
+    ws_tx: &mut WsSink<S>,
     pending: &Arc<Mutex<Pending>>,
     next_correlation: &AtomicU64,
     request: CommandRequest,
-) -> Result<(), IpcdError> {
+) -> Result<(), IpcdError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let (envelope, events) = request.into_parts();
     let request_id = envelope.request_id();
     pending.lock().await.commands.insert(request_id, events);
@@ -163,12 +188,15 @@ async fn handle_outbound_command(
     Ok(())
 }
 
-async fn handle_outbound_query(
-    ws_tx: &mut WsSink,
+async fn handle_outbound_query<S>(
+    ws_tx: &mut WsSink<S>,
     pending: &Arc<Mutex<Pending>>,
     next_correlation: &AtomicU64,
     envelope: QueryEnvelope,
-) -> Result<(), IpcdError> {
+) -> Result<(), IpcdError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let (query, reply) = envelope.into_parts();
     let correlation = next_correlation.fetch_add(1, Ordering::Relaxed);
     pending.lock().await.queries.insert(correlation, reply);
@@ -217,25 +245,6 @@ fn deliver_query_reply(sender: QueryReplySender, reply: QueryReply) {
         }
         QueryReply::Failed(error) => {
             let _ = sender.fail(error);
-        }
-    }
-}
-
-async fn wait_for_pong(ws_rx: &mut WsReceiver) -> Result<(), IpcdError> {
-    loop {
-        match ws_rx.next().await {
-            Some(Ok(Message::Text(text))) => {
-                let envelope = deserialize_core_to_ui(&text)?;
-                match envelope.body {
-                    CoreToUi::Pong => return Ok(()),
-                    CoreToUi::Error { message } => return Err(IpcdError::Protocol(message)),
-                    _ => {}
-                }
-            }
-            Some(Ok(Message::Close(_))) => return Err(IpcdError::ClientDisconnected),
-            Some(Err(e)) => return Err(IpcdError::WebSocket(Box::new(e))),
-            None => return Err(IpcdError::ClientDisconnected),
-            _ => {}
         }
     }
 }

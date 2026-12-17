@@ -2,7 +2,7 @@
 
 ## What it is
 
-Every failure that reaches the UI carries three things: a stable dotted code, one of nine shared error kinds, and a context with optional safe fields. Each crate defines its own error type that exposes a code and a kind. `app` converts any of them into `protocol::ErrorDto` for the bus, and `ui-gpui` turns the code and kind into one fixed user sentence.
+Every failure that reaches the UI carries three things: a stable dotted code, one of nine shared error kinds, and a context with optional safe fields. Each crate defines its own error type that exposes a code and a kind. `app` converts any of them into `protocol::ErrorDto` for the bus, and `ui-nsh` turns the DTO into user copy (`user_facing_error`). The CLI prints the DTO as `unifs: {error}`.
 
 ## Why the project uses it
 
@@ -59,10 +59,10 @@ Most types print only the code: `types`, `support`, `vfs`, `crypto`, `vault`, `d
 | `media` | `media::Error` (code, kind, detail) | `media.*` | stored per constructor |
 | `protocol` | `protocol::ProtocolError` (12-variant `Copy` enum) | `protocol.*` | fixed per variant |
 | `app` | `AppError` (enum over every engine plus its own variants) | engine code passed through; own codes are `app.*` | engine kind passed through; own variants match |
-| `ui-gpui` | `ui_gpui::Error` (three port failures) | `ui.identifiers.*`, `ui.dialogs.*`, `ui.clock.*`; `ui.window.open` from `fatal` | port errors are `Transient`; window failure is `Bug` |
+| `ui-nsh` | connection and mapped `ErrorDto` strings | daemon connect failures; `app.*` and `provider.internal` copy in `user_facing_error` | kind hint plus code for other codes |
 | `testkit` (dev only) | `testkit::Error` | `testkit.*` | `Bug` |
 
-`provider-local` reuses `provider_api::Error`. `desktop` uses `app::AppError` for startup and `ui_gpui::StartupOutcome` for the window.
+`provider-local` reuses `provider_api::Error`. `daemon` reports startup failures on stderr.
 
 ### From a crate error to an `ErrorDto`
 
@@ -71,7 +71,7 @@ Most types print only the code: `types`, `support`, `vfs`, `crypto`, `vault`, `d
 3. `AppError::to_dto(request_id, vault_id)` builds an `ErrorContext` with the request id when present, the vault id when present, the retry delay when present, and the field token `request`.
 4. The code is parsed into `ErrorCode`. If validation fails, the DTO becomes `protocol.error_code.invalid` instead.
 5. The result travels as `RequestEvent::Failed` or `QueryReply::Failed`.
-6. `ui-gpui` wraps it in `Failure::Bus` and resolves the message through the catalog.
+6. `ui-nsh` maps it with `user_facing_error`; `ui-cli` prints the DTO.
 
 The diagram shows how a crate error becomes a UI message.
 
@@ -80,9 +80,9 @@ flowchart LR
     E["crate error<br/>code + kind"] --> A["AppError<br/>code, kind, retry_after_ms"]
     A --> D["ErrorDto<br/>ErrorCode + ErrorKind + ErrorContext"]
     D --> R["RequestEvent::Failed<br/>QueryReply::Failed"]
-    R --> U["Failure::Bus<br/>ui-gpui"]
-    U --> C["catalog<br/>exact code, then namespace, then kind"]
-    C --> T["one static sentence"]
+    R --> U["ui-nsh / ui-cli"]
+    U --> C["user_facing_error<br/>or CLI print"]
+    C --> T["one sentence or code+kind"]
 ```
 
 `ErrorDto::from_protocol_error` is the direct path for bus failures. It copies the protocol code and kind and stores the skipped event count in `context.count` for `EventStreamOverflowed`. The UI uses it at the bus boundary; `AppError::Protocol` goes through `to_dto` and therefore loses that count.
@@ -129,35 +129,14 @@ flowchart LR
 
 The default policy is `transport.max_retries = 5`, with backoff base 500 ms and cap 60 s. `retry_decision_with_jitter` replaces the zero delay with a jittered delay bounded by `base * 2^attempt`, capped. `storage::decide_retry` and `storage::plan_retry` apply this to upload, download and delete loops; `plan_retry` calls the injected `RetryControl` before waiting. The transport side of this is described in [Transport, retries and quota](transport.md).
 
-### Catalog lookup in the UI
+### User copy in the desktop client
 
-`catalog::message_for` resolves in this order:
+`user_facing_error` in `crates/ui-nsh/src/services/protocol_ui.rs` resolves in this order:
 
-1. an exact code entry;
-2. a namespace entry for the first code segment;
-3. the kind fallback.
+1. an exact sentence for each `app.*` code and for `provider.internal`;
+2. otherwise the kind hint plus the code, and an optional retry delay.
 
-The exact table covers all twelve `protocol` codes, every `app.*` code except `app.database.unavailable`, the three `ui.*` port codes, `ui.window.open`, `provider.quota_exceeded` and `provider.daily_limit`.
-
-Twelve namespaces have a shared sentence:
-
-| Namespace | Message |
-| --- | --- |
-| `types`, `support` | The app could not validate a stored value. Restart the app. |
-| `vfs` | The vault tree could not apply that change. |
-| `storage` | The file could not be stored or retrieved. Check your accounts and try again. |
-| `crypto` | The encrypted data could not be verified. Try again, or restore from a recovery key. |
-| `vault` | The vault data could not be read safely. Try again, or restore from a recovery key. |
-| `sync` | Synchronization could not finish. Check your connection and try again. |
-| `db` | The local projection could not be read or updated. Restart the app. |
-| `media` | The media information could not be read for this file. |
-| `credstore` | The system credential store is unavailable. Check the system keyring. |
-| `oauth` | Sign-in could not be completed. Try connecting the account again. |
-| `provider` | The storage provider could not complete the request. Check your connection and try again. |
-
-`app`, `protocol` and `ui` have no namespace entry; production codes there are expected to have an exact entry or they fall through to the kind message.
-
-Startup failures use `catalog::message_for_parts(code, kind)` through `fatal::detail_for`, which appends `Error code: {code}`. `desktop` renders that text in the fatal window and exits with status 1.
+Daemon connect failures use `connect_message`, not the DTO catalog. The CLI prints `ErrorDto` without that mapping table.
 
 ## Where it lives in the code
 
@@ -180,13 +159,11 @@ Startup failures use `catalog::message_for_parts(code, kind)` through `fatal::de
 | `crates/media/src/error.rs` | Format, frame and thumbnail failures | [media](../crates/media.md) |
 | `crates/protocol/src/error.rs` | `ErrorCode`, `ContextToken`, `ErrorContext`, `ErrorDto`, `ProtocolError` | [protocol](../crates/protocol.md) |
 | `crates/app/src/error.rs` | `AppError`, engine forwarding, `to_dto` | [app](../crates/app.md) |
-| `crates/ui-gpui/src/state/bus.rs` | `Failure::Ui` and `Failure::Bus` | [ui-gpui](../crates/ui-cli.md) |
-| `crates/ui-gpui/src/catalog.rs` | Exact codes, namespaces, kind fallbacks | [ui-gpui](../crates/ui-cli.md) |
-| `crates/ui-gpui/src/error.rs` | The three UI port errors | [ui-gpui](../crates/ui-cli.md) |
-| `crates/ui-gpui/src/fatal.rs` | Startup text, code display, fatal window | [ui-gpui](../crates/ui-cli.md) |
-| `crates/desktop/src/main.rs` | Startup failure rendering and exit status | [desktop](../architecture.md) |
+| `crates/ui-nsh/src/services/protocol_ui.rs` | `user_facing_error`, kind hints | [ui-nsh](../crates/ui-nsh.md) |
+| `crates/ui-nsh/src/app.rs` | Connection and session error surfaces | [ui-nsh](../crates/ui-nsh.md) |
+| `crates/daemon/src/main.rs` | Startup failures on stderr | [daemon](../crates/daemon.md) |
 
-Rustdoc: [`ErrorKind`](../api/types/enum.ErrorKind.html), [`ErrorCode`](../api/protocol/struct.ErrorCode.html), [`ErrorContext`](../api/protocol/struct.ErrorContext.html), [`ErrorDto`](../api/protocol/struct.ErrorDto.html), [`ProtocolError`](../api/protocol/enum.ProtocolError.html), [`AppError`](../api/app/enum.AppError.html), [`RetryAction`](../api/support/enum.RetryAction.html), [`message_for`](../api/ui_gpui/catalog/fn.message_for.html), [`message_for_parts`](../api/ui_gpui/catalog/fn.message_for_parts.html), [`FatalSurface`](../api/ui_gpui/fatal/struct.FatalSurface.html).
+Rustdoc: [`ErrorKind`](../api/types/enum.ErrorKind.html), [`ErrorCode`](../api/protocol/struct.ErrorCode.html), [`ErrorContext`](../api/protocol/struct.ErrorContext.html), [`ErrorDto`](../api/protocol/struct.ErrorDto.html), [`ProtocolError`](../api/protocol/enum.ProtocolError.html), [`AppError`](../api/app/enum.AppError.html), [`RetryAction`](../api/support/enum.RetryAction.html).
 
 Fixtures and tests:
 
@@ -196,8 +173,7 @@ Fixtures and tests:
 - `crates/support/tests/fixtures/retry_table.txt` pins the retry decision for every kind.
 - `crates/protocol/tests/error_dto.rs` pins code validation, context fields and CBOR round trips.
 - `crates/app/src/error/tests.rs` pins every `app.*` code and kind, and provider retry context.
-- `crates/ui-gpui/src/catalog/tests.rs` pins that every known code has a specific message, messages are plain sentences, each kind has a distinct fallback, and each namespace resolves.
-- `crates/ui-gpui/src/fatal/tests.rs` pins startup text and the unknown-code fallback.
+- `crates/ui-nsh/src/services/protocol_ui.rs` pins `app.*` copy and the kind-hint fallback.
 
 ## Rules and invariants
 
@@ -209,8 +185,8 @@ Fixtures and tests:
 6. Retry delays are milliseconds in `ErrorContext::retry_after_ms`. Provider mappings fill it from `Retry-After`; the daily-limit path falls back to a one-hour escalation delay.
 7. Context carries identifiers and counts only: account, node, vault, request, field, delay, count. It never carries paths, tokens, key material or free text.
 8. Wrappers preserve the code and kind of the error they wrap. `storage` also preserves the provider retry delay.
-9. A new code that can reach the UI comes with an exact catalog message. Namespace fallback is for engine codes, not for `app`, `protocol` or `ui` codes.
-10. Catalog messages are static, end with a full stop, contain no code string and no backticks.
+9. A new `app.*` code that can reach `ui-nsh` comes with an exact sentence in `user_facing_error`. Other families use the kind hint plus the code.
+10. Desktop copy is static English, ends with a full stop when it is an exact sentence, and does not embed backticks.
 11. A failure is reported as data, not raised: a command ends in `Failed(ErrorDto)` and a query in `QueryReply::Failed`.
 12. Construction does not panic on bad input; invalid codes become a protocol error.
 
@@ -218,13 +194,11 @@ Fixtures and tests:
 
 - **One kind per error is coarse.** A failure can be both transient and a quota problem; the classification picks one meaning, and retry behavior follows it.
 - **Kinds are chosen by origin, not by recoverability.** For example, an unknown 403 from Drive becomes `provider.internal` (`Bug`), which is not retried, even though the cause may be a permission setup the user can fix.
-- **Catalog messages have no parameters.** `retry_after_ms`, the skipped event count and identifiers are available in the DTO but never appear in the sentence. The user is told to wait or retry, not for how long.
-- **Namespace fallback hides specific engine codes.** Every `vault.*` integrity failure shows the same vault sentence; only codes with exact entries get a tailored message.
+- **Exact sentences have no parameters.** `retry_after_ms` is appended only on the kind-hint path. Identifiers in the DTO never appear in the sentence.
+- **Engine codes share a kind hint.** Every `vault.*` integrity failure shows the same kind line plus its code unless it is given an exact `app.*` sentence.
 - **Most context fields are unused.** `app` fills the request id, vault id, retry delay and the field token `request`. No production path fills `account_id` or `node_id`; `count` is filled only by `ErrorDto::from_protocol_error`, and `field` is `request` even for query failures that carry no request id.
-- **`app.database.unavailable` has no exact catalog message.** It is absent from the catalog table and from the UI catalog test's code list, so it renders the `Bug` fallback. The code exists at `crates/app/src/error.rs:38` and is returned when a shared persistence lock is unavailable.
-- **The UI's own failure enum has only three variants, all port errors.** Port errors are always `Transient` and their messages come from the same catalog.
-- **Catalog tests check presence and style, not accuracy.** A code can have a sentence that passes every assertion and still describes the wrong failure.
-- **The text is English only.** There is no localization layer; messages are `&'static str`.
-- **Startup has one free-form path.** A data-directory failure in `crates/desktop/src/main.rs` puts the path and the OS error directly into the fatal window, outside the catalog. Other startup failures use `fatal::detail_for` and the catalog message.
+- **`app.database.unavailable` has an exact desktop sentence.** The code exists at `crates/app/src/error.rs:38` and is returned when a shared persistence lock is unavailable.
+- **The text is English only.** There is no localization layer; exact sentences are `&'static str`.
+- **Daemon startup failures go to stderr.** A data-directory failure in `crates/app/src/bootstrap.rs` includes the path and the OS error.
 - **Source chains do not cross the bus.** Only code, kind and context survive. Debugging a wrapped engine error therefore relies on logs, not on the DTO.
 - **`AppError::Protocol` drops the overflow count.** Going through `to_dto` keeps the code and kind but not `context.count`; only `ErrorDto::from_protocol_error` preserves it.

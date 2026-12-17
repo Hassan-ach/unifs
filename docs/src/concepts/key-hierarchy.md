@@ -82,14 +82,14 @@ The container header binds a snapshot or change record to the vault id and carri
 
 | Value | Type | Meaning | Changes on |
 | --- | --- | --- | --- |
-| Key version | `u32` | Version of one Vault Key or File Key | New random Vault Key on rotation; the File Key keeps version 1 in this release |
+| Key version | `u32` | Version of one Vault Key or File Key | New random Vault Key on rotation; the File Key stays at version 1 |
 | Envelope revision | `u64` | Revision of the Key Envelope object | Create writes 1; password change adds 1; rotation writes two envelopes, `+1` then `+1`; recovery unlock writes `+1` |
 
 An envelope object is named `envelope-` followed by the revision as 20 zero-padded decimal digits. Unlock lists all envelopes and tries them newest revision first. Among envelopes with the same revision, the earliest `created_at` wins, then the smallest provider object id.
 
 ### Key storage at runtime
 
-The opened key list is kept in `CoreState` as a CBOR blob. When `password_at_launch` is false, the same blob is stored in the OS credential store under the slot `unifs/<vault_id>/keys`. The default desktop build uses this path, so it can restore an unlocked session at launch. With `password_at_launch` true, the blob stays in memory only and any stored blob is deleted. Unlocking from the Key Envelope rebuilds the blob if the store is empty.
+The opened key list is kept in `CoreState` as a CBOR blob. When `password_at_launch` is false, the same blob is stored in the OS credential store under the slot `unifs/<vault_id>/keys`. The default daemon uses this path, so it can restore an unlocked session at launch. With `password_at_launch` true, the blob stays in memory only and any stored blob is deleted. Unlocking from the Key Envelope rebuilds the blob if the store is empty.
 
 ## Where it lives in the code
 
@@ -104,7 +104,7 @@ The opened key list is kept in `CoreState` as a CBOR blob. When `password_at_lau
 | Credential store slots | [`crates/credstore/src/slot.rs`](../crates/credstore.md) |
 | Vault creation: versions 1 and revision 1 | [`crates/app/src/vault_create.rs`](../crates/app.md) |
 | Envelope selection, container key version | [`crates/sync/src/envelope.rs`](../crates/sync.md), [`crates/vault/src/names.rs`](../crates/vault.md) |
-| Default credential store and launch policy | [`crates/app/src/builder/mod.rs`](../crates/app.md), [`crates/desktop/src/main.rs`](../architecture.md) |
+| Default credential store and launch policy | [`crates/app/src/builder/mod.rs`](../crates/app.md), [`crates/daemon/src/main.rs`](../architecture.md) |
 
 Rustdoc: [`EnvelopeKeys`](../api/crypto/struct.EnvelopeKeys.html), [`VersionedKey`](../api/crypto/struct.VersionedKey.html), [`KeyPurpose`](../api/crypto/enum.KeyPurpose.html), [`EnvelopeHeader`](../api/crypto/struct.EnvelopeHeader.html), [`OpenedEnvelope`](../api/crypto/struct.OpenedEnvelope.html), [`SecretKey`](../api/crypto/struct.SecretKey.html), [`derive_envelope_key`](../api/crypto/fn.derive_envelope_key.html), [`derive_file_key`](../api/crypto/fn.derive_file_key.html), [`KeyVersion`](../api/types/struct.KeyVersion.html), [`EnvelopeRevision`](../api/types/struct.EnvelopeRevision.html).
 
@@ -117,7 +117,7 @@ Rustdoc: [`EnvelopeKeys`](../api/crypto/struct.EnvelopeKeys.html), [`VersionedKe
 - The password is never stored. It exists only as command bytes and as input to Argon2id.
 - Key material zeroizes on drop. `SecretKey`, `SecretBytes` and the key list redact `Debug`; the key blob is never logged.
 - The CBOR key blob is capped at 4096 bytes, rejects unknown fields, and rejects trailing bytes.
-- A file's `key_version` is recorded in the node and is not checked against the File Key list on download. The File Key is never rotated in this release.
+- A file's `key_version` is recorded in the node and is not checked against the File Key list on download. The File Key is not rotated.
 - An envelope revision increases. Callers treat an older genuine envelope as valid, so rollback to an older revision is not detected (see [Limitations](#limitations-and-trade-offs)).
 - If `password_at_launch` is true, no key blob is persisted, and a stored blob from an earlier run is deleted.
 

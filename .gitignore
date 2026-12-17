@@ -1,4 +1,7 @@
 /target/
+**/target/
+/.nsh/
+**/.nsh/
 /rust_out
 **/*.rs.bk
 *.pdb

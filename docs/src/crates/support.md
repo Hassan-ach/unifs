@@ -7,8 +7,8 @@
 ## Position in the workspace
 
 - Depends on [`types`](types.md) for `Timestamp`, `ValidateShape`, `ErrorKind` and `Error`. No other workspace dependency.
-- Direct dependents: [`app`](app.md), [`credstore`](credstore.md), [`crypto`](crypto.md), [`db`](db.md), [`oauth-kit`](oauth-kit.md), [`provider-api`](provider-api.md), [`provider-gdrive`](provider-gdrive.md), [`provider-local`](provider-local.md), [`storage`](storage.md), [`sync`](sync.md), [`testkit`](testkit.md) and [`vault`](vault.md). [`desktop`](app.md) reaches it through `app`.
-- Not used by [`protocol`](protocol.md), [`vfs`](vfs.md), [`media`](media.md) or [`ui-gpui`](ui-cli.md). The first three depend on `types` alone; `ui-gpui` depends only on `protocol` and `types`.
+- Direct dependents: [`app`](app.md), [`credstore`](credstore.md), [`crypto`](crypto.md), [`db`](db.md), [`oauth-kit`](oauth-kit.md), [`provider-api`](provider-api.md), [`provider-gdrive`](provider-gdrive.md), [`provider-local`](provider-local.md), [`storage`](storage.md), [`sync`](sync.md), [`testkit`](testkit.md) and [`vault`](vault.md). [`daemon`](daemon.md) reaches it through `app`.
+- Not used by [`protocol`](protocol.md), [`vfs`](vfs.md), [`media`](media.md) or [`ui-nsh`](ui-nsh.md). The first three depend on `types` alone; `ui-nsh` depends on `ipc`, `protocol` and `types`.
 - It exists so that injected time, injected randomness, retry policy and tunables have one definition instead of one per engine crate. It is part of the `ENGINE` list in `scripts/check-dependency-rules.sh` and must not depend on a provider implementation.
 
 <!-- dependency-graph -->

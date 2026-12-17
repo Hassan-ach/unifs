@@ -2,15 +2,15 @@
 
 ## What it is
 
-The bus is the only connection between clients and the core. It carries commands from `ui-cli` to `app` (through IPC in production), queries in the same direction with one reply each, and global events in the opposite direction. Every message type and both channel endpoints live in `protocol`.
+The bus is the only connection between clients and the core. It carries commands from `ui-cli` and `ui-nsh` to `app` (through IPC in production), queries in the same direction with one reply each, and global events in the opposite direction. Every message type and both channel endpoints live in `protocol`.
 
 ## Why the project uses it
 
-- The CLI talks to the daemon over IPC using `protocol` types. The bus is the only vocabulary the two sides share, so a client cannot reach into engine state even by accident.
+- Clients talk to the daemon over IPC using `protocol` types. The bus is the only vocabulary the two sides share, so a client cannot reach into engine state even by accident.
 - Engine work must not run on the UI thread. A command hands work to the core and returns immediately with a handle; the UI keeps rendering while the core works.
 - Failures become data. A failed command arrives as `ErrorDto` on its own stream, so the UI can show a message and stay alive. See [Error model](error-model.md).
 - Work survives a retry. The UI chooses a request id before submitting, and the core treats a repeated id as a replay instead of repeating the side effect.
-- Tests use the same endpoints as production. `FakeCore` scripts request events and query replies through real `async_channel` and `async_broadcast` values.
+- Tests use the same endpoints as production. App tests and `ui-nsh` IPC tests stand up a real `CoreHandle` (in-process or over a Unix socket).
 
 ## How it works in Unifs
 
@@ -28,15 +28,15 @@ The bus is the only connection between clients and the core. It carries commands
 
 ### Submitting a command
 
-1. `Bus::submit` asks the injected `IdentifierSource` for a request id, builds `CommandEnvelope::new(request_id, command)` and calls `CoreHandle::submit`. The identifier source is a port; see [Ports and injection](ports-and-injection.md).
-2. The desktop identifier source returns a random UUID v4. `submit_with_id` exists for callers that must keep an id, but the workspace always submits a fresh id.
+1. A client builds `CommandEnvelope::new(request_id, command)` with a fresh UUID v4 and calls `CoreHandle::submit` (over IPC in production).
+2. `submit_with_id` exists for callers that must keep an id; the shipped clients always submit a fresh id.
 3. `CoreHandle::submit` creates an unbounded event channel for this request, wraps it with the envelope in a `CommandRequest`, and `try_send`s that on the command channel.
-4. A full command channel returns `ProtocolError::CommandBusFull`. `Bus::submit` retries once and returns a `Failure::Bus` if the second attempt is also full. A closed channel returns `CommandBusClosed` with no retry.
+4. A full command channel returns `ProtocolError::CommandBusFull`. A closed channel returns `CommandBusClosed`.
 5. `dispatch::serve` calls `prepare`, which registers the request id in the operation registry.
 6. A first submission goes to the command worker, except `CancelOperation`, which is handled on the ingest loop so it can cancel a command that is already running.
 7. The worker sends `Accepted`, checks the cancellation flag, marks the operation running, executes under the `CoreState` lock, and ends with `Completed` or `Failed`.
 
-The UI stores the returned `RequestId` to `Intent` mapping, clones the handle's receiver, and spawns one task per command. The task applies each event and stops at the terminal one.
+Clients poll the returned handle until a terminal event, a timeout, or a disconnect. `ui-nsh` does this from a spawned task so the window stays responsive (`crates/ui-nsh/src/services/protocol_ui.rs`).
 
 ### The per-command event stream
 
@@ -55,9 +55,9 @@ Dropping a `CommandHandle` closes the stream. `RequestEventSender::send` then re
 
 ### Queries
 
-There are ten queries, from `ListFolder` to `GetThumbnail`. `CoreHandle::query` creates a one-reply channel, sends a `QueryEnvelope`, and returns a `QueryHandle`.
+There are twelve queries, from `ListFolder` to `ListOperationsDetailed`. `CoreHandle::query` creates a one-reply channel, sends a `QueryEnvelope`, and returns a `QueryHandle`.
 
-`QueryReplySender::reply` and `QueryReplySender::fail` take `self`, so a second reply cannot be written. `QueryHandle::try_receive` returns `Ok(None)` while the sender is alive with no reply, `Ok(Some(reply))` once, and `QueryStreamClosed` after that. The UI awaits `reply_receiver().recv()` in `boot::query` and turns a closed stream into `QueryStreamClosed`.
+`QueryReplySender::reply` and `QueryReplySender::fail` take `self`, so a second reply cannot be written. `QueryHandle::try_receive` returns `Ok(None)` while the sender is alive with no reply, `Ok(Some(reply))` once, and `QueryStreamClosed` after that. Clients poll until a reply, a timeout, or a closed stream.
 
 `app` answers each query in a `spawn_blocking` task. When the app has a persistent database, a `QueryContext` holds its own connection and answers without locking `CoreState`; otherwise the query locks `CoreState`. Queries therefore do not queue behind a long command when the context exists, though both still use SQLite's own locking.
 
@@ -71,12 +71,7 @@ There are ten queries, from `ListFolder` to `GetThumbnail`. `CoreHandle::query` 
 
 `app` enables overflow on the broadcast channel and emits with `try_broadcast`, ignoring the result. A slow receiver loses events instead of stalling the core.
 
-`ui-gpui` clones the receiver once in `start_events` and awaits `recv()`. On a receive error it calls `events.is_closed()`:
-
-- closed: the window shows a persistent banner and never resubscribes;
-- not closed: the error was an overflow. The workspace calls `recover_from_overflow`, which clears the loaded flag and re-runs the boot queries (session, accounts, dashboard, listing).
-
-The catalog message for `protocol.bus.event_stream.overflowed` exists, but the UI does not poll `CoreHandle::try_next_event`; overflow reaches it only as the broadcast receive error.
+`ui-nsh` polls `try_next_event` on an interval (`crates/ui-nsh/src/state/app_state.rs`). Vault, account, recovery, progress and listing-related events bump epochs so the visible page reloads. A poll error while connected is shown as a disconnect. Overflow is a protocol error on that poll (`EventStreamOverflowed`); the client does not reconstruct missed events one by one.
 
 ### Idempotency and replay
 
@@ -148,17 +143,16 @@ Mutating commands also emit `SyncStateChanged` with the applied revision and the
 | `crates/app/src/ops.rs` | `OperationRegistry`, replay lookup, cancellation, operation list | [app](../crates/app.md) |
 | `crates/app/src/progress.rs` | `BusProgress`, progress coalescing, flag broadcast | [app](../crates/app.md) |
 | `crates/app/src/queries/mod.rs` | Query execution and typed replies | [app](../crates/app.md) |
-| `crates/ui-gpui/src/state/bus.rs` | `Bus`, `Submission`, `Failure`, one retry on a full channel | [ui-gpui](../crates/ui-cli.md) |
-| `crates/ui-gpui/src/shell/commands.rs` | `submit`, per-command event task, intent dispatch, terminal handling | [ui-gpui](../crates/ui-cli.md) |
-| `crates/ui-gpui/src/shell/events.rs` | Global event task, overflow and closed-stream handling | [ui-gpui](../crates/ui-cli.md) |
-| `crates/ui-gpui/src/shell/transfers.rs` | `recover_from_overflow`, events-closed flag, operation progress | [ui-gpui](../crates/ui-cli.md) |
-| `crates/ui-gpui/src/boot.rs` | Awaits one query reply | [ui-gpui](../crates/ui-cli.md) |
-| `crates/ui-gpui/src/testing.rs` | `FakeCore`, scripted commands and queries, overflow helper | [ui-gpui](../crates/ui-cli.md) |
-| `crates/desktop/src/main.rs` | Builds the app, passes `app.handle()` to the UI, sets the exit code | [desktop](../architecture.md) |
+| `crates/ui-nsh/src/services/protocol_ui.rs` | Command and query poll loops, user-facing error copy | [ui-nsh](../crates/ui-nsh.md) |
+| `crates/ui-nsh/src/services/daemon_command.rs` | Submit helpers used by screens | [ui-nsh](../crates/ui-nsh.md) |
+| `crates/ui-nsh/src/state/app_state.rs` | Connection, session epochs, global event poll | [ui-nsh](../crates/ui-nsh.md) |
+| `crates/ui-nsh/tests/daemon_ipc.rs` | Client against an in-process daemon | [ui-nsh](../crates/ui-nsh.md) |
+| `crates/ui-cli/src/backend.rs` | CLI submit and poll wrappers | [ui-cli](../crates/ui-cli.md) |
+| `crates/daemon/src/main.rs` | Builds the app and serves IPC | [daemon](../crates/daemon.md) |
 
-Key rustdoc items: [`CoreHandle`](../api/protocol/struct.CoreHandle.html), [`CommandHandle`](../api/protocol/struct.CommandHandle.html), [`CommandEnvelope`](../api/protocol/struct.CommandEnvelope.html), [`RequestEvent`](../api/protocol/enum.RequestEvent.html), [`GlobalEvent`](../api/protocol/enum.GlobalEvent.html), [`QueryHandle`](../api/protocol/struct.QueryHandle.html), [`QueryReply`](../api/protocol/enum.QueryReply.html), [`ProtocolError`](../api/protocol/enum.ProtocolError.html), [`ProgressCoalescer`](../api/protocol/struct.ProgressCoalescer.html), [`UnifsAppBuilder`](../api/app/struct.UnifsAppBuilder.html), [`Bus`](../api/ui_gpui/state/bus/struct.Bus.html), [`Failure`](../api/ui_gpui/state/bus/enum.Failure.html).
+Key rustdoc items: [`CoreHandle`](../api/protocol/struct.CoreHandle.html), [`CommandHandle`](../api/protocol/struct.CommandHandle.html), [`CommandEnvelope`](../api/protocol/struct.CommandEnvelope.html), [`RequestEvent`](../api/protocol/enum.RequestEvent.html), [`GlobalEvent`](../api/protocol/enum.GlobalEvent.html), [`QueryHandle`](../api/protocol/struct.QueryHandle.html), [`QueryReply`](../api/protocol/enum.QueryReply.html), [`ProtocolError`](../api/protocol/enum.ProtocolError.html), [`ProgressCoalescer`](../api/protocol/struct.ProgressCoalescer.html), [`UnifsAppBuilder`](../api/app/struct.UnifsAppBuilder.html).
 
-Contract tests: `crates/protocol/tests/bus_endpoints.rs` pins delivery, full and closed endpoints, one reply, fan-out and overflow; `idempotency.rs` pins replay identity; `crates/app/tests/core_bus/` pins replay, cancellation, queries and provider error context; `crates/ui-gpui/src/state/bus/tests.rs` and `shell/tests/events.rs` pin the UI side.
+Contract tests: `crates/protocol/tests/bus_endpoints.rs` pins delivery, full and closed endpoints, one reply, fan-out and overflow; `idempotency.rs` pins replay identity; `crates/app/tests/core_bus/` pins replay, cancellation, queries and provider error context; `crates/ui-nsh/src/services/protocol_ui.rs` pins error mapping.
 
 ## Rules and invariants
 
@@ -169,7 +163,7 @@ Contract tests: `crates/protocol/tests/bus_endpoints.rs` pins delivery, full and
 5. The core never blocks on a slow event receiver; overflow is signalled by dropping events.
 6. The UI must resynchronise after an overflow. It does so by re-running the boot and destination queries.
 7. Secrets never travel as text: `SecretString` redacts in `Debug`, `Display` and serde, and global events carry no secret values.
-8. `ui-gpui` depends on the workspace crates `protocol` and `types` only. `scripts/check-dependency-rules.sh` enforces it.
+8. `ui-nsh` depends on `ipc`, `protocol` and `types` (plus NSH and tokio). It does not depend on `app` except as a test harness. `scripts/check-dependency-rules.sh` enforces client boundaries.
 9. `protocol` has no runtime types. `async-channel` and `async-broadcast` keep the contract independent of tokio.
 10. Message shapes, tag names and `PROTOCOL_VERSION = 1` are a frozen contract. A change needs explicit approval.
 
@@ -182,9 +176,8 @@ Contract tests: `crates/protocol/tests/bus_endpoints.rs` pins delivery, full and
 - **Only mutations survive a restart.** Replaying a non-mutating id after a restart executes it again. The UI's random UUIDs make this a caller concern, not a normal path. Mutation durability is covered in [Operation journals](operation-journals.md).
 - **The registry is capped at 512.** A finished non-mutating entry can be evicted; a later replay then runs the command again.
 - **Shutdown abandons queued work.** The service loop stops on the shutdown signal. A request that was accepted by the channel but not yet answered may never receive a terminal event; the window is closing at that point.
-- **Overflow recovery is coarse.** It re-reads session, accounts, dashboard and the current listing. It does not reconcile individual missed events.
+- **Overflow recovery is coarse.** `ui-nsh` reloads session, operations or the current listing from later events and user actions. It does not reconstruct individual missed broadcasts.
 - **Progress is throttled and lossy.** At the default rate the UI sees at most about ten updates per second per operation.
-- **The UI keeps at most 64 tasks.** `push_task` drops the oldest task when the list grows past 64, including any receiver that task owns, and finished tasks are not pruned. Long sessions can therefore drop a listener while its work continues in the core.
-- **A closed global event stream is terminal in the UI.** The banner says to restart; there is no resubscription call.
-- **No runtime handshake is needed.** Both ends are compiled into one binary, so the protocol version is a constant, not a negotiation.
-- **UI error codes are reused as fallbacks.** When a terminal `Completed` does not match the result the intent expects, the workspace usually reports `RequestStreamClosed` ("An operation ended without a result") instead of a distinct mismatch code.
+- **A closed global event stream is a disconnect in `ui-nsh`.** The header offers Try again, which reconnects the socket.
+- **No runtime handshake is needed.** Clients and the daemon are built from the same workspace, so `PROTOCOL_VERSION = 1` is a constant, not a negotiation.
+- **Unknown error codes use the kind hint.** `user_facing_error` has exact copy for `app.*` codes and `provider.internal`; other codes show the kind hint plus the code.

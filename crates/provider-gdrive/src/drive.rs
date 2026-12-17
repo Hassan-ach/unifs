@@ -3,8 +3,15 @@ use serde::Deserialize;
 
 pub(crate) const FOLDER_MIME_TYPE: &str = "application/vnd.google-apps.folder";
 
-pub(crate) const FILE_FIELDS: &str =
-    "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed";
+macro_rules! file_fields {
+    () => {
+        "id,name,mimeType,size,md5Checksum,createdTime,modifiedTime,trashed"
+    };
+}
+
+pub(crate) const FILE_FIELDS: &str = file_fields!();
+
+pub(crate) const LIST_FIELDS: &str = concat!("nextPageToken,files(", file_fields!(), ")");
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,6 +74,10 @@ impl DriveFile {
 
     pub(crate) fn has_complete_metadata(&self) -> bool {
         self.size.is_some() && self.created_time.is_some() && self.modified_time.is_some()
+    }
+
+    pub(crate) fn has_location_timestamps(&self) -> bool {
+        self.created_time.is_some() && self.modified_time.is_some()
     }
 
     pub(crate) fn folder_election_info(&self) -> Result<ObjectInfo, Error> {

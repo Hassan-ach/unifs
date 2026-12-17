@@ -2,51 +2,46 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use protocol::CoreHandle;
 use tokio::net::UnixListener;
 use tokio::sync::Mutex;
 use tokio_tungstenite::accept_async;
-
-use app::UnifsApp;
 
 use crate::connection::{serve_connection, ConnectionGuard};
 use crate::error::IpcdError;
 
 pub struct Server {
-    app: UnifsApp,
+    handle: CoreHandle,
     listener: UnixListener,
     socket_path: PathBuf,
     max_connections: usize,
     active_connections: Arc<Mutex<HashSet<uuid::Uuid>>>,
-    expected_token: Option<String>,
 }
 
 impl Server {
     pub fn new(
-        app: UnifsApp,
+        handle: CoreHandle,
         listener: UnixListener,
         socket_path: PathBuf,
         max_connections: usize,
-        expected_token: Option<String>,
     ) -> Self {
         Self {
-            app,
+            handle,
             listener,
             socket_path,
             max_connections,
             active_connections: Arc::new(Mutex::new(HashSet::new())),
-            expected_token,
         }
     }
 
     pub fn bind(
-        app: UnifsApp,
+        handle: CoreHandle,
         socket_path: impl Into<PathBuf>,
         max_connections: usize,
-        expected_token: Option<String>,
     ) -> Result<Self, IpcdError> {
         let socket_path = socket_path.into();
         let listener = crate::bind_listener(&socket_path)?;
-        Ok(Self::new(app, listener, socket_path, max_connections, expected_token))
+        Ok(Self::new(handle, listener, socket_path, max_connections))
     }
 
     pub fn socket_path(&self) -> &Path {
@@ -62,13 +57,13 @@ impl Server {
 
         let active_connections = self.active_connections;
         let socket_path = self.socket_path;
+        let handle = self.handle;
 
         loop {
             let (stream, _) = self.listener.accept().await?;
-            let handle = self.app.handle();
+            let handle = handle.clone();
             let active_connections = Arc::clone(&active_connections);
             let max_connections = self.max_connections;
-            let expected_token = self.expected_token.clone();
             let peer = socket_path.display().to_string();
 
             tracing::debug!(peer = %peer, "new unix connection accepted");
@@ -92,7 +87,7 @@ impl Server {
 
                 let result: Result<(), IpcdError> = async {
                     let ws = accept_async(stream).await?;
-                    serve_connection(ws, handle, expected_token.clone()).await
+                    serve_connection(ws, handle).await
                 }
                 .await;
 

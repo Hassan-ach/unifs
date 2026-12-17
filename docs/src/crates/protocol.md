@@ -10,13 +10,13 @@ It is not responsible for executing commands, answering queries, storing anythin
 
 `protocol` depends on [`types`](types.md) (identifiers, enums such as `ErrorKind`, `NodeStatus`, `EncryptionMode`) plus `serde`, `async-channel`, `async-broadcast`, `zeroize` and `thiserror`.
 
-Two crates depend on it in `[dependencies]`, and `desktop` uses it in tests:
+`app`, `ipc`, `ui-cli` and `ui-nsh` depend on it in `[dependencies]`. `daemon` uses it in tests.
 
-- `ui-gpui` depends on `protocol` and `types` only. It submits commands and queries and renders `GlobalEvent` values, so it needs the message types and the transport handles but nothing else.
+- `ui-nsh` and `ui-cli` submit commands and queries and render `GlobalEvent` values through IPC.
 - `app` implements the other end: `crates/app/src/dispatch.rs` drains `CommandRequest` and `QueryEnvelope` and writes `RequestEvent` and `GlobalEvent` back. `app` builds the channels and constructs the `CoreHandle` in `crates/app/src/builder/mod.rs::UnifsAppBuilder::build`.
-- [`desktop`](app.md) declares the dependency but uses `protocol` only in its own tests; production wiring passes the `CoreHandle` from `app` into `ui-gpui` without naming message types.
+- `ipc` frames those messages on a Unix socket (and optional TCP).
 
-Because both ends depend on `protocol` and neither depends on the other, the crate is the only shared vocabulary. See [app](app.md) and [ui-gpui](ui-cli.md).
+Because both ends depend on `protocol` and neither depends on the other, the crate is the only shared vocabulary. See [app](app.md), [ui-cli](ui-cli.md) and [ui-nsh](ui-nsh.md).
 
 <!-- dependency-graph -->
 
@@ -28,11 +28,15 @@ Direct workspace dependencies and dependents, read from the Cargo manifests.
 flowchart LR
     types --> protocol
     protocol --> app
-    protocol --> ui_gpui
+    protocol --> ipc
+    protocol --> ui_cli
+    protocol --> ui_nsh
     app["app"]
+    ipc["ipc"]
     protocol["protocol"]
     types["types"]
-    ui_gpui["ui-gpui"]
+    ui_cli["ui-cli"]
+    ui_nsh["ui-nsh"]
 ```
 
 ## Main types and traits
@@ -133,7 +137,7 @@ The per-request channel is unbounded, so progress cannot block the worker; backp
 
 `CoreHandle` holds an `async_broadcast::Receiver<GlobalEvent>`. Every clone listens to the same channel, so one event reaches every live receiver. `try_next_event` maps an empty queue to `Ok(None)`, a closed sender to `EventStreamClosed`, and a dropped event to `EventStreamOverflowed { skipped }`. `app` enables overflow with `set_overflow(true)`, so a slow receiver loses events instead of stalling the core.
 
-`ui-gpui` does not poll: it clones the receiver and awaits `recv()` (`crates/ui-gpui/src/shell/events.rs`). There an overflow arrives as a receive error, and `is_closed()` distinguishes "stream closed" from "events were skipped"; the latter triggers `recover_from_overflow`, which reissues the launch and destination queries.
+`ui-nsh` polls `try_next_event` on an interval (`crates/ui-nsh/src/state/app_state.rs`). Overflow is a protocol error on that poll; later events or user actions reload session, operations or the listing.
 
 ### Keeping one request idempotent
 
@@ -154,7 +158,7 @@ The per-request channel is unbounded, so progress cannot block the worker; backp
 - **Secrets are structurally unwritable.** `SecretString` wraps `Zeroizing<String>` and its serde serializer writes the literal `"[secret]"`; its `Debug`/`Display` write `"[redacted]"`. Logging or encoding a secret therefore produces a placeholder, not the value.
 - **Tagged enums for the wire.** Every message enum uses `#[serde(tag = ..., content = "payload")]`, and `RecoveryKeySet`/`ProtocolVersion`/`IdempotencyKey` use `#[serde(transparent)]`. The `command`, `query` and `event` tag names are asserted with CBOR key checks; the `reply` and `result` tags are not, so the tests would not catch a rename there.
 - **The catalog is a frozen list.** `MESSAGE_CATALOG` is compared line for line against a fixture, so adding a variant without adding its name fails the suite. Names use the variant spelling, which keeps them stable across message text changes.
-- **No runtime types in the bus.** The channels are `async-channel` and `async-broadcast`, which are runtime-agnostic. Tokio appears only in `app`; `ui-gpui` and `desktop` do not depend on it.
+- **No runtime types in the bus.** The channels are `async-channel` and `async-broadcast`, which are runtime-agnostic. Tokio appears in `app`, `daemon`, `ipc` and the client poll loops.
 
 ## Errors
 
@@ -177,7 +181,7 @@ The per-request channel is unbounded, so progress cannot block the worker; backp
 
 The `Display` implementation prints the code, so `to_string()` is already the stable identifier.
 
-Callers convert with `ErrorDto::from_protocol_error`, which copies the code and kind and, for `EventStreamOverflowed`, stores the skipped count in `context.count`. `ui-gpui` does this at the bus boundary (`crates/ui-gpui/src/state/bus.rs::Failure::protocol`) and maps each code to a user message in `crates/ui-gpui/src/catalog.rs`. A full command or query bus is treated as transient and retried once; overflow is reported as "some updates were missed" and the caller refreshes.
+Callers convert with `ErrorDto::from_protocol_error`, which copies the code and kind and, for `EventStreamOverflowed`, stores the skipped count in `context.count`. `ui-nsh` maps `ErrorDto` with `user_facing_error`.
 
 `ErrorDto` itself is not produced by `protocol` for domain failures — `app` builds those from its own error type. `protocol` only guarantees the shape and the validation rules.
 
@@ -216,17 +220,17 @@ cargo nextest run -p protocol
 ## Gotchas
 
 - **Serialization drops secrets by design.** `SecretString` always encodes as `"[secret]"`, so a `Command::UnlockVault` or a `RecoveryKeySet` that is encoded and decoded comes back with the placeholder, not the key. This is asserted in `secret_string.rs` and `recovery_key_set.rs`. The live bus passes values by move, so nothing is lost in production; do not add a byte-level hop for secret-bearing messages.
-- **Serde is the contract, not the transport.** Nothing in `app`, `ui-gpui` or `desktop` encodes protocol messages today. The derives and round-trip tests exist to freeze the encoding; changing a tag, a variant name or a field name is a contract change.
+- **Serde is the contract, not the transport.** `ipc` encodes envelopes as JSON on the socket. The CBOR round-trip tests freeze the in-process encoding; changing a tag, a variant name or a field name is a contract change.
 - **`contains_secret` is a hand-maintained list.** `CommandKind::contains_secret` matches six variants. A new secret-bearing command must be added there or its `Debug` and encoding will leak.
 - **`classify_submission` ignores the command body.** Same `RequestId` means replay even for a completely different command. The app relies on this; do not "improve" it by comparing payloads.
-- **The event stream requires `&mut self`.** `submit` and `query` take `&self`, but `try_next_event` and `event_receiver` take `&mut CoreHandle` because polling an `async_broadcast::Receiver` needs it. `ui-gpui` therefore calls `event_receiver()` once and clones the receiver into its async event task rather than polling the handle.
+- **The event stream requires `&mut self`.** `submit` and `query` take `&self`, but `try_next_event` and `event_receiver` take `&mut CoreHandle` because polling an `async_broadcast::Receiver` needs it. The IPC client holds the handle and exposes `try_next_event`.
 - **Dropping a `CommandHandle` does not cancel the work.** The core ignores the failed send and finishes the operation; cancelling is the separate `CancelOperation` command, which targets the request identifier.
 - **A lost handle also loses the result.** The terminal `RequestEvent` is sent once on the per-request channel. Nothing replays it unless `app`'s operation registry still holds it and the same `RequestId` is submitted again.
 - **Overflow is normal.** With overflow enabled, a slow UI receives `EventStreamOverflowed` instead of the missed events. Treat it as "refresh from the source", not as a fatal error.
 - **Query channel capacity is one, and the sender is dropped after replying.** A `QueryHandle` polled before the reply but after the sender is dropped reports `QueryStreamClosed`, not an empty queue. Only a live sender with no reply yields `Ok(None)`.
 - **`CommandEnvelope` and `CoreHandle` are cloneable.** Retrying a submission means resubmitting the same envelope, which is why the envelope is cloneable and the identifier is chosen before submission. `CommandRequest` is also cloneable, but the core consumes it once.
 - **`InvalidProgressRate` is `UserActionRequired`, not `Bug`.** The value comes from the user's configuration file, so the UI asks the user to fix a value between 1 and 1000.
-- **`MESSAGE_CATALOG` has no consumer yet.** Nothing outside this crate reads it; `ui-gpui` maps error codes with its own table. The catalog's only current job is to fail when a variant is added without a name.
+- **`MESSAGE_CATALOG` has no consumer yet.** Nothing outside this crate reads it; `ui-nsh` maps error codes in `user_facing_error`. The catalog's job is to fail when a variant is added without a name.
 - **`ProgressCoalescer::reset` has no production caller.** Only the tests call it. A new operation gets a new coalescer, so the first emission is already immediate; use `reset` only when reusing one coalescer across phases.
 - **Folder operations carry no encryption choice.** `CreateFolder`, `Rename` and `Move` have no encryption field, so per-file encryption cannot be overridden for them (recorded in `KNOWN_ISSUES.md`).
 - **`AccountSummary`'s `Debug` redacts `display_identifier`.** It contains an email address. Use the field directly when the UI must display it; never log the struct.

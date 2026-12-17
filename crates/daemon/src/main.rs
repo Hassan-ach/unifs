@@ -1,8 +1,10 @@
 use clap::Parser;
+use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::str::FromStr;
 
 use app::{bootstrap_daemon, data_dir};
-use ipc::{default_socket_path, Server};
+use ipc::{default_socket_path, Server, TcpServer};
 
 #[derive(Parser, Debug)]
 #[command(name = "unifsd", about = "Unifs local daemon")]
@@ -13,8 +15,8 @@ struct Args {
     #[arg(long, short = 'd', env = "UNIFS_DATA_DIR")]
     data_dir: Option<PathBuf>,
 
-    #[arg(long, short = 't', env = "UNIFS_DAEMON_TOKEN")]
-    token: Option<String>,
+    #[arg(long, env = "UNIFS_WS_LISTEN")]
+    ws_listen: Option<String>,
 }
 
 fn init_logging() {
@@ -38,15 +40,9 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let socket = args.socket.unwrap_or_else(default_socket_path);
     let data_dir = args.data_dir.unwrap_or_else(data_dir);
 
-    let token_source = args.token.or_else(|| std::env::var("UNIFS_DAEMON_TOKEN").ok());
-    let bootstrap = bootstrap_daemon(&data_dir, token_source.as_deref())?;
+    let bootstrap = bootstrap_daemon(&data_dir)?;
     let app = bootstrap.app;
-    let token = bootstrap.token;
-
-    if token_source.is_none() {
-        eprintln!("unifsd daemon token: {token}");
-        eprintln!("  Pass --token or set UNIFS_DAEMON_TOKEN to reuse this token across restarts.");
-    }
+    let handle = app.handle();
 
     tracing::info!(
         socket = %socket.display(),
@@ -55,11 +51,24 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let socket_path = socket.clone();
-    let server = Server::bind(app, socket, 64, Some(token))?;
+    let server = Server::bind(handle.clone(), socket, 64)?;
 
     let server_handle = tokio::spawn(async move {
         let _ = server.run().await;
     });
+
+    let mut tcp_handle = None;
+    if let Some(listen_addr) = args.ws_listen {
+        let addr = SocketAddr::from_str(&listen_addr)
+            .map_err(|e| format!("invalid ws-listen address {listen_addr}: {e}"))?;
+        let tcp_server = TcpServer::bind(handle, addr, 64).await?;
+        let tcp_addr = tcp_server.addr();
+        let tcp_server_handle = tokio::spawn(async move {
+            let _ = tcp_server.run().await;
+        });
+        tcp_handle = Some((tcp_addr, tcp_server_handle));
+        tracing::info!(addr = %tcp_addr, "unifsd websocket listening");
+    }
 
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
@@ -67,9 +76,13 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         _ = terminate.recv() => {},
     }
 
-    tracing::info!("shutdown signal received, stopping server");
+    tracing::info!("shutdown signal received, stopping servers");
     server_handle.abort();
     let _ = server_handle.await;
+    if let Some((_addr, handle)) = tcp_handle {
+        handle.abort();
+        let _ = handle.await;
+    }
     let _ = std::fs::remove_file(&socket_path);
 
     Ok(())

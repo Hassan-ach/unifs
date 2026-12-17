@@ -17,7 +17,7 @@ The crate is consumed by:
 - [`sync`](sync.md), which selects and compares provider objects.
 - [`app`](app.md), which names providers in runtime state and maps provider errors with `error_kind_of`.
 - [`testkit`](testkit.md), whose contract suite runs against any `StorageProvider`.
-- [`desktop`](app.md), which stores a `ProviderFactory` in the dev build.
+- [`daemon`](daemon.md), which stores a `ProviderFactory` in the dev build.
 
 The dependency direction is one-way. `scripts/check-dependency-rules.sh` classifies `provider-api` as an engine crate, so it must not depend on `provider-gdrive` or `provider-local`, and no engine crate may depend on a provider implementation. The contract therefore stays independent of every implementation.
 
@@ -32,14 +32,14 @@ flowchart LR
     support --> provider_api
     types --> provider_api
     provider_api --> app
-    provider_api -.-> desktop
+    provider_api -.-> daemon
     provider_api --> provider_gdrive
     provider_api --> provider_local
     provider_api --> storage
     provider_api --> sync
     provider_api --> testkit
     app["app"]
-    desktop["desktop"]
+    daemon["daemon"]
     provider_api["provider-api"]
     provider_gdrive["provider-gdrive"]
     provider_local["provider-local"]
@@ -217,7 +217,7 @@ No catalog code maps to `Conflict`; a test checks that over the fixture set.
 
 Callers handle errors through three accessors: `code()` for the UI catalog, `error_kind_of()` for retry and state decisions, and `retry_after_ms()` for backoff. Only `provider.rate_limited`, `provider.quota_exceeded` and `provider.daily_limit` carry a delay; `retry_after_ms` returns `None` for every other code.
 
-`app::Error::kind` and `storage::Error::kind` delegate their `Provider` variants to `provider_api::error_kind_of`. `ui-gpui` maps the codes to user-facing messages in its catalog.
+`app::Error::kind` and `storage::Error::kind` delegate their `Provider` variants to `provider_api::error_kind_of`. `ui-nsh` maps `provider.internal` to a sentence and other provider codes to the kind hint plus the code.
 
 `Error::piece_rule` and `Error::confirmed_offset` take a caller-supplied `&'static str` detail, so a provider can add its own detail token for diagnostics. The fixture only covers the tokens produced by this crate.
 
@@ -239,7 +239,7 @@ Limits are compile-time constants:
 | `CREDENTIALS_MAX_LEN` | 4096 bytes | `crates/provider-api/src/secrets.rs` |
 | `UPLOAD_TOKEN_MAX_LEN` | 8192 bytes | `crates/provider-api/src/secrets.rs` |
 
-These limits are fixed for every provider. Alignment and range support are reported per provider through `Capabilities`; the checksum algorithm is fixed to MD5 in this release.
+These limits are fixed for every provider. Alignment and range support are reported per provider through `Capabilities`; the checksum algorithm is fixed to MD5.
 
 ## Testing
 
@@ -270,5 +270,5 @@ The crate has 11 integration test files under `crates/provider-api/tests`. They 
 - `validate_browser_url` accepts the bare string `https://` and accepts loopback `http` only for `127.0.0.1` and `localhost` followed by end of string or one of `/ : ? #`.
 - `validate_mime_type` accepts any printable ASCII except space, requires exactly one `/`, and requires at least one byte on each side. `text/pl@in` is accepted.
 - `validate_object_info` accepts only an MD5 checksum with a 16-byte digest. Any other algorithm or length is `provider.checksum.invalid`, so a provider that gains a second checksum algorithm must change this crate first.
-- The catalog has 40 codes, but `tests/fixtures/error_kinds.txt` has 39 rows and omits `provider.daily_limit` (`crates/provider-api/src/error.rs:156`). The count assertion at `crates/provider-api/tests/error_catalog.rs:117` therefore does not cover that code, although `provider-gdrive` emits it and `ui-gpui` has a message for it.
+- The catalog has 40 codes, but `tests/fixtures/error_kinds.txt` has 39 rows and omits `provider.daily_limit` (`crates/provider-api/src/error.rs:156`). The count assertion at `crates/provider-api/tests/error_catalog.rs:117` therefore does not cover that code, although `provider-gdrive` emits it. `ui-nsh` shows the kind hint plus the code.
 - The crate re-exports `support::Clock` and several `types` items. Their rustdoc pages appear under both crates, but their definitions and invariants belong to those crates.

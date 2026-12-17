@@ -4,18 +4,17 @@
 
 A connect starts from one of these actions:
 
-- "Connect account" on the first-use screen (`boot-connect`), while no vault exists.
-- "Connect account" on the Accounts screen (`accounts-connect`), after unlock.
-- "Reconnect" on the Accounts screen (`account-reconnect-<id>`), after a confirmation dialog.
-- "Reconnect" beside an account on the interrupted or unlock screen (`boot-reconnect-<id>`). The unlock screen offers it only for an account whose status is `Active`.
+- Connect Google Drive on Create your vault, while no vault exists.
+- Connect on the Accounts screen after unlock.
+- Reconnect on an existing account from Accounts.
 
-Each action submits `Command::ConnectAccount { provider, reconnect_account_id }` with `reconnect_account_id` set to `None` for a new account and to the account id for a reconnect. The provider is the one in `UiPorts`: `Gdrive` in a cloud build, `Local` in a `dev-local-provider` build.
+Each action submits `Command::ConnectAccount { provider, reconnect_account_id }` with `reconnect_account_id` set to `None` for a new account and to the account id for a reconnect. The shipped clients send `ProviderId::Gdrive`. A daemon built with `dev-local-provider` can authorize the local factory instead.
 
 ## Steps
 
-1. **`ui-gpui`.** The screen calls `Workspace::connect_account`, `connect_more`, `boot_reconnect` or `reconnect_account`, which submits the command with `Intent::ConnectAccount` or `Intent::ConnectMoreAccount`. The request id is stored in `connect_request`; the first-use, interrupted and Accounts screens use it to show a Cancel button while the request is active.
+1. **`ui-nsh`.** The screen submits `Command::ConnectAccount` and waits on the request event stream (`crates/ui-nsh/src/components/vault_create.rs`, `crates/ui-nsh/src/components/accounts.rs`).
 
-2. **`ui-gpui` → `protocol`.** `Bus::submit` takes a new `RequestId`, builds a `CommandEnvelope` and submits it. The core registers the operation, sends `RequestEvent::Accepted`, and runs the command alone on the command worker. `commands::execute` routes `ConnectAccount` to `accounts::connect`.
+2. **`ui-nsh` → `protocol`.** The client takes a new `RequestId`, builds a `CommandEnvelope` and submits it. The core registers the operation, sends `RequestEvent::Accepted`, and runs the command alone on the command worker. `commands::execute` routes `ConnectAccount` to `accounts::connect`.
 
 3. **`app`.** Three guards run first. No configured factory returns `app.config.gdrive_missing`. A provider id that differs from `ProviderFactory::identify` returns `app.provider.unsupported`. When a vault id exists but no session is open, the command is refused with `app.vault.locked` unless it reconnects an account that is active in the runtime or in the database. A new connect while locked is therefore refused.
 
@@ -33,7 +32,7 @@ Each action submits `Command::ConnectAccount { provider, reconnect_account_id }`
 
 10. **`app`, no vault.** The core calls `insert_bootstrap_account`, which stores the bootstrap vault id and the account row, then appends the account to `pending_order` and `pending`. No `AccountStatusChanged` is emitted in this branch. The terminal event is again `CommandResult::AccountConnected { account }`.
 
-11. **`ui-gpui`.** On `Completed(AccountConnected)` the workspace calls `start_boot`, which reloads the session state and the account list. After a connect from first use the list is no longer empty, so the surface becomes `InterruptedOnboarding`. After a connect from the Accounts screen the new row appears with role `Secondary`.
+11. **`ui-nsh`.** On `Completed(AccountConnected)` the app reloads session state and the account list. After a connect from Create your vault, storage is ready and the password form appears. After a connect from the Accounts screen the new row appears with role `Secondary`.
 
 12. **`app`, reconnect.** `reconnect` loads the stored record and applies its own guards: the provider must match, and with a vault the record must be `Disconnected`, have an unrestorable provider, or be repaired while the vault is locked. Without a vault the account must be missing from `pending` or have no bootstrap credential. A refusal is `app.account.not_disconnected`, and a missing record is `app.account.not_found`. Then it authorizes like a new connect, rejects a duplicate identifier other than the account itself, and refuses a different identifier while repairing a locked vault with `app.vault.locked`.
 
@@ -133,7 +132,7 @@ Architecture and layout:
 
 Crates:
 
-- [ui-gpui](../crates/ui-cli.md)
+- [ui-nsh](../crates/ui-nsh.md)
 - [app](../crates/app.md)
 - [protocol](../crates/protocol.md)
 - [provider-gdrive](../crates/provider-gdrive.md)
@@ -155,4 +154,4 @@ Key API items:
 | `begin_loopback`, `await_callback` | [fn.begin_loopback.html](../api/oauth_kit/fn.begin_loopback.html), [fn.await_callback.html](../api/oauth_kit/fn.await_callback.html) |
 | `CredentialSlot`, `CredStore` | [enum.CredentialSlot.html](../api/credstore/enum.CredentialSlot.html), [trait.CredStore.html](../api/credstore/trait.CredStore.html) |
 | `AccountRecord`, `AccountRole` | [struct.AccountRecord.html](../api/types/struct.AccountRecord.html), [enum.AccountRole.html](../api/types/enum.AccountRole.html) |
-| `Onboarding`, `Workspace` | [struct.Onboarding.html](../api/ui_gpui/onboarding/struct.Onboarding.html), [struct.Workspace.html](../api/ui_gpui/shell/struct.Workspace.html) |
+| `AccountSummary` | [struct.AccountSummary.html](../api/protocol/struct.AccountSummary.html) |

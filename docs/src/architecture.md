@@ -11,7 +11,7 @@ Unifs is split into layers with one direction of dependency. The UI knows only t
 | Contract | `protocol`, `provider-api` | Types shared across a boundary. |
 | Adapters | `oauth-kit`, `credstore`, `provider-gdrive`, `provider-local` | Talk to the outside world behind a trait. |
 | Orchestration | `app` | The only crate that wires engines, adapters and ports together. |
-| Client | `ui-cli` | Talks to the daemon over IPC using `protocol` types. |
+| Client | `ui-cli`, `ui-nsh` | Talk to the daemon over IPC using `protocol` types (`ui-cli` terminal, `ui-nsh` NSH desktop). |
 | Binary | `daemon` | Composition root; starts `app` and serves IPC. |
 
 `scripts/check-dependency-rules.sh` enforces that engine crates never depend on a provider implementation in normal dependencies, though `storage` and `sync` use `provider-local` in dev-dependencies; nothing but dev-dependencies uses `testkit`.
@@ -20,7 +20,7 @@ This diagram shows the four runtime layers and the only direction calls travel: 
 
 ```mermaid
 flowchart TB
-    UI["ui-cli"]
+    UI["ui-cli / ui-nsh"]
     BUS["protocol (message bus over IPC)"]
     CORE["app (core runtime in unifsd)"]
     ENGINES["engines: vault, crypto, db, storage, sync, vfs, media"]
@@ -39,7 +39,7 @@ flowchart TB
     GDRIVE --> CLOUD
 ```
 
-`app` is the only crate that crosses from engines to adapters. `ui-cli` cannot reach the adapters at all.
+`app` is the only crate that crosses from engines to adapters. Client crates cannot reach the adapters at all.
 
 ## Crate dependency graph
 
@@ -71,7 +71,9 @@ graph TD
     app --> ipc
     ipc --> daemon
     ipc --> ui_cli
+    ipc --> ui_nsh
     protocol --> ui_cli
+    protocol --> ui_nsh
     types --> support
     types --> storage
     support --> storage
@@ -120,13 +122,14 @@ graph TD
     testkit["testkit"]
     types["types"]
     ui_cli["ui-cli"]
+    ui_nsh["ui-nsh"]
     vault["vault"]
     vfs["vfs"]
 ```
 
 ## Startup
 
-`daemon` parses configuration, builds `UnifsApp` through `UnifsAppBuilder`, and serves `CoreHandle` to CLI clients over IPC. The builder creates:
+`daemon` parses configuration, builds `UnifsApp` through `UnifsAppBuilder`, and serves `CoreHandle` to clients over IPC. The builder creates:
 
 - the tokio multi-thread runtime that lives inside `UnifsApp`;
 - the SQLite `Database`, either file-backed or in memory;
@@ -143,7 +146,7 @@ A command is one unit of user intent that can produce progress and always ends w
 
 ```mermaid
 sequenceDiagram
-    participant UI as ui-cli
+    participant UI as client
     participant Bus as protocol::CoreHandle
     participant Dispatch as app::dispatch
     participant Reg as OperationRegistry
@@ -176,7 +179,7 @@ An upload shows the full path; the same shape applies to a download, a vault com
 
 ```mermaid
 sequenceDiagram
-    participant UI as ui-cli
+    participant UI as client
     participant Bus as protocol
     participant App as app::dispatch
     participant St as storage
@@ -227,7 +230,7 @@ State that changes outside a request is published on one broadcast channel as `G
 
 ## Design constraints visible in the layout
 
-- `ui-cli` cannot call the core directly; every interaction is a `Command` or `Query` value sent over IPC. This keeps a headless test harness possible.
+- Clients cannot call the core directly; every interaction is a `Command` or `Query` value sent over IPC. This keeps a headless test harness possible.
 - `app` is the only crate that knows both a provider factory and the vault. Engines receive ports as trait objects or as data.
 - `provider-api` has no dependency on `crypto`, `vault` or `db`, so a provider cannot read vault metadata or encryption keys.
 - Time, randomness, network, filesystem, credential store, browser and dialogs enter through traits. Decision functions in `sync`, `storage` and `vault` take their inputs as plain values and return plans.

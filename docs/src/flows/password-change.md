@@ -2,15 +2,15 @@
 
 ## Trigger
 
-The user unlocks the vault, opens **Security → Change password**, and enters the current password, the new password and a confirmation.
+The user unlocks the vault, opens Settings, and enters the current password, the new password and a confirmation.
 
-`ui-gpui` rejects an empty field or a mismatch locally. Otherwise Submit sends `Command::ChangePassword { current_password, new_password }` over the bus.
+`ui-nsh` rejects an empty field or a mismatch locally. Otherwise it sends `Command::ChangePassword { current_password, new_password }` over the bus.
 
 The operation re-wraps the existing key lists under the new password. It does not create, remove or re-version a key.
 
 ## Steps
 
-1. **ui-gpui** — `submit_security` in `shell/security_view.rs` builds the two `SecretString` values and the `protocol::Command`; `shell::commands::submit` passes it to `Bus::submit`, which obtains the request id and builds the `CommandEnvelope`. It records the request id against the current form generation, so a late reply from an older form cannot change the new one. The Submit button is disabled while the request runs.
+1. **ui-nsh** — Settings builds the two `SecretString` values and submits `Command::ChangePassword` (`crates/ui-nsh/src/components/settings.rs`). The control is disabled while the request runs.
 
 2. **app** — `commands::execute` routes the command to `vault_flow::change_password`, which calls `vault_recovery::change_password`. The first call is `state.session_state()`, so the vault must be unlocked; otherwise the result is `app.vault.locked`. `load_store` resolves the Master account and its Vault location.
 
@@ -26,7 +26,7 @@ The operation re-wraps the existing key lists under the new password. It does no
 
 8. **app → db** — updates `session.envelope_revision`, saves the same key lists through `save_keys`, and writes the envelope revision into `sync_state` through `update_sync_state`. The final journal write is `done`, which marks the row applied.
 
-9. **protocol → ui-gpui** — the terminal event is `RequestEvent::Completed(CommandResult::PasswordChanged { envelope_revision })`. The Security view stores the revision, shows the notice `Password changed.` and closes the form.
+9. **protocol → ui-nsh** — the terminal event is `RequestEvent::Completed(CommandResult::PasswordChanged { envelope_revision })`. The Security view stores the revision, shows the notice `Password changed.` and closes the form.
 
 No key is rotated. The Vault Key version, the key version in new snapshots and change records, the File Keys and the five recovery copies all stay the same. A recovery key still opens the vault because a recovery copy holds the same key lists; a password change does not touch the recovery set. Creation writes the Key Envelope at revision 1, so the first successful change returns `envelope_revision` 2; the test asserts that value.
 
@@ -95,6 +95,6 @@ After a completed change, the old password stops opening the vault with `app.vau
 ## Links
 
 - Concepts: [Vault Key rotation and password change](../concepts/vault-key-rotation.md), [Key hierarchy](../concepts/key-hierarchy.md), [Operation journals](../concepts/operation-journals.md), [UI and core message bus](../concepts/ui-bus.md), [Error model](../concepts/error-model.md), [Sync protocol](../concepts/sync-protocol.md).
-- Crates: [ui-gpui](../crates/ui-cli.md), [app](../crates/app.md), [crypto](../crates/crypto.md), [sync](../crates/sync.md), [db](../crates/db.md), [protocol](../crates/protocol.md), [provider-gdrive](../crates/provider-gdrive.md).
+- Crates: [ui-nsh](../crates/ui-nsh.md), [app](../crates/app.md), [crypto](../crates/crypto.md), [sync](../crates/sync.md), [db](../crates/db.md), [protocol](../crates/protocol.md), [provider-gdrive](../crates/provider-gdrive.md).
 - Architecture: [Architecture](../architecture.md), [Runtime](../runtime.md), [Data layout](../data-layout.md), [Glossary](../glossary.md).
 - Rustdoc: [`Command`](../api/protocol/enum.Command.html), [`CommandResult`](../api/protocol/enum.CommandResult.html), [`PasswordChangeJournal`](../api/crypto/struct.PasswordChangeJournal.html), [`PasswordChangeState`](../api/crypto/enum.PasswordChangeState.html), [`open_envelope`](../api/crypto/fn.open_envelope.html), [`seal_envelope`](../api/crypto/fn.seal_envelope.html), [`select_envelope`](../api/sync/fn.select_envelope.html), [`EnvelopeRevision`](../api/types/struct.EnvelopeRevision.html), [`JournalKind`](../api/db/enum.JournalKind.html), [`UnifsApp`](../api/app/struct.UnifsApp.html).

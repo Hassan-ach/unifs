@@ -12,7 +12,7 @@ Cancelling the dialog submits nothing. Any core client can submit the same comma
 
 ## Steps
 
-1. **ui-gpui → protocol.** `Bus::submit` creates the `CommandEnvelope`, records a `Pending` `UiOperation` and listens on the request event stream. The core answers `RequestEvent::Accepted`.
+1. **client → protocol.** The client wraps `Command::DownloadFile` in a `CommandEnvelope` and listens on the request event stream. The core answers `RequestEvent::Accepted`.
 
 2. **protocol → app.** `dispatch::run_command` registers the operation and calls `commands::execute`, which routes to `files::download_file`. It requires an unlocked session. The node must exist, be a file, and not be `Pending` or `Deleting`; a `Flagged` node may be downloaded again.
 
@@ -40,7 +40,7 @@ Cancelling the dialog submits nothing. Any core client can submit the same comma
 
 14. **app → ports (filesystem) and protocol.** Without a flag, the app calls `finish()` on the sink and renames the temporary file to `destination`. It returns `DownloadCompleted { file_id, bytes_written }`. With a flag, it removes the temporary file, commits `NodeStatus::Flagged` and returns `app.file.flagged`.
 
-15. **protocol → ui-gpui.** The UI reports the downloaded size or the catalog message. Success writes no vault revision.
+15. **protocol → ui-nsh.** The UI reports the downloaded size or the catalog message. Success writes no vault revision.
 
 `Command::DownloadFile` always passes `range: None`. The storage window path and provider range reads are not reached by this command. `crates/provider-gdrive/src/range.rs` parses the `308` response of an upload session; it is not a read-range parser.
 
@@ -125,6 +125,6 @@ A flagged file keeps its parts and its provider objects. Only the node status ch
 
 Concepts: [File encryption](../concepts/file-encryption.md), [Integrity verification](../concepts/integrity.md), [Placement and splitting](../concepts/placement.md), [Provider abstraction](../concepts/provider-abstraction.md), [Transport, retries and quota](../concepts/transport.md), [Operation journals](../concepts/operation-journals.md), [Local projection](../concepts/local-projection.md), [UI and core message bus](../concepts/ui-bus.md).
 
-Crates: [app](../crates/app.md), [storage](../crates/storage.md), [crypto](../crates/crypto.md), [provider-api](../crates/provider-api.md), [provider-gdrive](../crates/provider-gdrive.md), [db](../crates/db.md), [protocol](../crates/protocol.md), [ui-gpui](../crates/ui-cli.md), [types](../crates/types.md).
+Crates: [app](../crates/app.md), [storage](../crates/storage.md), [crypto](../crates/crypto.md), [provider-api](../crates/provider-api.md), [provider-gdrive](../crates/provider-gdrive.md), [db](../crates/db.md), [protocol](../crates/protocol.md), [ui-nsh](../crates/ui-nsh.md), [types](../crates/types.md).
 
 Rustdoc: [`download_to`](../api/storage/fn.download_to.html), [`verify_part_metadata`](../api/storage/fn.verify_part_metadata.html), [`plan_download_ranges`](../api/storage/fn.plan_download_ranges.html), [`DownloadJournal`](../api/storage/struct.DownloadJournal.html), [`DownloadSummary`](../api/storage/struct.DownloadSummary.html), [`FlagReason`](../api/storage/enum.FlagReason.html), [`ContainerDecoder`](../api/crypto/struct.ContainerDecoder.html), [`read_plaintext_range_stored`](../api/crypto/fn.read_plaintext_range_stored.html), [`DownloadBody`](../api/provider_api/trait.DownloadBody.html), [`ObjectInfo`](../api/provider_api/struct.ObjectInfo.html), [`ByteRange`](../api/provider_api/struct.ByteRange.html), [`FileFlagged`](../api/protocol/struct.FileFlagged.html), [`PartRecord`](../api/types/struct.PartRecord.html), [`NodeStatus`](../api/types/enum.NodeStatus.html).

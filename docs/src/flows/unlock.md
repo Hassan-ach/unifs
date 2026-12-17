@@ -6,11 +6,11 @@ Unlock opens the vault with the password. It reads the Key Envelope from the Mas
 
 The unlock screen appears when the core reports `SessionState::Locked`: a vault id is known but no session is open. A launch with no stored key blob, a credential store that cannot restore, or `password_at_launch` set produces this state.
 
-The user types the password and clicks Unlock. An empty password stays in the form and sends no command (`crates/ui-gpui/src/shell/boot_flow.rs:242`).
+The user types the password and clicks Unlock. An empty password stays in the form and sends no command (`crates/ui-nsh/src/components/vault_unlock.rs`).
 
 ## Steps
 
-1. **ui-gpui → protocol** — `submit_unlock` clears the old feedback, sets `submitting`, and submits `Command::UnlockVault { password }` with `Intent::Unlock`. The password travels as `SecretString`. The UI records the returned request id.
+1. **ui-nsh → protocol** — Unlock submits `Command::UnlockVault { password }`. The password travels as `SecretString`. The UI polls the request until a terminal event.
 
 2. **protocol → app** — `dispatch::serve` registers the request id, sends `RequestEvent::Accepted`, and marks the operation running. Unlock is not a mutation, so the registry keeps the request in memory only (`crates/app/src/ops.rs:282`). `commands::execute` calls `vault_flow::unlock`.
 
@@ -32,7 +32,7 @@ The user types the password and clicks Unlock. An empty password stays in the fo
 
 11. **app → db** — `rebuild_with_sync_state` replaces the local projection in one SQLite transaction: accounts, nodes, parts, pending operations, sync state, one applied journal row per replayed operation, and one rebuild row. Thumbnails returned by the rebuild are written to the cache after the commit.
 
-12. **app → protocol → ui-gpui** — `publish_rebuilt` installs the session, finishes the account rebind, runs a best-effort Backup mirror, and broadcasts `VaultUnlocked`, `RecoveryStatusChanged` and `SyncStateChanged`. It returns `CommandResult::VaultUnlocked { vault_id, envelope_revision, method: UnlockMethod::Password, recovery_keys: None }`. The UI opens the workspace and loads the dashboard.
+12. **app → protocol → ui-nsh** — `publish_rebuilt` installs the session, finishes the account rebind, runs a best-effort Backup mirror, and broadcasts `VaultUnlocked`, `RecoveryStatusChanged` and `SyncStateChanged`. It returns `CommandResult::VaultUnlocked { vault_id, envelope_revision, method: UnlockMethod::Password, recovery_keys: None }`. The UI opens the workspace and loads the dashboard.
 
 ## Sequence diagram
 
@@ -85,7 +85,7 @@ sequenceDiagram
 | Vault folder list or envelope download fails | `provider.*` | Alert; discovery aborts instead of trying the next account |
 | An account has no usable credential | `app.account.credential_missing` or `app.account.not_found` | Alert only when no envelope was seen on any other account |
 | An envelope opens but no snapshot decodes | `app.vault.corrupt` | Alert: the vault data could not be verified |
-| A change record is missing, uses an unknown key version, or does not decode | Success | Workspace opens; the sync line shows "Conflict" |
+| A change record is missing, uses an unknown key version, or does not decode | Success | The vault unlocks; the sync line shows "Conflict" |
 | A decoded record is rejected by the replay | `vault.*` | Alert; the projection transaction does not start |
 | A snapshot account cannot be prepared for the rebind | `app.account.not_found` | Alert; the credential rebind rolls back |
 | Snapshot or record data exceeds the decode limit | `app.vault.corrupt` for a snapshot; truncation for a record | Alert, or a conflict unlock for a record |
@@ -97,7 +97,7 @@ A wrong password and a tampered envelope both fail authentication. Only the disc
 ## Links
 
 - Concepts: [UI and core message bus](../concepts/ui-bus.md), [Key hierarchy](../concepts/key-hierarchy.md), [Vault lifecycle](../concepts/vault-lifecycle.md), [Master Vault](../concepts/master-vault.md), [Sync protocol](../concepts/sync-protocol.md), [Local projection](../concepts/local-projection.md), [Integrity verification](../concepts/integrity.md), [Error model](../concepts/error-model.md).
-- Crates: [ui-gpui](../crates/ui-cli.md), [protocol](../crates/protocol.md), [app](../crates/app.md), [provider-gdrive](../crates/provider-gdrive.md), [crypto](../crates/crypto.md), [sync](../crates/sync.md), [vault](../crates/vault.md), [db](../crates/db.md), [credstore](../crates/credstore.md).
+- Crates: [ui-nsh](../crates/ui-nsh.md), [protocol](../crates/protocol.md), [app](../crates/app.md), [provider-gdrive](../crates/provider-gdrive.md), [crypto](../crates/crypto.md), [sync](../crates/sync.md), [vault](../crates/vault.md), [db](../crates/db.md), [credstore](../crates/credstore.md).
 - Architecture: [Architecture](../architecture.md), [Runtime](../runtime.md), [Data layout](../data-layout.md), [Glossary](../glossary.md).
 - Rustdoc: [`Command`](../api/protocol/enum.Command.html), [`CommandResult`](../api/protocol/enum.CommandResult.html), [`UnlockMethod`](../api/protocol/enum.UnlockMethod.html), [`GlobalEvent`](../api/protocol/enum.GlobalEvent.html), [`open_envelope`](../api/crypto/fn.open_envelope.html), [`EnvelopeKeys`](../api/crypto/struct.EnvelopeKeys.html), [`EnvelopeObjectName`](../api/vault/struct.EnvelopeObjectName.html), [`select_envelope`](../api/sync/fn.select_envelope.html), [`select_revision_winner`](../api/sync/fn.select_revision_winner.html), [`replay`](../api/vault/fn.replay.html), [`Database`](../api/db/struct.Database.html).
 

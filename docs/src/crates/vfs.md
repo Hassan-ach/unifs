@@ -12,7 +12,7 @@ It does not apply those operations, persist them, allocate node ids or timestamp
 
 [`app`](app.md) is the only crate that depends on `vfs`. Each file command rebuilds a tree from `Database::nodes()` in `crates/app/src/files/mod.rs::tree`, asks the tree for operations, and commits them with `app::commit::commit_ops` (`crates/app/src/files/mutations.rs`). Because the crate has no I/O, a file command can be tested with plain records and a fixed clock.
 
-[`sync`](sync.md) reads records through [`vault`](vault.md) and lists them through [`provider-api`](provider-api.md); [`ui-gpui`](ui-cli.md) only receives protocol messages.
+[`sync`](sync.md) reads records through [`vault`](vault.md) and lists them through [`provider-api`](provider-api.md); [`ui-nsh`](ui-nsh.md) only receives protocol messages.
 
 <!-- dependency-graph -->
 
@@ -135,7 +135,7 @@ flowchart TD
 | Name | `vfs.name.invalid` | `Integrity` |
 | Timestamp | `vfs.timestamp.invalid`, `vfs.timestamp.before_creation` | `Integrity` |
 
-Production callers do not branch on variants. `app` wraps the error as `AppError::Vfs`, forwards `code()` and `kind()` into `ErrorDto`, and `ui-gpui` maps every `vfs.*` code to the namespace message "The vault tree could not apply that change." (`crates/ui-gpui/src/catalog.rs::namespace_message`). Tests pin each code to its kind with `crates/vfs/tests/fixtures/error_kinds.txt`. See [Error model](../concepts/error-model.md).
+Production callers do not branch on variants. `app` wraps the error as `AppError::Vfs`, forwards `code()` and `kind()` into `ErrorDto`, and `ui-nsh` shows the kind hint plus the code. Tests pin each code to its kind with `crates/vfs/tests/fixtures/error_kinds.txt`. See [Error model](../concepts/error-model.md).
 
 ## Configuration and features
 

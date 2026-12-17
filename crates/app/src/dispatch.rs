@@ -221,8 +221,13 @@ async fn run_command(
         let guard = state.lock().await;
         context.sync(&guard);
     }
-    let _ = events.send(terminal);
-    tracing::info!(command = ?kind, "command.finished");
+    let _ = events.send(terminal.clone());
+    match &terminal {
+        RequestEvent::Failed(dto) => {
+            tracing::warn!(command = ?kind, code = %dto.code, failure_kind = ?dto.kind, "command.failed");
+        }
+        _ => tracing::info!(command = ?kind, "command.finished"),
+    }
 }
 
 async fn emit_sync_change(state: &Arc<Mutex<CoreState>>, operations: &OperationRegistry) {

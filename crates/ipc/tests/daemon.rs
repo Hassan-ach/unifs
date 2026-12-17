@@ -24,12 +24,9 @@ fn next_socket() -> PathBuf {
     std::env::temp_dir().join(format!("unifs-daemon-{}-{n}.sock", std::process::id()))
 }
 
-async fn spawn_server(
-    app: app::UnifsApp,
-    token: Option<String>,
-) -> (PathBuf, tokio::task::JoinHandle<()>) {
+async fn spawn_server(app: app::UnifsApp) -> (PathBuf, app::UnifsApp, tokio::task::JoinHandle<()>) {
     let path = next_socket();
-    let server = Server::bind(app, path.clone(), 64, token).expect("bind");
+    let server = Server::bind(app.handle(), path.clone(), 64).expect("bind");
     let handle = tokio::spawn(async move {
         match server.run().await {
             Ok(()) => {}
@@ -37,7 +34,7 @@ async fn spawn_server(
         }
     });
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    (path, handle)
+    (path, app, handle)
 }
 
 async fn connect_ws(path: &PathBuf) -> Ws {
@@ -55,11 +52,6 @@ async fn send_recv_text(ws: &mut Ws, text: &str) -> String {
             _ => continue,
         }
     }
-}
-
-fn auth_envelope(token: &str) -> String {
-    serde_json::to_string(&WireEnvelope::new(UiToCore::Auth { token: token.to_owned() }))
-        .expect("serialize auth")
 }
 
 fn ping_envelope() -> String {
@@ -82,45 +74,11 @@ fn list_accounts_envelope() -> String {
     .expect("serialize query")
 }
 
-async fn authenticate(ws: &mut Ws, token: &str) {
-    let auth_json = auth_envelope(token);
-    let response = send_recv_text(ws, &auth_json).await;
-    let envelope: WireEnvelope<protocol::CoreToUi> =
-        serde_json::from_str(&response).expect("deserialize auth response");
-    assert!(
-        matches!(envelope.body, protocol::CoreToUi::Pong),
-        "auth should return Pong, got {:?}",
-        envelope.body
-    );
-}
-
 #[tokio::test]
-async fn unauthenticated_ping_is_rejected() {
+async fn ping_returns_pong_without_auth() {
     let app = build_test_app().await;
-    let (socket, server_handle) = spawn_server(app, None).await;
+    let (socket, _app, server_handle) = spawn_server(app).await;
     let mut ws = connect_ws(&socket).await;
-
-    let ping_json = ping_envelope();
-    let response = send_recv_text(&mut ws, &ping_json).await;
-    let envelope: WireEnvelope<protocol::CoreToUi> =
-        serde_json::from_str(&response).expect("deserialize response");
-    match envelope.body {
-        protocol::CoreToUi::Error { message } => {
-            assert!(message.contains("authentication"), "expected auth error, got: {message}");
-        }
-        other => panic!("expected error, got {:?}", other),
-    }
-
-    server_handle.abort();
-    let _ = std::fs::remove_file(&socket);
-}
-
-#[tokio::test]
-async fn authenticated_ping_returns_pong() {
-    let app = build_test_app().await;
-    let (socket, server_handle) = spawn_server(app, Some("test-token".to_owned())).await;
-    let mut ws = connect_ws(&socket).await;
-    authenticate(&mut ws, "test-token").await;
 
     let ping_json = ping_envelope();
     let response = send_recv_text(&mut ws, &ping_json).await;
@@ -133,11 +91,10 @@ async fn authenticated_ping_returns_pong() {
 }
 
 #[tokio::test]
-async fn authenticated_get_session_state() {
+async fn get_session_state() {
     let app = build_test_app().await;
-    let (socket, server_handle) = spawn_server(app, Some("test-token".to_owned())).await;
+    let (socket, _app, server_handle) = spawn_server(app).await;
     let mut ws = connect_ws(&socket).await;
-    authenticate(&mut ws, "test-token").await;
 
     let query_json = session_state_envelope();
     let response = send_recv_text(&mut ws, &query_json).await;
@@ -157,11 +114,10 @@ async fn authenticated_get_session_state() {
 }
 
 #[tokio::test]
-async fn authenticated_list_accounts() {
+async fn list_accounts() {
     let app = build_test_app().await;
-    let (socket, server_handle) = spawn_server(app, Some("test-token".to_owned())).await;
+    let (socket, _app, server_handle) = spawn_server(app).await;
     let mut ws = connect_ws(&socket).await;
-    authenticate(&mut ws, "test-token").await;
 
     let query_json = list_accounts_envelope();
     let response = send_recv_text(&mut ws, &query_json).await;
@@ -186,24 +142,18 @@ async fn authenticated_list_accounts() {
 }
 
 #[tokio::test]
-async fn invalid_auth_token_is_rejected() {
+async fn legacy_auth_envelope_still_returns_pong() {
     let app = build_test_app().await;
-    let (socket, server_handle) = spawn_server(app, Some("correct-token".to_owned())).await;
+    let (socket, _app, server_handle) = spawn_server(app).await;
     let mut ws = connect_ws(&socket).await;
 
-    let auth_json = auth_envelope("wrong-token");
+    let auth_json =
+        serde_json::to_string(&WireEnvelope::new(UiToCore::Auth { token: "ignored".to_owned() }))
+            .expect("serialize auth");
     let response = send_recv_text(&mut ws, &auth_json).await;
     let envelope: WireEnvelope<protocol::CoreToUi> =
         serde_json::from_str(&response).expect("deserialize auth response");
-    match envelope.body {
-        protocol::CoreToUi::Error { message } => {
-            assert!(
-                message.contains("authentication failed"),
-                "expected auth failure error, got: {message}"
-            );
-        }
-        other => panic!("expected error, got {:?}", other),
-    }
+    assert!(matches!(envelope.body, protocol::CoreToUi::Pong));
 
     server_handle.abort();
     let _ = std::fs::remove_file(&socket);
@@ -212,9 +162,8 @@ async fn invalid_auth_token_is_rejected() {
 #[tokio::test]
 async fn websocket_close_frame_closes_connection() {
     let app = build_test_app().await;
-    let (socket, server_handle) = spawn_server(app, Some("test-token".to_owned())).await;
+    let (socket, _app, server_handle) = spawn_server(app).await;
     let mut ws = connect_ws(&socket).await;
-    authenticate(&mut ws, "test-token").await;
 
     ws.send(Message::Close(None)).await.expect("send close frame");
     let msg = ws.next().await;

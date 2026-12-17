@@ -12,6 +12,6 @@ fn client_message_covers_all_variants() {
         io::ErrorKind::NotFound,
         "missing",
     ));
-    assert_eq!(IpcdError::WebSocket(Box::new(ws_err)).client_message(), "connection error");
+    assert_eq!(IpcdError::WebSocket(ws_err.to_string()).client_message(), "connection error");
     assert_eq!(IpcdError::App("boom".to_owned()).client_message(), "boom");
 }

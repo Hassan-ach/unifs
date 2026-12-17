@@ -27,7 +27,7 @@ After a vault exists, an account is stored as `AccountRecord` in the vault and m
 | `role` | `master`, `secondary` or `backup`. |
 | `total_capacity_bytes` | Last reported total, optional. |
 | `used_capacity_bytes` | Last reported usage, optional. |
-| `provider_references` | Reserved string map, at most 16 entries; keys at most 64 bytes, values at most 256 bytes. It is empty in this release. |
+| `provider_references` | Reserved string map, at most 16 entries; keys at most 64 bytes, values at most 256 bytes. Writers currently store an empty map. |
 
 `Debug` prints the account id, role and status but redacts the display identifier.
 
@@ -158,7 +158,7 @@ Rustdoc: [AccountRole](../api/types/enum.AccountRole.html), [AccountStatus](../a
 
 ## Limitations and trade-offs
 
-- **One provider family at runtime.** `CoreState` holds one `ProviderFactory`, and `connect` refuses an account whose provider differs. Mixing Google Drive and another provider in one vault is not possible in this release.
+- **One provider family at runtime.** `CoreState` holds one `ProviderFactory`, and `connect` refuses an account whose provider differs. Mixing Google Drive and another provider in one vault is not possible.
 - **No data redundancy.** A file part exists in one account. Losing that account loses the parts stored in it; removal through Unifs migrates them first. The backup account protects the vault catalogue, not file content.
 - **The backup role is fixed at creation.** There is no command to promote an account to backup. Remove the backup and the vault keeps one copy of its metadata.
 - **A Master move can leave the vault without a backup.** The move sets only the source to secondary and the target to master. If the target held the backup role, no account is backup afterwards.

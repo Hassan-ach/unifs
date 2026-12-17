@@ -2,9 +2,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use protocol::{
-    Command, CommandEnvelope, CommandHandle, CoreHandle, ProtocolError, Query, QueryHandle,
-    QueryReply, QueryResult, RequestEvent, SecretString,
+    Command, CommandEnvelope, CommandHandle, CoreHandle, ErrorDto, ProtocolError, Query,
+    QueryHandle, QueryReply, QueryResult, RequestEvent, SecretString,
 };
+
+pub const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
+pub const CONNECT_ACCOUNT_TIMEOUT: Duration = Duration::from_secs(320);
+pub const CREATE_VAULT_TIMEOUT: Duration = Duration::from_secs(300);
 use types::{AccountId, EncryptionMode, NodeId, ProviderId, RequestId};
 use uuid::Uuid;
 
@@ -187,6 +191,28 @@ pub fn query_file(core: &CoreHandle, file_id: NodeId) -> Result<QueryHandle, Pro
 
 pub fn query_recovery_status(core: &CoreHandle) -> Result<QueryHandle, ProtocolError> {
     core.query(Query::GetRecoveryStatus)
+}
+
+pub fn format_command_error(error: &ErrorDto) -> String {
+    let code = error.code.as_str();
+    let mut message = format!("command failed: code={code} kind={:?}", error.kind);
+    match code {
+        "app.account.exists" => {
+            message.push_str("\nThat Google account is already connected. Run: unifs-cli accounts");
+        }
+        "provider.internal" => {
+            message.push_str(
+                "\nGoogle Drive rejected a vault setup step (permissions, API error, or folder layout).\n\
+                 Restart the daemon with verbose logs and retry create-vault:\n\
+                 RUST_LOG=provider_gdrive=debug,app=debug cargo run -p daemon",
+            );
+        }
+        "app.vault.exists" => {
+            message.push_str("\nA vault already exists. Run: unifs-cli session-state");
+        }
+        _ => {}
+    }
+    message
 }
 
 pub fn wait_for_command_terminal(
