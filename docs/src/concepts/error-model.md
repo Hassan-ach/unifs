@@ -97,19 +97,6 @@ Most types print only the code: `types`, `support`, `vfs`, `crypto`, `vault`, `d
 
 `provider-local` reuses `provider_api::Error`. `daemon` reports startup failures on stderr.
 
-```mermaid
-flowchart LR
-    subgraph ENGINES["engine crates"]
-        T[types::Error]
-        DB[db::Error]
-        ST[storage::Error]
-        SY[sync::Error]
-        VA[vault::Error]
-    end
-    ENGINES --> APP[AppError]
-    APP --> DTO[ErrorDto]
-```
-
 ### From a crate error to an `ErrorDto`
 
 1. A command or query returns `Result<_, AppError>`.
@@ -151,13 +138,6 @@ flowchart LR
 | `RequestStreamClosed` | `protocol.bus.request_stream.closed` | `Bug` |
 | `EventStreamClosed` | `protocol.bus.event_stream.closed` | `Bug` |
 | `EventStreamOverflowed` | `protocol.bus.event_stream.overflowed` | `Transient` |
-
-```mermaid
-flowchart LR
-    P["ProtocolError"] --> B["Bug: invalid code, invalid context, closed buses and streams"]
-    P --> T["Transient: full command or query bus, closed query reply, event overflow"]
-    P --> U["UserActionRequired: invalid progress rate"]
-```
 
 ### Provider mapping
 

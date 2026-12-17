@@ -35,21 +35,6 @@ flowchart LR
     SYNC --> PA["provider-api"]
 ```
 
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    types --> vfs
-    vfs --> app
-    app["app"]
-    types["types"]
-    vfs["vfs"]
-```
-
 ## Main types and traits
 
 | Name | Rustdoc | Role |
@@ -67,43 +52,6 @@ flowchart LR
 | `NodeSummary` | [`NodeSummary`](../api/vfs/struct.NodeSummary.html) | Read-only row for listings and search; no thumbnail bytes. |
 | `Error` | [`Error`](../api/vfs/enum.Error.html) | Copy error enum with a stable code and an `ErrorKind` for each variant. |
 | `validate_node_name` | [`validate_node_name`](../api/vfs/fn.validate_node_name.html) | Public name check used before a node is built. |
-
-```mermaid
-classDiagram
-    class Tree {
-        +build(records) Tree
-        +create_folder(NewFolder) CreatedNode
-        +create_file(NewFile) CreatedNode
-        +rename(RenameRequest) RenamedNode
-        +move_node(MoveRequest) MovedNode
-        +delete_subtree(NodeId) DeletedSubtree
-        +search(SearchQuery) Vec
-    }
-    class CreatedNode {
-        +node_id
-        +ops
-    }
-    class RenamedNode {
-        +old_name
-        +new_name
-        +ops
-    }
-    class MovedNode {
-        +old_parent_id
-        +new_parent_id
-        +ops
-    }
-    class DeletedSubtree {
-        +deleted
-        +ops
-    }
-    class NodeSummary
-    Tree --> CreatedNode
-    Tree --> RenamedNode
-    Tree --> MovedNode
-    Tree --> DeletedSubtree
-    Tree --> NodeSummary : search / list
-```
 
 ## How it works
 
@@ -223,14 +171,6 @@ flowchart TD
 ## Configuration and features
 
 None. `vfs` has no Cargo features and reads no configuration. Its limits come from `types`: names are capped at 255 scalars, must be NFC, and timestamps must fall in `0..=32_503_680_000_000` ms. Timestamps arrive in the requests; the crate never reads a clock. `crates/vfs/Cargo.toml` declares one dependency and `proptest` as a dev-dependency.
-
-```mermaid
-flowchart TD
-    T["types"] --> N["node name: 1..=255 scalars, NFC, no path separators"]
-    T --> TS["Timestamp range"]
-    REQ["RenameRequest / MoveRequest / NewFile"] --> TS
-    CFG["Cargo features and configuration"] -.->|"none"| V["vfs"]
-```
 
 ## Testing
 

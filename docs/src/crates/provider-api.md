@@ -31,17 +31,6 @@ The crate is consumed by:
 
 The dependency direction is one-way. `scripts/check-dependency-rules.sh` classifies `provider-api` as an engine crate, so it must not depend on `provider-gdrive` or `provider-local`, and no engine crate may depend on a provider implementation. The contract therefore stays independent of every implementation.
 
-```mermaid
-flowchart LR
-    PA["provider-api"]
-    PA --> G["provider-gdrive / provider-local: implement"]
-    PA --> S["storage: uploads, downloads, piece_accepted"]
-    PA --> Y["sync: select and compare objects"]
-    PA --> A["app: runtime state, error_kind_of"]
-    PA --> T["testkit: contract suite"]
-    D["daemon"] -.->|"dev-local-provider"| A
-```
-
 <!-- dependency-graph -->
 
 ## Dependency graph
@@ -300,15 +289,6 @@ Callers handle errors through three accessors: `code()` for the UI catalog, `err
 
 `Error::piece_rule` and `Error::confirmed_offset` take a caller-supplied `&'static str` detail, so a provider can add its own detail token for diagnostics. The fixture only covers the tokens produced by this crate.
 
-```mermaid
-flowchart LR
-    E["40 catalog codes"] --> K["each code maps to exactly one ErrorKind"]
-    K --> R["Transient / RateLimited / QuotaExceeded: retry or wait"]
-    K --> H["AuthExpired / NotFound / UserActionRequired: refresh, re-authorize or ask the user"]
-    K --> F["Integrity / Bug: do not retry"]
-    K --> D["retry_after_ms: only rate_limited, quota_exceeded, daily_limit"]
-```
-
 ## Configuration and features
 
 The crate has no Cargo features, no runtime configuration and no environment variables.
@@ -354,16 +334,6 @@ The crate has 11 integration test files under `crates/provider-api/tests`. They 
 - Property tests. `tests/piece_rule_properties.rs` uses `proptest` to check that every accepted piece satisfies its invariants and that the reported detail is the first failing check.
 - Trait surface. `tests/trait_surface.rs` implements every trait with stubs and polls the boxed futures with `Waker::noop`. The stubs must resolve on the first poll; the helper does not drive a waker.
 - Source invariants. `tests/error_catalog.rs` includes `crates/provider-api/src/error.rs` as text and asserts that `Error` is not a public enum, that context builders stay private, and that no location kind is stored in an error.
-
-```mermaid
-flowchart LR
-    T["11 integration test files, no provider, no I/O"]
-    T --> TB["table tests: piece_rule, quota_mapping, earliest_and_find_order, error_catalog"]
-    T --> PR["property tests: piece_rule_properties"]
-    T --> TS["trait_surface: stubs, Waker::noop, first poll"]
-    T --> SI["source invariants: Error not a public enum, builders private"]
-    F["tests/fixtures/"] --> TB
-```
 
 ## Gotchas
 

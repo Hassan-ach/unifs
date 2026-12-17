@@ -34,38 +34,6 @@ flowchart LR
 - Test-only dependencies: [`provider-local`](provider-local.md) (mock provider factory), [`testkit`](testkit.md) (manual clock) and `proptest`.
 - It is an `ENGINE` crate in `scripts/check-dependency-rules.sh`, so it must not depend on [`provider-gdrive`](provider-gdrive.md) or `provider-local` outside dev-dependencies. It also does not depend on [`vault`](vault.md), [`db`](db.md) or `app`, which keeps the transfer logic testable without a database or a vault.
 
-```mermaid
-flowchart LR
-    APP["app: file and migration flows"] --> ST["storage"]
-    APP --> PORTS["storage_adapters/db_ports"]
-    PORTS --> ST
-    ST --> PA["provider-api traits"]
-    ST --> CR["crypto transform"]
-    ST --> SU["support clock, RNG, retry"]
-    ST --> TY["types records"]
-```
-
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    crypto --> storage
-    provider_api --> storage
-    support --> storage
-    types --> storage
-    storage --> app
-    app["app"]
-    crypto["crypto"]
-    provider_api["provider-api"]
-    storage["storage"]
-    support["support"]
-    types["types"]
-```
-
 ## Main types and traits
 
 | Name | Rustdoc link | Role |
@@ -112,26 +80,6 @@ flowchart LR
 | `RetryControl` / `plan_retry` | [trait.RetryControl.html](../api/storage/trait.RetryControl.html), [fn.plan_retry.html](../api/storage/fn.plan_retry.html) | Decide a retry and let the caller wait for it. |
 
 The crate also re-exports the `types`, `provider-api` and `support` items its signatures use, so a caller can build a request without naming those crates.
-
-```mermaid
-flowchart TD
-    subgraph PLAN["Planning"]
-        PP["plan_placement / PlacementPlan"]
-        PM["plan_migration / plan_consolidation"]
-    end
-    subgraph XFER["Transfer"]
-        UP["upload / upload_stream<br/>UploadPorts, UploadOutcome"]
-        DL["download / download_to<br/>DownloadPorts, DownloadSummary"]
-        RS["resume_part / delete_objects"]
-    end
-    subgraph PORTS["Ports and transforms"]
-        CT["CryptoTransform / HasherFactory"]
-        JS["JournalStore / ReservationStore"]
-        CS["CommitSink / ProgressSink / RetryControl"]
-    end
-    PLAN --> XFER
-    PORTS --> XFER
-```
 
 ## How it works
 
@@ -324,14 +272,6 @@ Helpers come from `crates/storage/tests/common/mod.rs`:
 - `block_on` polls a future once and panics if it is pending. The mock provider's futures are immediately ready, so no executor is needed.
 
 Coverage by area: `placement.rs` fixes best-fit, tie-breaks, split order, migration and consolidation; `placement_properties.rs` uses `proptest` to assert that parts cover the size, respect free space, and that a split only happens when no account fits. `journal.rs` walks every state, rejects skipped and repeated events, and pins `after_crash` and `resume` per state. `pipeline/` uploads and downloads plain and encrypted files, exercises range reads, forces a partial piece failure and a failing commit, and resumes a part from its confirmed offset. `streaming.rs` checks that a chunked source produces the same object as a buffered upload and that the sink and source are read and written in bounded chunks. `error_catalog.rs` asserts the code and kind of every variant.
-
-```mermaid
-flowchart TD
-    T["cargo nextest run -p storage"] --> U["unit-sized areas<br/>placement, reservations, journals, verification"]
-    T --> P["pipeline/ end-to-end<br/>upload, download, range, failures, resume"]
-    T --> X["streaming, error_catalog, placement_properties"]
-    H["tests/common: MemoryJournal, RecordingCommit,<br/>TestClock, provider-local mock"] --> P
-```
 
 Run them with:
 

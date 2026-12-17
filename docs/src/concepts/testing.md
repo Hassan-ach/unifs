@@ -19,13 +19,6 @@ flowchart TB
 
 The real binary talks to Google Drive, the OS keyring and the file system, and it holds encryption keys. None of that can run in an ordinary test. The project needs to exercise the same command flows without a network or a user, and it needs failures to be reproducible. A manual clock and a fixed RNG give byte-identical results. A provider fake with fault injection reaches error branches that a real account reaches only by chance. Golden fixtures turn an accidental format change into a test failure instead of silent data corruption.
 
-```mermaid
-flowchart LR
-    REAL["real Drive, keyring, files, keys"] -->|"cannot run in a test"| NEED["same command flows without a network or user"]
-    NEED --> FAKES["manual clock, fixed RNG, fake provider with faults"]
-    FAKES --> REPRO["reproducible failures"]
-```
-
 ## How it works in Unifs
 
 The diagram shows the test layers, the one fake provider shared by the app harness and the contract suite, and where the dev-only feature guards apply.
@@ -198,13 +191,6 @@ flowchart LR
 
 `fuzz/` is excluded from the workspace. It has five targets: `envelope_header`, `container_header`, `recovery_key`, `snapshot_container` and `change_record_container`. Each parses untrusted bytes and ignores the result, so the only failure is a panic, abort or hang.
 
-```mermaid
-flowchart LR
-    FUZZ["libFuzzer input"] --> PARSE["parse untrusted bytes"]
-    PARSE --> IGNORE["ignore the result"]
-    IGNORE --> NEXT["no panic, abort or hang"]
-```
-
 ### Dev-only features
 
 | Feature or dependency | Crate | Effect | Guard |
@@ -215,13 +201,6 @@ flowchart LR
 | `dev-local-provider` | `daemon`, `app` | Installs the local factory and selects the local database flavor | Feature on `daemon` and `app`; no debug-only guard |
 
 `testkit` is a dev-dependency only; `scripts/check-dependency-rules.sh` fails if any crate reaches it through normal dependencies. Linux and macOS are the supported targets (`compile_error!` in `crates/support/src/lib.rs` and `crates/ui-nsh/src/main.rs`).
-
-```mermaid
-flowchart LR
-    FEAT["test-util feature"] --> API["test-only API visible"]
-    NOFEAT["feature off"] --> PROBE["probe test expects a compile failure"]
-    DEV["dev-local-provider"] --> LOCAL["local factory and local database flavor"]
-```
 
 ### Running the tests
 

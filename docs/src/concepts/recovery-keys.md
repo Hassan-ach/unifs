@@ -164,15 +164,6 @@ Creation sets the flag to false before its first upload. Rotation sets it to fal
 
 Rustdoc: [`RecoveryKey`](../api/crypto/struct.RecoveryKey.html), [`derive_recovery_lookup`](../api/crypto/fn.derive_recovery_lookup.html), [`derive_recovery_copy_key`](../api/crypto/fn.derive_recovery_copy_key.html), [`seal_recovery_copy`](../api/crypto/fn.seal_recovery_copy.html), [`open_recovery_copy`](../api/crypto/fn.open_recovery_copy.html), [`recovery_checksum`](../api/crypto/fn.recovery_checksum.html), [`RecoveryKeySet`](../api/protocol/struct.RecoveryKeySet.html), [`RecoveryStatusReport`](../api/protocol/struct.RecoveryStatusReport.html), [`RecoveryReplacementJournal`](../api/crypto/struct.RecoveryReplacementJournal.html).
 
-```mermaid
-flowchart TD
-    T["types"] --> C["crypto<br/>payload, lookup, copy, journal"]
-    C --> A["app<br/>create, regenerate, confirm, unlock"]
-    A --> D["db<br/>lookup list, acknowledgment"]
-    A --> P["protocol<br/>commands and results"]
-    P --> U["ui-nsh<br/>settings dialog"]
-```
-
 ## Rules and invariants
 
 - A set has exactly five recovery keys and five distinct lookup ids. `RecoveryReplacementJournal::start` rejects any other count or a duplicate with `crypto.journal.recovery_set_shape`.

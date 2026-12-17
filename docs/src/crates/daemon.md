@@ -4,14 +4,6 @@
 
 `daemon` is the composition root. The binary is `unifsd`. It parses the process arguments, loads configuration through `app::bootstrap_daemon`, builds `UnifsApp`, recovers interrupted operations and serves `CoreHandle` over IPC.
 
-```mermaid
-flowchart TD
-    DAEMON["daemon / unifsd"] --> OWN["owns: process entry, arguments,<br/>logging, signals"]
-    DAEMON --> DELEG["delegates"]
-    DELEG --> APP["app::bootstrap_daemon<br/>config, database, UnifsApp"]
-    DELEG --> IPC["ipc::Server and ipc::TcpServer<br/>transport"]
-```
-
 ## How it works
 
 ```mermaid
@@ -44,14 +36,6 @@ The `dev-local-provider` Cargo feature (not tied to debug builds) makes `bootstr
 ## Testing
 
 `crates/daemon/src/tests.rs` covers logging initialization, bootstrap creating the app and the SQLite file, argument parsing, and `run` binding a server on a temporary socket. Run with `cargo nextest run -p daemon`.
-
-```mermaid
-flowchart LR
-    T["crates/daemon/src/tests.rs"] --> L["logging initialization"]
-    T --> B["bootstrap: app and SQLite file"]
-    T --> A["argument parsing"]
-    T --> R["run binds a server<br/>on a temporary socket"]
-```
 
 ## Related pages
 

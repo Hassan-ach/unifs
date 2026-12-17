@@ -4,14 +4,6 @@
 
 `credstore` defines the `CredStore` port for storing short secret byte blobs and supplies two adapters: an in-memory store and an OS keyring store. It treats every blob as opaque bytes and does not encrypt, parse or validate the caller's format. It does not choose which credential belongs where, run OAuth flows or manage vault keys. The [app](app.md) crate owns those decisions.
 
-```mermaid
-flowchart LR
-    APP["app: decides which credential goes where"] --> P["credstore: port for opaque byte blobs"]
-    P --> M["MemoryCredStore"]
-    P --> K["KeyringCredStore"]
-    P -.->|"not here"| X["no encryption, parsing, OAuth flow or vault keys"]
-```
-
 ## Position in the workspace
 
 The crate depends on [types](types.md) for `VaultId`, `AccountId` and `ErrorKind`, plus `thiserror` and `zeroize`. `Cargo.toml` also declares [support](support.md), but no source file imports it (`crates/credstore/Cargo.toml:22`). The `keyring` dependency is optional, version-pinned and scoped per target OS.
@@ -21,32 +13,6 @@ One crate depends on it:
 - [app](app.md) holds an `Arc<dyn CredStore>`, stores its key blob and OAuth credentials, and probes the store at startup. [daemon](daemon.md) reaches it through `app`.
 
 The port exists so the core never calls a keyring directly. Tests and headless runs replace the keyring with `MemoryCredStore` and keep the same call path.
-
-```mermaid
-flowchart LR
-    APP["app: Arc&lt;dyn CredStore&gt;"] --> PORT["CredStore port"]
-    APP -->|"startup probe"| PORT
-    APP -->|"key blob + OAuth credentials"| PORT
-    PORT --> KR["KeyringCredStore: production"]
-    PORT --> MEM["MemoryCredStore: tests and headless"]
-```
-
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    support --> credstore
-    types --> credstore
-    credstore --> app
-    app["app"]
-    credstore["credstore"]
-    support["support"]
-    types["types"]
-```
 
 ## Main types and traits
 
@@ -62,46 +28,6 @@ flowchart LR
 | `KeyringCredStore` | [struct.KeyringCredStore](../api/credstore/struct.KeyringCredStore.html) | OS keyring adapter; behind `os-keyring` on Linux and macOS. |
 | `Error` | [struct.Error](../api/credstore/struct.Error.html) | Stable code, `ErrorKind`, detail and optional numeric size context. |
 | `ErrorDetail` | [enum.ErrorDetail](../api/credstore/enum.ErrorDetail.html) | Machine-readable cause of an `Error`. |
-
-```mermaid
-classDiagram
-    class CredStore {
-        <<trait>>
-        +probe()
-        +store(slot, secret)
-        +load(slot)
-        +delete(slot)
-    }
-    class CredentialSlot {
-        VaultKeys
-        OAuthAccount
-    }
-    class SecretBytes {
-        +wipe()
-    }
-    class MemoryCredStore {
-        +unavailable()
-        +with_fault(operation)
-    }
-    class KeyringCredStore
-    class CredStoreOperation {
-        Probe
-        Store
-        Load
-        Delete
-    }
-    class Error {
-        +code
-        +kind
-        +detail
-    }
-    CredStore <|.. MemoryCredStore
-    CredStore <|.. KeyringCredStore
-    CredStore --> CredentialSlot
-    CredStore --> SecretBytes
-    MemoryCredStore --> CredStoreOperation
-    CredStore ..> Error
-```
 
 ## How it works
 
@@ -234,16 +160,6 @@ Run the crate tests with `cargo nextest run -p credstore`.
 - `tests/keyring_adapter_surface.rs` checks that `KeyringCredStore` is constructible and `Send + Sync` without touching the OS store.
 
 There is no fake keyring. The adapter's behavior is covered by unit tests on `classify_error`, `entry_for` and the probe key, not by a simulated backend.
-
-```mermaid
-flowchart LR
-    T["test suite"]
-    T --> U["src/unit_tests.rs: keyring classification, probe collision, entry construction"]
-    T --> S["credential_slot_keys: fixture"]
-    T --> M["memory_store tests: delete, faults, availability, size bound"]
-    T --> P["port_contract: Send + Sync, writers, proptest last-write-wins and round-trip"]
-    T --> E["error_catalog, secret_value, security_gate, feature_gate, keyring_adapter_surface"]
-```
 
 ## Gotchas
 

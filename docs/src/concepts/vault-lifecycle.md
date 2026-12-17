@@ -21,14 +21,6 @@ flowchart LR
 
 Unifs has no server that owns the vault. A device must find the Key Envelope in cloud storage, prove knowledge of a password or recovery key, and rebuild metadata from a snapshot and change records. Accounts can be reconnected with new credentials, removed, or promoted to Master, and the vault must survive that without losing metadata or file parts.
 
-```mermaid
-flowchart LR
-    NOSERVER["no server owns the vault"] --> DEVICE["device must find the envelope"]
-    DEVICE --> PROVE["prove password or recovery key"]
-    PROVE --> REBUILD["rebuild metadata from snapshot and records"]
-    ACCOUNTS["accounts reconnect, leave or promote"] --> REBUILD
-```
-
 Password change, recovery replacement, rotation and migration record progress in journals or in the vault. A crash can therefore leave enough information to finish or roll back the step, and a retry does not repeat destructive work blindly.
 
 ## How it works in Unifs
@@ -94,13 +86,6 @@ A provider account has three folders under one root:
 | `LocationKind::Data` | `Unifs/Data` | File parts |
 
 `ensure_location` creates the root folder and the kind folder when they are missing and returns the folder id. The default names are `Unifs`, `Vault`, `Recovery` and `Data`, defined in `crates/provider-gdrive/src/config.rs`.
-
-```mermaid
-flowchart TB
-    ROOT["Unifs"] --> V["Vault: envelope, snapshots, change records"]
-    ROOT --> R["Recovery: recovery copies"]
-    ROOT --> D["Data: file parts"]
-```
 
 ### Create
 
@@ -438,19 +423,3 @@ flowchart TD
 - A secondary account whose credential cannot be restored is skipped during create or rebuild. Creation still succeeds, but that account stays unavailable until it is reconnected.
 - Master move picks the smallest active account id, not a user choice. The role swap makes the old Master `Secondary` and the target `Master`; the old account is then removed. No new `Backup` is assigned by the move.
 - Five recovery copies protect keys, not metadata or file content. They do not make the vault or files redundant across accounts.
-
-```mermaid
-flowchart LR
-    subgraph SINGLE["single points"]
-        M["Master account is the only unlock source when the vault id is known"]
-        C["create needs both cloud folders empty"]
-    end
-    subgraph PARTIAL["partial operations"]
-        P1["recovery replacement is two-phase: old and new copies coexist"]
-        P2["rebuild stops at the first gap and unlocks truncated"]
-        P3["Master move is abandoned, not resumed, by the startup pass"]
-        P4["migration holds the command worker for the whole transfer"]
-    end
-    SINGLE --> COST["availability and completion trade-offs"]
-    PARTIAL --> COST
-```

@@ -88,14 +88,6 @@ flowchart LR
 
 `ui-cli` and `ui-nsh` connect over IPC. They submit `Command` values and poll request events. The CLI prints progress and results; the desktop client renders screens from the same protocol. Integration tests may stand up an in-process daemon instead of a socket.
 
-```mermaid
-flowchart LR
-    CLI[ui-cli] --> IPC[IPC CoreHandle]
-    NSH[ui-nsh] --> IPC
-    IPC --> DAEMON[daemon app]
-    TESTS["integration tests"] --> INPROC["in-process daemon"]
-```
-
 ### Retry and cancellation
 
 Retry policy is a value: `RetryPolicy::from(&AppConfig)` copies three configuration keys. `retry_decision` maps an error kind and attempt to `Retry`, `Wait`, `Fail` or `UserActionRequired` without I/O. `jittered_delay` takes the RNG explicitly, so a caller can test the policy without entropy and can report an entropy failure where it occurs.

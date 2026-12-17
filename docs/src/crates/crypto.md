@@ -39,29 +39,6 @@ flowchart LR
     C --> A["app: envelopes, recovery, File Keys, journal"]
 ```
 
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    support --> crypto
-    types --> crypto
-    crypto --> app
-    crypto --> provider_local
-    crypto --> storage
-    crypto --> vault
-    app["app"]
-    crypto["crypto"]
-    provider_local["provider-local"]
-    storage["storage"]
-    support["support"]
-    types["types"]
-    vault["vault"]
-```
-
 ## Main types and traits
 
 | Name | Rustdoc | Role |
@@ -97,48 +74,6 @@ flowchart LR
 | `recovery_checksum` | [link](../api/crypto/fn.recovery_checksum.html) | The two-byte BLAKE3 checksum prefix used by `RecoveryKey`. |
 
 The crate defines no traits of its own.
-
-```mermaid
-classDiagram
-    class SecretKey
-    class VersionedKey {
-        +KeyVersion
-        +SecretKey
-    }
-    class EnvelopeKeys {
-        +1 to 2 Vault Keys
-        +exactly 1 File Key
-    }
-    class OpenedEnvelope {
-        +revision
-        +keys
-    }
-    class EnvelopeHeader {
-        +revision
-        +policy
-        +salt
-        +nonce
-    }
-    class ContainerHeader {
-        +content_type
-        +key_version
-        +segment_size
-        +binding
-        +nonce_prefix
-    }
-    class RecoveryKey {
-        +version
-        +secret
-        +checksum
-    }
-    class Error {
-        +code
-        +kind
-    }
-    EnvelopeKeys *-- VersionedKey
-    VersionedKey *-- SecretKey
-    OpenedEnvelope *-- EnvelopeKeys
-```
 
 ## How it works
 

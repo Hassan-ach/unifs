@@ -15,14 +15,6 @@ flowchart LR
 
 Vault metadata lives in encrypted objects on a provider. Providers cannot list folders, search names or answer "which account holds part 3 of this file". Downloading and decrypting the whole vault for every list, search or download would be slow and would expose key material to every read path.
 
-```mermaid
-flowchart LR
-    CLOUD["encrypted vault objects"] --> SLOW["download and replay for every read"]
-    SLOW --> BAD["slow UI, keys in every read path"]
-    LOCAL["SQLite projection"] --> FAST["fast list, search and part lookup"]
-    LOCAL --> CRASH["durable journal before cloud I/O"]
-```
-
 SQLite gives the UI fast reads, gives file operations part locations, and gives crash recovery a durable journal before cloud I/O. The same schema enforces structural rules cheaply: one root folder, one Master account, folder parents and contiguous file parts.
 
 ## How it works in Unifs
@@ -73,24 +65,6 @@ flowchart TD
 | `recovery_lookups` | Recovery copy lookup ids known to this device. |
 
 The projection stores metadata and provider object locations, never file bytes. A part row holds the account id, provider object id, cloud object name, byte range, hashes and status.
-
-```mermaid
-flowchart TB
-    subgraph VAULT_META["vault metadata"]
-        A[accounts]
-        N[nodes]
-        PT[parts]
-        SC["storage_config, pending_ops and rotation in meta"]
-    end
-    subgraph DEVICE["device-local"]
-        J[journal]
-        RS[reservations]
-        SS[sync_state]
-        CR[command_results]
-        RA[recovery_ack]
-    end
-    N --> FTS[node_names]
-```
 
 ### Applying a change record
 
@@ -239,14 +213,6 @@ The rotation marker lives in `meta.rotation`, not in a table. It mirrors the ope
 When `password_at_launch` is false and the key blob is available, the builder restores a session from the projection without contacting the provider. It rebuilds a `SnapshotPayload` from the projection's accounts, nodes, parts, storage config and pending operations, sets the revision to `local_revision`, takes the highest key version in the keyring, and validates it with `VaultState::from_snapshot`. The envelope revision comes from `sync_state`, defaulting to 1.
 
 The restored session is a cache. It starts with an empty applied-log winner map. The next unlock or rebuild replaces it from the provider's snapshot and records.
-
-```mermaid
-flowchart TD
-    A["password_at_launch false and key blob available"] --> B["rebuild SnapshotPayload from the projection"]
-    B --> C["revision = local_revision, highest key version in the keyring"]
-    C --> D["VaultState::from_snapshot validates it"]
-    D --> E["session restored with an empty applied-log winner map"]
-```
 
 ## Where it lives in the code
 

@@ -91,18 +91,6 @@ The dev provider stores its state in `<data>/local-provider/local-state` (magic 
 
 The key blob is written after vault creation, rebuild, password change and rotation, unless `password_at_launch` is enabled; then the entry is deleted and the keys stay in memory for the session. On platforms without a supported keyring, `MemoryCredStore` is used and nothing persists across restarts. The account slot is derived from the vault id and account id stored in SQLite, so a lost database leaves orphaned keyring entries that startup cannot locate.
 
-```mermaid
-flowchart LR
-    DB["unifs.sqlite<br/>vault id, account ids"]
-    APP["app::CoreState"]
-    subgraph KEYRING["OS keyring, service unifs"]
-        VK["&lt;vault-id&gt;/keys<br/>CBOR key lists"]
-        OA["&lt;vault-id&gt;/oauth/&lt;account-id&gt;<br/>CredentialBlob"]
-    end
-    DB -->|"selects the slots"| KEYRING
-    APP -->|"store, load, delete"| KEYRING
-```
-
 ### Profile differences
 
 | Aspect | Cloud profile | Dev local provider build |
@@ -359,17 +347,6 @@ Decoding checks the magic, version, content type, non-zero key version and segme
 
 The diagram shows the shared encoding order: the payload is compressed first, then cut into sealed segments under the object header.
 
-```mermaid
-flowchart LR
-    P["SnapshotPayload or ChangeRecordHeader<br/>canonical CBOR"]
-    Z["zstd"]
-    S["segments<br/>S plaintext + 16-byte tag"]
-    H["57-byte header<br/>UNFC, version 1, type, key version,<br/>segment size, binding id, binding number,<br/>19-byte nonce prefix"]
-    O["provider object<br/>57 + compressed + 16 x segments"]
-    P --> Z --> S --> O
-    H --> O
-```
-
 Decoding requires the object name revision to equal the payload revision, the header binding to equal `(vault id, revision)`, the snapshot's `format_version` to be 1, the snapshot's `vault_key_version` to equal the header key version, and the decompressed payload to stay under `vault.decode_limit_bytes`.
 
 ### File content
@@ -444,19 +421,6 @@ Access tokens are held in memory with an expiry and refreshed from the stored re
 | Dev provider metadata | 2 (1 accepted) | First bytes of `<data>/local-provider/local-state` |
 
 Vault revision counts accepted metadata states and starts at 0 with the creation snapshot. Envelope revision counts envelope writes: creation writes revision 1, a password change or recovery unlock adds one, and a Vault Key rotation writes a dual-key envelope and then a single-key envelope, so it adds two.
-
-```mermaid
-flowchart LR
-    subgraph FIXED["Format versions"]
-        OBJ["object formats: 1<br/>vault, container, envelope, recovery"]
-        SCH["SQLite schema: 3"]
-        DEV["dev provider metadata: 2<br/>1 accepted"]
-    end
-    ER["envelope revision<br/>creation writes 1"] -->|"password change or<br/>recovery unlock"| P["+1"]
-    ER -->|"Vault Key rotation,<br/>dual then single envelope"| R["+2"]
-    VR["vault revision<br/>starts at 0 with the<br/>creation snapshot"]
-    KV["key version<br/>starts at 1"]
-```
 
 ## Invariants
 

@@ -6,29 +6,11 @@ Every file node records an `EncryptionMode`: `Encrypted` or `Plain`. An encrypte
 
 The Key Envelope is a separate object. It holds the File Key, but it is not the file container; see [Cryptography](cryptography.md) and [Key hierarchy](key-hierarchy.md).
 
-```mermaid
-flowchart TD
-    N["file node<br/>EncryptionMode"] --> E["Encrypted"]
-    N --> P["Plain"]
-    E --> E1["per-file key"]
-    E1 --> E2["segmented container<br/>57-byte header + sealed segments"]
-    P --> P1["bytes stored as they are"]
-```
-
 ## Why the project uses it
 
 The provider is not trusted with file contents. At the same time, files can be large, a download can be interrupted, and a caller may want to read a small byte range. A segmented container lets Unifs authenticate each segment on its own, decrypt only the segments that cover a requested range, and stream both upload and download with bounded memory. The per-file key binds each container to one node and one key version without storing a key per file.
 
 A plain mode exists so the user can choose unencrypted storage. The choice is explicit and recorded per file, so the download path never guesses.
-
-```mermaid
-flowchart TD
-    A["untrusted provider"] --> B["authenticate every segment"]
-    C["large file"] --> D["stream with bounded memory"]
-    E["a small byte range"] --> F["decrypt only covering segments"]
-    G["one node, one key version"] --> H["per-file key from File Key + FileId"]
-    I["user may want plain"] --> J["explicit mode per file"]
-```
 
 ## How it works in Unifs
 
@@ -70,13 +52,6 @@ For a plain file, no key is derived and `UploadRequest::key` or `DownloadRequest
 ### Container layout
 
 A container is a 57-byte header followed by segments, each sealed separately.
-
-```mermaid
-flowchart LR
-    H["header<br/>57 bytes"] --> S0["segment 0<br/>S plaintext + 16-byte tag"]
-    S0 --> S1["segment 1<br/>S plaintext + 16-byte tag"]
-    S1 --> SN["final segment<br/>remainder + 16-byte tag<br/>last flag = 1"]
-```
 
 The diagram shows the general case. A file can have one segment, which is also the final segment.
 
@@ -233,16 +208,6 @@ The format lives in [crypto](../crates/crypto.md), the transfer pipelines in [st
 `crates/provider-gdrive/src/range.rs` parses the `bytes=0-N` header on a `308` upload response to learn the confirmed upload offset. It is unrelated to read ranges.
 
 Rustdoc entry points: [`EncryptionMode`](../api/types/enum.EncryptionMode.html), [`derive_file_key`](../api/crypto/fn.derive_file_key.html), [`ContainerHeader`](../api/crypto/struct.ContainerHeader.html), [`ContainerEncoder`](../api/crypto/struct.ContainerEncoder.html), [`ContainerDecoder`](../api/crypto/struct.ContainerDecoder.html), [`segments_covering`](../api/crypto/fn.segments_covering.html), [`stored_range_for_segments`](../api/crypto/fn.stored_range_for_segments.html), [`read_plaintext_range_stored`](../api/crypto/fn.read_plaintext_range_stored.html), [`ObjectProfile`](../api/storage/struct.ObjectProfile.html), [`ContainerTransform`](../api/storage/struct.ContainerTransform.html), [`upload_stream`](../api/storage/fn.upload_stream.html), [`download_to`](../api/storage/fn.download_to.html), [`verify_part_metadata`](../api/storage/fn.verify_part_metadata.html), [`encode_snapshot`](../api/vault/fn.encode_snapshot.html), and [`decode_snapshot`](../api/vault/fn.decode_snapshot.html).
-
-```mermaid
-flowchart TD
-    T["types<br/>EncryptionMode, NodeRecord"] --> C["crypto<br/>header, geometry, ranges, streaming"]
-    C --> S["storage<br/>transform, upload, download"]
-    S --> A["app<br/>mode choice, key, commit"]
-    C --> V["vault<br/>snapshot and record codec"]
-    S --> PA["provider-api"]
-    G["provider-gdrive<br/>range header, body"] --> PA
-```
 
 ## Rules and invariants
 

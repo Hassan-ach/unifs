@@ -38,23 +38,6 @@ flowchart LR
     TK -.->|"never a normal edge"| X["rule 4 in check-dependency-rules.sh"]
 ```
 
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    provider_api --> testkit
-    support --> testkit
-    types --> testkit
-    provider_api["provider-api"]
-    support["support"]
-    testkit["testkit"]
-    types["types"]
-```
-
 ## Main types and traits
 
 | Name | Rustdoc link | Role |
@@ -75,51 +58,6 @@ flowchart LR
 | `build_fixed_rng`, `build_failing_rng` | no rustdoc page (feature `test-util`) | Deterministic `FixedSeedRng` and always-failing `FailingRng` from `support::test_util`. |
 
 The RNG builders and their types have no item pages because the API documentation is generated without `test-util`; they are exported only when that feature is on (`crates/testkit/src/lib.rs:7-8,16-17`).
-
-```mermaid
-classDiagram
-    class ContractInput {
-      factory
-      provider
-      credentials
-      name prefix
-      page cap
-    }
-    class ContractReport {
-      rows
-    }
-    class CaseRow {
-      name
-      outcome
-      detail
-      expected
-      actual
-    }
-    class Outcome {
-      <<enumeration>>
-      Passed
-      Failed
-    }
-    class Token {
-      <<enumeration>>
-      Ok
-      Code
-      Equal
-      Differ
-    }
-    class ManualClock
-    class Error {
-      <<enumeration>>
-      Pending
-      InputPrefix
-      InputPageCap
-    }
-    ContractInput --> ContractReport : run_provider_contract
-    ContractReport --> CaseRow
-    CaseRow --> Outcome
-    CaseRow --> Token
-    ManualClock --> Error
-```
 
 ## How it works
 
@@ -244,15 +182,6 @@ flowchart LR
 | `Error::InputPrefix` | `testkit.input.invalid` | `prefix` | Prefix empty, longer than 16 bytes, or containing a byte outside the accepted set. |
 | `Error::InputPageCap { page_cap }` | `testkit.input.invalid` | `page_cap` | Page cap 0 or above 10 000; `Display` includes the rejected number. |
 
-```mermaid
-flowchart TD
-    E["testkit::Error"] --> P["Pending<br/>testkit.contract.pending"]
-    E --> IP["InputPrefix<br/>testkit.input.invalid prefix"]
-    E --> IC["InputPageCap<br/>testkit.input.invalid page_cap"]
-    CLK["clock operations"] --> SE["support::Error<br/>support.clock.invalid_timestamp"]
-    PRV["provider failures"] --> TOK["recorded as Token::Code rows,<br/>not converted"]
-```
-
 `Display` and `Debug` print the code and the detail word; for `InputPageCap` the rejected number follows the detail. `run_provider_contract` returns `Err` only for these input errors; every provider failure is recorded as a row.
 
 Clock operations return `support::Error` instead of `testkit::Error`, with the code `support.clock.invalid_timestamp`. Provider errors are not converted: the suite copies the provider's own stable code into `Token::Code`, which is why the expected codes appear as string literals in the cases.
@@ -266,14 +195,6 @@ Tunable inputs are fields of `ContractInput` and constants of the crate:
 - `prefix`: 1 to 16 bytes, `PREFIX_MAX_LEN`.
 - `page_cap`: 1 to 10 000, `PAGE_CAP_MAX`; it counts pages, and `list_pages` always requests page size 1.
 - No configuration file, no environment variable and no filesystem access in the crate itself.
-
-```mermaid
-flowchart LR
-    F["Cargo feature test-util"] -->|"forwards"| SF["support/test-util"]
-    F --> G["gates rng module: build_fixed_rng,<br/>build_failing_rng, FixedSeedRng, FailingRng"]
-    G --> T["test targets fixed_rng, failing_rng<br/>required-features"]
-    CI["ContractInput fields"] --> L["prefix 1..16 bytes, page_cap 1..10000"]
-```
 
 ## Testing
 

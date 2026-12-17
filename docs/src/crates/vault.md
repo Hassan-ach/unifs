@@ -42,27 +42,6 @@ flowchart LR
     SYNC -->|"ChangeRecordName and EnvelopeObjectName"| V
 ```
 
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    crypto --> vault
-    support --> vault
-    types --> vault
-    vault --> app
-    vault --> sync
-    app["app"]
-    crypto["crypto"]
-    support["support"]
-    sync["sync"]
-    types["types"]
-    vault["vault"]
-```
-
 ## Main types and traits
 
 | Name | Rustdoc link | Role |

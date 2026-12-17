@@ -4,27 +4,11 @@
 
 A journal is a durable state machine for one operation that touches both a provider and local state. Unifs keeps four storage journals — upload, download, delete and relocation — and a second family for key operations: password change, vault-key rotation, recovery-set replacement and Master move. Each journal records what was planned, how far the operation got, and the identifiers needed to finish or undo it after a restart.
 
-```mermaid
-flowchart LR
-    OP["one operation"] --> J["journal state machine"]
-    J --> P["provider objects"]
-    J --> V["vault change record"]
-    J --> D["SQLite projection"]
-```
-
 ## Why the project uses it
 
 An upload, a delete or a migration spans three systems that cannot share a transaction: cloud objects, the vault change record and the SQLite projection. Between writing a part and committing the vault, the process can die. Without a journal the next start cannot tell whether an object is garbage, whether a vault commit landed, or whether a reservation is still real.
 
 The journal makes that decidable. Steps are ordered so that every crash point has one answer: before the vault commit, undo the provider work; after it, finish the local projection; during it, look for the change record by name and decide. The same rows also prevent a retry from starting over and keep reservations honest.
-
-```mermaid
-flowchart LR
-    P["provider objects"] --> J["journal"]
-    V["vault change record"] --> J
-    D["SQLite projection"] --> J
-    J --> DECIDE["after a crash: undo, resume or roll forward"]
-```
 
 ## How it works in Unifs
 
@@ -36,14 +20,6 @@ flowchart LR
 | [`DownloadJournal`](../api/storage/struct.DownloadJournal.html) | `Planned`, `PartsChecked`, `Streaming`, `Verified`, `Done`, `Flagged` | Resume while unfinished; nothing once done or flagged |
 | [`DeleteJournal`](../api/storage/struct.DeleteJournal.html) | `Planned`, `MarkedDeleting`, `PartsDeleted`, `NodeRemoved`, `Done` | Nothing before marking; roll forward after it |
 | [`RelocationJournal`](../api/storage/struct.RelocationJournal.html) | `Planned`, `Reserved`, `Copied`, `Verified`, `Committed`, `OldDeleted`, `Done`, `RolledBack` | Roll back before the commit; roll forward after it |
-
-```mermaid
-flowchart LR
-    U["upload: Planned to Complete or RolledBack"] --> UD["roll back before the vault commit, resume in flight, roll forward after"]
-    DL["download: Planned to Done or Flagged"] --> DLD["resume while unfinished, nothing once done or flagged"]
-    DE["delete: Planned to Done"] --> DED["nothing before MarkedDeleting, roll forward after"]
-    R["relocation: Planned to Done or RolledBack"] --> RD["roll back before Committed, roll forward after"]
-```
 
 ### The upload state machine
 

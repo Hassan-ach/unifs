@@ -8,15 +8,6 @@ It is not the source of truth and does not read vault objects. It never decrypts
 
 Two flavors share one API: a cloud database (`Database::open`, `Database::open_in_memory`) and a local database (`Database::open_local`, `Database::open_in_memory_local`).
 
-```mermaid
-flowchart LR
-    V["validated snapshot and change records<br/>from app"] --> DB["db projection"]
-    T["caller-supplied timestamps"] --> DB
-    DB --> Q["queryable state<br/>nodes, accounts, parts, pending ops"]
-    DB --> TH["ThumbnailAsset<br/>caller persists"]
-    DB --> J["journal rows<br/>recovery"]
-```
-
 ## Position in the workspace
 
 - Depends on [`types`](types.md) for identifiers, records, `VaultOp`, revisions and `ErrorKind`, and on [`support`](support.md) for the `ErrorKindOf` trait. External dependencies: `rusqlite` (bundled SQLite), `rusqlite_migration`, `serde`, `ciborium`, `thiserror`. `proptest` is a dev-dependency only.
@@ -24,34 +15,6 @@ flowchart LR
 - [`vault`](vault.md), [`sync`](sync.md) and [`storage`](storage.md) do not depend on `db`. The projection is fed from `vault` and `sync` output by `app`, not by those crates.
 - `scripts/check-dependency-rules.sh` lists `db` in `ENGINE`: it must not depend on [`provider-gdrive`](provider-gdrive.md) or [`provider-local`](provider-local.md).
 - It exists so that the expensive-to-recompute vault state has one durable, queryable copy with schema enforced by SQLite.
-
-```mermaid
-flowchart LR
-    APP["app"] --> O["open_database<br/>builder/mod.rs"]
-    APP --> A["apply_record<br/>commit.rs"]
-    APP --> P["db_ports<br/>storage adapters"]
-    O --> DB["Database"]
-    A --> DB
-    P --> DB
-    DB --> Q["projection queries<br/>search, stats, reservations"]
-```
-
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    support --> db
-    types --> db
-    db --> app
-    app["app"]
-    db["db"]
-    support["support"]
-    types["types"]
-```
 
 ## Main types and traits
 
@@ -293,14 +256,6 @@ There is one error type, `Error`, with `code()`, `kind()` and `detail()`. `Displ
 | `db.projection.constraint`, `.value_range` | A SQLite constraint fired / a byte count or row count does not fit the integer conversion used for storage or output. | `Integrity` |
 | `db.rebuild.record_sequence`, `db.rebuild.snapshot_invalid` | Snapshot malformed, records from another vault or with a revision gap. | `Integrity` |
 | `db.thumbnail.too_large` | Inline thumbnail above `THUMBNAIL_MAX_BYTES`. | `Integrity` |
-
-```mermaid
-flowchart TD
-    E["db::Error"] --> T["Transient<br/>db.open.failed, db.storage.failed"]
-    E --> I["Integrity<br/>schema, meta, journal, projection, rebuild"]
-    E --> C["Conflict<br/>already_initialized, device_mismatch,<br/>account_exists, rotation_open"]
-    E --> B["Bug<br/>serialization.encode, schema.migration"]
-```
 
 Callers handle errors by `kind`, not by text. `app` wraps the error as `AppError::Database` in `crates/app/src/error.rs`; its recovery-status query returns `false` when no vault is loaded and otherwise propagates the error; operation registration turns a repeated mutation into `app.operation.finished`; the command path maps a poisoned database lock to `app.database.unavailable`. `support`'s retry policy sees `kind` through `ErrorKindOf`, so `Integrity` failures are not retried. The desktop client has no per-code text for `db.*`; it shows the kind hint plus the code. `app.database.unavailable` has an exact sentence.
 

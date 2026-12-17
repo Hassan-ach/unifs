@@ -6,15 +6,6 @@
 
 It is a development and test provider. Normal production wiring uses Google Drive; debug builds may enable `dev-local-provider`.
 
-```mermaid
-flowchart LR
-    API["provider-api traits"] --> PL["provider-local"]
-    PL --> MEM["in-memory accounts and objects"]
-    PL --> FAULT["fault injection: 429, revoked token, duplicates"]
-    PL --> PERSIST["optional dev persistence to a directory"]
-    PROD["provider-gdrive"] -.->|"production implementation"| API
-```
-
 ## Position in the workspace
 
 The crate depends on [`provider-api`](provider-api.md) for the traits, rules, validators and errors; on [`crypto`](crypto.md) for the encrypted container used by the dev object store; on [`types`](types.md) for provider ids, keys and timestamps; on [`support`](support.md) for `Clock` and `Rng`; and on `md-5` and `time` for checksums and formatted timestamps.
@@ -37,27 +28,6 @@ flowchart LR
     PL -->|"dev-dependency"| TK["testkit"]
     PL -->|"dev-dependency"| CLI["ui-cli"]
     DAEMON["daemon"] -->|"through app: dev-local-provider"| APP
-```
-
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    crypto --> provider_local
-    provider_api --> provider_local
-    support --> provider_local
-    types --> provider_local
-    provider_local --> app
-    app["app"]
-    crypto["crypto"]
-    provider_api["provider-api"]
-    provider_local["provider-local"]
-    support["support"]
-    types["types"]
 ```
 
 ## Main types and traits
@@ -87,31 +57,6 @@ flowchart LR
 | `MockFactory::download_opens` | [struct.MockFactory.html#method.download_opens](../api/provider_local/struct.MockFactory.html#method.download_opens) | Every `(object id, range)` passed to a successful `open_download`. |
 
 The provider itself is a private `MockProvider` per account, with private `MockUploadSession` and `MockDownloadBody` values. Tests and the dev composition root use the public surface above; the private types have no rustdoc pages.
-
-```mermaid
-classDiagram
-    class MockFactory {
-      +build_factory()
-      +build_dev_factory()
-      +arm_failure()
-      +insert_folder()
-      +set_quota()
-    }
-    class MockProvider
-    class MockUploadSession
-    class MockDownloadBody
-    class PersistReporter {
-      <<interface>>
-    }
-    class Sleeper {
-      <<interface>>
-    }
-    MockFactory --> MockProvider : authorize
-    MockProvider --> MockUploadSession
-    MockProvider --> MockDownloadBody
-    MockFactory --> PersistReporter
-    MockFactory --> Sleeper
-```
 
 ## How it works
 
@@ -319,14 +264,6 @@ Control methods return `provider.credentials.rejected` for credentials this fact
 
 Persistence failures are not returned as errors. A provider call succeeds even when the state file could not be written; the message is stored in `persist_error()` and passed to the `PersistReporter`.
 
-```mermaid
-flowchart TD
-    E["provider_api::Error only"] --> F["factory constructors<br/>alignment, internal"]
-    E --> O["operations<br/>auth.expired, location, stat, upload,<br/>quota, download, list, cancelled"]
-    E --> C["control methods<br/>credentials.rejected, internal"]
-    E --> P["persistence failures<br/>not errors: persist_error plus reporter"]
-```
-
 ## Configuration and features
 
 The crate has no Cargo features and reads no configuration keys.
@@ -416,15 +353,6 @@ Fixtures under `tests/fixtures`:
 Coverage highlights: `armed_faults.rs` checks arming, one-shot behavior, staged skips and refusal of impossible arms; `fail_after_n.rs` includes a proptest that a failed send stores a prefix that completes the object. `persistence.rs` and `durable_uploads.rs` rebuild the factory and resume; `encrypted_objects.rs` inspects the blobs on disk. `no_log_events.rs` installs a tracing subscriber and asserts that the crate emits no events; `quota_enforcement.rs` checks the pin and the reporting. `external_modify.rs` and `cancel_before_change.rs` check out-of-band changes and cancellation.
 
 Tests use temporary directories and fabricated credentials. Nothing in the suite needs a network or a real account.
-
-```mermaid
-flowchart TD
-    T["cargo nextest run -p provider-local"] --> I["27 integration test files"]
-    T --> U["unit tests<br/>object_store, persist"]
-    I --> H["tests/common helpers<br/>TestClock, TestHost, StepSleeper, DevRng"]
-    I --> F["fixtures<br/>credentials, clock stamps, md5 vectors"]
-    I --> C["coverage: armed faults, fail-after, persistence,<br/>encrypted objects, quota, external modify, cancel"]
-```
 
 ## Gotchas
 

@@ -4,14 +4,6 @@
 
 Integrity verification is the set of checks that a part's stored bytes are the bytes Unifs wrote and that the cloud object still holds them. It uses two hashes with different owners. The app hash is BLAKE3 over the stored bytes, computed by Unifs. The provider checksum is the provider's own checksum, which for Google Drive is MD5. Sizes and provider modification times are checked alongside them.
 
-```mermaid
-flowchart LR
-    BYTES["stored bytes"] --> APP["app hash: BLAKE3 by Unifs"]
-    BYTES --> PROV["provider checksum: MD5 on Drive"]
-    APP --> PART["PartRecord app_hash and NodeRecord app_hash"]
-    PROV --> PARTROW["PartRecord provider_hash"]
-```
-
 ## Why the project uses it
 
 A cloud object can be truncated, replaced, or changed outside Unifs, and a transfer can be corrupted between the app and the provider. The provider checksum is cheap and authoritative about what the provider received, but it only exists when the provider offers one, its algorithm is the provider's choice, and it says nothing about an object the provider did not write. The app hash is independent of the provider and covers exactly the bytes Unifs stored. The two are checked at different points: the provider checksum when an upload finishes and when a download starts, the app hash after the bytes have been read back.

@@ -28,19 +28,6 @@ flowchart LR
     A --> DAEMON["daemon and ipc"]
 ```
 
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    DEPS["workspace dependencies: credstore, crypto, db, media, oauth-kit, protocol, provider-api, provider-gdrive, provider-local, storage, support, sync, types, vault, vfs"] --> app
-    app --> USERS["workspace dependents: daemon, ipc; test harnesses: ui-cli, ui-nsh"]
-
-```
-
 ## Main types and traits
 
 | Name | Rustdoc link | Role |
@@ -65,29 +52,6 @@ flowchart LR
 | `sleep_ms` | [fn.sleep_ms.html](../api/app/fn.sleep_ms.html) | Tokio sleep helper exported for composition roots; used for the local provider authorize delay. |
 
 `CoreState`, `OperationRegistry`, `VaultStore`, `QueryContext`, `RebindSession` and every flow module are crate-private. Their behavior reaches the UI only through commands, queries and `GlobalEvent` values.
-
-```mermaid
-flowchart TD
-    subgraph BUILD["Build"]
-        UA["UnifsApp"]
-        UB["UnifsAppBuilder"]
-        BR["bootstrap_daemon / BootstrapResult"]
-    end
-    subgraph PORTS["Ports"]
-        LF["LocalFiles / ReadHandle / WriteHandle"]
-        BROW["Browser"]
-        VD["VideoFrameDecoder / DecodedVideoFrame"]
-        RNG["AppRng"]
-        SYS["SystemClock, SystemFiles,<br/>SystemBrowser, SystemRng"]
-    end
-    subgraph OUT["Outcomes"]
-        ERR["AppError"]
-        RR["RecoveryReport"]
-        SL["sleep_ms"]
-    end
-    BUILD --> PORTS
-    BUILD --> OUT
-```
 
 ## Module map
 

@@ -4,24 +4,9 @@
 
 Unifs has two configuration layers. The startup layer is `AppConfig`: 20 tuning keys read once from `config.toml` when the process starts. The persisted layer is `types::StorageConfig`: vault metadata stored with the vault itself, holding the vault format version, the default encryption mode and a segment size. The same file also carries an optional Google Drive OAuth client identity and one development-only delay.
 
-```mermaid
-flowchart LR
-    START["process start"] --> APPCONFIG["AppConfig: 20 tuning keys from config.toml"]
-    VAULT["vault metadata"] --> STORAGECONFIG["StorageConfig: format version, encryption default, segment size"]
-    FILE["config.toml"] --> GDRIVE["optional gdrive identity"]
-    FILE --> LOCAL["optional local authorize delay"]
-```
-
 ## Why the project uses it
 
 Tunables such as piece size, retry backoff, sync interval and Argon2 cost must change without a rebuild. Their bounds must be enforced once, not in every engine, and the defaults must be documented in one place. The vault also needs settings that travel with the data rather than with one machine, which is why `StorageConfig` is persisted and `AppConfig` is not. A bad value must not stop the application: the file loader keeps the default for that key, records a warning and starts.
-
-```mermaid
-flowchart LR
-    BAD["bad config value"] --> KEEP["keep the default for that key"]
-    KEEP --> WARN["record a warning"]
-    WARN --> START["start normally"]
-```
 
 ## How it works in Unifs
 
@@ -125,13 +110,6 @@ Every key is optional. The type, default, range and setter live in one table in 
 Units follow the key name: `_ms` values are milliseconds, `_bytes` and `headroom` are bytes, `segment_size` and `piece_size` are bytes, `memory_kib` is KiB, and `max_edge` is pixels. `compaction.max_age` is also milliseconds.
 
 Cross-key rule: `transport.backoff_base <= transport.backoff_cap`.
-
-```mermaid
-flowchart LR
-    TOML["config.toml"] --> FIELDS["FIELDS table: name, type, default, range, setter"]
-    FIELDS --> APPCONFIG["AppConfig with private fields"]
-    APPCONFIG --> ACCESSORS["checked accessors used by the engines"]
-```
 
 ### Sections outside `AppConfig`
 

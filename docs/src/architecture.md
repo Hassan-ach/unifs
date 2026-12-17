@@ -275,19 +275,6 @@ Queries use a separate bounded channel from commands, so a slow read cannot dela
 
 State that changes outside a request is published on one broadcast channel as `GlobalEvent`: sync state, account status, flagged files, recovery status, vault unlocked. The broadcast channel is configured with `set_overflow(true)`; a consumer that falls behind gets `EventStreamOverflowed { skipped }` instead of blocking the producer. `ui-nsh` treats that poll error like any other while connected and shows it as a connection failure.
 
-```mermaid
-flowchart LR
-    APP["app producers<br/>sync task, dispatch, vault flows"]
-    BUS["global broadcast<br/>overflow on"]
-    CLI["ui-cli receiver"]
-    NSH["ui-nsh poll loop"]
-    OVF["lagging consumer:<br/>EventStreamOverflowed"]
-    APP -->|"try_broadcast"| BUS
-    BUS --> CLI
-    BUS --> NSH
-    BUS -.-> OVF
-```
-
 ## Sync
 
 `app::sync_task` wakes every `sync.poll_interval` while a session exists. Each tick prepares a poll under the `CoreState` lock (vault object listing and session snapshot), releases the lock while `sync::plan_poll` decides what to apply and the needed records are downloaded, then re-takes the lock to apply the work. Backup maintenance runs after the lock is released. Conflict handling and rebase live in `sync`; the network calls go through `provider-api`. See [Sync protocol](concepts/sync-protocol.md).

@@ -6,14 +6,6 @@ This is the sign-in flow that turns a Google account into a stored refresh token
 
 The generic parts live in `oauth-kit`: PKCE material, state, the loopback listener, callback parsing and the wait loop. The Google-specific parts live in `provider-gdrive`: URLs, scopes, token exchange and credentials.
 
-```mermaid
-flowchart LR
-    A["app connect"] --> OK["oauth-kit<br/>PKCE, state, listener, callback"]
-    A --> PG["provider-gdrive<br/>URLs, scopes, token exchange, credentials"]
-    OK --> B["browser + loopback"]
-    PG --> G["Google token endpoint"]
-```
-
 ## Why the project uses it
 
 Unifs never sees the account password. It also has no user secret to store beyond a refresh token, and the client secret is not a meaningful secret for an installed app. PKCE is what binds the authorization code to this process, and the `state` value binds the callback to this sign-in attempt.
@@ -21,15 +13,6 @@ Unifs never sees the account password. It also has no user secret to store beyon
 A loopback listener removes copy-and-paste codes. The app owns a temporary local port, the browser redirects to it, and the app reads the code from the request.
 
 Only the refresh token is persisted. Access tokens stay in memory and are refreshed on demand.
-
-```mermaid
-flowchart LR
-    A["authorization request"] --> B["code"]
-    B -->|code_verifier| C["token exchange"]
-    D["state"] -->|matches callback| E["this sign-in attempt"]
-    F["loopback port"] -->|redirect_uri| A
-    F -->|same URI| C
-```
 
 ## How it works in Unifs
 
@@ -230,15 +213,6 @@ The provider must also match the configured factory. A mismatch fails with `app.
 Crate pages: [oauth-kit](../crates/oauth-kit.md), [provider-gdrive](../crates/provider-gdrive.md), [provider-api](../crates/provider-api.md), [credstore](../crates/credstore.md), [app](../crates/app.md).
 
 Rustdoc: [generate_pkce](../api/oauth_kit/fn.generate_pkce.html), [challenge_of](../api/oauth_kit/fn.challenge_of.html), [generate_state](../api/oauth_kit/fn.generate_state.html), [states_match](../api/oauth_kit/fn.states_match.html), [begin_loopback](../api/oauth_kit/fn.begin_loopback.html), [await_callback](../api/oauth_kit/fn.await_callback.html), [default_loopback_port](../api/oauth_kit/fn.default_loopback_port.html), [LoopbackSession](../api/oauth_kit/struct.LoopbackSession.html), [LoopbackPort](../api/oauth_kit/trait.LoopbackPort.html), [SecretValue](../api/oauth_kit/struct.SecretValue.html), [build_redirect_uri](../api/oauth_kit/fn.build_redirect_uri.html), [CONSENT_TIMEOUT_DEFAULT_MS](../api/oauth_kit/constant.CONSENT_TIMEOUT_DEFAULT_MS.html), [CANCEL_POLL_INTERVAL_DEFAULT_MS](../api/oauth_kit/constant.CANCEL_POLL_INTERVAL_DEFAULT_MS.html), [GDriveFactory](../api/provider_gdrive/struct.GDriveFactory.html), [GDriveConfig](../api/provider_gdrive/struct.GDriveConfig.html), [CredentialBlob](../api/provider_gdrive/struct.CredentialBlob.html), [AuthHost](../api/provider_api/trait.AuthHost.html), [CredStore](../api/credstore/trait.CredStore.html), [CredentialSlot](../api/credstore/enum.CredentialSlot.html).
-
-```mermaid
-flowchart TD
-    OK["oauth-kit<br/>PKCE, state, listener, wait"] --> PG["provider-gdrive<br/>factory, token, credentials"]
-    PA["provider-api<br/>traits and values"] --> PG
-    PA --> A["app<br/>connect, credential restore"]
-    A --> C["credstore<br/>slot, keyring"]
-    A --> P["protocol"]
-```
 
 ## Rules and invariants
 

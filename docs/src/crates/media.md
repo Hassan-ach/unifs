@@ -6,45 +6,11 @@
 
 It does not open files, fetch from a provider, decode video frames, store results, or read configuration. `app` supplies the bytes, a frame decoder and the thumbnail edge.
 
-```mermaid
-flowchart LR
-    IN["encoded image bytes or RgbFrame"] --> MEDIA["media"]
-    APP["app supplies bytes,<br/>frame decoder, thumbnail edge"] --> MEDIA
-    MEDIA --> OUT1["MIME type"]
-    MEDIA --> OUT2["dimensions and duration"]
-    MEDIA --> OUT3["JPEG thumbnail"]
-```
-
 ## Position in the workspace
 
 The only workspace dependency is [`types`](types.md), for `MediaMetadata`, `ErrorKind` and `THUMBNAIL_MAX_BYTES`. External dependencies are `image` 0.25 with default features off and `png`, `jpeg`, `gif`, `webp`, `bmp`, `tiff` enabled, plus `infer`, `kamadak-exif` and `thiserror` (`crates/media/Cargo.toml`).
 
 [`app`](app.md) is the only dependent. `crates/app/src/files/upload.rs` reads the first `transport.piece_size` bytes, then calls `detect_mime`, `probe_media` and `render_thumbnail`, and stores the resulting `MediaMetadata` and thumbnail. For video, `app` decodes a frame through the `VideoFrameDecoder` port and renders it with `RgbFrame` and `render_frame_thumbnail` (`crates/app/src/files/mod.rs::video_thumbnail`). [`ui-nsh`](ui-nsh.md) never links `media`; it receives thumbnail bytes in protocol messages.
-
-```mermaid
-flowchart LR
-    APP["app"] --> DM["detect_mime"]
-    APP --> PM["probe_media"]
-    APP --> RT["render_thumbnail"]
-    APP --> RF["render_frame_thumbnail"]
-    APP --> VD["VideoFrameDecoder port"]
-    NSH["ui-nsh"] -.->|"no link"| MEDIA["media"]
-```
-
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    types --> media
-    media --> app
-    app["app"]
-    media["media"]
-    types["types"]
-```
 
 ## Main types and traits
 
@@ -61,44 +27,6 @@ flowchart LR
 | `probe_media` | [`probe_media`](../api/media/fn.probe_media.html) | Validates media bytes and returns a `MediaProbe`. |
 | `render_thumbnail` | [`render_thumbnail`](../api/media/fn.render_thumbnail.html) | Decodes image bytes and encodes a bounded JPEG thumbnail. |
 | `render_frame_thumbnail` | [`render_frame_thumbnail`](../api/media/fn.render_frame_thumbnail.html) | Encodes a bounded JPEG thumbnail from an `RgbFrame`. |
-
-```mermaid
-classDiagram
-    class ThumbnailPolicy {
-      long edge
-      byte budget
-    }
-    class Thumbnail {
-      JPEG bytes
-      width
-      height
-    }
-    class RgbFrame {
-      width
-      height
-      pixels
-    }
-    class MediaProbe {
-      MediaKind
-      MIME type
-      MediaMetadata
-    }
-    class MediaKind {
-      <<enumeration>>
-      Image
-      Video
-    }
-    class Error {
-      code
-      ErrorKind
-      ErrorDetail
-    }
-    ThumbnailPolicy --> Thumbnail : limits
-    RgbFrame --> Thumbnail : render_frame_thumbnail
-    MediaProbe --> MediaKind
-    MediaProbe --> Error : probe failures
-    Thumbnail --> Error
-```
 
 ## How it works
 
@@ -236,15 +164,6 @@ flowchart TD
 `media` has no Cargo features. Its accepted formats come from the `image` features in `crates/media/Cargo.toml` plus the hardcoded list in `crates/media/src/probe.rs::is_supported_image`.
 
 The one configuration key is `thumbnail.max_edge`, a `u32` with default 160 (`crates/support/src/config/mod.rs`). `app` passes it to `ThumbnailPolicy::from_config`, which accepts 1 to 4 096 and always uses the fixed byte budget. The config parser only checks that the value is a `u32` (`crates/app/src/config_file.rs`), so an out-of-range value is accepted at startup, then makes `from_config` fail; upload then skips thumbnails and keeps the probe metadata.
-
-```mermaid
-flowchart LR
-    CFG["thumbnail.max_edge<br/>default 160"] --> FP["ThumbnailPolicy::from_config<br/>accepts 1..4096"]
-    FP --> RT["render_thumbnail and<br/>render_frame_thumbnail"]
-    IMGF["image Cargo features:<br/>png, jpeg, gif, webp, bmp, tiff"] --> LIST["is_supported_image<br/>hardcoded six"]
-    LIST --> PM["probe and render accept"]
-    BUDGET["fixed byte budget 1024..8192"] --> FP
-```
 
 | Constant | Value | Effect |
 | --- | --- | --- |

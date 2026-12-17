@@ -8,30 +8,11 @@ It holds no vault or provider logic. Screens submit `Command` and `Query` values
 
 Targets are Linux and macOS: `main.rs` emits a `compile_error!` elsewhere, and only the Linux and macOS platform crates are declared. Theme tokens live in `crates/ui-nsh/src/ui/theme.json`; `nsh.json` names that file as `"theme"`. The `unifs-ui` binary installs those tokens on the Rust root at startup, and the `App` component registers with `tokens_from(theme::tokens)`, so `theme()` is the Unifs palette rather than nsh-base's default. Styled controls live in `crates/ui-nsh/src/ui/`.
 
-```mermaid
-flowchart LR
-    T["theme.json"] --> B["unifs-ui binary<br/>installs tokens on the Rust root"]
-    B --> A["App: tokens_from(theme::tokens)"]
-    A --> P["theme() is the Unifs palette,<br/>not nsh-base default"]
-    M["main.rs"] --> TGT["Linux and macOS only<br/>compile_error! elsewhere"]
-```
-
 ## Position in the workspace
 
 - Depends on `nsh-core` / `nsh-base` 0.9, the platform crates for Linux and macOS, [`ipc`](ipc.md), [`protocol`](protocol.md), [`types`](types.md), `uuid`, `thiserror`, `tracing`, `tracing-subscriber` and `tokio` (time).
 - Integration tests depend on [`app`](app.md) to stand up an in-process daemon.
 - Nothing depends on `ui-nsh`; it is a workspace binary.
-
-```mermaid
-flowchart LR
-    NSH["nsh-core / nsh-base 0.9"] --> UI["ui-nsh"]
-    PLAT["Linux and macOS platform crates"] --> UI
-    IPC["ipc"] --> UI
-    PROTOCOL["protocol"] --> UI
-    TYPES["types"] --> UI
-    EXT["uuid, thiserror, tracing, tokio time"] --> UI
-    APP["app, integration tests"] --> UI
-```
 
 ## How it works
 
@@ -57,13 +38,6 @@ flowchart TB
 - Inline unit tests cover error mapping, listing refresh rules, event summaries, formatting, operation labels and theme JSON parsing.
 - `crates/ui-nsh/tests/daemon_ipc.rs` connects a `DaemonClient` to an in-process `ipc::Server` backed by `UnifsAppBuilder::in_memory`.
 - Run: `cargo nextest run -p ui-nsh --all-targets`
-
-```mermaid
-flowchart LR
-    T["cargo nextest run -p ui-nsh --all-targets"] --> U["inline unit tests<br/>error mapping, listing refresh rules,<br/>event summaries, formatting, theme JSON"]
-    T --> I["tests/daemon_ipc.rs"]
-    I --> C["DaemonClient"] --> S["in-process ipc::Server"] --> A["UnifsAppBuilder::in_memory"]
-```
 
 ## Related pages
 

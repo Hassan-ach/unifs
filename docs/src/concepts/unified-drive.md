@@ -208,16 +208,6 @@ Crate pages: [types](../crates/types.md), [protocol](../crates/protocol.md), [ap
 
 Rustdoc: [AccountRole](../api/types/enum.AccountRole.html), [AccountStatus](../api/types/enum.AccountStatus.html), [ProviderId](../api/types/enum.ProviderId.html), [AccountRecord](../api/types/struct.AccountRecord.html), [AccountSummary](../api/protocol/struct.AccountSummary.html), [plan_placement](../api/storage/fn.plan_placement.html), [AccountSpace](../api/storage/struct.AccountSpace.html), [AccountCapacity](../api/storage/enum.AccountCapacity.html), [LocationKind](../api/provider_api/enum.LocationKind.html), [UnifsAppBuilder](../api/app/struct.UnifsAppBuilder.html).
 
-```mermaid
-flowchart TD
-    T["types<br/>roles, status, AccountRecord"] --> PR["protocol<br/>command and result DTOs"]
-    PR --> APP["app<br/>connect, remove, master move, backup"]
-    APP --> ST["storage<br/>placement"]
-    APP --> F["single ProviderFactory"]
-    F --> G["provider-gdrive"]
-    F --> L["provider-local"]
-```
-
 ## Rules and invariants
 
 1. A vault has exactly one account with role `master`. The vault state rejects any other count, and the database rejects a second Master row.

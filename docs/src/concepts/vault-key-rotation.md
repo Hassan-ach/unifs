@@ -159,16 +159,6 @@ Clients do not call the resume methods. They are public on `UnifsApp` and covere
 
 Rustdoc: [`RotationJournal`](../api/crypto/struct.RotationJournal.html), [`PasswordChangeJournal`](../api/crypto/struct.PasswordChangeJournal.html), [`RecoveryReplacementJournal`](../api/crypto/struct.RecoveryReplacementJournal.html), [`rotation_guard`](../api/sync/fn.rotation_guard.html), [`RotationPhase`](../api/sync/enum.RotationPhase.html), [`JournalKind`](../api/db/enum.JournalKind.html), [`UnifsApp`](../api/app/struct.UnifsApp.html), [`KeyVersion`](../api/types/struct.KeyVersion.html), [`EnvelopeRevision`](../api/types/struct.EnvelopeRevision.html).
 
-```mermaid
-flowchart TD
-    T["types<br/>RotationStarted/Finished"] --> C["crypto<br/>journal state machines"]
-    C --> A["app<br/>rotate, change, regenerate, resume"]
-    S["sync<br/>rotation guard and phase"] --> A
-    A --> D["db<br/>journal table"]
-    A --> P["protocol<br/>commands and results"]
-    P --> U["ui-nsh<br/>settings dialog"]
-```
-
 ## Rules and invariants
 
 - Rotation, password change and regeneration require an unlocked session. Each one opens the newest envelope with the supplied password before any write.

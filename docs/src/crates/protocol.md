@@ -6,14 +6,6 @@
 
 It is not responsible for executing commands, answering queries, storing anything, or validating domain data. It has no I/O, no runtime-specific types, and no dependency on any engine crate. The encoding it defines is a frozen contract; see [UI and core message bus](../concepts/ui-bus.md) and [Error model](../concepts/error-model.md).
 
-```mermaid
-flowchart LR
-    UI["ui-cli / ui-nsh"] --> P["protocol: message contract"]
-    P --> CORE["app: executes commands, answers queries"]
-    P --> IPC["ipc: frames messages"]
-    P -.->|"defines, does not do"| X["no execution, no storage, no I/O"]
-```
-
 ## Position in the workspace
 
 `protocol` depends on [`types`](types.md) (identifiers, enums such as `ErrorKind`, `NodeStatus`, `EncryptionMode`) plus `serde`, `async-channel`, `async-broadcast`, `zeroize` and `thiserror`.
@@ -34,27 +26,6 @@ flowchart LR
     UI -->|"messages"| IPC
     IPC -->|"messages"| APP
     D["daemon"] -.->|"tests"| P
-```
-
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    types --> protocol
-    protocol --> app
-    protocol --> ipc
-    protocol --> ui_cli
-    protocol --> ui_nsh
-    app["app"]
-    ipc["ipc"]
-    protocol["protocol"]
-    types["types"]
-    ui_cli["ui-cli"]
-    ui_nsh["ui-nsh"]
 ```
 
 ## Main types and traits
@@ -338,16 +309,6 @@ No mocks are needed — the channels are the real implementation. Run:
 
 ```sh
 cargo nextest run -p protocol
-```
-
-```mermaid
-flowchart LR
-    T["14 integration test files"]
-    T --> M["message round-trips: commands, queries, results, events, error DTO, secrets, catalog"]
-    T --> B["bus_endpoints.rs: real channels, errors, single reply, fan-out, overflow"]
-    T --> P["proptest: progress rate, idempotency"]
-    H["common/mod.rs: round_trip, decoded"] --> M
-    F["fixtures: secret, catalog, version"] --> M
 ```
 
 ## Gotchas

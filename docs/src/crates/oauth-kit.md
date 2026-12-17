@@ -39,36 +39,6 @@ Two crates depend on it:
 
 The split keeps network and browser effects behind ports. The wait logic is a pure state machine, so tests drive it with scripted ports and no sockets. See [OAuth and PKCE](../concepts/oauth-pkce.md) and [Ports and injection](../concepts/ports-and-injection.md).
 
-```mermaid
-flowchart LR
-    G["provider-gdrive::consent"] --> PK["generate PKCE + state"]
-    G --> LB["begin_loopback"]
-    G --> URL["build authorization URL"]
-    G --> BR["BrowserLauncher::open"]
-    G --> W["await_callback"]
-    A["app::ports"] --> DB["BrowserLauncher / DefaultBrowserLauncher"]
-    DB -.-> BR
-```
-
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    support --> oauth_kit
-    types --> oauth_kit
-    oauth_kit --> app
-    oauth_kit --> provider_gdrive
-    app["app"]
-    oauth_kit["oauth-kit"]
-    provider_gdrive["provider-gdrive"]
-    support["support"]
-    types["types"]
-```
-
 ## Main types and traits
 
 | Name | Rustdoc | Role |

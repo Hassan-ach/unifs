@@ -48,27 +48,6 @@ flowchart LR
     OS --> SYNC
 ```
 
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    provider_api --> sync
-    support --> sync
-    types --> sync
-    vault --> sync
-    sync --> app
-    app["app"]
-    provider_api["provider-api"]
-    support["support"]
-    sync["sync"]
-    types["types"]
-    vault["vault"]
-```
-
 ## Main types and traits
 
 | Name | Rustdoc link | Role |
@@ -108,41 +87,6 @@ flowchart LR
 | `apply_winner`, `rebuild_projection` | [fn.apply_winner.html](../api/sync/fn.apply_winner.html), [fn.rebuild_projection.html](../api/sync/fn.rebuild_projection.html) | Hand a record or a rebuild request to the port. |
 | `upload_object` | [fn.upload_object.html](../api/sync/fn.upload_object.html) | Single-piece upload of one vault object through a provider. |
 | `Error` | [struct.Error.html](../api/sync/struct.Error.html) | Stable code plus `ErrorKind`. |
-
-```mermaid
-classDiagram
-    class RevisionCandidate
-    class RevisionResolution {
-      Won
-      Lost
-    }
-    class EnvelopeCandidate
-    class EnvelopeResolution {
-      Won
-      Lost
-    }
-    class AppliedLog
-    class PollState
-    class PollInput
-    class PollPlan {
-      actions
-      next_poll_at
-    }
-    class RebasePlan {
-      operations
-      conflicts
-      is_mergeable()
-    }
-    class ProjectionPort {
-      apply_record()
-      rebuild()
-    }
-    RevisionCandidate --> RevisionResolution
-    EnvelopeCandidate --> EnvelopeResolution
-    AppliedLog --> PollState
-    PollState --> PollPlan
-    PollInput --> PollPlan
-```
 
 ## How it works
 
@@ -297,15 +241,6 @@ The catalog is `Error::catalog()` and is pinned by `crates/sync/tests/fixtures/e
 | `sync.projection.apply` | `Transient` | A projection port returned this for a failed apply. |
 | `sync.projection.rebuild` | `Transient` | A projection port returned this for a failed rebuild. |
 
-```mermaid
-flowchart TD
-    E["sync::Error"] --> I["Integrity<br/>name.*, revision.missing, poll.inconsistent,<br/>rebase.name_too_long"]
-    E --> C["Conflict<br/>poll.out_of_order, rotation.*"]
-    E --> B["Bug<br/>commit.empty, rebase.suffix_exhausted"]
-    E --> T["Transient<br/>projection.apply, projection.rebuild"]
-    E --> F["foreign errors keep code and kind<br/>vault, types, support"]
-```
-
 Caller handling:
 
 - `app` wraps the error in `AppError::Sync` and propagates it. `support::retry_decision` reads the same kind: `Transient` may be retried, while `Integrity`, `Conflict` and `Bug` map to `RetryAction::Fail`.
@@ -324,14 +259,6 @@ Cargo features: none. The crate has no `[features]` section. Dev-dependencies en
 | `orphan.safety_window` | `plan_orphan_scan` via `safety_window_ms` | Minimum object age before it may be reported as an orphan. |
 
 Both are defined in `crates/support/src/config/fields.rs` with defaults `60_000` and `86_400_000` milliseconds. All keys are listed in [configuration](../concepts/configuration.md).
-
-```mermaid
-flowchart LR
-    C1["sync.poll_interval<br/>default 60_000"] --> P["PollInput::poll_interval_ms"]
-    P --> N["plan_poll: next_poll_at"]
-    C2["orphan.safety_window<br/>default 86_400_000"] --> O["plan_orphan_scan"]
-    O --> L["candidates vs deferred"]
-```
 
 Tunable constants:
 

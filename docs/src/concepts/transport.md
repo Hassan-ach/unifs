@@ -19,14 +19,6 @@ flowchart TD
 
 A single file can span several accounts, and each provider imposes its own rules: resumable sessions, a fixed piece alignment, a specific status for a full drive, a `Retry-After` header, a daily upload ban. Keeping those rules in one layer keeps placement, the vault and the UI free of HTTP details. The retry decision is a pure function of the error kind, the attempt number and the policy, so it can be tested without a network or a clock.
 
-```mermaid
-flowchart TD
-    A["provider rules"] --> B["one transport layer"]
-    B --> C["placement, vault, UI free of HTTP"]
-    D["error kind, attempt, policy"] --> E["pure retry decision"]
-    E --> F["tested without network or clock"]
-```
-
 ## How it works in Unifs
 
 ### Part, piece, chunk
@@ -163,15 +155,6 @@ Only `QuotaExceeded` consumes a retry-after value; `RateLimited` ignores it. Thi
 | Ports implementation, quota-to-capacity, cancel check | `crates/app/src/storage_adapters/mod.rs` ([app](../crates/app.md)) |
 | Upload and download commands, configured sizes | `crates/app/src/files/upload.rs`, `crates/app/src/files/download.rs` |
 | Defaults and ranges | `crates/support/src/config/mod.rs`, `config.toml.example` ([configuration](configuration.md)) |
-
-```mermaid
-flowchart TD
-    SU["support<br/>RetryPolicy and jitter"] --> ST["storage<br/>upload, download, retry wrapper"]
-    PA["provider-api<br/>error kinds, piece rules"] --> ST
-    PA --> PG["provider-gdrive<br/>session, errors, rate limit, quota"]
-    ST --> AP["app<br/>RetryControl, quota to capacity"]
-    AP --> CM["app commands<br/>upload, download"]
-```
 
 ## Rules and invariants
 

@@ -25,15 +25,6 @@ The code shows the decision; it does not show the reason. Answer in one or two s
 6. Why are there no scheduled integrity checks? A file is verified when it is downloaded, but `crates/app/src/sync_flow.rs` does not scan stored parts.
 7. Why are old recovery copies left in provider storage after a Vault Key rotation? `crates/app/src/vault_rotation/rotate.rs` replaces the lookup list but does not delete the old copy objects.
 
-```mermaid
-flowchart LR
-    W["Why questions"]
-    W --> N["Magic numbers<br/>5 recovery copies, compaction defaults,<br/>4096-byte cap"]
-    W --> D["Design tradeoff<br/>one worker thread"]
-    W --> G["Gaps<br/>no integrity scan,<br/>old recovery copies kept"]
-    W --> T["Dev tooling<br/>persisted local provider state"]
-```
-
 ## Inconsistencies
 
 - `crates/vault/tests/compaction_planning.rs:103` names a test `a_missing_snapshot_triggers_when_records_exist`, but `crates/vault/src/compaction.rs:142` triggers on `snapshots.is_empty() && live_revision.0 > 0`, whether or not records exist.
@@ -70,16 +61,6 @@ flowchart LR
 - `crates/db/src/apply/mod.rs:81-85` compares the journaled revision with the `revision` argument but applies the `op` argument without comparing the journaled operation.
 - `issues/accepted-by-design.md` has stale configuration references: DESIGN-13 cites `config.toml.example:56-58` (the `[gdrive]` keys are at `:56-57`) and DESIGN-16 cites `crates/protocol/src/dto.rs:115` and `crates/app/src/queries/mod.rs:246` (now `:117` and `:243`).
 
-```mermaid
-flowchart LR
-    I["Inconsistencies"]
-    I --> N["Names vs behaviour<br/>test names, version label"]
-    I --> E["Error mapping<br/>flag reasons, error kinds"]
-    I --> R["Revision bookkeeping<br/>local vs remote revision,<br/>envelope header vs name"]
-    I --> M["Missing cleanup<br/>Pending node, old recovery copies,<br/>rotation journal"]
-    I --> S["Schema vs writers<br/>provider_references, encryption_mode,<br/>segment size"]
-```
-
 ## Unconfirmed behavior
 
 - Is the query context meant to stay stale after a non-mutating command? `crates/app/src/dispatch.rs:192,223` refreshes it only after mutations, while unlock commands are excluded from that class (`crates/app/src/ops.rs:278-287`). `QueryContext::session_state` can therefore still report `Locked` after a successful unlock (`crates/app/src/queries/source.rs:163-165`). The same gap applies to an inline `CancelOperation` and to replayed commands, so a query can briefly miss a flag set by a cancellation.
@@ -103,16 +84,6 @@ flowchart LR
 
 - `AccountRecord::display_identifier` is limited to 320 bytes (`crates/types/src/records/account.rs:73-78`), while the SQLite schema checks 1–320 characters (`crates/db/src/schema.rs:12`) and `provider-api::DisplayIdentifier` counts characters (`crates/provider-api/src/validate.rs:68-73`). A non-ASCII label can pass one layer and fail another.
 
-```mermaid
-flowchart LR
-    U["Unconfirmed behavior"]
-    U --> Q["Query snapshot staleness"]
-    U --> P["Polling and clock<br/>overlapping polls, tokio sleep"]
-    U --> A["OAuth, keyring and catalog"]
-    U --> T["Test coverage and features<br/>contract suite, nextest"]
-    U --> F["Field semantics<br/>last_poll, display_identifier"]
-```
-
 ## Unused or unwired code
 
 - `crates/storage/src/journal/mod.rs:66` and the recovery helpers `reconcile_reservations`, `stale_reservations`, `remaining_upload_parts`, `flag_reason_for_error` and `plan_consolidation` have no caller in `crates/app/src`. Is app recovery meant to consume them?
@@ -128,13 +99,3 @@ flowchart LR
 - `crates/protocol/src/progress.rs:50` exposes `ProgressCoalescer::reset`, which has no production caller.
 - `crates/app/src/error.rs:33,57,67` declares `MissingProvider`, `VaultCreateFailed` and `RecoverySetIncomplete`, and no code in `src/` constructs them.
 - `crates/vfs/src/query.rs:10,30` implements `Tree::search` and `Tree::list_children`, which only tests call; production listing and search go through SQLite (`crates/app/src/queries/mod.rs:185`).
-
-```mermaid
-flowchart LR
-    X["Unused or unwired code"]
-    X --> A["app<br/>sync_flow flag, error variants"]
-    X --> S["storage and sync<br/>recovery helpers, envelope race,<br/>ProjectionPort"]
-    X --> C["crypto, media, types<br/>RotationJournal, thumbnail edge,<br/>InternalEncoder"]
-    X --> P["protocol and support<br/>ProgressCoalescer::reset,<br/>AppConfig Serialize"]
-    X --> V["vfs<br/>Tree::search, list_children"]
-```

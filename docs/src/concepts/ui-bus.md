@@ -22,14 +22,6 @@ flowchart LR
 - Work survives a retry. The UI chooses a request id before submitting, and the core treats a repeated id as a replay instead of repeating the side effect.
 - Tests use the same endpoints as production. App tests and `ui-nsh` IPC tests stand up a real `CoreHandle` (in-process or over a Unix socket).
 
-```mermaid
-flowchart LR
-    UI["UI thread"] --> SUBMIT["submit command, get handle"]
-    SUBMIT --> RENDER["keep rendering"]
-    CORE["core worker"] --> EVENT["events on the handle"]
-    EVENT --> UI
-```
-
 ## How it works in Unifs
 
 ### The five channels

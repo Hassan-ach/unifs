@@ -71,13 +71,6 @@ Every later derivation is HKDF-SHA256. A separate purpose label per output preve
 
 The only AEAD is XChaCha20-Poly1305. It uses a 24-byte nonce and appends a 16-byte tag to the ciphertext. The associated data is always the header of the object being sealed: the 67-byte envelope header for an envelope body, the 57-byte container header for every segment, and the 30-byte recovery-copy header for a recovery copy.
 
-```mermaid
-flowchart LR
-    EH["67-byte envelope header"] --> EB["sealed envelope body"]
-    CH["57-byte container header"] --> CS["each sealed segment"]
-    RH["30-byte recovery header"] --> RB["sealed recovery-copy body"]
-```
-
 `seal` and `open` are private to the crate. Callers use `seal_envelope`, `open_envelope`, `seal_recovery_copy`, `open_recovery_copy`, `encrypt_container`, `decrypt_container`, `decrypt_segment`, or the range-read functions.
 
 ### Key Envelope
@@ -115,14 +108,6 @@ The returned revision is authenticated but not compared with the session revisio
 ### Recovery material
 
 `RecoveryKey` holds a 35-byte payload: one version byte, a 32-byte secret, and a two-byte BLAKE3 checksum over the first 33 bytes. Its text form is 56 symbols from the Crockford Base32 alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, with a dash every four symbols, for 69 characters. Parsing ignores case, dashes, and whitespace, maps `O` to `0`, and maps `I` and `L` to `1`.
-
-```mermaid
-flowchart LR
-    P["payload 35 bytes<br/>version 1 + secret 32 + checksum 2"] --> B["Crockford Base32<br/>56 symbols"]
-    B --> T["69 characters<br/>dash every 4 symbols"]
-    T --> N["normalize<br/>case, dashes, whitespace, O/I/L"]
-    N --> V["verify version and BLAKE3 checksum"]
-```
 
 `derive_recovery_lookup` produces the 16-byte `LookupId` that can be published. `derive_recovery_copy_key` produces a separate 32-byte key for a recovery copy. A recovery copy is a `UNFR` object: a 30-byte header with magic, format version, and a 24-byte nonce, then the sealed CBOR key list. The body cap is 4096 bytes.
 
@@ -187,16 +172,6 @@ The crate is used by:
 `types` supplies `AppHash`, `KeyVersion`, `BindingId`, and the id types; [support](../crates/support.md) supplies `AppConfig`, `BoundedU32`, and `Rng`. The full crate surface is documented on the [types crate page](../crates/types.md) and the [crypto crate page](../crates/crypto.md).
 
 Rustdoc entry points: [`derive_envelope_key`](../api/crypto/fn.derive_envelope_key.html), [`derive_file_key`](../api/crypto/fn.derive_file_key.html), [`seal_envelope`](../api/crypto/fn.seal_envelope.html), [`open_envelope`](../api/crypto/fn.open_envelope.html), [`encrypt_container`](../api/crypto/fn.encrypt_container.html), [`read_plaintext_range_stored`](../api/crypto/fn.read_plaintext_range_stored.html), [`EnvelopeKeys`](../api/crypto/struct.EnvelopeKeys.html), [`SecretKey`](../api/crypto/struct.SecretKey.html), and [`Error`](../api/crypto/enum.Error.html).
-
-```mermaid
-flowchart TD
-    T["types<br/>AppHash, KeyVersion, ids"] --> C["crypto"]
-    S["support<br/>AppConfig, Rng"] --> C
-    C --> V["vault<br/>snapshot and record codec"]
-    C --> ST["storage<br/>streaming, hashing"]
-    C --> A["app<br/>envelopes, recovery, per-file keys"]
-    C --> PL["provider-local<br/>header and ranges"]
-```
 
 ## Rules and invariants
 

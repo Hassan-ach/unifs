@@ -30,19 +30,6 @@ flowchart LR
     N["ipc, protocol, vfs, media, ui-cli, ui-nsh"] -.->|"no dependency"| S
 ```
 
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    DEPS["workspace dependencies: types"] --> support
-    support --> USERS["workspace dependents: app, credstore, crypto, db, oauth-kit, provider-api, provider-gdrive, provider-local, storage, sync, testkit, vault"]
-
-```
-
 ## Main types and traits
 
 | Name | Rustdoc link | Role |
@@ -67,48 +54,6 @@ flowchart LR
 | `argon2_bounds` | [fn.argon2_bounds.html](../api/support/fn.argon2_bounds.html) | Returns the fixed Argon2 memory, iteration and parallelism bounds. |
 
 `FixedSeedRng`, `SteppedClock` and `FailingRng` are test helpers behind the `test-util` feature. Rustdoc does not contain a page for them; see `crates/support/src/test_util.rs`.
-
-```mermaid
-classDiagram
-    class Clock {
-        <<trait>>
-        +now()
-    }
-    class Rng {
-        <<trait>>
-        +fill_bytes()
-        +next_u64()
-    }
-    class ErrorKindOf {
-        <<trait>>
-        +kind() ErrorKind
-    }
-    class RetryPolicy {
-        +max_retries
-        +backoff_base
-        +backoff_cap
-    }
-    class RetryAction {
-        Retry
-        Wait
-        Fail
-        UserActionRequired
-    }
-    class AppConfig {
-        +defaults()
-        +getters
-    }
-    class Error {
-        +code()
-        +detail()
-        +context()
-        +stable_kind()
-    }
-    RetryPolicy --> RetryAction : retry_decision
-    AppConfig --> RetryPolicy : From
-    Clock ..> Error : invalid_timestamp
-    Rng ..> Error : entropy_unavailable
-```
 
 ## How it works
 
@@ -258,15 +203,6 @@ Cross-key rule: `transport.backoff_base <= transport.backoff_cap`.
 
 `argon2_bounds` ignores its `&AppConfig` argument and returns the fixed bounds `(19456..=524288, 2..=10, 1..=16)`. These match the table above. There are no other tunable constants in this crate.
 
-```mermaid
-flowchart LR
-    K["19 config keys in FIELDS"] --> V["validated AppConfig"]
-    K --> R["cross-key rule: backoff_base &lt;= backoff_cap"]
-    F["--features test-util"] --> TU["test_util: SteppedClock, FixedSeedRng, FailingRng"]
-    F --> MT["support_micro_features target runs"]
-    D["default build"] --> X["no test_util module"]
-```
-
 ## Testing
 
 - `crates/support/src/unit_tests.rs` covers defaults through `build_config`, backoff growth, `Integrity` never retrying, config error kinds, and deserialization with a hand-written serde deserializer.
@@ -282,15 +218,6 @@ cargo nextest run -p support --features test-util
 ```
 
 Without `--features test-util`, the `support_micro_features` target is skipped because of `required-features` in `crates/support/Cargo.toml`.
-
-```mermaid
-flowchart LR
-    U["src/unit_tests.rs"] --> U1["defaults, backoff growth, Integrity never retries, config kinds, deserialize"]
-    R["tests/config_ranges.rs"] --> R1["valid / below / above per key + zero piece_size"]
-    P["tests/config_proptest.rs"] --> P1["overrides survive, unknown keys ignored, empty build equals defaults"]
-    G["tests/feature_gate.rs"] --> G1["probe crates: no feature, test_util absent, private fields"]
-    M["tests/support_micro_features.rs with test-util"] --> M1["clocks, RNG, retry, merging, argon2, threads, redaction"]
-```
 
 ## Gotchas
 

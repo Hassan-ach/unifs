@@ -27,18 +27,6 @@ flowchart LR
     T -.->|"ENGINE rule: must not depend on"| P["provider-gdrive / provider-local"]
 ```
 
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    types --> USERS["workspace dependents: app, credstore, crypto, db, ipc, media, oauth-kit, protocol, provider-api, provider-local, storage, support, sync, testkit, ui-cli, ui-nsh, vault, vfs"]
-
-```
-
 ## Main types and traits
 
 | Name | Rustdoc link | Role |
@@ -282,15 +270,6 @@ Persisted value bounds:
 - Part `byte_length` must be non-zero.
 - Pending operation `note` is at most 128 bytes.
 
-```mermaid
-flowchart LR
-    C1["DEFAULT_SEGMENT_SIZE_BYTES = 1 MiB"] --> U1["StorageConfig::new_vault_default"]
-    C2["THUMBNAIL_MAX_BYTES = 8192"] --> U2["thumbnail validation and decoding"]
-    C3["ProviderObjectId::MAX_LEN = 256"] --> U3["ProviderObjectId::new / parse_bytes"]
-    C4["ProviderTimestamp::MAX_ORIGINAL_LEN = 64"] --> U4["ProviderTimestamp"]
-    B["persisted bounds: format 1, key version above 0, segment 1..=16 MiB"] --> V["ValidateShape"]
-```
-
 ## Testing
 
 - Unit tests live in `crates/types/src/unit_tests.rs` and cover parsing, ordering, validation codes, redacted `Debug`, snapshot invariants and vault operation impact.
@@ -302,15 +281,6 @@ Run the crate tests with:
 
 ```sh
 cargo nextest run -p types
-```
-
-```mermaid
-flowchart LR
-    U["src/unit_tests.rs"] --> U1["parsing, ordering, validation codes, redacted Debug, snapshot invariants, VaultOp impact"]
-    P["tests/property.rs"] --> P1["UUID and hex round-trips, bad hex lengths"]
-    G["tests/snapshot_golden.rs"] --> G1["CBOR encode/decode + hex fixture"]
-    O["tests/vault_op_golden.rs"] --> O1["each VaultOp CBOR round-trip"]
-    F["UPDATE_GOLDEN=1"] --> G
 ```
 
 ## Gotchas

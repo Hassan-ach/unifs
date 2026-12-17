@@ -25,35 +25,6 @@ The crate depends on [provider-api](provider-api.md) for the `StorageProvider` a
 
 Only [app](app.md) depends on this crate. The app reads `gdrive.client_id` and `gdrive.client_secret` from its configuration file, builds a `GDriveFactory`, and keeps it as `Arc<dyn ProviderFactory>`. The app stores and restores the opaque credential bytes; this crate never sees the credential store, the vault, the database or the bus. `scripts/check-dependency-rules.sh` forbids engine crates from depending on provider implementations, so all calls cross the `provider-api` boundary as trait objects.
 
-```mermaid
-flowchart LR
-    OA["oauth-kit"] --> GD["provider-gdrive"]
-    PA["provider-api"] --> GD
-    SU["support"] --> GD
-    GD --> APP["app: GDriveFactory as Arc dyn ProviderFactory"]
-    APP --> CFG["gdrive.client_id, gdrive.client_secret"]
-    GD -.->|"no access"| X["credential store, vault, database, bus"]
-```
-
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    oauth_kit --> provider_gdrive
-    provider_api --> provider_gdrive
-    support --> provider_gdrive
-    provider_gdrive --> app
-    app["app"]
-    oauth_kit["oauth-kit"]
-    provider_api["provider-api"]
-    provider_gdrive["provider-gdrive"]
-    support["support"]
-```
-
 ## Main types and traits
 
 | Name | Rustdoc | Role |
@@ -353,14 +324,6 @@ Tunable constants that are not configuration fields:
 | `MAX_BODY_BYTES` (private) | 1,048,576 | Cap for JSON and error bodies. |
 | `FIND_PAGE_LIMIT` (private) | 10,000 | Maximum pages walked by `find_by_name`. |
 | `MAX_REFRESH_TOKEN_LEN` (private) | 4,092 | Longest accepted refresh token before CBOR framing. |
-
-```mermaid
-flowchart LR
-    APP["app config.toml"] -->|"client_id, client_secret"| GC["GDriveConfig::new"]
-    DEF["defaults for URLs, folders,<br/>timeouts, redirect path"] --> GC
-    GC --> F["GDriveFactory"]
-    K["constants: alignment 262144,<br/>escalation 3 / 30 min / 1 h,<br/>refresh window 60 s, body cap 1 MiB"] --> F
-```
 
 ## Testing
 

@@ -8,14 +8,6 @@ It holds no domain logic. Every command submits a `protocol::Command` through `C
 
 The package is named `ui-cli`; the binary is `unifs-cli` (`crates/ui-cli/Cargo.toml`).
 
-```mermaid
-flowchart TD
-    CLI["unifs-cli: 30 subcommands"] --> ACCT["account management<br/>Accounts, ConnectAccount, DisconnectAccount, RemoveAccount"]
-    CLI --> VAULT["vault operations<br/>CreateVault, UnlockVault, ChangePassword, recovery keys, rotation"]
-    CLI --> FILES["files and nodes<br/>UploadFiles, DownloadFile, Folder, File, Rename, Move, Delete"]
-    CLI --> MISC["search, settings, operations and completions<br/>Search, Settings, StorageStats, Operations, Completions"]
-```
-
 ## Position in the workspace
 
 `ui-cli` depends on:
@@ -26,16 +18,6 @@ flowchart TD
 - `tokio`, `clap` (with `env`), `clap_complete` and `uuid`.
 
 Dev-dependencies include [`app`](app.md), `provider-api`, `provider-local` and `tracing`; the in-process daemon tests use them. Nothing depends on `ui-cli`; it is a workspace binary.
-
-```mermaid
-flowchart LR
-    IPC["ipc"] --> CLI["ui-cli"]
-    PROTOCOL["protocol"] --> CLI
-    TYPES["types"] --> CLI
-    EXT["tokio, clap, clap_complete, uuid"] --> CLI
-    DEV["app, provider-api, provider-local, tracing<br/>dev-dependencies"] --> CLI
-    CLI -.->|"nothing depends on it"| BIN["workspace binary"]
-```
 
 ## Main types and traits
 
@@ -49,33 +31,6 @@ flowchart LR
 Each command handler lives in its own file under `crates/ui-cli/src/commands/`: `accounts.rs`, `acknowledge_recovery_keys.rs`, `cancel_operation.rs`, `change_password.rs`, `confirm_recovery_keys.rs`, `connect_account.rs`, `create_folder.rs`, `create_vault.rs`, `delete.rs`, `disconnect_account.rs`, `download_file.rs`, `file.rs`, `folder.rs`, `move_cmd.rs`, `operations.rs`, `recovery_status.rs`, `regenerate_recovery_keys.rs`, `remove_account.rs`, `rename.rs`, `resolve.rs`, `rotate_vault_key.rs`, `search.rs`, `session_state.rs`, `set_encryption_default.rs`, `settings.rs`, `storage_stats.rs`, `unlock_vault.rs`, `unlock_with_recovery_key.rs`, `upload_files.rs`.
 
 Shared backend helpers live in `crates/ui-cli/src/backend.rs` (command submission and query wrappers) and `crates/ui-cli/src/completions.rs` (shell completion generation). `backend.rs` defines the waits: 60 seconds for ordinary commands, 320 seconds for `ConnectAccount` and 300 seconds for `CreateVault`; `commands::require_unlocked_vault` checks session state with a 10-second limit before vault commands.
-
-```mermaid
-classDiagram
-    class Cli {
-      socket: Option
-    }
-    class Commands {
-      <<enumeration>>
-      subcommands: 30
-    }
-    class run_cli {
-      +connect()
-      +dispatch()
-    }
-    class backend {
-      +submit_command()
-      +query()
-      +waits: 60 s, 320 s, 300 s
-    }
-    class require_unlocked_vault {
-      +checks session within 10 s
-    }
-    Cli --> Commands
-    run_cli --> Commands
-    run_cli --> backend
-    Commands --> require_unlocked_vault
-```
 
 ## How it works
 
@@ -106,28 +61,12 @@ flowchart TB
 
 No Cargo features. The only global option is `--socket` (env `UNIFS_SOCKET`), defaulting to `ipc::default_socket_path()`. Configuration and data directories belong to the daemon (see [Configuration](../concepts/configuration.md)).
 
-```mermaid
-flowchart LR
-    OPT["--socket / UNIFS_SOCKET"] --> DEFAULT["ipc::default_socket_path when unset"]
-    DEFAULT --> CONN["ipc::Client::connect"]
-    CFG["config.toml"] -.->|"owned by the daemon, not the CLI"| DAEMON["unifsd"]
-```
-
 ## Testing
 
 - `crates/ui-cli/src/commands/tests/` covers command handlers against an in-process daemon core (`harness::build_core_local_for_test`).
 - `crates/ui-cli/src/commands/daemon_ipc_tests.rs` stands up a real `ipc::Server` and drives it through `ipc::Client`, including a connect-account round trip.
 - `crates/ui-cli/src/cli/tests.rs` covers argument parsing.
 - Run: `cargo nextest run -p ui-cli`
-
-```mermaid
-flowchart TD
-    T["cargo nextest run -p ui-cli"] --> H["commands/tests/<br/>handlers against an in-process core"]
-    T --> D["daemon_ipc_tests.rs<br/>real ipc::Server through ipc::Client"]
-    T --> C["cli/tests.rs<br/>argument parsing"]
-    H --> HAR["harness::build_core_local_for_test"]
-    D --> RT["connect-account round trip"]
-```
 
 ## Gotchas
 

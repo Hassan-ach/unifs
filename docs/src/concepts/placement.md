@@ -4,15 +4,6 @@
 
 Placement decides which account stores which bytes of a file. It turns one stored size and a list of accounts with free space into a plan: an ordered list of parts, each a contiguous byte range of the file assigned to one account. A reservation is the second half of the same decision: it records the bytes a running operation has promised to each account so that the next plan sees them as used.
 
-```mermaid
-flowchart LR
-    A["stored size"] --> P["plan_placement"]
-    B["AccountSpace list: capacity, reserved, headroom"] --> P
-    P --> C["ordered parts: index, offset, length, account"]
-    C --> R["aggregate_plan"]
-    R --> S["reservation rows per account"]
-```
-
 ## Why the project uses it
 
 A file can be larger than any single account's remaining space, so it must be split. At the same time, an upload has not consumed provider space when it starts, so two concurrent uploads would otherwise both plan into the same free bytes and the later one would fail at the provider. Placement solves the first problem; reservations solve the second. Placement is pure and deterministic, so it is testable without a provider, a clock or a database.
@@ -45,14 +36,6 @@ Placement takes the stored size and one `AccountSpace` per candidate account ([`
 | `headroom_bytes` | Free space kept out of every plan |
 
 Free space is computed as `capacity - reserved_bytes - headroom_bytes`, saturating at zero ([`available_bytes`](../api/storage/struct.AccountSpace.html#method.available_bytes)). `Known` uses its byte count, `Unlimited` uses `u64::MAX`, and `Unknown` uses zero.
-
-```mermaid
-flowchart LR
-    CAP["capacity: Known, Unlimited, Unknown"] --> AVAIL["available_bytes"]
-    RES["reserved_bytes"] --> AVAIL
-    HEAD["headroom_bytes"] --> AVAIL
-    AVAIL --> SORT["drop inactive, reject duplicates, sort by priority then id"]
-```
 
 `app` builds these values fresh for each upload in `account_spaces`: capacity from the provider's `QuotaState`, reserved bytes from the `reservations` table, headroom from `placement.headroom` (default 100 MiB). It calls `account_info` once per active account.
 

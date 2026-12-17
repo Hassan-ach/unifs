@@ -64,15 +64,6 @@ cargo run -p ui-nsh
 
 The local provider keeps its state in `local-provider/` under the daemon's data directory. It reports a 10 GiB quota and aligns object sizes to 256 KiB. `[local] authorize_delay_ms` delays the fake authorization; it defaults to `3000` and accepts `0` through `3_600_000` (`crates/app/src/config_file.rs`).
 
-```mermaid
-flowchart LR
-    CFG["config.toml"] --> D["unifsd"]
-    FLAGS["--socket, --data-dir,<br/>--ws-listen"] --> D
-    D --> S["IPC socket<br/>Unix socket, optional TCP"]
-    C["unifs-cli<br/>global --socket"] --> S
-    U["unifs-ui<br/>default socket only"] --> S
-```
-
 ## Configuration
 
 Copy `config.toml.example` to the configuration path and edit it. Every key is optional. An unknown key is ignored. A missing key or an invalid value falls back to the documented default, and an invalid value also produces a warning on stderr.
@@ -83,23 +74,6 @@ Copy `config.toml.example` to the configuration path and edit it. Every key is o
 | macOS | `~/Library/Application Support/Unifs/config.toml` |
 
 `XDG_CONFIG_HOME` replaces `~/.config` and `XDG_DATA_HOME` replaces `~/.local/share` on Linux when either is set. The path logic is in `crates/app/src/config_file.rs`. A build with `dev-local-provider` reads the same file; there is no separate development profile or `unifs-dev` directory.
-
-```mermaid
-flowchart LR
-    ENV["XDG_CONFIG_HOME or HOME"]
-    PATH["config.toml path"]
-    LOAD["app::load_config_from"]
-    CFG["AppConfig"]
-    GD["Option&lt;GDriveConfig&gt;"]
-    LOCAL["local.authorize_delay_ms"]
-    WARN["warnings on stderr"]
-
-    ENV --> PATH --> LOAD
-    LOAD --> CFG
-    LOAD --> GD
-    LOAD --> LOCAL
-    LOAD --> WARN
-```
 
 Google Drive credentials are `gdrive.client_id` and `gdrive.client_secret`. They are a desktop OAuth client identity, not a user account. Never commit them. Real Google accounts are connected manually by a developer; automated tests use the local provider.
 
@@ -126,17 +100,6 @@ Secrets are never logged. Do not add logging that prints key material, passwords
 
 When the platform root is unavailable the path falls back to the relative name `unifs`. Each directory holds `unifs.sqlite` (the local projection and journals) and `cache/` (thumbnails). A `dev-local-provider` build adds `local-provider/` to the same directory. See [Data layout](data-layout.md).
 
-```mermaid
-flowchart TB
-    DATA["data directory"]
-    DB["unifs.sqlite<br/>projection, journals, reservations, markers"]
-    CACHE["cache/thumbs<br/>thumbnail files"]
-    LP["local-provider/<br/>dev-local-provider builds only"]
-    DATA --> DB
-    DATA --> CACHE
-    DATA --> LP
-```
-
 ## Test
 
 ```sh
@@ -157,15 +120,6 @@ Some tests need a feature:
 - `ui-nsh` unit tests plus `crates/ui-nsh/tests/daemon_ipc.rs` connect a client to an in-process daemon.
 
 The CI gate is format, clippy and tests per crate group, `cargo deny check` with `cargo audit`, a coverage run and the dependency-rule script (`.github/workflows/ci.yml`). `make ci` runs the format check and the per-crate clippy and test jobs locally; `make check-security` runs deny and audit. The commands are listed in [Testing approach](concepts/testing.md).
-
-```mermaid
-flowchart LR
-    FMT["fmt"] --> CLIP["clippy<br/>per crate group"]
-    CLIP --> TEST["nextest<br/>per crate group"]
-    TEST --> SEC["cargo deny check<br/>+ cargo audit"]
-    SEC --> COV["coverage"]
-    COV --> RULES["check-dependency-rules.sh"]
-```
 
 ## Documentation
 

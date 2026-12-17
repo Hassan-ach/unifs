@@ -225,15 +225,6 @@ Crate pages: [provider-api](../crates/provider-api.md), [provider-gdrive](../cra
 
 Rustdoc: [StorageProvider](../api/provider_api/trait.StorageProvider.html), [ProviderFactory](../api/provider_api/trait.ProviderFactory.html), [AuthHost](../api/provider_api/trait.AuthHost.html), [UploadSession](../api/provider_api/trait.UploadSession.html), [DownloadBody](../api/provider_api/trait.DownloadBody.html), [Capabilities](../api/provider_api/struct.Capabilities.html), [LocationKind](../api/provider_api/enum.LocationKind.html), [QuotaState](../api/provider_api/enum.QuotaState.html), [ObjectInfo](../api/provider_api/struct.ObjectInfo.html), [Credentials](../api/provider_api/struct.Credentials.html), [piece_accepted](../api/provider_api/fn.piece_accepted.html), [download_plan](../api/provider_api/fn.download_plan.html), [quota_vault_fields](../api/provider_api/fn.quota_vault_fields.html), [validate_capabilities](../api/provider_api/fn.validate_capabilities.html), [GDriveFactory](../api/provider_gdrive/struct.GDriveFactory.html), [GDriveConfig](../api/provider_gdrive/struct.GDriveConfig.html), [GDRIVE_PIECE_ALIGNMENT](../api/provider_gdrive/constant.GDRIVE_PIECE_ALIGNMENT.html), [MockFactory](../api/provider_local/struct.MockFactory.html), [build_factory](../api/provider_local/fn.build_factory.html), [build_dev_factory](../api/provider_local/fn.build_dev_factory.html), [run_provider_contract](../api/testkit/fn.run_provider_contract.html).
 
-```mermaid
-flowchart TD
-    TS["types + support"] --> PA["provider-api<br/>traits, values, rules, errors"]
-    PA --> G["provider-gdrive"]
-    PA --> L["provider-local"]
-    PA --> K["testkit<br/>contract suite"]
-    PA --> A["app<br/>factory wiring, state"]
-```
-
 ## Rules and invariants
 
 1. `provider-api` depends only on `types` and `support`. It has no vault, crypto, database, storage or network dependency.

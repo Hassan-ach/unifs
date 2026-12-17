@@ -6,15 +6,6 @@ The Master Vault is the set of encrypted metadata objects that Unifs stores in t
 
 The Master Vault is not the SQLite database. SQLite holds a local projection that is rebuilt from the vault objects.
 
-```mermaid
-flowchart TD
-    VA["Master Vault"] --> V["Vault: envelopes, snapshots, records"]
-    VA --> R["Recovery: recovery copies"]
-    VA -. "not" .-> D["Data: file parts"]
-    VA -. "not" .-> DB["SQLite projection"]
-    V -->|rebuilds| DB
-```
-
 ## Why the project uses it
 
 Unifs has no metadata server. Every device must be able to reconstruct the full metadata state from cloud objects alone, and several devices write to the same storage without a coordinator.
@@ -64,16 +55,6 @@ A **vault revision** is the position of a metadata state in the snapshot-and-rec
 An **envelope revision** counts writes of the Key Envelope. It starts at 1 at creation and rises by one for a password change or a recovery unlock. A Vault Key rotation writes a dual-key envelope and then a single-key envelope, so it raises the envelope revision by two. It is independent of the vault revision.
 
 A **key version** identifies one key in the envelope. Vault objects use the Vault Key version; file objects use the File Key version. New vaults start at version 1.
-
-```mermaid
-flowchart LR
-    subgraph vault_revision["vault revision (snapshots and records)"]
-        V0["0 creation snapshot"] --> V1["1 record"] --> V2["2 record"] --> V3["3 record"]
-    end
-    subgraph envelope_revision["envelope revision (Key Envelope writes)"]
-        E1["1 create"] --> E2["2 password change"] --> E3["3 rotation dual key"] --> E4["4 rotation single key"]
-    end
-```
 
 The two counters move independently: a record advances the vault revision, and an envelope write advances the envelope revision.
 
@@ -255,15 +236,6 @@ Key API items:
 | `compress_vault_object`, `decompress_vault_object` | [fn.compress_vault_object.html](../api/crypto/fn.compress_vault_object.html), [fn.decompress_vault_object.html](../api/crypto/fn.decompress_vault_object.html) |
 
 The key files that make recovery copies and envelopes are described in [key hierarchy](key-hierarchy.md) and [recovery keys](recovery-keys.md). The commit race is described further in [sync protocol](sync-protocol.md).
-
-```mermaid
-flowchart TD
-    T["types<br/>snapshot, record, VaultOp"] --> V["vault<br/>names, payload, state"]
-    C["crypto<br/>container, compression"] --> V
-    V --> A["app<br/>commit, compaction, mirror"]
-    A --> D["db<br/>projection rebuild"]
-    A --> S["sync<br/>revision winner, polling"]
-```
 
 ## Rules and invariants
 

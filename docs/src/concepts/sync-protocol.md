@@ -4,15 +4,6 @@
 
 Unifs writes vault metadata as separate provider objects: snapshots, change records and envelopes. The sync protocol is the rule set that orders those objects into vault revisions, chooses one winner for each revision, applies the contiguous prefix locally, and reconciles local work that was written from the same base as another device's work. Envelope races, compaction and Vault Key rotation use the same protocol.
 
-```mermaid
-flowchart LR
-    OBJ["provider objects: envelopes, snapshots, change records"] --> LIST["listing"]
-    LIST --> WIN["winner per revision"]
-    WIN --> PREFIX["contiguous prefix"]
-    PREFIX --> APPLY["apply to VaultState and projection"]
-    APPLY --> REBASE["rebase local pending work"]
-```
-
 ## Why the project uses it
 
 The provider API offers listing, upload, download and delete. It offers no transaction across objects and no compare-and-swap. Two unlocked devices can both write revision 41 from base 40. The protocol derives one order and one winner from the provider listing alone, so every device converges without a server. The decisions are pure functions inside `sync`, so races are tested without a network.
@@ -41,18 +32,6 @@ sequenceDiagram
 | Recovery copy | 32 lowercase hex characters (recovery location) | Vault create, recovery-key unlock, recovery-set replacement |
 
 Every revision field is decimal, zero-padded to 20 digits. A change-record suffix is four random bytes. [`ChangeRecordName`](../api/vault/struct.ChangeRecordName.html) parses and formats the change-record name; the other names follow the same shape.
-
-```mermaid
-flowchart LR
-    subgraph VAULT["Unifs/Vault"]
-        E["envelope-00000000000000000001"]
-        S["snapshot-00000000000000000040"]
-        C["change-00000000000000000041-1a2b3c4d"]
-    end
-    subgraph RECOVERY["Unifs/Recovery"]
-        R["32 hex lookup"]
-    end
-```
 
 Listing filters by parsing. `VaultStore::change_records`, `envelopes` and `snapshots` skip every object whose name does not parse. One foreign or malformed object does not stop a poll.
 

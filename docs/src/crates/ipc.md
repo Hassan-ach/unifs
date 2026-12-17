@@ -19,16 +19,6 @@ flowchart LR
 - Used by [`daemon`](daemon.md), [`ui-cli`](ui-cli.md) and [`ui-nsh`](ui-nsh.md).
 - Integration tests use [`app`](app.md) to bind a server to a temporary socket.
 
-```mermaid
-flowchart LR
-    PROTOCOL["protocol"] --> IPC["ipc"]
-    TYPES["types"] --> IPC
-    IPC --> DAEMON["daemon"]
-    IPC --> CLI["ui-cli"]
-    IPC --> NSH["ui-nsh"]
-    APP["app, integration tests"] --> IPC
-```
-
 ## How it works
 
 ```mermaid
