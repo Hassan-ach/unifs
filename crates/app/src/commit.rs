@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::sync::Arc;
 
 use crypto::{ContainerHeader, KeyPurpose};
@@ -58,17 +57,28 @@ pub(crate) fn now(state: &CoreState) -> Result<Timestamp, AppError> {
 }
 
 fn write_thumbnails(state: &CoreState, assets: &[db::ThumbnailAsset]) -> Result<(), AppError> {
+    write_thumbnail_assets(&state.settings.cache_dir, state.files.as_ref(), assets)
+}
+
+pub(crate) fn write_thumbnail_assets(
+    cache_dir: &std::path::Path,
+    files: &dyn crate::ports::LocalFiles,
+    assets: &[db::ThumbnailAsset],
+) -> Result<(), AppError> {
     for asset in assets {
-        let path = state.settings.cache_dir.join(&asset.thumb_ref);
+        let path = cache_dir.join(&asset.thumb_ref);
         if let Some(parent) = path.parent() {
-            state.files.ensure_dir(parent)?;
+            files.ensure_dir(parent)?;
         }
-        state.files.write(Path::new(&path), &asset.bytes)?;
+        files.write(std::path::Path::new(&path), &asset.bytes)?;
     }
     Ok(())
 }
 
-fn operation_ids(revision: VaultRevision, count: usize) -> Result<Vec<types::RequestId>, AppError> {
+pub(crate) fn operation_ids(
+    revision: VaultRevision,
+    count: usize,
+) -> Result<Vec<types::RequestId>, AppError> {
     (0..count)
         .map(|index| {
             let index = u32::try_from(index).map_err(|_| AppError::InvalidErrorCode)?;

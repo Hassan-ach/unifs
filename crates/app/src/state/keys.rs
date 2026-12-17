@@ -1,11 +1,86 @@
+use std::sync::Arc;
+
 use credstore::SecretBytes as StoreSecret;
 use crypto::{decode_keys_blob, encode_keys_blob, EnvelopeKeys};
+use support::Clock;
 
 use crate::error::AppError;
 
 use super::{CoreState, PendingKeyJournal};
 
+#[derive(Clone)]
+pub(crate) struct KeyJournal {
+    db: db::Database,
+    clock: Arc<dyn Clock>,
+}
+
+impl KeyJournal {
+    pub(crate) fn new(db: db::Database, clock: Arc<dyn Clock>) -> Self {
+        Self { db, clock }
+    }
+
+    pub(crate) fn database(&self) -> db::Database {
+        self.db.clone()
+    }
+
+    pub(crate) fn persist(
+        &self,
+        operation_id: types::RequestId,
+        kind: db::JournalKind,
+        state: &str,
+        lookup_ids: &[String],
+        previous_lookup_ids: &[String],
+    ) -> Result<(), AppError> {
+        let payload = crate::journal_codec::encode_key_journal_with_previous(
+            state,
+            lookup_ids,
+            previous_lookup_ids,
+        )?;
+        let now = self.clock.now()?;
+        let mut db = self.db.clone();
+        match db.journal_entry(operation_id)? {
+            Some(entry) => {
+                let at =
+                    if now.unix_ms < entry.updated_at.unix_ms { entry.updated_at } else { now };
+                db.update_journal_payload(operation_id, &payload, at)?;
+            }
+            None => db.append_journal(operation_id, kind, &payload, now)?,
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(
+        &self,
+        operation_id: types::RequestId,
+        kind: db::JournalKind,
+        state: &str,
+        lookup_ids: &[String],
+    ) -> Result<(), AppError> {
+        let payload = crate::journal_codec::encode_key_journal(state, lookup_ids)?;
+        let now = self.clock.now()?;
+        let mut db = self.db.clone();
+        let at = match db.journal_entry(operation_id)? {
+            Some(entry) => {
+                let at =
+                    if now.unix_ms < entry.updated_at.unix_ms { entry.updated_at } else { now };
+                db.update_journal_payload(operation_id, &payload, at)?;
+                at
+            }
+            None => {
+                db.append_journal(operation_id, kind, &payload, now)?;
+                now
+            }
+        };
+        db.mark_journal_applied(operation_id, at)?;
+        Ok(())
+    }
+}
+
 impl CoreState {
+    pub(crate) fn key_journal(&self) -> KeyJournal {
+        KeyJournal::new(self.db.clone(), Arc::clone(&self.clock))
+    }
+
     pub(crate) fn save_keys(&mut self, keys: &EnvelopeKeys) -> Result<(), AppError> {
         let blob = encode_keys_blob(keys)?;
         if self.settings.password_at_launch {
@@ -47,21 +122,7 @@ impl CoreState {
         lookup_ids: &[String],
         previous_lookup_ids: &[String],
     ) -> Result<(), AppError> {
-        let payload = crate::journal_codec::encode_key_journal_with_previous(
-            state,
-            lookup_ids,
-            previous_lookup_ids,
-        )?;
-        let now = self.clock.now()?;
-        match self.db.journal_entry(operation_id)? {
-            Some(entry) => {
-                let at =
-                    if now.unix_ms < entry.updated_at.unix_ms { entry.updated_at } else { now };
-                self.db.update_journal_payload(operation_id, &payload, at)?;
-            }
-            None => self.db.append_journal(operation_id, kind, &payload, now)?,
-        }
-        Ok(())
+        self.key_journal().persist(operation_id, kind, state, lookup_ids, previous_lookup_ids)
     }
 
     pub(crate) fn finish_key_journal(
@@ -71,22 +132,7 @@ impl CoreState {
         state: &str,
         lookup_ids: &[String],
     ) -> Result<(), AppError> {
-        let payload = crate::journal_codec::encode_key_journal(state, lookup_ids)?;
-        let now = self.clock.now()?;
-        let at = match self.db.journal_entry(operation_id)? {
-            Some(entry) => {
-                let at =
-                    if now.unix_ms < entry.updated_at.unix_ms { entry.updated_at } else { now };
-                self.db.update_journal_payload(operation_id, &payload, at)?;
-                at
-            }
-            None => {
-                self.db.append_journal(operation_id, kind, &payload, now)?;
-                now
-            }
-        };
-        self.db.mark_journal_applied(operation_id, at)?;
-        Ok(())
+        self.key_journal().finish(operation_id, kind, state, lookup_ids)
     }
 
     pub(crate) fn pending_key_journal(

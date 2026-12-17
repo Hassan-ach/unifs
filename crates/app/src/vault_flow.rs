@@ -6,8 +6,8 @@ use crate::vault_common::emit_recovery;
 use crate::vault_create::{prepare_create_context, prepare_fresh_vault, publish_created};
 use crate::vault_rebind::RebindSession;
 use crate::vault_rebuild::{
-    begin_rebuild, discover_envelope, download_rebuild, prepare_rebuild, publish_rebuilt,
-    RebuildDownload,
+    begin_rebuild, discover_envelope, download_rebuild, prepare_envelope_search, prepare_rebuild,
+    publish_rebuilt, DiscoveredEnvelope, EnvelopeSearch, RebuildDownload,
 };
 use crate::vault_recovery::prepare_recovery_unlock;
 use crypto::EnvelopeKeys;
@@ -62,22 +62,37 @@ pub(crate) struct UnlockStart {
     rebinds: RebindSession,
 }
 
+pub(crate) async fn unlock_prepare(state: &mut CoreState) -> Result<EnvelopeSearch, AppError> {
+    prepare_envelope_search(state).await
+}
+
+pub(crate) async fn unlock_discover(
+    search: EnvelopeSearch,
+    password: &[u8],
+) -> Result<DiscoveredEnvelope, AppError> {
+    discover_envelope(search, password).await
+}
+
 pub(crate) async fn unlock_start(
     state: &mut CoreState,
-    password: &[u8],
+    discovered: DiscoveredEnvelope,
 ) -> Result<UnlockStart, AppError> {
-    let (_, store, keys, envelope_revision) = discover_envelope(state, password).await?;
+    if let Some(session) = state.session.as_ref() {
+        if session.envelope_revision > discovered.revision {
+            return Err(AppError::EnvelopeConflict);
+        }
+    }
     let limits = decode_limits(state);
     let (vault_id, snapshot, snapshot_accounts, rebinds) =
-        begin_rebuild(state, &store, &keys).await?;
+        begin_rebuild(state, &discovered.store, &discovered.keys).await?;
     state.rebuild_in_progress = true;
     Ok(UnlockStart {
-        envelope_revision,
+        envelope_revision: discovered.revision,
         vault_id,
         snapshot,
         snapshot_accounts,
-        store,
-        keys,
+        store: discovered.store,
+        keys: discovered.keys,
         limits,
         rebinds,
     })
@@ -155,7 +170,9 @@ pub(crate) async fn unlock(
     state: &mut CoreState,
     password: &[u8],
 ) -> Result<CommandResult, AppError> {
-    let start = unlock_start(state, password).await?;
+    let search = unlock_prepare(state).await?;
+    let discovered = unlock_discover(search, password).await?;
+    let start = unlock_start(state, discovered).await?;
     let download = unlock_download(&start).await;
     unlock_finish(state, start, download).await
 }
@@ -165,14 +182,27 @@ pub(crate) struct RecoveryUnlockStart {
     set: RecoveryKeySet,
 }
 
+pub(crate) async fn unlock_with_recovery_prepare(
+    state: &mut CoreState,
+    recovery_text: &str,
+) -> Result<crate::vault_recovery::RecoverySearch, AppError> {
+    prepare_recovery_unlock(state, recovery_text).await
+}
+
+pub(crate) async fn unlock_with_recovery_publish(
+    search: crate::vault_recovery::RecoverySearch,
+    new_password: &[u8],
+) -> Result<crate::vault_recovery::RecoveryPublished, AppError> {
+    crate::vault_recovery::publish_recovery_unlock(search, new_password).await
+}
+
 pub(crate) async fn unlock_with_recovery_start(
     state: &mut CoreState,
     request_id: types::RequestId,
-    recovery_text: &str,
-    new_password: &[u8],
+    published: crate::vault_recovery::RecoveryPublished,
 ) -> Result<RecoveryUnlockStart, AppError> {
     let (store, keys, envelope_revision, set) =
-        prepare_recovery_unlock(state, request_id, recovery_text, new_password).await?;
+        crate::vault_recovery::start_recovery_unlock(state, request_id, published).await?;
     let limits = decode_limits(state);
     let (vault_id, snapshot, snapshot_accounts, rebinds) =
         begin_rebuild(state, &store, &keys).await?;
@@ -214,13 +244,38 @@ pub(crate) async fn unlock_with_recovery_finish(
     Ok(result)
 }
 
+pub(crate) async fn change_password_start(
+    state: &mut CoreState,
+    request_id: types::RequestId,
+    current: &[u8],
+    new: &[u8],
+) -> Result<crate::vault_recovery::PasswordChangeStart, AppError> {
+    crate::vault_recovery::change_password_start(state, request_id, current, new).await
+}
+
 pub(crate) async fn change_password(
     state: &mut CoreState,
     request_id: types::RequestId,
     current: &[u8],
     new: &[u8],
 ) -> Result<CommandResult, AppError> {
-    crate::vault_recovery::change_password(state, request_id, current, new).await
+    let start = change_password_start(state, request_id, current, new).await?;
+    let published = change_password_publish(&start).await?;
+    change_password_finish(state, start, published).await
+}
+
+pub(crate) async fn change_password_publish(
+    start: &crate::vault_recovery::PasswordChangeStart,
+) -> Result<crate::vault_recovery::PasswordChangePublished, AppError> {
+    crate::vault_recovery::change_password_publish(start).await
+}
+
+pub(crate) async fn change_password_finish(
+    state: &mut CoreState,
+    start: crate::vault_recovery::PasswordChangeStart,
+    published: crate::vault_recovery::PasswordChangePublished,
+) -> Result<CommandResult, AppError> {
+    crate::vault_recovery::change_password_finish(state, start, published).await
 }
 
 pub(crate) async fn regenerate_recovery(
@@ -248,12 +303,53 @@ pub(crate) async fn confirm_recovery_keys(
     crate::vault_recovery::confirm_recovery_keys(state, request_id).await
 }
 
-pub(crate) async fn rotate(
+pub(crate) async fn rotate_search(
+    state: &mut CoreState,
+) -> Result<crate::vault_rotation::RotationSearch, AppError> {
+    crate::vault_rotation::rotation_search(state).await
+}
+
+pub(crate) async fn rotate_discover(
+    search: crate::vault_rotation::RotationSearch,
+    password: &[u8],
+) -> Result<crate::vault_rotation::RotationDiscovered, AppError> {
+    crate::vault_rotation::rotation_discover(search, password).await
+}
+
+pub(crate) async fn rotate_prepare(
     state: &mut CoreState,
     request_id: types::RequestId,
+    discovered: crate::vault_rotation::RotationDiscovered,
+    resume_state: Option<&str>,
+    resume_lookups: &[String],
+) -> Result<crate::vault_rotation::RotationStart, AppError> {
+    crate::vault_rotation::rotation_prepare(
+        state,
+        request_id,
+        discovered,
+        resume_state,
+        resume_lookups,
+    )
+    .await
+}
+
+pub(crate) async fn rotate_run(
+    start: &crate::vault_rotation::RotationStart,
     password: &[u8],
+) -> Result<crate::vault_rotation::RotationRun, AppError> {
+    crate::vault_rotation::rotation_run(start, password).await
+}
+
+pub(crate) async fn rotate_finish(
+    state: &mut CoreState,
+    start: crate::vault_rotation::RotationStart,
+    run: crate::vault_rotation::RotationRun,
 ) -> Result<CommandResult, AppError> {
-    crate::vault_rotation::rotate_inner(state, request_id, password, None, &[]).await
+    crate::vault_rotation::rotation_finish(state, start, run).await
+}
+
+pub(crate) fn rotate_abort(state: &mut CoreState) {
+    crate::vault_rotation::rotation_abort(state);
 }
 
 pub(crate) async fn rotate_resume(
@@ -264,7 +360,8 @@ pub(crate) async fn rotate_resume(
     let (_, persisted, lookups) = state
         .pending_key_journal(db::JournalKind::VaultKeyRotation)?
         .ok_or(AppError::OperationNotFound)?;
-    if state.session.is_none() {
+    if state.session.is_none() || crate::vault_rotation::rotation_step(Some(persisted.as_str())) > 3
+    {
         unlock(state, password).await?;
     }
     crate::vault_rotation::rotate_inner(

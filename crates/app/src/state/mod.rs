@@ -24,6 +24,7 @@ mod session;
 mod startup;
 
 pub(crate) use credentials::{credential_update_sink, switching_credential_sink};
+pub(crate) use keys::KeyJournal;
 
 pub(crate) struct CoreSettings {
     pub config: AppConfig,
@@ -108,6 +109,9 @@ pub(crate) struct CoreState {
     pub applied: AppliedLog,
     pub sync_paused: bool,
     pub rebuild_in_progress: bool,
+    pub rotation_in_progress: bool,
+    pub master_move_in_progress: bool,
+    pub migration_in_progress: bool,
     pub backup_behind: bool,
     pub backup_due: bool,
     pub compaction_due: bool,
@@ -133,6 +137,13 @@ pub(crate) struct TransferContext {
 }
 
 impl CoreState {
+    pub(crate) fn background_work_in_progress(&self) -> bool {
+        self.rebuild_in_progress
+            || self.rotation_in_progress
+            || self.master_move_in_progress
+            || self.migration_in_progress
+    }
+
     pub(crate) fn transfer_context(&self) -> TransferContext {
         TransferContext {
             db: self.db.clone(),

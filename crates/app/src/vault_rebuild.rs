@@ -12,10 +12,21 @@ use crate::vault_common::{argon2_limits, emit_recovery, emit_sync, emit_unlocked
 use crate::vault_rebind::{store_account_id, PreparedRebind, RebindSession};
 use crate::vault_recovery::count_recovery;
 
-pub(crate) async fn discover_envelope(
+pub(crate) struct EnvelopeSearch {
+    entries: Vec<(AccountId, VaultStore)>,
+    last_error: Option<AppError>,
+    limits: crypto::Argon2Limits,
+}
+
+pub(crate) struct DiscoveredEnvelope {
+    pub(crate) store: VaultStore,
+    pub(crate) keys: EnvelopeKeys,
+    pub(crate) revision: EnvelopeRevision,
+}
+
+pub(crate) async fn prepare_envelope_search(
     state: &mut CoreState,
-    password: &[u8],
-) -> Result<(AccountId, VaultStore, EnvelopeKeys, EnvelopeRevision), AppError> {
+) -> Result<EnvelopeSearch, AppError> {
     let candidates: Vec<AccountId> = if state.vault_id.is_some() {
         vec![state.master_account_id()?]
     } else {
@@ -25,16 +36,25 @@ pub(crate) async fn discover_envelope(
         ids.dedup();
         ids
     };
+    let limits = argon2_limits(state);
+    let mut entries = Vec::new();
     let mut last_error = None;
-    let mut saw_envelope = false;
     for account_id in candidates {
-        let store = match store_for(state, account_id).await {
-            Ok(store) => store,
-            Err(error) => {
-                last_error = Some(error);
-                continue;
-            }
-        };
+        match store_for(state, account_id).await {
+            Ok(store) => entries.push((account_id, store)),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Ok(EnvelopeSearch { entries, last_error, limits })
+}
+
+pub(crate) async fn discover_envelope(
+    search: EnvelopeSearch,
+    password: &[u8],
+) -> Result<DiscoveredEnvelope, AppError> {
+    let EnvelopeSearch { entries, last_error, limits } = search;
+    let mut saw_envelope = false;
+    for (_, store) in &entries {
         let mut envelopes = store.envelopes().await?;
         envelopes.sort_by(|left, right| {
             right
@@ -49,10 +69,14 @@ pub(crate) async fn discover_envelope(
         }
         for selected in envelopes {
             let bytes = store.download(&selected.object).await?;
-            match open_envelope(password, &bytes, &argon2_limits(state)) {
+            match open_envelope(password, &bytes, &limits) {
                 Ok(opened) => {
                     let revision = opened.revision();
-                    return Ok((account_id, store, opened.into_keys(), revision));
+                    return Ok(DiscoveredEnvelope {
+                        store: store.clone(),
+                        keys: opened.into_keys(),
+                        revision,
+                    });
                 }
                 Err(crypto::Error::Aead) => continue,
                 Err(error) => return Err(AppError::Crypto(error)),

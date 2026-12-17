@@ -67,7 +67,7 @@ pub(crate) enum PollWork {
 }
 
 pub(crate) async fn prepare(state: &mut CoreState) -> Result<Option<PollSnapshot>, AppError> {
-    if state.session.is_none() || state.rebuild_in_progress {
+    if state.session.is_none() || state.background_work_in_progress() {
         return Ok(None);
     }
     let store = load_store(state).await?;
@@ -169,7 +169,7 @@ pub(crate) async fn apply(
     snapshot: PollSnapshot,
     work: Vec<PollWork>,
 ) -> Result<(), AppError> {
-    if state.rebuild_in_progress {
+    if state.background_work_in_progress() {
         return Ok(());
     }
     if state.session.as_ref().map(|session| session.state.vault_id()) != Some(snapshot.vault_id) {

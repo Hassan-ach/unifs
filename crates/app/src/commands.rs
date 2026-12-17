@@ -43,8 +43,7 @@ pub(crate) async fn execute(
             accounts::disconnect(&mut guard, *account_id).await
         }
         Command::RemoveAccount { account_id } => {
-            let mut guard = state.lock().await;
-            accounts::remove(&mut guard, request_id, *account_id, cancel.clone()).await
+            accounts::remove_account(state, request_id, *account_id, cancel.clone()).await
         }
         Command::CreateVault { password, encryption_default } => {
             let mut guard = state.lock().await;
@@ -52,38 +51,65 @@ pub(crate) async fn execute(
                 .await
         }
         Command::UnlockVault { password } => {
-            let start = {
+            let search = {
                 let mut guard = state.lock().await;
-                vault_flow::unlock_start(&mut guard, password.expose_secret().as_bytes()).await?
+                vault_flow::unlock_prepare(&mut guard).await?
+            };
+            let discovered =
+                vault_flow::unlock_discover(search, password.expose_secret().as_bytes()).await;
+            let start = match discovered {
+                Ok(discovered) => {
+                    let mut guard = state.lock().await;
+                    vault_flow::unlock_start(&mut guard, discovered).await?
+                }
+                Err(error) => return Err(error),
             };
             let download = vault_flow::unlock_download(&start).await;
             let mut guard = state.lock().await;
             vault_flow::unlock_finish(&mut guard, start, download).await
         }
         Command::UnlockWithRecoveryKey { recovery_key, new_password } => {
-            let start = {
+            let search = {
                 let mut guard = state.lock().await;
-                vault_flow::unlock_with_recovery_start(
-                    &mut guard,
-                    request_id,
-                    recovery_key.expose_secret(),
-                    new_password.expose_secret().as_bytes(),
-                )
-                .await?
+                vault_flow::unlock_with_recovery_prepare(&mut guard, recovery_key.expose_secret())
+                    .await?
+            };
+            let published = vault_flow::unlock_with_recovery_publish(
+                search,
+                new_password.expose_secret().as_bytes(),
+            )
+            .await;
+            let start = match published {
+                Ok(published) => {
+                    let mut guard = state.lock().await;
+                    vault_flow::unlock_with_recovery_start(&mut guard, request_id, published)
+                        .await?
+                }
+                Err(error) => return Err(error),
             };
             let download = vault_flow::unlock_with_recovery_download(&start).await;
             let mut guard = state.lock().await;
             vault_flow::unlock_with_recovery_finish(&mut guard, start, download).await
         }
         Command::ChangePassword { current_password, new_password } => {
+            let start = {
+                let mut guard = state.lock().await;
+                vault_flow::change_password_start(
+                    &mut guard,
+                    request_id,
+                    current_password.expose_secret().as_bytes(),
+                    new_password.expose_secret().as_bytes(),
+                )
+                .await?
+            };
+            let published = vault_flow::change_password_publish(&start).await;
             let mut guard = state.lock().await;
-            vault_flow::change_password(
-                &mut guard,
-                request_id,
-                current_password.expose_secret().as_bytes(),
-                new_password.expose_secret().as_bytes(),
-            )
-            .await
+            match published {
+                Ok(published) => {
+                    vault_flow::change_password_finish(&mut guard, start, published).await
+                }
+                Err(error) => Err(error),
+            }
         }
         Command::RegenerateRecoveryKeys { password } => {
             let mut guard = state.lock().await;
@@ -103,8 +129,27 @@ pub(crate) async fn execute(
             vault_flow::acknowledge_recovery_keys(&mut guard, request_id).await
         }
         Command::RotateVaultKey { password } => {
+            let search = {
+                let mut guard = state.lock().await;
+                vault_flow::rotate_search(&mut guard).await?
+            };
+            let discovered =
+                vault_flow::rotate_discover(search, password.expose_secret().as_bytes()).await?;
+            let start = {
+                let mut guard = state.lock().await;
+                vault_flow::rotate_prepare(&mut guard, request_id, discovered, None, &[]).await?
+            };
+            let run =
+                match vault_flow::rotate_run(&start, password.expose_secret().as_bytes()).await {
+                    Ok(run) => run,
+                    Err(error) => {
+                        let mut guard = state.lock().await;
+                        vault_flow::rotate_abort(&mut guard);
+                        return Err(error);
+                    }
+                };
             let mut guard = state.lock().await;
-            vault_flow::rotate(&mut guard, request_id, password.expose_secret().as_bytes()).await
+            vault_flow::rotate_finish(&mut guard, start, run).await
         }
         Command::UploadFiles { parent_id, paths, encryption } => {
             files::upload_files(
