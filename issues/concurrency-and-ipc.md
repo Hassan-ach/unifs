@@ -4,23 +4,6 @@ Prefix `IPC`. Lock scope, async runtime, protocol, transport and database concur
 
 ---
 
-### IPC-01 · HIGH · partial · E2
-**Global `CoreState` lock is held across entire command execution and sync polls**
-
-- **Where:** `crates/app/src/state/mod.rs`, `crates/app/src/commands.rs`, `crates/app/src/files/upload.rs`, `crates/app/src/files/download.rs`, `crates/app/src/sync_task.rs`, `crates/app/src/dispatch.rs`
-- **Evidence:** command execution used to take `state.lock().await` once and await the whole command inside it, so a multi-GB upload/download held the single tokio `Mutex` for minutes and stalled sync, session-state reads, recovery/rotation entry points and all other commands. The sync task took the same lock for its entire poll, and queries without a `QueryContext` needed it too.
-- **Fix applied (pieces):** `db::Database` is its own lockable piece: it owns an `Arc<Mutex<Connection>>`, derives `Clone` and is `Send + Sync`, so every call site is unchanged and a holder of one handle can work while the `CoreState` lock is held elsewhere (`crates/db/src/database/mod.rs`; proven by `cloned_handles_share_one_connection_across_threads`). `AppRng` is likewise a shared handle with its own internal lock. `CoreState` keeps one lock for the state that is transactionally coupled: vault session, keys, vault ids, accounts, pending/deferred accounts, applied log and sync pause. That group stays together because flows such as vault creation (pending accounts become vault accounts), rotation and master move mutate both sides in one transaction. A grouped `AppState` wrapper that also owned the same handles was implemented and then removed: it duplicated the handles instead of splitting the state, so the pieces live in `CoreState` alone (`crates/app/src/state/mod.rs`).
-- **Fix applied (transfers):** `commands::execute` locks per command instead of once. `UploadFiles` and `DownloadFile` run as three phases: prepare (short lock), transfer (`run_upload`/`run_download` with no lock), finish (short lock). The unlocked phase receives a `TransferContext` built under the prepare lock (database, rng, clock and config clones) instead of `&mut CoreState`, so its type signature cannot reach the rest of the state (`crates/app/src/files/upload.rs`, `crates/app/src/files/download.rs`).
-- **Fix applied (connect):** `ConnectAccount` runs the browser authorization without the lock: `connect_guard` validates and captures the factory, browser and clock, `authorize` waits unlocked, and `connect_finish` re-validates and applies the result under the lock (`crates/app/src/accounts/connect.rs`, `crates/app/src/commands.rs`).
-- **Fix applied (sync path):** the sync poll is three phases too: `prepare` (short lock snapshot), `plan` (remote listings, downloads and record decoding with no lock), and `apply` (short lock). `sync_task` drops the guard between phases (`crates/app/src/sync_flow.rs`, `crates/app/src/sync_task.rs`).
-- **Fix applied (maintenance):** `after_commit` now only marks backup and compaction as due; the maintenance pass after a command (also after sync polls and startup recovery) drains them in prepare/run/apply phases, with the mirror and compaction provider work running unlocked (`crates/app/src/maintenance.rs`, `crates/app/src/backup.rs`, `crates/app/src/compaction.rs`).
-- **Fix applied (rebuild):** the rebuild downloads no longer hold the lock. Unlock and recovery-unlock run `unlock_start` (discover, begin the rebind under the lock), `unlock_download` (snapshot discovery, record downloads, decode and replay with no lock) and `unlock_finish` (rebinds, key save, DB rebuild, session publish under the lock). The sync rebuild pre-downloads in the unlocked plan phase and only applies when the vault id, envelope revision and session revision are unchanged, so a concurrent command discards the stale rebuild instead of being overwritten. `state.rebuild_in_progress` makes the sync task stand down during an unlock rebuild (`crates/app/src/vault_flow.rs`, `vault_rebuild.rs`, `sync_flow.rs`).
-- **Remaining:** vault lifecycle commands still hold the lock for their provider I/O: envelope discovery in `unlock_start`, recovery preparation, vault create, password change, key rotation, and master move/migration.
-- **Review findings accepted:** a compaction pass prepared before a remote key rotation can waste space by re-uploading a stale old-key snapshot (it is never selected); the query context keeps an outer `Mutex` around the shared `Database` for its poisoned-lock contract; a poisoned database mutex fails closed until restart; `DbStoragePorts::save` is no longer one atomic journal read-modify-write. CLI/UI command waits have no deadline by design (a transfer may take arbitrarily long), while query waits keep a timeout.
-- **Confirmed by:** two independent reviewers (performance, daemon/desktop quality).
-
----
-
 ### IPC-05 · MEDIUM · open · E2
 **Browser bridge starves inbound messages while idle**
 
@@ -125,3 +108,41 @@ Prefix `IPC`. Lock scope, async runtime, protocol, transport and database concur
 - **Evidence:** `finish` holds the `std::sync::Mutex<Inner>` while `record_completion` locks the DB and performs an fsync'd insert. Every `operations()`, `running_mutations()` and `cancel()` call blocks during that write.
 - **Fix:** compute the canonical event under the lock, release it, persist, then re-lock to store the terminal event (or serialize persistence through a queue).
 - **Cross-ref:** MEM-11.
+
+---
+
+### IPC-17 · LOW · open · E1
+**A fresh daemon start logs an ERROR because interrupted-operation recovery requires a vault**
+
+- **Where:** `crates/daemon/src/main.rs:68-72`, `crates/app/src/recovery/mod.rs:32-33`
+- **Evidence:** `recover_interrupted` begins with `state.session_state()?`, and the daemon calls it unconditionally, so the first start in a new data directory logs `ERROR unifsd: interrupted-operation recovery failed error=app.vault.locked` even though nothing is wrong.
+- **Verify:** start the daemon against an empty data dir and assert no ERROR is logged.
+- **Fix:** treat "no vault" / locked as a no-op (return an empty report), or only call recovery when a session exists.
+
+---
+
+### IPC-18 · LOW · open · E1
+**The wire `version` field is not validated**
+
+- **Where:** `crates/ipc/src/framing.rs`, `crates/protocol/src/wire.rs:9-20`
+- **Evidence:** a message with `"version": 99` is accepted and answered (`Ping` gets `Pong`). `WIRE_VERSION` exists but is never compared on the inbound path, so an incompatible client is not rejected and its fields are interpreted as version 1.
+- **Verify:** connection test that a mismatched version gets an error instead of a reply.
+- **Fix:** reject envelopes whose version differs from `WIRE_VERSION` with a protocol error.
+
+---
+
+### IPC-19 · LOW · open · E1
+**Oversized frames are closed without the protocol error message**
+
+- **Where:** `crates/ipc/src/connection/mod.rs:11-17`, `crates/ipc/src/connection/client.rs:116-128`
+- **Evidence:** the WebSocket layer is configured with `max_message_size = 1 MiB`, so it rejects a larger frame before the app-level check at `:116` can run. Sending a 1.1 MB text frame closes the connection with no `CoreToUi::Error`, while a malformed JSON frame of allowed size gets `Error(invalid message format)` first. The app-level branch is unreachable.
+- **Fix:** lower the app-level threshold or handle the tungstenite capacity error to send an error before closing.
+
+---
+
+### IPC-20 · LOW · open · E1
+**The CLI drops its IPC connection without a close handshake**
+
+- **Where:** `crates/ui-cli/src/commands/mod.rs` (session dropped at exit), `crates/ipc/src/connection/client.rs`
+- **Evidence:** every CLI invocation leaves a daemon log line `WARN ipc::connection::client: websocket read error ... Connection reset without closing handshake`, because the process exits without sending a Close frame. It is harmless but makes the daemon log noisy and hides real connection errors.
+- **Fix:** close the WebSocket (or the client handle) before exiting.

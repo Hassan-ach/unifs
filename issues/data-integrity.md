@@ -144,3 +144,13 @@ Prefix `DATA`. Correctness, persisted state, corruption, loss and silent failure
 - **Where:** `crates/ui-cli/src/commands/upload_files.rs:55-58`, `crates/ui-cli/src/commands/download_file.rs:52-55`, `crates/ui-cli/src/commands/create_vault.rs:48-51`
 - **Evidence:** the `_ => eprintln!("unexpected command event")` arm falls through to `Ok(())`, so the process exits 0 without the operation being confirmed.
 - **Fix:** return an error for unexpected events or results.
+
+---
+
+### DATA-26 · LOW · open · E2
+**Storage statistics never reflect uploaded data during a session**
+
+- **Where:** `crates/app/src/queries/mod.rs:205-240` (reads `record.used_capacity_bytes`), account records refreshed only on connect
+- **Evidence:** after uploading several MB the daemon still reports `used_capacity_bytes: 0` for every account (also `reserved_bytes: 0` after completion). The value comes from the DB account record captured at connect time, not from the provider or the vault, so it stays stale until the account is reconnected.
+- **Verify:** daemon test that uploads a file and asserts the storage-stats used bytes grow.
+- **Fix:** refresh account capacity from the provider after commits (or compute stored bytes from parts) and surface the freshness.
