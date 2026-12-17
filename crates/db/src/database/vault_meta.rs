@@ -22,19 +22,20 @@ impl Database {
         storage_config: &StorageConfig,
     ) -> Result<(), Error> {
         storage_config.validate_shape().map_err(|_| Error::meta_invalid())?;
-        if let Some(existing) = self.device_id()? {
+        let mut conn = self.lock()?;
+        if let Some(existing) = read_device_id(&conn)? {
             if existing != device_id {
                 return Err(Error::device_mismatch());
             }
         }
-        if self.vault_id()?.is_some() {
+        if read_vault_id(&conn)?.is_some() {
             return Err(Error::already_initialized());
         }
         let config = codec::encode(storage_config)?;
         let pending = codec::encode(&Vec::<PendingVaultOpSummary>::new())?;
         let transaction_id = vault_id.to_string();
         let device = device_id.to_string();
-        let tx = self.conn.transaction()?;
+        let tx = conn.transaction()?;
         put_text(&tx, META_VAULT_ID, &transaction_id)?;
         put_text(&tx, META_DEVICE_ID, &device)?;
         put_text(&tx, META_LOCAL_REVISION, "0")?;
@@ -57,17 +58,18 @@ impl Database {
         sync: Option<&SyncState>,
     ) -> Result<crate::model::RebuildOutcome, Error> {
         storage_config.validate_shape().map_err(|_| Error::meta_invalid())?;
-        if let Some(existing) = self.device_id()? {
+        let mut conn = self.lock()?;
+        if let Some(existing) = read_device_id(&conn)? {
             if existing != device_id {
                 return Err(Error::device_mismatch());
             }
         }
-        if self.vault_id()?.is_some() {
+        if read_vault_id(&conn)?.is_some() {
             return Err(Error::already_initialized());
         }
         let config = codec::encode(storage_config)?;
         let pending = codec::encode(&Vec::<PendingVaultOpSummary>::new())?;
-        let tx = self.conn.transaction()?;
+        let tx = conn.transaction()?;
         put_text(&tx, META_VAULT_ID, &vault_id.to_string())?;
         put_text(&tx, META_DEVICE_ID, &device_id.to_string())?;
         put_text(&tx, META_LOCAL_REVISION, "0")?;
@@ -84,11 +86,13 @@ impl Database {
     }
 
     pub fn vault_id(&self) -> Result<Option<VaultId>, Error> {
-        read_vault_id(&self.conn)
+        let conn = self.lock()?;
+        read_vault_id(&conn)
     }
 
     pub fn bootstrap_vault_id(&self) -> Result<Option<VaultId>, Error> {
-        let Some(value) = meta_text(&self.conn, META_BOOTSTRAP_VAULT_ID)? else {
+        let conn = self.lock()?;
+        let Some(value) = meta_text(&conn, META_BOOTSTRAP_VAULT_ID)? else {
             return Ok(None);
         };
         VaultId::parse_str(&value).map(Some).map_err(|_| Error::meta_invalid())
@@ -99,7 +103,8 @@ impl Database {
         record: &AccountRecord,
         bootstrap_vault_id: VaultId,
     ) -> Result<(), Error> {
-        let tx = self.conn.transaction()?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
         put_text(&tx, META_BOOTSTRAP_VAULT_ID, &bootstrap_vault_id.to_string())?;
         crate::records::insert_account(&tx, record)?;
         tx.commit()?;
@@ -107,11 +112,13 @@ impl Database {
     }
 
     pub fn update_bootstrap_account(&mut self, record: &AccountRecord) -> Result<(), Error> {
-        crate::records::update_account(&self.conn, record)
+        let conn = self.lock()?;
+        crate::records::update_account(&conn, record)
     }
 
     pub fn delete_bootstrap_account(&mut self, account_id: AccountId) -> Result<(), Error> {
-        let tx = self.conn.transaction()?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
         crate::records::delete_account(&tx, account_id)?;
         if crate::records::load_accounts(&tx)?.is_empty() {
             delete_meta(&tx, META_BOOTSTRAP_VAULT_ID)?;
@@ -121,35 +128,43 @@ impl Database {
     }
 
     pub fn clear_bootstrap_vault_id(&mut self) -> Result<(), Error> {
-        delete_meta(&self.conn, META_BOOTSTRAP_VAULT_ID)
+        let conn = self.lock()?;
+        delete_meta(&conn, META_BOOTSTRAP_VAULT_ID)
     }
 
     pub fn set_bootstrap_vault_id(&mut self, vault_id: VaultId) -> Result<(), Error> {
-        put_text(&self.conn, META_BOOTSTRAP_VAULT_ID, &vault_id.to_string())
+        let conn = self.lock()?;
+        put_text(&conn, META_BOOTSTRAP_VAULT_ID, &vault_id.to_string())
     }
 
     pub fn device_id(&self) -> Result<Option<DeviceId>, Error> {
-        read_device_id(&self.conn)
+        let conn = self.lock()?;
+        read_device_id(&conn)
     }
 
     pub fn local_revision(&self) -> Result<VaultRevision, Error> {
-        read_local_revision(&self.conn)
+        let conn = self.lock()?;
+        read_local_revision(&conn)
     }
 
     pub fn storage_config(&self) -> Result<Option<StorageConfig>, Error> {
-        read_storage_config(&self.conn)
+        let conn = self.lock()?;
+        read_storage_config(&conn)
     }
 
     pub fn pending_ops(&self) -> Result<Vec<PendingVaultOpSummary>, Error> {
-        read_pending_ops(&self.conn)
+        let conn = self.lock()?;
+        read_pending_ops(&conn)
     }
 
     pub fn rotation_marker(&self) -> Result<Option<RotationMarker>, Error> {
-        read_rotation_marker(&self.conn)
+        let conn = self.lock()?;
+        read_rotation_marker(&conn)
     }
 
     pub fn recovery_lookups(&self) -> Result<Vec<String>, Error> {
-        match meta_text(&self.conn, META_RECOVERY_LOOKUPS)? {
+        let conn = self.lock()?;
+        match meta_text(&conn, META_RECOVERY_LOOKUPS)? {
             Some(value) if !value.is_empty() => {
                 Ok(value.split(',').map(ToOwned::to_owned).collect())
             }
@@ -158,7 +173,8 @@ impl Database {
     }
 
     pub fn set_recovery_lookups(&mut self, values: &[String]) -> Result<(), Error> {
-        put_text(&self.conn, META_RECOVERY_LOOKUPS, &values.join(","))
+        let conn = self.lock()?;
+        put_text(&conn, META_RECOVERY_LOOKUPS, &values.join(","))
     }
 
     pub fn set_recovery_acknowledged(
@@ -166,7 +182,8 @@ impl Database {
         vault_id: types::VaultId,
         acknowledged: bool,
     ) -> Result<(), Error> {
-        self.conn.execute(
+        let conn = self.lock()?;
+        conn.execute(
             "INSERT INTO recovery_ack (vault_id, acknowledged) VALUES (?1, ?2)
              ON CONFLICT(vault_id) DO UPDATE SET acknowledged = excluded.acknowledged",
             rusqlite::params![
@@ -178,8 +195,9 @@ impl Database {
     }
 
     pub fn recovery_acknowledged(&self, vault_id: types::VaultId) -> Result<bool, Error> {
+        let conn = self.lock()?;
         let mut statement =
-            self.conn.prepare("SELECT acknowledged FROM recovery_ack WHERE vault_id = ?1")?;
+            conn.prepare("SELECT acknowledged FROM recovery_ack WHERE vault_id = ?1")?;
         let mut rows = statement.query(rusqlite::params![vault_id.wire_bytes().as_slice()])?;
         match rows.next()? {
             Some(row) => Ok(row.get::<_, i64>(0)? == 1),

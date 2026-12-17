@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crypto::{ContainerHeader, KeyPurpose};
 use sync::{prepare_change_record, rebase, resolve_revision_race, RevisionResolution};
@@ -150,9 +150,10 @@ fn mark_vault_commit_in_flight(
     };
     let at = now(state)?;
     {
-        let db_holder = Mutex::new(&mut state.db);
-        let storage =
-            crate::storage_adapters::DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+        let storage = crate::storage_adapters::DbStoragePorts::new(
+            state.db.clone(),
+            Arc::clone(&state.clock),
+        );
         storage::begin_vault_commit(journal, record_name.to_owned(), &storage, at)?;
     }
     Ok(())

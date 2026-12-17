@@ -11,11 +11,10 @@ fn file() -> FileId {
 
 #[test]
 fn database_journal_store_round_trips_and_marks_terminal_records() {
-    let mut database = Database::open_in_memory().unwrap();
+    let database = Database::open_in_memory().unwrap();
     let clock: Arc<dyn Clock> = Arc::new(testkit::build_manual_clock(1_700_000_000_000).unwrap());
     {
-        let holder = Mutex::new(&mut database);
-        let ports = DbStoragePorts::new(&holder, clock);
+        let ports = DbStoragePorts::new(database.clone(), clock);
         let journal =
             DeleteJournal::start(operation(), file(), Vec::new(), types::Timestamp { unix_ms: 1 });
         let record = JournalRecord::Delete(journal);

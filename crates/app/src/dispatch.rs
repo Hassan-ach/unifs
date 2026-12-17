@@ -248,10 +248,8 @@ async fn execute(
     events: &RequestEventSender,
     cancel: &provider_api::CancelFlag,
 ) -> RequestEvent {
-    let mut guard = state.lock().await;
-    let vault_id = guard.context_vault_id();
-    let result = commands::execute(&mut guard, request_id, command, events, cancel).await;
-    drop(guard);
+    let vault_id = { state.lock().await.context_vault_id() };
+    let result = commands::execute(state, request_id, command, events, cancel).await;
     match result {
         Ok(result) => RequestEvent::Completed(result),
         Err(error) => RequestEvent::Failed(error.to_dto(Some(request_id), vault_id)),

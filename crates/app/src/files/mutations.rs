@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use protocol::CommandResult;
 use provider_api::{CancelFlag, StorageProvider};
@@ -139,8 +139,7 @@ pub(crate) async fn delete(
             retry_policy: RetryPolicy::from(&state.config),
         };
         let delete_result = {
-            let db_holder = Mutex::new(&mut state.db);
-            let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+            let storage = DbStoragePorts::new(state.db.clone(), Arc::clone(&state.clock));
             let ports = DeletePorts {
                 journal: &storage,
                 clock: state.clock.as_ref(),
@@ -159,8 +158,7 @@ pub(crate) async fn delete(
     commit_ops(state, remove).await?;
     crate::commit::after_commit(state).await;
     for mut journal in finished_journals {
-        let db_holder = Mutex::new(&mut state.db);
-        let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+        let storage = DbStoragePorts::new(state.db.clone(), Arc::clone(&state.clock));
         let at = state.clock.now()?;
         storage::finish_delete(&mut journal, &storage, at)?;
     }

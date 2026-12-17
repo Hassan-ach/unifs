@@ -75,7 +75,7 @@ pub(crate) trait QuerySource {
 
     fn recovery_present(&self) -> u8;
 
-    fn recovery_acknowledged(&self) -> bool;
+    fn recovery_acknowledged(&self) -> Result<bool, AppError>;
 
     fn password_at_launch(&self) -> bool;
 
@@ -102,17 +102,11 @@ impl QuerySource for CoreState {
         self.recovery_present
     }
 
-    fn recovery_acknowledged(&self) -> bool {
+    fn recovery_acknowledged(&self) -> Result<bool, AppError> {
         let Some(vault_id) = self.context_vault_id() else {
-            return false;
+            return Ok(false);
         };
-        match self.db.recovery_acknowledged(vault_id) {
-            Ok(acknowledged) => acknowledged,
-            Err(error) => {
-                tracing::warn!(error = %error, "recovery acknowledgement could not be read");
-                false
-            }
-        }
+        self.db.recovery_acknowledged(vault_id).map_err(AppError::from)
     }
 
     fn password_at_launch(&self) -> bool {
@@ -150,17 +144,11 @@ impl QuerySource for QueryContext {
         self.recovery_present.load(Ordering::Relaxed)
     }
 
-    fn recovery_acknowledged(&self) -> bool {
+    fn recovery_acknowledged(&self) -> Result<bool, AppError> {
         let Some(vault_id) = self.vault_id() else {
-            return false;
+            return Ok(false);
         };
-        match self.with_db(|db| db.recovery_acknowledged(vault_id).map_err(AppError::from)) {
-            Ok(acknowledged) => acknowledged,
-            Err(error) => {
-                tracing::warn!(error = %error, "recovery acknowledgement could not be read");
-                false
-            }
-        }
+        self.with_db(|db| db.recovery_acknowledged(vault_id).map_err(AppError::from))
     }
 
     fn password_at_launch(&self) -> bool {

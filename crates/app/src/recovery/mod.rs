@@ -79,8 +79,8 @@ pub(crate) async fn recover_interrupted(state: &mut CoreState) -> Result<Recover
                         let mut finished = journal.clone();
                         let at = state.clock.now()?;
                         {
-                            let db_holder = std::sync::Mutex::new(&mut state.db);
-                            let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+                            let storage =
+                                DbStoragePorts::new(state.db.clone(), Arc::clone(&state.clock));
                             storage::finish_upload(&mut finished, &storage, &storage, at)?;
                         }
                     }

@@ -54,7 +54,7 @@ pub(crate) async fn remove_secondary(
             runtime.provider.as_ref().map(|provider| (*id, Arc::clone(provider)))
         })
         .collect();
-    let spaces = account_spaces(state, &provider_list).await?;
+    let spaces = account_spaces(&state.db, &state.config, &provider_list).await?;
     let migration_parts: Vec<MigrationPart> = parts
         .iter()
         .map(|part| MigrationPart {
@@ -87,8 +87,7 @@ pub(crate) async fn remove_secondary(
     let mut copied = Vec::new();
     let result: Result<(), AppError> = async {
         {
-            let db_holder = std::sync::Mutex::new(&mut state.db);
-            let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+            let storage = DbStoragePorts::new(state.db.clone(), Arc::clone(&state.clock));
             storage.save(&storage::JournalRecord::Relocation(journal.clone()))?;
             for (destination, bytes) in &reservations {
                 storage.set(&Reservation {
@@ -234,8 +233,7 @@ pub(crate) async fn remove_secondary(
         let mut rolled = journal.clone();
         let _ = rolled.apply(RelocationEvent::Rollback, at);
         {
-            let db_holder = std::sync::Mutex::new(&mut state.db);
-            let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+            let storage = DbStoragePorts::new(state.db.clone(), Arc::clone(&state.clock));
             for destination in reservations.keys() {
                 let _ = storage::ReservationStore::release(&storage, &operation, destination);
             }
@@ -264,8 +262,7 @@ pub(crate) async fn remove_secondary(
     let _ = verified.apply(RelocationEvent::Copied, at);
     let _ = verified.apply(RelocationEvent::Verified, at);
     {
-        let db_holder = std::sync::Mutex::new(&mut state.db);
-        let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+        let storage = DbStoragePorts::new(state.db.clone(), Arc::clone(&state.clock));
         storage.save(&storage::JournalRecord::Relocation(verified.clone()))?;
     }
     commit_ops(state, operations).await?;
@@ -273,8 +270,7 @@ pub(crate) async fn remove_secondary(
     let mut committed = verified;
     let _ = committed.apply(RelocationEvent::Committed, at);
     {
-        let db_holder = std::sync::Mutex::new(&mut state.db);
-        let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+        let storage = DbStoragePorts::new(state.db.clone(), Arc::clone(&state.clock));
         storage.save(&storage::JournalRecord::Relocation(committed.clone()))?;
     }
     for part in &parts {
@@ -286,8 +282,7 @@ pub(crate) async fn remove_secondary(
     }
     let at = now(state)?;
     {
-        let db_holder = std::sync::Mutex::new(&mut state.db);
-        let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+        let storage = DbStoragePorts::new(state.db.clone(), Arc::clone(&state.clock));
         for destination in reservations.keys() {
             let _ = storage::ReservationStore::release(&storage, &operation, destination);
         }

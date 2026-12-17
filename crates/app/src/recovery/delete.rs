@@ -26,8 +26,7 @@ pub(super) async fn resume_delete(
     let commit = CapturedCommit::default();
     let retry = CancelRetry { cancel: CancelFlag::new() };
     let outcome = {
-        let db_holder = std::sync::Mutex::new(&mut state.db);
-        let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+        let storage = DbStoragePorts::new(state.db.clone(), Arc::clone(&state.clock));
         let ports = storage::DeletePorts {
             journal: &storage,
             clock: state.clock.as_ref(),
@@ -51,8 +50,7 @@ pub(super) async fn resume_delete(
     }
     let at = state.clock.now()?;
     {
-        let db_holder = std::sync::Mutex::new(&mut state.db);
-        let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
+        let storage = DbStoragePorts::new(state.db.clone(), Arc::clone(&state.clock));
         storage::finish_delete(&mut outcome.journal, &storage, at)?;
     }
     Ok(())

@@ -114,5 +114,24 @@ pub(crate) struct CoreState {
 
 pub(crate) type PendingKeyJournal = (types::RequestId, String, Vec<String>, Vec<String>);
 
+#[derive(Clone)]
+pub(crate) struct TransferContext {
+    pub db: Database,
+    pub rng: AppRng,
+    pub clock: Arc<dyn Clock>,
+    pub config: AppConfig,
+}
+
+impl CoreState {
+    pub(crate) fn transfer_context(&self) -> TransferContext {
+        TransferContext {
+            db: self.db.clone(),
+            rng: self.rng.clone(),
+            clock: Arc::clone(&self.clock),
+            config: self.config.clone(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
