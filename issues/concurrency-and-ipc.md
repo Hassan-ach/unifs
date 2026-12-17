@@ -9,33 +9,12 @@ Prefix `IPC`. Lock scope, async runtime, protocol, transport and database concur
 
 - **Where:** `crates/app/src/state/mod.rs`, `crates/app/src/commands.rs`, `crates/app/src/files/upload.rs`, `crates/app/src/files/download.rs`, `crates/app/src/sync_task.rs`, `crates/app/src/dispatch.rs`
 - **Evidence:** command execution used to take `state.lock().await` once and await the whole command inside it, so a multi-GB upload/download held the single tokio `Mutex` for minutes and stalled sync, session-state reads, recovery/rotation entry points and all other commands. The sync task took the same lock for its entire poll, and queries without a `QueryContext` needed it too.
-- **Fix applied (database piece):** `db::Database` is now its own lockable piece. It owns an `Arc<Mutex<Connection>>`, derives `Clone` and is `Send + Sync`; every method takes the piece lock internally, so existing call sites are unchanged and a holder of one handle can work while the `CoreState` lock is held elsewhere (`crates/db/src/database/mod.rs`). Proven by `cloned_handles_share_one_connection_across_threads` in `crates/db/src/unit_tests.rs`.
-- **Fix applied (pieces):** `db::Database` is a self-locking `Clone` handle (own `Mutex<Connection>`), and `AppRng` is a shared handle with its own internal lock. `CoreState` keeps one lock for the state that is transactionally coupled: vault session, keys, vault ids, accounts, pending/deferred accounts, applied log and sync pause. That group stays together because flows such as vault creation (pending accounts become vault accounts), rotation and master move mutate both sides in one transaction. A grouped `AppState` wrapper that also owned the same handles was implemented and then removed: it duplicated the handles instead of splitting the state, so the pieces live in `CoreState` alone (`crates/app/src/state/mod.rs`).
+- **Fix applied (pieces):** `db::Database` is its own lockable piece: it owns an `Arc<Mutex<Connection>>`, derives `Clone` and is `Send + Sync`, so every call site is unchanged and a holder of one handle can work while the `CoreState` lock is held elsewhere (`crates/db/src/database/mod.rs`; proven by `cloned_handles_share_one_connection_across_threads`). `AppRng` is likewise a shared handle with its own internal lock. `CoreState` keeps one lock for the state that is transactionally coupled: vault session, keys, vault ids, accounts, pending/deferred accounts, applied log and sync pause. That group stays together because flows such as vault creation (pending accounts become vault accounts), rotation and master move mutate both sides in one transaction. A grouped `AppState` wrapper that also owned the same handles was implemented and then removed: it duplicated the handles instead of splitting the state, so the pieces live in `CoreState` alone (`crates/app/src/state/mod.rs`).
 - **Fix applied (transfers):** `commands::execute` locks per command instead of once. `UploadFiles` and `DownloadFile` run as three phases: prepare (short lock), transfer (`run_upload`/`run_download` with no lock), finish (short lock). The unlocked phase receives a `TransferContext` built under the prepare lock (database, rng, clock and config clones) instead of `&mut CoreState`, so its type signature cannot reach the rest of the state (`crates/app/src/files/upload.rs`, `crates/app/src/files/download.rs`).
+- **Fix applied (connect):** `ConnectAccount` runs the browser authorization without the lock: `connect_guard` validates and captures the factory, browser and clock, `authorize` waits unlocked, and `connect_finish` re-validates and applies the result under the lock (`crates/app/src/accounts/connect.rs`, `crates/app/src/commands.rs`).
 - **Fix applied (sync path):** the sync poll is three phases too: `prepare` (short lock snapshot), `plan` (remote listings, downloads and record decoding with no lock), and `apply` (short lock). `sync_task` drops the guard between phases (`crates/app/src/sync_flow.rs`, `crates/app/src/sync_task.rs`).
-- **Remaining:** commands that do long provider work inside the mutable group still hold it for that work: account connect while waiting for browser authorization, rebuild-from-cloud, and the backup/compaction work in `after_commit`. Moving those out needs the same prepare/commit treatment per flow.
+- **Remaining:** commands that do long provider work inside the mutable group still hold it for that work: rebuild-from-cloud, and the backup/compaction work in `after_commit`. Moving those out needs the same prepare/commit treatment per flow.
 - **Confirmed by:** two independent reviewers (performance, daemon/desktop quality).
-
----
-
-### IPC-02 · HIGH · open · E2
-**CLI upload/download time out after 30 s while the daemon keeps working**
-
-- **Where:** `crates/ui-cli/src/commands/upload_files.rs:29`, `crates/ui-cli/src/commands/download_file.rs:16` (`DEFAULT_COMMAND_TIMEOUT` is 60 s and has the same problem)
-- **Evidence:** `wait_for_command_terminal(&handle, Duration::from_secs(30))` is used for real file transfers. Any non-trivial transfer exceeds it; the CLI prints a timeout error and exits 1 while the daemon completes the operation (the daemon ignores client disappearance: `events.send(...)` failures are discarded at `crates/app/src/files/upload.rs:68` and `crates/app/src/dispatch.rs:139-156`).
-- **Verify:** run a transfer that takes longer than 30 s against the dev provider with a delay; observe CLI failure and daemon completion.
-- **Fix:** no timeout (or a very large one) for transfer commands, or a cancellable wait (`CancelOperation`) that reports "still running" instead of failure.
-
----
-
-### IPC-03 · HIGH · open · E2
-**Desktop UI: 120 s deadline plus 10 ms busy-poll on a single serialized IPC connection**
-
-- **Where:** `crates/ui-nsh/src/services/protocol_ui/ipc.rs:8-39`, `crates/ipc/src/connection/client.rs:270-301`
-- **Evidence:** `await_terminal_command`/`await_query_reply` poll `try_next_event`/`try_receive` every 10 ms and give up after 120 s. The UI shares one `DaemonClient` connection, and the server handles one inbound message at a time per connection (it awaits the command's terminal event inside `dispatch`). While an upload runs, every query (folder listing, session state, operations) is queued behind it and usually hits the 120 s deadline; uploads longer than 2 minutes also fail in the UI even though they continue in the daemon.
-- **Verify:** manual or UI test: start an upload longer than 2 minutes, request a folder listing, observe "Timed out waiting for the daemon to finish this action."
-- **Fix:** await the async receivers (`event_receiver().recv().await`, `reply_receiver().recv().await`) with `tokio::time::timeout`; separate long-running command traffic from query traffic (second connection or concurrent server dispatch); make the timeout per command kind or cancellable.
-- **Confirmed by:** two independent reviewers (daemon/desktop quality, performance).
 
 ---
 

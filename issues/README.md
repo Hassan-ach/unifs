@@ -53,8 +53,8 @@ Counts are unique remaining findings in the seven category files (a finding cros
 | Severity | Open | Partial |
 |---|---|---|
 | CRITICAL | 0 | 0 |
-| HIGH | 12 | 1 |
+| HIGH | 10 | 1 |
 | MEDIUM | 38 | 0 |
 | LOW | 41 | 0 |
 
-No CRITICAL finding remains. The one partial is `IPC-01` (lock scope). Recommended order: finish `IPC-01` for the remaining long commands, then `IPC-02`/`IPC-03`, then the memory/perf cluster (`PERF-01`, `PERF-02`, `PERF-03`, `MEM-02`), then the documentation pass (`DOC-*`). `SEC-02` is deprioritized by the owner until the browser client ships.
+No CRITICAL finding remains. The one partial is `IPC-01` (lock scope). Recommended order: finish `IPC-01` for the remaining long commands, then the memory/perf cluster (`PERF-01`, `PERF-02`, `PERF-03`, `MEM-02`), then the documentation pass (`DOC-*`). `SEC-02` is deprioritized by the owner until the browser client ships.
