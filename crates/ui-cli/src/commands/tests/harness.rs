@@ -14,6 +14,8 @@ use provider_local::{build_dev_factory_with_reporter, PersistReporter, Sleeper};
 use types::{ProviderId, RequestId};
 use uuid::Uuid;
 
+use crate::backend;
+
 const LOCAL_ALIGNMENT: u64 = 262_144;
 const LOCAL_TOTAL_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 const LOCAL_AUTHORIZE_DELAY_MS: u64 = 0;
@@ -127,17 +129,19 @@ async fn spawn_ipc_server(
 pub(crate) fn wait_for_query_result(
     handle: &QueryHandle,
     timeout: Duration,
-) -> Option<QueryResult> {
+) -> Result<QueryResult, backend::QueryFailure> {
     let start = std::time::Instant::now();
     while start.elapsed() < timeout {
         match handle.try_receive() {
-            Ok(Some(QueryReply::Ok(result))) => return Some(result),
-            Ok(Some(QueryReply::Failed(_))) => return None,
+            Ok(Some(QueryReply::Ok(result))) => return Ok(result),
+            Ok(Some(QueryReply::Failed(error))) => {
+                return Err(backend::QueryFailure::Failed(Box::new(error)));
+            }
             Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-            Err(_) => return None,
+            Err(_) => return Err(backend::QueryFailure::Closed),
         }
     }
-    None
+    Err(backend::QueryFailure::Timeout)
 }
 
 pub(crate) fn wait_for_command_terminal(

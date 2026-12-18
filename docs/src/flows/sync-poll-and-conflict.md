@@ -4,9 +4,9 @@ The core polls the vault location in the background, applies new vault revisions
 
 ## Trigger
 
-The builder spawns `sync_task::run` next to the command service. The loop reads `sync.poll_interval` (default 60000 ms, floor 50 ms), waits for the interval or shutdown, then takes the `CoreState` lock on a blocking thread and calls `sync_flow::poll_once` only when a session exists.
+The builder spawns `sync_task::run` next to the command service. The loop reads `sync.poll_interval` (default 60000 ms, floor 50 ms), waits for the interval or shutdown, then runs on a blocking thread: under the `CoreState` lock it calls `sync_flow::prepare`, which returns nothing without a session or while a rebuild, rotation, Master move or migration holds background work. It releases the lock while `sync_flow::plan` lists and downloads objects, then reacquires it for `sync_flow::apply`.
 
-The lock is the same one the command worker takes. A poll therefore never interleaves with a running command.
+`prepare` and `apply` take the same lock as the command worker, but `plan` runs without it. A command can therefore run between planning and applying; `apply` re-checks the vault id and discards a prepared rebuild when the vault changed.
 
 `plan_poll` also computes a `next_poll_at` timestamp, but the loop ignores it and uses its own interval.
 
@@ -14,31 +14,44 @@ The applied log is memory state. A launch restore seeds it with the projection r
 
 A conflict on the local side starts from any mutating command, not from the poll. The command commits its operations immediately and resolves the revision race during that commit.
 
+```mermaid
+flowchart TD
+    A["Builder starts sync_task::run"] --> B["Wait poll_interval or shutdown"]
+    B --> C["prepare under CoreState lock"]
+    C --> D{"Session and no background work?"}
+    D -->|"no"| B
+    D -->|"yes"| E["plan without lock: list and download"]
+    E --> F["A command may run here"]
+    F --> G["apply under lock; re-check vault id"]
+    G --> H["Backup maintenance pass"]
+    H --> B
+```
+
 ## Steps
 
 A poll tick:
 
-1. **app.** `poll_once` returns immediately without a session. Otherwise it builds the vault store for the Master account, ensuring the vault and recovery locations exist.
+1. **app.** `prepare` returns `None` without a session or while background work is in progress. Otherwise it builds the vault store for the Master account, ensuring the vault and recovery locations exist. (`sync_flow::poll_once` exists only as a test helper that chains prepare, plan and apply.)
 
 2. **app → provider-api.** `change_records` lists the vault location in pages of 1000 objects, up to 10000 pages, and keeps every name that parses as a change record. `snapshots` lists the same location again and sorts snapshots by revision, newest first.
 
-3. **app → sync.** `rotation_phase` reads the open rotation from the in-memory vault state and the local device id, and `poll_once` folds in the paused flag. `plan_poll` receives the applied log, the record candidates, the rotation observation, the current time, the poll interval and the newest snapshot revision, and returns an ordered action list.
+3. **app → sync.** `rotation_phase` reads the open rotation from the in-memory vault state and the local device id, and `sync_flow` folds in the paused flag. `plan_poll` receives the applied log, the record candidates, the rotation observation, the current time, the poll interval and the newest snapshot revision, and returns an ordered action list.
 
 4. **app → protocol.** `PauseForRotation` sets `sync_paused` and broadcasts `GlobalEvent::SyncStateChanged` with `PausedForRotation`; `ResumeAfterRotation` clears the flag and broadcasts `Idle`. Both carry the applied-through revision and the number of running mutations.
 
-5. **app → provider-api.** For an `Apply { revision, name }` action, the app finds the candidate by name, downloads the object with the `vault.object_limit_bytes` cap, and decodes the container header.
+5. **app → provider-api.** In `plan`, for an `Apply { revision, name }` action, the app finds the candidate by name, downloads the object with the `vault.object_limit_bytes` cap, and decodes the container header.
 
-6. **app → crypto → vault.** The header's key version selects a Vault Key from the keyring. `decode_change_record` verifies the container type and binding, the key version, the vault id, and that the record revision matches its name. `VaultState::apply_change_record` then applies the operations, and rejects a record that is not exactly the next revision on the current base.
+6. **app → crypto → vault.** Still in `plan`, the header's key version selects a Vault Key from the keyring, and `decode_change_record` verifies the container type and binding, the key version, the vault id, and that the record revision matches its name. In `apply`, `VaultState::apply_change_record` applies the operations and rejects a record that is not exactly the next revision on the current base.
 
 7. **app → db.** `apply_record` writes every operation of the record into the projection in one SQLite transaction, with a journal row per operation, then writes returned thumbnails through the filesystem port. Only after the database succeeds does it replace the session state.
 
 8. **app → protocol.** The app records the revision and winner name in the applied log, stores the record revision, its `created_at` and the session's envelope revision in the sync state, and broadcasts `SyncStateChanged` with `Idle` and the new revision.
 
-9. **app → vault → db.** For a `Rebuild` action, the app loads the keyring and the session's envelope revision, then runs `rebuild_from_cloud`: find the newest snapshot that decrypts, rebind credentials to the accounts in it, replay later change records in revision order, and stop at the first missing or undecodable record. `rebuild_with_sync_state` replaces the projection in one transaction.
+9. **app → vault → db.** For a `Rebuild` action, `plan` has already found a decrypting snapshot and downloaded the replay. In `apply`, the app loads the keyring and the session's envelope revision, calls `begin_rebind` to rebind credentials to the accounts in the snapshot, then `prepare_rebuild`: it consumes the downloaded replay (which stopped at the first missing or undecodable record), prepares the finished rebinds, saves the key blob and sync state, and calls `rebuild_with_sync_state` to replace the projection in one transaction.
 
-10. **app → protocol.** The rebuild installs the new session and applied log, then broadcasts `VaultUnlocked`, `RecoveryStatusChanged` and `SyncStateChanged { Idle }`. A rebuild that stopped early, and every `SnapshotAhead` rebuild, is followed by `SyncStateChanged { Conflict }`.
+10. **app → protocol.** The rebuild installs the new session and applied log, then `publish_rebuilt` broadcasts `VaultUnlocked`, `RecoveryStatusChanged` and `SyncStateChanged { Idle }`; a replay that stopped early gets an extra `SyncStateChanged { Conflict }` from `publish_rebuilt`. A `SnapshotAhead` rebuild that is applied gets a second `SyncStateChanged { Conflict }` from `apply`.
 
-11. **app.** Any error in steps 2 to 10 ends the tick. `sync_task` logs `poll failed` with the code and kind and waits for the next interval. Earlier applies in the same tick may already have advanced the session and broadcast `SyncStateChanged { Idle }`.
+11. **app.** Any error in steps 2 to 10 ends the tick. `sync_task` logs `poll preparation failed` for a prepare error and `poll failed` for a plan or apply error, with the code and kind, broadcasts `SyncState::Offline`, and waits for the next interval. Earlier applies in the same tick may already have advanced the session and broadcast `SyncStateChanged { Idle }`. After the tick it runs the Backup maintenance pass.
 
 ### Race on a local commit
 
@@ -67,6 +80,19 @@ A poll compares each winner name still in the applied log with the arriving winn
 Compaction runs after a local commit, not after a poll. A device behind a compacted snapshot cannot apply the missing revisions and rebuilds instead.
 
 Orphan scanning and `ProjectionPort` are not part of this loop. `UnifsApp::scan_orphans` is a separate manual call, and `sync::projection` has no implementation in the workspace.
+
+```mermaid
+flowchart TD
+    A["prepare"] --> B["plan: list change records and snapshots"]
+    B --> C["plan_poll"]
+    C --> D{"PollAction"}
+    D -->|"Apply"| E["Download and decode in plan; apply record; DB transaction; Idle"]
+    D -->|"Rebuild"| F["Replay snapshot and records; rebuild projection"]
+    D -->|"PauseForRotation"| G["sync_paused; PausedForRotation"]
+    D -->|"ResumeAfterRotation"| H["Clear pause; Idle"]
+    E --> I["Error ends tick: Offline; wait next interval"]
+    F --> I
+```
 
 ## Sequence diagram
 
@@ -105,23 +131,36 @@ sequenceDiagram
 
 | Failure | Effect | What the user sees |
 | --- | --- | --- |
-| Provider listing or download fails (`provider.*`) | The tick returns an error, the applied log and session stay unchanged, and the next tick repeats the same work. | Nothing immediate. The status bar keeps its last state and its "Synced ... ago" text ages. |
+| Provider listing or download fails (`provider.*`) | The tick returns an error, `SyncState::Offline` is broadcast, the applied log and session stay unchanged, and the next tick repeats the same work. | A `Sync: Offline` event appears in the Operations Live activity. |
 | The record's key version is not in the keyring (`crypto.*`) | Same as a provider failure; the record cannot be read until the key is available again. | Nothing immediate. |
 | The record does not decode (`vault.*`, `vault.revision.*`) | Same; progress is blocked at that revision. | Nothing immediate; later revisions also wait, because a gap is never skipped. |
-| A thumbnail write fails after the projection transaction (`app.file.write`) | The projection is at the new revision while the session state is one behind. The next tick's apply fails with `db.rebuild.record_sequence`. | The status bar stops advancing. An unlock or a restart repairs it; no `SnapshotAhead` rebuild triggers while the record is present. |
-| The next revision is missing and a snapshot is ahead | `Rebuild { SnapshotAhead }` runs, then `Idle` and `Conflict`. | The status bar shows "Conflict"; the window reloads its data on `VaultUnlocked`. |
-| An earlier-created duplicate appears for an applied revision | `Rebuild { LateWinner }` runs and replaces the projection. No conflict event unless the replay also stopped early. | The status bar returns to "Up to date"; changed names or nodes come from the new winner. |
+| A thumbnail write fails after the projection transaction (`app.file.write`) | The projection is at the new revision while the session state is one behind. The next tick's apply fails with `db.rebuild.record_sequence`. | No sync event marks the failure; later ticks keep failing at the same revision. An unlock or a restart repairs it; no `SnapshotAhead` rebuild triggers while the record is present. |
+| The next revision is missing and a snapshot is ahead | `Rebuild { SnapshotAhead }` runs, then `Idle` and `Conflict`. | A `Sync: Conflict` event is emitted; the window reloads its data on `VaultUnlocked`. |
+| An earlier-created duplicate appears for an applied revision | `Rebuild { LateWinner }` runs and replaces the projection. No conflict event unless the replay also stopped early. | A `Sync: Idle` event is emitted; changed names or nodes come from the new winner. |
 | The rebuild fails, for example a missing snapshot or a database error | `rebind` is rolled back (credentials, key state) and the tick fails; the old session stays. | Nothing immediate; the next tick tries again. |
-| Another device started a Vault Key rotation | `PauseForRotation` sets `sync_paused`; no record is applied and every local commit fails with `app.sync.paused`. | The status bar shows "Paused for key rotation"; commands fail with "Synchronization is paused while the vault key rotates." |
-| The rotation finishes | `ResumeAfterRotation` clears the flag and emits `Idle`. The request-password flag is ignored, and the stored key set is not refreshed, so only a later unlock can pick up a key this device does not hold. | The status bar returns to "Up to date". A commit with a key the keyring does not hold fails with `app.sync.stale_key`. |
-| A local commit loses the revision race and the rebase conflicts | The local object is deleted and the winner is applied; the local operations are not committed. | The command fails with `app.sync.rebase_conflict`: "Another device changed the same item. Review the latest version and try again." |
-| A local commit finds a rotated key it does not hold before upload | The commit fails before any object is uploaded. | `app.sync.stale_key`: "This session uses an older vault key. Lock and unlock the vault, then try again." |
+| Another device started a Vault Key rotation | `PauseForRotation` sets `sync_paused`; no record is applied and every local commit fails with `app.sync.paused`. | A `Sync: Paused for rotation` event is emitted; commands fail with `Sync is paused.` |
+| The rotation finishes | `ResumeAfterRotation` clears the flag and emits `Idle`. The request-password flag is ignored, and the stored key set is not refreshed, so only a later unlock can pick up a key this device does not hold. | A `Sync: Idle` event is emitted. A commit with a key the keyring does not hold fails with `app.sync.stale_key`. |
+| A local commit loses the revision race and the rebase conflicts | The local object is deleted and the winner is applied; the local operations are not committed. | The command fails with `app.sync.rebase_conflict`: `Sync paused because of a conflict.` |
+| A local commit finds a rotated key it does not hold before upload | The commit fails before any object is uploaded. | `app.sync.stale_key`: `The vault key changed. Unlock again, then retry.` |
 | The upload succeeds but the fresh listing does not show the object (`sync.revision.missing`) | The commit fails and the object is not deleted; it may win later. | The command fails with the sync message, although the change may still appear after a later poll. |
 | A late winner at or below a revision the applied log no longer names | Not detected. Names are dropped by compaction and by a launch restore. | Nothing; the device keeps the record it already applied. |
 
-The window only receives `Idle`, `PausedForRotation` and `Conflict`. `SyncState::Polling`, `Committing` and `Offline` exist in the protocol and have UI labels, but the core never emits them, so a slow or failing poll does not turn the indicator to "Offline".
+The window receives `Idle`, `PausedForRotation`, `Conflict` and `Offline`. `SyncState::Polling` and `Committing` exist in the protocol and have UI labels, but the core never emits them. A failed tick emits `Offline`; the next successful tick emits `Idle` again.
 
-The status bar text comes from `SyncModel::line`: the state label plus "Synced ... ago" when a revision is known. Settings shows the last synced revision from the same model.
+The connection-status line shows the latest global event through `global_event_summary`, for example `Sync: Conflict`, and the Operations page's Live activity keeps the recent events. There is no "Synced ... ago" indicator, and Settings does not show the last synced revision.
+
+```mermaid
+flowchart TD
+    A["Poll or commit failure"] --> B{"Failure"}
+    B -->|"provider list or download"| C["Tick fails; Offline; next tick repeats"]
+    B -->|"key version or decode"| D["Same; progress blocked at that revision"]
+    B -->|"thumbnail write"| E["Projection ahead of session; next apply fails db.rebuild.record_sequence"]
+    B -->|"missing next revision, snapshot ahead"| F["Rebuild SnapshotAhead; Idle then Conflict"]
+    B -->|"late duplicate winner"| G["Rebuild LateWinner; projection replaced"]
+    B -->|"rebuild"| H["Rebind rolled back; old session stays"]
+    B -->|"rotation open"| I["Paused for rotation; commits fail app.sync.paused"]
+    B -->|"local commit loses race"| J["app.sync.rebase_conflict or app.sync.stale_key"]
+```
 
 ## Links
 

@@ -6,11 +6,29 @@
 
 Providers deal in provider object ids and location ids. They never see the vault, keys, real file names or encryption.
 
+```mermaid
+flowchart LR
+    K["core: vault, keys, real names, encryption"] -->|"request: ids, names, bytes"| I["provider-api boundary"]
+    I --> G["Google Drive API or local store"]
+    G -->|"result: ObjectInfo, QuotaState"| I
+    I --> K
+```
+
 ## Why the project uses it
 
 The core must not contain Google Drive API details. A trait keeps request shapes, paging, resumable uploads and error mapping inside one crate. It also gives tests a deterministic implementation with injected faults.
 
 The boundary is deliberately narrow. `provider-api` depends only on `types` and `support`; it has no dependency on `vault`, `crypto`, `db` or `storage`. Encryption and metadata stay above the provider, so a provider stores and returns opaque bytes.
+
+```mermaid
+flowchart TD
+    PA["provider-api"] --> T["types"]
+    PA --> S["support"]
+    PA -. "no dependency" .-> V["vault"]
+    PA -. "no dependency" .-> C["crypto"]
+    PA -. "no dependency" .-> D["db"]
+    PA -. "no dependency" .-> ST["storage"]
+```
 
 ## How it works in Unifs
 
@@ -74,7 +92,7 @@ Every value that crosses the boundary is a validated newtype or a plain record.
 | Value | Rule |
 | --- | --- |
 | `ObjectName` | 1 to 255 bytes of ASCII letters, digits, `.`, `_` or `-`. No slash. |
-| `MimeType` | 1 to 255 printable ASCII bytes, exactly one `/`, not first or last. |
+| `MimeType` | 1 to 255 visible ASCII bytes (33 to 126), exactly one `/`, not first or last. |
 | `ProviderObjectId` | At most 256 bytes, valid UTF-8. |
 | `DisplayIdentifier` | 1 to 320 characters; redacted in `Debug`. |
 | `BrowserUrl` | At most 4096 bytes; `https`, or `http` on `127.0.0.1` or `localhost`. |
@@ -85,6 +103,23 @@ Every value that crosses the boundary is a validated newtype or a plain record.
 | `ProviderChecksumAlg` | Only `Md5`; a digest must be 16 bytes. |
 
 ### Uploads
+
+```mermaid
+sequenceDiagram
+    participant Core
+    participant Provider
+    participant Session as UploadSession
+
+    Core->>Provider: begin_upload(location, name, size, mime)
+    Provider-->>Core: session and UploadToken
+    Core->>Session: confirmed_offset()
+    Session-->>Core: offset
+    Core->>Session: send_piece(offset, piece, cancel)
+    Session-->>Core: new confirmed offset
+    Note over Core: journal the confirmed offset
+    Core->>Session: finish()
+    Session-->>Core: ObjectInfo
+```
 
 1. `begin_upload` receives a location id, an object name, the declared total size and a MIME type.
 2. The session returns an `UploadToken`. The core stores it and can rebuild the session with `resume_upload`.
@@ -184,7 +219,7 @@ At runtime `CoreState.factory` is the only factory. `connect` rejects a requeste
 | Local provider | `crates/provider-local/src/factory/mod.rs`, `crates/provider-local/src/provider.rs`, `crates/provider-local/src/state.rs`, `crates/provider-local/src/faults.rs` |
 | Contract suite | `crates/testkit/src/contract/mod.rs` |
 | Factory wiring | `crates/app/src/builder/mod.rs`, `crates/app/src/state/mod.rs`, `crates/app/src/state/session.rs` |
-| Release gate for the local provider | `crates/daemon/src/main.rs` |
+| Compile-time gate for the local provider | `crates/app/src/bootstrap.rs` |
 
 Crate pages: [provider-api](../crates/provider-api.md), [provider-gdrive](../crates/provider-gdrive.md), [provider-local](../crates/provider-local.md), [testkit](../crates/testkit.md), [storage](../crates/storage.md), [app](../crates/app.md).
 
@@ -205,6 +240,18 @@ Rustdoc: [StorageProvider](../api/provider_api/trait.StorageProvider.html), [Pro
 11. Errors come only from the closed catalog. A provider cannot attach free-form text to an error.
 12. One runtime factory serves the vault. An account whose provider id differs from `factory.identify()` cannot be connected.
 
+```mermaid
+flowchart TD
+    A["value from core"] --> B["newtype parse<br/>length, charset, limits"]
+    B --> C{"valid?"}
+    C -- no --> X["provider-api error"]
+    C -- yes --> D["provider call"]
+    D --> E["result validation<br/>sorted, unique, bounded"]
+    E --> F{"valid?"}
+    F -- no --> X
+    F -- yes --> G["back to core"]
+```
+
 ## Limitations and trade-offs
 
 - **One provider family per process.** The core stores one factory, so a vault cannot mix Google Drive and another provider.
@@ -214,8 +261,17 @@ Rustdoc: [StorageProvider](../api/provider_api/trait.StorageProvider.html), [Pro
 - **Duplicates are normal.** Google Drive can hold several objects with one name. The core resolves them by earliest creation; the provider layer does not clean them up.
 - **Unknown quota means no placement.** `AccountCapacity::Unknown` has zero available bytes, so an account whose quota cannot be read receives no new parts.
 - **Quota is re-read, not cached, for placement.** Each upload calls `account_info` for every candidate account; one failing call aborts that upload's placement step.
-- **The local provider is a test double.** It is refused in release builds and is not a supported storage backend.
+- **The local provider is a test double.** It is compiled in only with the `dev-local-provider` feature and is not a supported storage backend.
 - **The local test factory identifies as Google Drive.** `build_factory` exists so app tests can drive the production code path; only the dev constructors identify as `Local`.
 - **Google Drive rate limiting is heuristic.** The 3-upload, 30-minute rule turns repeated rate limits into a one-hour daily-limit wait; it does not know Google's real quota state.
 - **The contract suite is Google-Drive-shaped.** Its identify case requires `ProviderId::Gdrive`, so the local provider runs it through the test factory, not the dev factory.
 - **Paging tokens are opaque.** The core never inspects or reuses them beyond passing them back to the same provider.
+
+```mermaid
+flowchart TD
+    A["provider-api"] --> H["hides:<br/>HTTP, paging, resumable sessions"]
+    A --> N["does not hide:<br/>one provider family per process"]
+    A --> M["does not hide:<br/>MD5 is the only checksum"]
+    A --> D["does not hide:<br/>duplicate names"]
+    A --> Q["does not hide:<br/>quota may be unknown"]
+```

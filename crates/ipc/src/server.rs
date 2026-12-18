@@ -5,9 +5,9 @@ use std::sync::Arc;
 use protocol::CoreHandle;
 use tokio::net::UnixListener;
 use tokio::sync::Mutex;
-use tokio_tungstenite::accept_async;
+use tokio_tungstenite::accept_async_with_config;
 
-use crate::connection::{serve_connection, ConnectionGuard};
+use crate::connection::{serve_connection, websocket_config, ConnectionGuard};
 use crate::error::IpcdError;
 
 pub struct Server {
@@ -86,7 +86,7 @@ impl Server {
                 let _guard = ConnectionGuard { active_connections, connection_id };
 
                 let result: Result<(), IpcdError> = async {
-                    let ws = accept_async(stream).await?;
+                    let ws = accept_async_with_config(stream, Some(websocket_config())).await?;
                     serve_connection(ws, handle).await
                 }
                 .await;

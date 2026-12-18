@@ -87,11 +87,31 @@ impl VaultStore {
         keep: types::EnvelopeRevision,
     ) -> Result<(), AppError> {
         for candidate in self.envelopes().await? {
-            if candidate.name.revision() != keep {
+            if candidate.name.revision() < keep {
                 self.delete(&candidate.object).await?;
             }
         }
         Ok(())
+    }
+
+    pub(crate) async fn discard_uploaded(&self, provider_object_id: &[u8]) {
+        match self.list_vault().await {
+            Ok(objects) => {
+                for object in
+                    objects.iter().filter(|object| object.provider_object_id == provider_object_id)
+                {
+                    if let Err(error) = self.delete(object).await {
+                        tracing::warn!(
+                            code = error.code(),
+                            "an uncommitted envelope could not be removed"
+                        );
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::warn!(code = error.code(), "objects could not be listed to discard one");
+            }
+        }
     }
 
     pub(crate) async fn snapshots(

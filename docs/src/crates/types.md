@@ -2,25 +2,29 @@
 
 ## Purpose
 
-`types` defines the shared vocabulary of the workspace: identifiers, domain records, vault operations, error kinds, timestamps, hashes and text normalization. It has no I/O, no clock, no configuration loading and no cryptography; callers supply bytes, time and decisions. Persisted shapes live here so that every crate reads and writes the same fields.
+`types` defines the shared vocabulary of the workspace: identifiers, domain records, vault operations, error kinds, timestamps, hashes and text helpers (NFC normalization and case folding). It has no I/O, no clock, no configuration loading and no cryptography; callers supply bytes, time and decisions. Persisted shapes live here so that every crate reads and writes the same fields.
+
+```mermaid
+flowchart LR
+    C["callers"] -->|"bytes, time, decisions"| T["types"]
+    T --> ID["typed identifiers"]
+    T --> REC["persisted records and patches"]
+    T --> E["error kind and detail"]
+    T --> H["timestamps, hashes, text helpers"]
+    T -.->|"not here"| N["I/O, clock, config, crypto"]
+```
 
 ## Position in the workspace
 
 - Depends on no workspace crate. External dependencies: `serde`, `thiserror`, `time`, `uuid`, `unicode-normalization`.
-- Every other workspace crate has `types` in its dependency list, including [`ui-nsh`](ui-nsh.md) and [`ui-cli`](ui-cli.md); [`provider-gdrive`](provider-gdrive.md) uses it only as a dev-dependency.
+- Every workspace crate except [`daemon`](daemon.md) has `types` in its dependency list, including [`ui-nsh`](ui-nsh.md) and [`ui-cli`](ui-cli.md); `daemon` reaches it through [`app`](app.md), and [`provider-gdrive`](provider-gdrive.md) uses it only as a dev-dependency.
 - The crate is listed in the `ENGINE` set in `scripts/check-dependency-rules.sh`; it must not depend on [`provider-gdrive`](provider-gdrive.md) or [`provider-local`](provider-local.md).
 - It exists so that `protocol`, [`vault`](vault.md), [`db`](db.md), [`storage`](storage.md), [`sync`](sync.md) and the providers exchange one definition of a record instead of importing each other.
 
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
 ```mermaid
 flowchart LR
-    types --> USERS["workspace dependents: app, credstore, crypto, db, daemon, ipc, media, oauth-kit, protocol, provider-api, provider-local, storage, support, sync, testkit, ui-cli, ui-nsh, vault, vfs"]
-
+    D["daemon"] --> A["app"] --> T["types"]
+    T -.->|"ENGINE rule: must not depend on"| P["provider-gdrive / provider-local"]
 ```
 
 ## Main types and traits
@@ -64,7 +68,32 @@ flowchart LR
 | `EncryptionMode` | [enum.EncryptionMode.html](../api/types/enum.EncryptionMode.html) | Whether a file is stored encrypted or plain. |
 | `ProviderChecksumAlg`, `PendingVaultOpKind`, `RotationScope` | [ProviderChecksumAlg](../api/types/enum.ProviderChecksumAlg.html), [PendingVaultOpKind](../api/types/enum.PendingVaultOpKind.html), [RotationScope](../api/types/enum.RotationScope.html) | Checksum algorithm, pending operation kind and rotation scope. |
 | `normalize_nfc` | [fn.normalize_nfc.html](../api/types/fn.normalize_nfc.html) | NFC normalization for text that is about to be validated or compared. |
+| `casefold`, `casefold_nfc` | [fn.casefold.html](../api/types/fn.casefold.html), [fn.casefold_nfc.html](../api/types/fn.casefold_nfc.html) | Lowercases with the `ß`/`ẞ` and `ς`/`Σ` special cases; `casefold_nfc` also normalizes the result to NFC. |
 | `DEFAULT_SEGMENT_SIZE_BYTES`, `THUMBNAIL_MAX_BYTES` | [DEFAULT_SEGMENT_SIZE_BYTES](../api/types/constant.DEFAULT_SEGMENT_SIZE_BYTES.html), [THUMBNAIL_MAX_BYTES](../api/types/constant.THUMBNAIL_MAX_BYTES.html) | Default container segment size and the thumbnail byte cap. |
+
+```mermaid
+classDiagram
+    class SnapshotPayload {
+        +accounts
+        +nodes
+        +parts
+        +storage_config
+        +pending_ops
+    }
+    class AccountRecord
+    class NodeRecord
+    class PartRecord
+    class MediaMetadata
+    class StorageConfig
+    class VaultOp
+    SnapshotPayload *-- AccountRecord
+    SnapshotPayload *-- NodeRecord
+    SnapshotPayload *-- PartRecord
+    SnapshotPayload *-- StorageConfig
+    NodeRecord *-- MediaMetadata
+    PartRecord --> NodeRecord : file_id
+    VaultOp ..> SnapshotPayload : applies to
+```
 
 ## How it works
 
@@ -118,7 +147,7 @@ The checks do not verify that a part references an existing file, that a node's 
 
 ### Serialization
 
-All types use serde. UUIDs and 16-byte identifiers serialize as byte strings, not text. Digests and thumbnails also serialize as byte strings. Deserializers accept either a byte string or a byte sequence and enforce decode caps:
+All persisted types use serde. UUIDs and 16-byte identifiers serialize as byte strings, not text. Digests and thumbnails also serialize as byte strings. Deserializers accept either a byte string or a byte sequence and enforce decode caps:
 
 - 16 bytes for UUID and fixed-size identifiers.
 - 32 bytes for digests.
@@ -156,6 +185,26 @@ flowchart LR
 - **Status rules encode lifecycle.** Folders are always `Complete`. Files that are `Complete` or `Flagged` must have `stored_size_bytes`. Deleting and pending states exist only on files.
 - **No I/O and no ambient time.** The crate never reads a clock or a file. Callers pass `Timestamp` values and bytes.
 
+```mermaid
+flowchart LR
+    subgraph risk["risk"]
+        P1["id mix-ups"]
+        P2["unchanged vs cleared"]
+        P3["invalid persisted data"]
+        P4["same name, many byte forms"]
+    end
+    subgraph decision["decision"]
+        S1["typed identifiers"]
+        S2["Option&lt;Option&lt;T&gt;&gt; patches"]
+        S3["explicit ValidateShape"]
+        S4["NFC required"]
+    end
+    P1 --> S1
+    P2 --> S2
+    P3 --> S3
+    P4 --> S4
+```
+
 ## Errors
 
 `types::Error` is the only error type. It has four public fields:
@@ -180,6 +229,18 @@ Code families:
 | `types.internal.invalid_enum` | A wire enum string has no matching variant. | `Bug` |
 
 The constructors are crate-private. Ordinary callers receive an error from parsing or validation; the fields are public, so a caller that needs a specific value can also build one directly. Callers inspect `kind` for handling and use `code` for stable reporting. The retry policy in [support](support.md) treats `Integrity` as a hard failure, so a corrupt payload is not retried. Handling rules are described in [error model](../concepts/error-model.md).
+
+```mermaid
+flowchart TD
+    E["types::Error: code + kind + detail + field"] --> P["types.parse.*"]
+    E --> V["types.validate.&lt;record&gt;.&lt;field&gt;"]
+    E --> I["types.internal.invalid_enum"]
+    P --> K1["ErrorKind::Integrity"]
+    V --> K1
+    I --> K2["ErrorKind::Bug"]
+    K1 --> R["support retry policy: hard failure, not retried"]
+    K2 --> R2["report as a bug"]
+```
 
 ## Configuration and features
 
@@ -207,6 +268,7 @@ Persisted value bounds:
 - Node names hold 1–255 Unicode scalar values. `.` and `..` are rejected, as are `/`, `\`, NUL and control characters.
 - Node `mime_type` is 1–255 bytes and required for files, forbidden for folders.
 - Part `byte_length` must be non-zero.
+- Pending operation `note` is at most 128 bytes.
 
 ## Testing
 
@@ -225,7 +287,7 @@ cargo nextest run -p types
 
 - `FileId` is an alias of `NodeId`, not a distinct type. A file id and a folder id are interchangeable to the compiler; only the field usage distinguishes them.
 - Validation is never automatic. A `NodeRecord` built with an invalid name or a zero `KeyVersion` exists until someone calls `validate_shape`.
-- `MediaMetadata` has no validation. Any width, height or duration combination is accepted, including duration without dimensions.
+- `MediaMetadata` implements `ValidateShape` as a no-op. Any width, height or duration combination is accepted, including duration without dimensions.
 - Patch fields are double options. `Some(None)` clears a value; `None` is not a clear.
 - UUID parsing does not enforce a UUID version. Any 36-character UUID text parses.
 - Hex identifiers accept upper-case input but never produce it. Comparisons are on bytes, so case never affects equality, but stored text differs if a caller writes its own hex.
@@ -237,4 +299,13 @@ cargo nextest run -p types
 - `AccountRecord`'s `Debug` prints `display_identifier:[redacted]` and only the count of `provider_references`. `NodeRecord`'s `Debug` is non-exhaustive and prints only id, parent, kind, name, status and thumbnail byte count. Do not rely on either for full diagnostics.
 - `ErrorDetail::InternalEncoder` is declared but never constructed. No code path produces it.
 - `Error`'s `Display` prints only the code, not the detail or field. Log the fields explicitly when diagnosing.
-- Only `normalize_nfc` is exported. `is_nfc_utf8` and `require_nfc` are private to the crate, so callers can normalize but cannot ask the crate whether text is already NFC.
+- Only `casefold`, `casefold_nfc` and `normalize_nfc` are exported. `is_nfc_utf8` and `require_nfc` are public inside the crate but not re-exported, so callers can normalize or fold text but cannot ask the crate whether text is already NFC.
+
+```mermaid
+flowchart LR
+    A["FileId is an alias of NodeId"] --> A1["the compiler cannot tell a file id from a folder id"]
+    B["constructors do not validate"] --> B1["an invalid record exists until validate_shape"]
+    C["Debug redacts fields"] --> C1["do not use it for diagnostics"]
+    D["ProviderTimestamp: one side unparsed"] --> D1["ordering falls back to raw strings"]
+    E["Timestamp rejects negatives"] --> E1["-1 cannot be used as a sentinel"]
+```

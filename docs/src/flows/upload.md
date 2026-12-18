@@ -4,13 +4,20 @@ Upload turns local files into vault nodes, provider objects and part records. On
 
 ## Trigger
 
-The Drive page has an **Upload** button. It opens the OS file picker through the `FileDialogs` port and keeps the result as an `UploadSelection`: the current folder, the picked paths, their sizes from the `FileMetadata` port, and an encryption choice.
+The Drive page toolbar has an **Upload** button. It opens the OS file picker (`OpenDialog::files().multiple(true)` through `pick_paths` from `nsh_core`) and submits `Command::UploadFiles { parent_id, paths, encryption }` with a new `RequestId` for the picked paths.
 
-The encryption choice is *use vault default*, *encrypt these files* or *store these files unencrypted*. It applies to the whole command, not to one file.
+The command carries an optional per-command encryption override. The shipped clients send `None`, so the vault default applies to every file in the batch; no desktop control offers the override.
 
-Pressing **Upload** in the form submits `Command::UploadFiles { parent_id, paths, encryption }` with a new `RequestId`. Cancel in the form only discards the selection; it does not cancel a running command.
+Cancel in the picker submits nothing. Any core client can submit the same command.
 
-Any core client can submit the same command.
+```mermaid
+flowchart TD
+    A["Drive toolbar: Upload"] --> B["OS file picker, multiple"]
+    B -->|"Cancel"| C["Nothing submitted"]
+    B -->|"Paths picked"| D["Command::UploadFiles with parent_id, paths, encryption"]
+    D --> E["New RequestId"]
+    E --> F["Shipped clients send encryption None: vault default"]
+```
 
 ## Steps
 
@@ -20,7 +27,7 @@ Any core client can submit the same command.
 
 3. **app → ports and media.** The app reads the file size and up to `transport.piece_size` bytes as a prefix. The `media` probe, MIME detection and thumbnail rendering use that prefix. A MIME probe that finds no type falls back to `application/octet-stream`; a failed media probe or thumbnail render just leaves that data absent.
 
-4. **app → vfs.** `Tree::create_file` builds a `NodeRecord` with `NodeStatus::Pending`, the plaintext size, the chosen mode, the File Key version and the parent, and returns `VaultOp::NodeCreated`. Name validation, a duplicate sibling name and a non-folder parent fail here.
+4. **app → vfs.** `Tree::create_file` builds a `NodeRecord` with `NodeStatus::Pending`, the plaintext size, the chosen mode, the File Key version and the parent, and returns `VaultOp::NodeCreated`. Name validation, a non-folder parent and a duplicate sibling name fail in this command before or at this call.
 
 5. **app → vault → provider-api → db.** `commit_ops` encodes a change record, uploads it to the Master account's vault location, resolves the revision race and applies it to the SQLite projection. The projection now holds the Pending node. This is the first vault revision for the file.
 
@@ -40,7 +47,22 @@ Any core client can submit the same command.
 
 13. **app → storage → db.** `finish_upload` moves the journal to `VaultCommitted`, releases the reservations and moves it to `Complete`. The database adapter then deletes the journal row.
 
-14. **app → protocol → ui-nsh.** `CommandResult::UploadCompleted { files }` closes the form, refreshes the listing and shows "Upload complete."
+14. **app → protocol → ui-nsh.** `CommandResult::UploadCompleted { files }` makes the Drive page reload the current folder. Progress and the operation row come from the bus events.
+
+```mermaid
+flowchart LR
+    A["Planned"] -->|"Reserve; reserve_plan"| B["Reserved"]
+    B -->|"BeginPart"| C["Uploading"]
+    C -->|"PieceSent per piece"| C
+    C -->|"PartFinished for every part"| D["PartsVerified"]
+    D -->|"VaultCommitStarted"| E["VaultCommitInFlight"]
+    E -->|"record applied"| F["VaultCommitted"]
+    F -->|"Finish; release reservations"| G["Complete"]
+    B -->|"failure"| H["RolledBack"]
+    C -->|"failure"| H
+    D -->|"failure"| H
+    E -->|"failure"| H
+```
 
 ### Part, piece and reservation
 
@@ -110,7 +132,7 @@ sequenceDiagram
 | Failure | What is rolled back or kept | What the user sees |
 | --- | --- | --- |
 | Local size or prefix read fails before the node (`app.file.read`) | No node exists yet. A source read that fails later, during the upload, is reported as the same error and follows the provider-failure rollback. | Notice with the catalog message; operation `Failed`. |
-| Parent missing, parent not a folder, invalid or duplicate name (`app.node.not_found`, `vfs.parent.not_folder`, `vfs.name.invalid`, `vfs.name.duplicate`) | No node is created. | Notice; operation `Failed`; the form stays open but its Upload button is disabled, so use Cancel, then pick again to retry. |
+| Parent missing, parent not a folder, invalid or duplicate name (`app.node.not_found`, `vfs.parent.not_folder`, `vfs.name.invalid`, `vfs.name.duplicate`) | No node is created. | Notice; operation `Failed`; the picked paths are gone, so choose Upload again to retry. |
 | First vault commit fails (sync, vault, provider or database code) | No node is in the projection and no file part object exists. | Notice; operation `Failed`. |
 | Placement fails (`storage.placement.insufficient_space`) | No part and no journal at that point. The Pending node is deleted by a second vault commit. No reservation is written. | Notice with the storage message; operation `Failed`. |
 | Provider fails after retries (`provider.quota_exceeded`, `provider.daily_limit`, `provider.rate_limited`, `provider.auth.expired`, `provider.transient`) | Recorded parts are deleted from their providers, the reservations are released, and the journal moves to `RolledBack`. The app then deletes the Pending node. A part without a recorded object id is not deleted, because rollback has no provider object id to use. | Notice with the provider code's message; operation `Failed`. |
@@ -124,7 +146,21 @@ Provider retries come from `transport.max_retries`. Transient and rate-limited e
 
 Rollback errors are logged, not surfaced. Storage ignores a failed object delete during rollback, and the app only warns when the commit that removes the Pending node fails.
 
-A failed command leaves the upload form open with the Upload button still disabled, and the error in the Drive notice and the operation row. Cancel in the form closes it. Successive files are independent: a failure on file N leaves files 1 to N-1 complete.
+A failed command shows the error in the Drive notice and the operation row; there is no upload form to dismiss. Successive files are independent: a failure on file N leaves files 1 to N-1 complete.
+
+```mermaid
+flowchart TD
+    A["Upload failure"] --> B{"Stage"}
+    B -->|"local read"| C["app.file.read; no node or provider rollback"]
+    B -->|"parent or name"| D["No node created"]
+    B -->|"first vault commit"| E["No node in projection; no part object"]
+    B -->|"placement"| F["No journal or reservation; Pending node deleted by second commit"]
+    B -->|"provider or checksum"| G["Delete recorded parts; release reservations; journal RolledBack; delete Pending node"]
+    B -->|"commit absent"| H["Delete unreferenced parts; roll back; Pending node kept"]
+    B -->|"commit resolution"| I["Journal stays VaultCommitInFlight; recovery resolves later"]
+    B -->|"journal or reservation write"| J["Attempt rollback from memory; row may be stale"]
+    B -->|"cancel"| K["Checked per file and retry; current file may commit"]
+```
 
 ## Links
 

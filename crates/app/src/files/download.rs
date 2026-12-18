@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use protocol::{CommandResult, OperationKind, RequestEventSender};
@@ -13,7 +14,7 @@ use types::{AccountId, EncryptionMode, NodeId, NodeKind, NodeRecordPatch, NodeSt
 use crate::commit::commit_ops;
 use crate::error::AppError;
 use crate::progress::{BusFlags, BusProgress};
-use crate::state::CoreState;
+use crate::state::{CoreState, TransferContext};
 use crate::storage_adapters::{CancelRetry, DbStoragePorts};
 
 const DOWNLOAD_CHUNK_MAX: u64 = 16_777_216;
@@ -26,14 +27,32 @@ fn download_temp_path(destination: &std::path::Path) -> std::path::PathBuf {
 use super::local_io::LocalSink;
 use super::providers;
 
-pub(crate) async fn download_file(
-    state: &mut CoreState,
+struct PreparedDownload {
+    file_id: NodeId,
+    operation: storage::OperationId,
+    profile: ObjectProfile,
+    derived: Option<crypto::SecretKey>,
+    parts: Vec<types::PartRecord>,
+    providers: Vec<(AccountId, Arc<dyn StorageProvider>)>,
+    chunk_size: u64,
+    temp: PathBuf,
+    destination: PathBuf,
+    sink: LocalSink,
+    flags: Arc<Mutex<BTreeMap<NodeId, protocol::FlagReason>>>,
+    flag_sink: BusFlags,
+    progress: BusProgress,
+    retry: CancelRetry,
+    context: TransferContext,
+}
+
+fn prepare_download(
+    state: &CoreState,
     request_id: types::RequestId,
     file_id: NodeId,
-    destination: std::path::PathBuf,
+    destination: PathBuf,
     events: &RequestEventSender,
     cancel: &CancelFlag,
-) -> Result<CommandResult, AppError> {
+) -> Result<PreparedDownload, AppError> {
     state.session_state()?;
     let row = state.db.node(file_id)?.ok_or(AppError::FileNotFound)?;
     if row.record.kind != NodeKind::File {
@@ -58,14 +77,9 @@ pub(crate) async fn download_file(
         plaintext_size: row.record.size_bytes.unwrap_or(0),
     };
     let provider_list = providers(state)?;
-    let provider_refs: Vec<(AccountId, &dyn StorageProvider)> =
-        provider_list.iter().map(|(id, provider)| (*id, provider.as_ref())).collect();
-    let provider_port = Providers::new(provider_refs);
-    let hasher = Blake3HasherFactory;
-    let crypto = ContainerTransform;
     let flags = Arc::new(Mutex::new(BTreeMap::new()));
     let flag_sink = BusFlags { flags: Arc::clone(&flags), global: state.global.clone() };
-    let bus_progress = BusProgress::new(
+    let progress = BusProgress::new(
         request_id,
         OperationKind::DownloadFile,
         events.clone(),
@@ -74,37 +88,70 @@ pub(crate) async fn download_file(
         Arc::clone(&state.clock),
         state.config.bus_progress_max_rate(),
     )?;
-    let retry = CancelRetry { cancel: cancel.clone() };
     let chunk_size = u64::from(state.config.transport_piece_size()).min(DOWNLOAD_CHUNK_MAX);
     let operation = crate::ids::operation_id(request_id, file_id, 2);
-    let request = DownloadRequest {
-        operation_id: operation,
-        file_id,
-        profile,
-        key: derived.as_ref(),
-        parts: &parts,
-        range: None,
-        chunk_size,
-        retry_policy: RetryPolicy::from(&state.config),
-    };
     let temp = download_temp_path(&destination);
-    let mut sink = LocalSink::new(state.files.open_write(&temp)?);
-    let download_result = {
-        let db_holder = Mutex::new(&mut state.db);
-        let storage = DbStoragePorts::new(&db_holder, Arc::clone(&state.clock));
-        let ports = DownloadPorts {
-            journal: &storage,
-            clock: state.clock.as_ref(),
-            rng: &mut state.rng,
-            hasher: &hasher,
-            crypto: &crypto,
-            progress: &bus_progress,
-            flags: &flag_sink,
-            retry: &retry,
-        };
-        storage::download_to(request, &mut sink, ports, &provider_port).await
+    let sink = LocalSink::new(state.files.open_write(&temp)?);
+    Ok(PreparedDownload {
+        file_id,
+        operation,
+        profile,
+        derived,
+        parts,
+        providers: provider_list,
+        chunk_size,
+        temp,
+        destination,
+        sink,
+        flags,
+        flag_sink,
+        progress,
+        retry: CancelRetry { cancel: cancel.clone() },
+        context: state.transfer_context(),
+    })
+}
+
+async fn run_download(
+    prepared: &mut PreparedDownload,
+) -> Result<storage::DownloadSummary, storage::Error> {
+    let provider_refs: Vec<(AccountId, &dyn StorageProvider)> =
+        prepared.providers.iter().map(|(id, provider)| (*id, provider.as_ref())).collect();
+    let provider_port = Providers::new(provider_refs);
+    let hasher = Blake3HasherFactory;
+    let crypto = ContainerTransform;
+    let mut rng = prepared.context.rng.clone();
+    let request = DownloadRequest {
+        operation_id: prepared.operation,
+        file_id: prepared.file_id,
+        profile: prepared.profile.clone(),
+        key: prepared.derived.as_ref(),
+        parts: &prepared.parts,
+        range: None,
+        chunk_size: prepared.chunk_size,
+        retry_policy: RetryPolicy::from(&prepared.context.config),
     };
-    let summary = match download_result {
+    let storage =
+        DbStoragePorts::new(prepared.context.db.clone(), Arc::clone(&prepared.context.clock));
+    let ports = DownloadPorts {
+        journal: &storage,
+        clock: prepared.context.clock.as_ref(),
+        rng: &mut rng,
+        hasher: &hasher,
+        crypto: &crypto,
+        progress: &prepared.progress,
+        flags: &prepared.flag_sink,
+        retry: &prepared.retry,
+    };
+    storage::download_to(request, &mut prepared.sink, ports, &provider_port).await
+}
+
+async fn finish_download(
+    state: &mut CoreState,
+    prepared: PreparedDownload,
+    result: Result<storage::DownloadSummary, storage::Error>,
+) -> Result<CommandResult, AppError> {
+    let PreparedDownload { file_id, temp, destination, flags, mut sink, .. } = prepared;
+    let summary = match result {
         Ok(summary) => summary,
         Err(error) => {
             let mapped = match error {
@@ -140,4 +187,21 @@ pub(crate) async fn download_file(
         return Err(error);
     }
     Ok(CommandResult::DownloadCompleted { file_id, bytes_written: summary.plaintext_len })
+}
+
+pub(crate) async fn download_file(
+    state: &Arc<tokio::sync::Mutex<CoreState>>,
+    request_id: types::RequestId,
+    file_id: NodeId,
+    destination: std::path::PathBuf,
+    events: &RequestEventSender,
+    cancel: &CancelFlag,
+) -> Result<CommandResult, AppError> {
+    let mut prepared = {
+        let guard = state.lock().await;
+        prepare_download(&guard, request_id, file_id, destination, events, cancel)?
+    };
+    let result = run_download(&mut prepared).await;
+    let mut guard = state.lock().await;
+    finish_download(&mut guard, prepared, result).await
 }

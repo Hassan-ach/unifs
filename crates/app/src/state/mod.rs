@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU8;
 use std::sync::Arc;
@@ -23,6 +24,7 @@ mod session;
 mod startup;
 
 pub(crate) use credentials::{credential_update_sink, switching_credential_sink};
+pub(crate) use keys::KeyJournal;
 
 pub(crate) struct CoreSettings {
     pub config: AppConfig,
@@ -82,7 +84,6 @@ pub(crate) struct VaultSession {
 }
 
 pub(crate) struct CoreState {
-    pub config: AppConfig,
     pub settings: CoreSettings,
     pub db: Database,
     pub factory: Option<Arc<dyn ProviderFactory>>,
@@ -104,15 +105,54 @@ pub(crate) struct CoreState {
     pub session: Option<VaultSession>,
     pub key_blob: Option<SecretBytes>,
     pub credstore_available: bool,
-    pub recovery_present: u8,
     pub recovery_shared: Arc<AtomicU8>,
     pub applied: AppliedLog,
     pub sync_paused: bool,
+    pub rebuild_in_progress: bool,
+    pub rotation_in_progress: bool,
+    pub master_move_in_progress: bool,
+    pub migration_in_progress: bool,
     pub backup_behind: bool,
+    pub backup_due: bool,
+    pub compaction_due: bool,
     pub flag_reasons: BTreeMap<NodeId, FlagReason>,
 }
 
+impl Deref for CoreState {
+    type Target = CoreSettings;
+
+    fn deref(&self) -> &CoreSettings {
+        &self.settings
+    }
+}
+
 pub(crate) type PendingKeyJournal = (types::RequestId, String, Vec<String>, Vec<String>);
+
+#[derive(Clone)]
+pub(crate) struct TransferContext {
+    pub db: Database,
+    pub rng: AppRng,
+    pub clock: Arc<dyn Clock>,
+    pub config: AppConfig,
+}
+
+impl CoreState {
+    pub(crate) fn background_work_in_progress(&self) -> bool {
+        self.rebuild_in_progress
+            || self.rotation_in_progress
+            || self.master_move_in_progress
+            || self.migration_in_progress
+    }
+
+    pub(crate) fn transfer_context(&self) -> TransferContext {
+        TransferContext {
+            db: self.db.clone(),
+            rng: self.rng.clone(),
+            clock: Arc::clone(&self.clock),
+            config: self.config.clone(),
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests;

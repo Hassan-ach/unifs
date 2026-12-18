@@ -6,6 +6,17 @@
 
 It does not implement encryption, compression or container framing; those come from `crypto`. It does not own keys, resolve key versions, talk to a provider, persist rows, or decide which of two change records at the same revision wins. Callers supply the Vault Key, the key version, the bytes and the object names.
 
+```mermaid
+flowchart LR
+    K["Vault Key and key version"] --> V["vault"]
+    B["bytes and object names"] --> V
+    C["crypto: encryption, compression, framing"] --> V
+    V --> E["snapshot and change-record codecs"]
+    V --> N["object name parsing"]
+    V --> R["replay into VaultState"]
+    V --> P["compaction and mirror planning"]
+```
+
 ## Position in the workspace
 
 Workspace dependencies:
@@ -23,25 +34,12 @@ Crates that depend on `vault`:
 
 Both depend on the crate because it is the single definition of what a vault revision contains and how its objects are named and encoded. In `scripts/check-dependency-rules.sh` it is an engine crate: it must not depend on [`provider-gdrive`](provider-gdrive.md) or [`provider-local`](provider-local.md). No crate may depend on [`testkit`](testkit.md) outside dev-dependencies.
 
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
 ```mermaid
 flowchart LR
-    crypto --> vault
-    support --> vault
-    types --> vault
-    vault --> app
-    vault --> sync
-    app["app"]
-    crypto["crypto"]
-    support["support"]
-    sync["sync"]
-    types["types"]
-    vault["vault"]
+    APP["app"] -->|"codec in commit, compaction, creation,<br/>rotation, recovery, rebuild"| V["vault"]
+    APP -->|"keeps VaultState in session state"| V
+    SYNC["sync"] -->|"VaultState for rebase and rotation"| V
+    SYNC -->|"ChangeRecordName and EnvelopeObjectName"| V
 ```
 
 ## Main types and traits
@@ -67,11 +65,48 @@ flowchart LR
 | `plan_mirror`, `MirrorPlan` | [fn.plan_mirror.html](../api/vault/fn.plan_mirror.html), [struct.MirrorPlan.html](../api/vault/struct.MirrorPlan.html) | Pure set difference between a Master and a Backup object list. |
 | `Error` | [struct.Error.html](../api/vault/struct.Error.html) | Crate error with a stable code and an `ErrorKind`. |
 
+```mermaid
+flowchart TD
+    subgraph CODEC["Codec"]
+        EO["EncodeOptions / DecodeLimits"]
+        EF["encode and decode<br/>payload and stored object"]
+    end
+    subgraph STATE["State"]
+        VS["VaultState"]
+        RP["replay"]
+        PS["PendingOpsSummary"]
+    end
+    NAMES["object names<br/>Snapshot, ChangeRecord, Envelope"]
+    subgraph PLAN["Planning"]
+        CP["CompactionPolicy / SnapshotRef"]
+        PC["plan_compaction"]
+        PM["plan_mirror"]
+    end
+    ERR["Error: code plus ErrorKind"]
+    EO --> EF
+    VS --> RP
+    NAMES --> RP
+    CP --> PC
+    PC --> ERR
+    PM --> ERR
+```
+
 ## How it works
 
 ### Payload codec
 
 The payload functions are the inner layer. They validate the record, serialize it to canonical CBOR and deserialize it with the same rules.
+
+```mermaid
+flowchart LR
+    A["payload value"] --> B["validate_shape"]
+    B --> C["encode_canonical<br/>sort every map by key bytes"]
+    C --> D["CBOR bytes"]
+    D --> E["scan<br/>depth cap and item budget"]
+    E --> F["deserialize"]
+    F --> G["validate_shape"]
+    G --> H["payload value"]
+```
 
 1. `encode_snapshot_payload` calls `SnapshotPayload::validate_shape`, then `cbor::encode_canonical`.
 2. `encode_change_record_payload` calls `ChangeRecordHeader::validate_shape`, then `cbor::encode_canonical`.
@@ -112,6 +147,18 @@ Decoding checks layers in this order:
 ### Building state from a snapshot
 
 `VaultState::from_snapshot` validates the snapshot shape first, then builds the indexes.
+
+```mermaid
+flowchart TD
+    S["SnapshotPayload"] --> V["validate_shape"]
+    V --> I["insert accounts and nodes"]
+    I --> R["find the single root"]
+    R --> P["check every parent exists and is a folder"]
+    P --> C["walk parent chains, reject cycles"]
+    C --> T["group parts by file: file and account exist, indices 0..n"]
+    T --> O["derive open rotation from pending ops"]
+    O --> F["VaultState"]
+```
 
 1. Insert accounts by `AccountId`, nodes by `NodeId` and parts into a per-file group.
 2. Find the single root node with no parent. A missing root is `vault.replay.invariant`.
@@ -172,6 +219,7 @@ flowchart LR
     P["SnapshotRef list"] --> Q
     N["ChangeRecordName list"] --> Q
     Q --> C["CompactionPlan"]
+    C --> TR["target_revision"]
     C --> W["snapshot_to_write"]
     C --> D["change_records_to_delete"]
     C --> E["snapshots_to_delete"]
@@ -180,6 +228,20 @@ flowchart LR
 ### Compaction planning
 
 `plan_compaction` is pure. Inputs are the policy, `now`, snapshot refs, change record names and the live revision. It returns a plan or a `vault.compaction.*` error.
+
+```mermaid
+flowchart TD
+    A["policy, now, snapshots, records, live revision"] --> B["latest snapshot by revision then created_at"]
+    B --> C{"live revision below base?"}
+    C -->|yes| E1["vault.compaction.stale"]
+    C -->|no| D{"record above live or a gap?"}
+    D -->|yes| E2["vault.compaction.gap"]
+    D -->|no| T{"any trigger?"}
+    T -->|no| N["empty plan"]
+    T -->|yes| P["snapshot at the live revision unless one exists there"]
+    P --> R["delete supplied records at or below live"]
+    R --> K["keep the newest keep_snapshots, delete the rest"]
+```
 
 1. Choose the latest snapshot by `(revision, created_at)`. With no snapshot, the base revision is `0`.
 2. Reject `live_revision < base` with `vault.compaction.stale`.
@@ -193,6 +255,18 @@ flowchart LR
 
 `plan_mirror` converts both object lists to sets. `copy` is Master minus Backup; `delete` is Backup minus Master. Both outputs are sorted by `VaultObjectName`, which orders by kind first and then by revision, suffix or lookup id. The function is infallible and inspects names only, never object content.
 
+```mermaid
+flowchart LR
+    M["Master names"] --> SM["set"]
+    B["Backup names"] --> SB["set"]
+    SM --> C["copy = Master minus Backup"]
+    SB --> C
+    SM --> D["delete = Backup minus Master"]
+    SB --> D
+    C --> S["sorted by VaultObjectName"]
+    D --> S
+```
+
 ## Key design decisions
 
 - **Two codec layers.** The logical payload and the encrypted container are separate functions. Tests and tools can inspect or produce canonical CBOR without keys, while production objects always go through `crypto`.
@@ -205,6 +279,16 @@ flowchart LR
 - **The header binds before it decrypts.** Content type, vault id and revision are checked before AEAD, so a correctly encrypted object from another vault or revision fails with `crypto.integrity.binding` instead of being accepted and later misapplied.
 - **Planning is separate from execution.** Compaction and mirror functions take plain inputs and return names to write or delete. They perform no I/O, which makes their decisions deterministic and testable.
 - **Stable codes plus semantic kinds.** Every failure carries a stable code and an `ErrorKind`. Codes produced by the crate are listed in `Error::catalog`; conversion from `crypto` and `types` preserves their code and kind, so callers see one taxonomy.
+
+```mermaid
+flowchart LR
+    D1["two codec layers"] --> P1["inspect CBOR without keys"]
+    D2["canonical write, tolerant read"] --> P2["equal payloads give equal bytes"]
+    D4["strict succession"] --> P4["conflict reported, not repaired"]
+    D5["whole-record invariants"] --> P5["one record can move Master<br/>or start a rotation atomically"]
+    D6["header binds before decrypt"] --> P6["foreign object fails as binding"]
+    D7["planning separate from execution"] --> P7["deterministic and testable"]
+```
 
 ## Errors
 
@@ -230,6 +314,18 @@ How callers handle them:
 - `Integrity` means the object or record is corrupt or mismatched. It is not retried.
 - `Bug` means the caller passed an invalid combination, such as a mismatched name or a zero limit.
 
+```mermaid
+flowchart TD
+    E["vault::Error"] --> N["vault.name.*<br/>Integrity"]
+    E --> R["vault.revision.*<br/>Conflict / Integrity"]
+    E --> RP["vault.replay.*<br/>Integrity"]
+    E --> I["vault.integrity.*<br/>Integrity"]
+    E --> C["vault.compaction.*<br/>Bug / Integrity / Conflict"]
+    E --> B["encode.revision, decode.limit,<br/>rng.entropy_unavailable<br/>Bug"]
+    E --> PD["pending.rotation_blocked<br/>Conflict"]
+    E --> DEP["crypto.* and types.validate.*<br/>passed through unchanged"]
+```
+
 `app` wraps the error as `AppError::Vault`; `sync` converts it and preserves code and kind. See [error-model](../concepts/error-model.md).
 
 ## Configuration and features
@@ -244,6 +340,18 @@ The crate has no Cargo features and reads no configuration. Every tunable is an 
 | Max records | `u32` | `CompactionPolicy::max_records` | Non-zero | `compaction.max_records`, default `100` |
 | Max age | `u64` | `CompactionPolicy::max_age_ms` | Non-zero | `compaction.max_age`, default `604800000` |
 | Keep snapshots | `u32` | `CompactionPolicy::keep_snapshots` | Non-zero | `compaction.keep_snapshots`, default `3` |
+
+```mermaid
+flowchart LR
+    CFG["support::AppConfig"] --> APP["app: commit.rs and compaction.rs"]
+    APP --> EO["EncodeOptions<br/>segment size, zstd level"]
+    APP --> DL["DecodeLimits<br/>max plaintext bytes"]
+    APP --> CP["CompactionPolicy<br/>max records, max age, keep snapshots"]
+    EO --> ENC["vault encode"]
+    DL --> ENC
+    DL --> DEC["vault decode"]
+    CP --> PC["plan_compaction"]
+```
 
 `app` builds these values from `support::AppConfig` in `crates/app/src/commit.rs` and `crates/app/src/compaction.rs`. The vault crate itself never loads them. See [configuration](../concepts/configuration.md).
 
@@ -272,6 +380,19 @@ Helpers live in `crates/vault/tests/support/mod.rs`: fixed ids, `base_snapshot`,
 
 Goldens live in `crates/vault/tests/fixtures/`. `assert_golden` rewrites a fixture only when `UPDATE_GOLDEN=1` is set; a mismatch is a failure, never an automatic update.
 
+```mermaid
+flowchart TD
+    T["cargo nextest run -p vault"] --> U["unit tests<br/>cbor helpers, format version"]
+    T --> I["crates/vault/tests/"]
+    I --> A["codec and containers<br/>canonical CBOR, snapshot, change record, limits"]
+    I --> B["names and state<br/>object names, snapshot, replay, operations"]
+    I --> C["planning<br/>compaction, mirror, replay equivalence"]
+    I --> D["error catalog"]
+    A --> FX["fixtures and support helpers<br/>assert_golden, FixedSeedRng"]
+    B --> FX
+    C --> FX
+```
+
 Run the crate tests:
 
 ```sh
@@ -298,3 +419,12 @@ cargo nextest run -p vault
 - Compaction retention orders snapshots by revision name only. `created_at` selects the latest snapshot as the base, but it does not affect which snapshots are kept.
 - `plan_mirror` compares names only. Two objects with the same name but different bytes produce an empty plan.
 - `now` and `SnapshotRef::created_at` are the only time inputs to compaction. A snapshot created in the future has age zero and cannot trigger the age rule.
+
+```mermaid
+flowchart LR
+    G1["apply_change_record consumes state"] --> G1R["clone first or use replay"]
+    G2["shape validation runs first"] --> G2R["types.validate.* not vault.revision.*"]
+    G3["checks see only the final state"] --> G3R["intermediate states may violate"]
+    G4["rotation start and summary<br/>must share a record"] --> G4R["else vault.replay.rotation_pending"]
+    G5["plan_mirror compares names only"] --> G5R["same name, different bytes: empty plan"]
+```

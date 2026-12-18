@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{decoded, round_trip};
+use common::decoded;
 use proptest::prelude::*;
 use protocol::SecretString;
 
@@ -58,16 +58,20 @@ fn borrowed_and_owned_text_convert_into_secrets() {
 }
 
 #[test]
-fn secret_serializes_to_the_placeholder_and_never_the_value() {
+fn encoded_form_carries_the_value_while_debug_stays_redacted() {
     let secret = fixture_secret();
-    round_trip(&secret);
     let mut bytes = Vec::new();
     ciborium::into_writer(&secret, &mut bytes).unwrap();
     let rendered = String::from_utf8_lossy(&bytes);
-    assert!(rendered.contains("[secret]"));
-    assert!(!rendered.contains(SECRET_FIXTURE.trim()));
+    assert!(rendered.contains(SECRET_FIXTURE.trim()));
+    assert!(!format!("{secret:?}").contains(SECRET_FIXTURE.trim()));
+}
+
+#[test]
+fn secret_value_survives_serialization_for_the_ipc_wire() {
+    let secret = fixture_secret();
     let restored: SecretString = decoded(&secret);
-    assert_eq!(restored.expose_secret(), "[secret]");
+    assert_eq!(restored.expose_secret(), SECRET_FIXTURE.trim());
     assert_eq!(format!("{restored:?}"), REDACTION);
 }
 
@@ -91,11 +95,10 @@ proptest! {
     }
 
     #[test]
-    fn arbitrary_text_encodes_to_the_same_placeholder_bytes(text in ".*") {
-        let mut reference = Vec::new();
-        ciborium::into_writer(&SecretString::new("[probe]"), &mut reference).unwrap();
-        let mut bytes = Vec::new();
-        ciborium::into_writer(&SecretString::new(text), &mut bytes).unwrap();
-        prop_assert_eq!(bytes, reference);
+    fn arbitrary_text_round_trips_through_serialization(text in ".*") {
+        let secret = SecretString::new(text.clone());
+        let restored: SecretString = decoded(&secret);
+        prop_assert_eq!(restored.expose_secret(), text.as_str());
+        prop_assert_eq!(format!("{restored:?}"), REDACTION);
     }
 }

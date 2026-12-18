@@ -6,33 +6,33 @@
 
 It does not own the vault, the database, provider credentials or the accounts themselves. It reads no configuration file, opens no socket and stores nothing on disk: providers, clock, randomness, journal store, reservation store and commit sink all arrive as ports from the caller ([ports and injection](../concepts/ports-and-injection.md)).
 
+```mermaid
+flowchart LR
+    subgraph OWN["storage owns"]
+        O1["placement and splitting"]
+        O2["upload and download pipelines"]
+        O3["transform hooks: encrypt, hash"]
+        O4["verification against provider metadata"]
+        O5["reservations and journal state machines"]
+    end
+    subgraph IN["arrives as ports"]
+        I1["providers"]
+        I2["clock, randomness"]
+        I3["journal and reservation stores"]
+        I4["commit sink"]
+    end
+    I1 --> O2
+    I2 --> O2
+    I3 --> O5
+    I4 --> O2
+```
+
 ## Position in the workspace
 
 - Depends on [`types`](types.md) (ids, `PartRecord`, `AppHash`, `ErrorKind`), [`support`](support.md) (`Clock`, `Rng`, `RetryPolicy`, retry decisions), [`provider-api`](provider-api.md) (`StorageProvider`, `ObjectInfo`, `UploadSession`, `ByteRange`) and [`crypto`](crypto.md) (container format, `SecretKey`, stored-byte hashing).
 - Direct dependent: [`app`](app.md), which wires the ports (`crates/app/src/storage_adapters/db_ports.rs`) and calls the pipelines from `crates/app/src/files/` and `crates/app/src/migration/`. [`daemon`](daemon.md) reaches it through `app`; [`ui-nsh`](ui-nsh.md) never sees it.
 - Test-only dependencies: [`provider-local`](provider-local.md) (mock provider factory), [`testkit`](testkit.md) (manual clock) and `proptest`.
 - It is an `ENGINE` crate in `scripts/check-dependency-rules.sh`, so it must not depend on [`provider-gdrive`](provider-gdrive.md) or `provider-local` outside dev-dependencies. It also does not depend on [`vault`](vault.md), [`db`](db.md) or `app`, which keeps the transfer logic testable without a database or a vault.
-
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    crypto --> storage
-    provider_api --> storage
-    support --> storage
-    types --> storage
-    storage --> app
-    app["app"]
-    crypto["crypto"]
-    provider_api["provider-api"]
-    storage["storage"]
-    support["support"]
-    types["types"]
-```
 
 ## Main types and traits
 
@@ -53,9 +53,9 @@ flowchart LR
 | `PlaintextSource` | [trait.PlaintextSource.html](../api/storage/trait.PlaintextSource.html) | Pull interface the streaming upload reads plaintext from. |
 | `resume_part` | [fn.resume_part.html](../api/storage/fn.resume_part.html) | Reopen one part by token at the provider-confirmed offset and finish it. |
 | `DownloadRequest` / `DownloadPorts` | [struct.DownloadRequest.html](../api/storage/struct.DownloadRequest.html), [struct.DownloadPorts.html](../api/storage/struct.DownloadPorts.html) | Download input and its ports, including the flag sink. |
-| `download` / `download_to` | [fn.download.html](../api/storage/fn.download.html), [fn.download_to.html](../api/storage/fn.download_to.html) | Full download into memory, or streaming download into a caller sink. |
+| `download` / `download_to` | [fn.download.html](../api/storage/fn.download.html), [fn.download_to.html](../api/storage/fn.download_to.html) | Full download into memory, or streaming download into a caller sink; `download` returns a `DownloadOutcome`, `download_to` a `DownloadSummary`. |
 | `DownloadSummary` | [struct.DownloadSummary.html](../api/storage/struct.DownloadSummary.html) | Written plaintext length, parts and an optional flag reason. |
-| `PlaintextSink` | [trait.PlaintextSink.html](../api/storage/trait.PlaintextSink.html) | Push interface the download writes plaintext into. |
+| `PlaintextSink` | [trait.PlaintextSink.html](../api/storage/trait.PlaintextSink.html) | Push interface the download writes plaintext into; `VecSink` is the in-memory implementation. |
 | `CryptoTransform` | [trait.CryptoTransform.html](../api/storage/trait.CryptoTransform.html) | Maps plaintext size and ranges to stored bytes, and builds encoders and decoders. |
 | `ObjectProfile` | [struct.ObjectProfile.html](../api/storage/struct.ObjectProfile.html) | Per-file transform input: file id, key version, mode, segment size, plaintext size. |
 | `ContainerTransform` | [struct.ContainerTransform.html](../api/storage/struct.ContainerTransform.html) | The `CryptoTransform` built on the `crypto` container format. |
@@ -65,13 +65,13 @@ flowchart LR
 | `verify_part_metadata` | [fn.verify_part_metadata.html](../api/storage/fn.verify_part_metadata.html) | Compare a `PartRecord` with the provider's current size, modification time and, when recorded, checksum. |
 | `plan_download_ranges` | [fn.plan_download_ranges.html](../api/storage/fn.plan_download_ranges.html) | Split a stored byte window into per-part provider ranges. |
 | `JournalStore` | [trait.JournalStore.html](../api/storage/trait.JournalStore.html) | Save, load, remove and list `JournalRecord`s. |
-| `JournalRecord` | [enum.JournalRecord.html](../api/storage/enum.JournalRecord.html) | Tagged journal for one operation, with `after_crash`. |
+| `JournalRecord` | [enum.JournalRecord.html](../api/storage/enum.JournalRecord.html) | Tagged journal for one operation; `kind()` reports its `OperationKind` and `after_crash()` its `CrashDecision`. |
 | `UploadJournal` / `UploadState` | [struct.UploadJournal.html](../api/storage/struct.UploadJournal.html), [enum.UploadState.html](../api/storage/enum.UploadState.html) | Upload state machine, part table and the events that drive it. |
 | `CommitSink` / `StorageChange` | [trait.CommitSink.html](../api/storage/trait.CommitSink.html), [enum.StorageChange.html](../api/storage/enum.StorageChange.html) | The only way storage asks the caller to change the vault or database. |
 | `CommittedPart` | [struct.CommittedPart.html](../api/storage/struct.CommittedPart.html) | A finished part with object ids, hashes, provider timestamp and status. |
 | `ReservationStore` / `Reservation` | [trait.ReservationStore.html](../api/storage/trait.ReservationStore.html), [struct.Reservation.html](../api/storage/struct.Reservation.html) | Per-transaction, per-account byte reservations. |
 | `reserve_plan` / `reconcile_reservations` | [fn.reserve_plan.html](../api/storage/fn.reserve_plan.html), [fn.reconcile_reservations.html](../api/storage/fn.reconcile_reservations.html) | Reserve a plan's bytes, and release rows whose transaction is gone. |
-| `DeleteRequest` / `delete_objects` | [struct.DeleteRequest.html](../api/storage/struct.DeleteRequest.html), [fn.delete_objects.html](../api/storage/fn.delete_objects.html) | Delete a file's remote parts, between marking and removing its vault node. |
+| `DeleteRequest` / `delete_objects` | [struct.DeleteRequest.html](../api/storage/struct.DeleteRequest.html), [fn.delete_objects.html](../api/storage/fn.delete_objects.html) | Delete a file's remote parts, between marking and removing its vault node; `DeleteOutcome` returns the updated journal. |
 | `RelocationJournal` | [struct.RelocationJournal.html](../api/storage/struct.RelocationJournal.html) | Migration and consolidation state machine; the driver lives in `app`. |
 | `Error` | [enum.Error.html](../api/storage/enum.Error.html) | Every failure with a stable `storage.*` code and an `ErrorKind`. |
 | `FlagReason` | [enum.FlagReason.html](../api/storage/enum.FlagReason.html) | Why a downloaded file was flagged instead of returned. |
@@ -120,6 +120,18 @@ flowchart TD
 
 ### Download
 
+```mermaid
+flowchart TD
+    A["DownloadRequest, DownloadPorts"] --> B["validate_part_records, validate_chunk_size"]
+    B --> C["DownloadJournal start: Planned"]
+    C --> D["stat each part, compare with PartRecord"]
+    D -->|mismatch| F["Mismatch reason: Flagged"]
+    D -->|ok| E["PartsChecked"]
+    E --> G{"range requested?"}
+    G -->|yes| W["window path: header prefix, plan_download_ranges, decode_range"]
+    G -->|no| S["stream: open each part, hash, decode, write to sink"]
+```
+
 1. `validate_part_records` and `validate_chunk_size` reject a bad layout or chunk size before any network call.
 2. `DownloadJournal::start` records `Planned`; the journal is saved.
 3. Every part is `stat`ed and compared with its record. Size and provider modification time must match, and so must the provider checksum when the record has one. A mismatch goes through the flag path, not the error path.
@@ -138,11 +150,33 @@ On the whole-object path, a verification or decode failure applies `Mismatch { r
 
 ### Delete
 
+```mermaid
+flowchart TD
+    A["delete_objects"] --> B["save Planned"]
+    B --> C["Marked: commit DeleteMarked"]
+    C --> D["delete each object, not_found counts as success"]
+    D --> E["PartsDeleted: commit DeleteRemoved"]
+    E --> F["NodeRemoved"]
+    F --> G["emit Done"]
+    G --> H["finish_delete: Finish"]
+```
+
 `delete_objects` saves `Planned`, applies `Marked` and commits `DeleteMarked` so the node is hidden first. It then deletes each object, treating `provider.delete.not_found` as success, applies `PartsDeleted`, commits `DeleteRemoved`, applies `NodeRemoved` and emits `Done`. `finish_delete` applies `Finish` when the caller is ready. `resume_delete` reloads a persisted journal and continues from its state.
 
 ### Journal and crash decisions
 
-Each journal is a `(state, event) -> effect` match with no side effects. An event that does not fit the current state returns `storage.journal.invalid_transition` with both state and event tokens. `after_crash` maps a persisted state to `RollBack`, `RollForward`, `Resume` or `Nothing`; `resume` returns the effect that should run next. The recovery model is described in [operation journals](../concepts/operation-journals.md).
+Each journal is a `(state, event) -> effect` match with no side effects. An event that does not fit the current state returns `storage.journal.invalid_transition` with both state and event tokens. `after_crash` maps a persisted state to `RollBack`, `RollForward`, `Resume` or `Nothing`; `resume` returns the effect that should run next.
+
+```mermaid
+flowchart LR
+    A["persisted state"] --> B{"after_crash"}
+    B -->|RollBack| C["discard the operation"]
+    B -->|RollForward| D["finish the committed step"]
+    B -->|Resume| E["resume returns the next effect"]
+    B -->|Nothing| F["no action"]
+```
+
+The recovery model is described in [operation journals](../concepts/operation-journals.md).
 
 ## Key design decisions
 
@@ -156,6 +190,16 @@ Each journal is a `(state, event) -> effect` match with no side effects. An even
 - **Retries go through a port.** `plan_retry` asks `support` for a decision and then calls `RetryControl::before_retry`, which owns the sleep or the cancellation check. Storage never sleeps and never cancels silently.
 - **Integrity mismatches flag; other failures error.** A file whose metadata or content does not match is a data problem the caller records and reports, so it becomes `FlagReason`. Provider, source and sink failures stay errors.
 - **Commits are the only mutation channel.** `StorageChange` is the complete list of things storage wants persisted, so a caller can apply them transactionally next to its own vault write.
+
+```mermaid
+flowchart LR
+    D1["placement is pure numbers"] --> P1["property-testable, no provider or clock"]
+    D2["best fit first, split last"] --> P2["deterministic plan with tie-breaks"]
+    D3["placement on stored bytes"] --> P3["quotas reflect provider holdings"]
+    D4["journal after every piece"] --> P4["resume from confirmed_offset"]
+    D5["vault commit separate"] --> P5["no vault dependency, reservations held until commit"]
+    D6["commits are the only mutation channel"] --> P6["caller applies them transactionally"]
+```
 
 ## Errors
 
@@ -172,6 +216,24 @@ Kinds decide handling ([error model](../concepts/error-model.md)):
 | `Transient` | `SourceFailed`, `SinkFailed` | Local I/O failed; retry is possible. |
 | inherited | `Provider`, `Crypto`, `Support` | Delegated kind; `retry_after_ms` is forwarded from provider errors only. |
 
+```mermaid
+flowchart LR
+    K["error kind"] --> Q["QuotaExceeded"]
+    K --> I["Integrity"]
+    K --> B["Bug"]
+    K --> N["NotFound"]
+    K --> T["Transient"]
+    K --> RL["RateLimited"]
+    K --> AU["AuthExpired / UserActionRequired"]
+    Q --> R["retry below the attempt limit"]
+    T --> R
+    RL --> R
+    I --> F["fail"]
+    B --> F
+    N --> F
+    AU --> S["surface to the caller"]
+```
+
 `decide_retry` maps the kind to `RetryAction` using `RetryPolicy` and jitter; `plan_retry` also invokes the retry port. `Transient`, `RateLimited` and `QuotaExceeded` (with an advertised retry-after) can retry below the attempt limit; `AuthExpired` and `UserActionRequired` surface to the caller; `NotFound`, `Integrity`, `Conflict` and `Bug` fail.
 
 ## Configuration and features
@@ -185,6 +247,18 @@ The crate has no Cargo features. Everything tunable is a field on a request or a
 - `capabilities().piece_alignment` comes from the provider per part and bounds the effective piece size: a piece size below the alignment yields `storage.transfer.piece_rule`.
 
 There are no hard-coded transfer sizes, retry counts or timeouts in the crate. The only size taken directly from another crate's constant is `crypto::CONTAINER_HEADER_LEN` in `crates/storage/src/download/window.rs`, which sizes the header prefix of a range read.
+
+```mermaid
+flowchart LR
+    AC["AppConfig"] --> TP["transport.piece_size<br/>default 8 MiB"]
+    AC --> TR["retry policy: max_retries,<br/>backoff_base, backoff_cap"]
+    AC --> SS["container.segment_size<br/>default 1 MiB"]
+    TP --> UR["UploadRequest::piece_size"]
+    TP --> DC["DownloadRequest::chunk_size<br/>clamped to 16 MiB"]
+    TR --> RP["request retry_policy"]
+    SS --> OP["ObjectProfile::segment_size"]
+    AL["provider capabilities<br/>piece_alignment"] --> UR
+```
 
 ## Testing
 
@@ -223,3 +297,13 @@ cargo nextest run -p storage
 - **The journal grows with every piece.** Piece-level durability means one journal save per confirmed piece; large files produce many writes.
 - **Relocation is only planned here.** `RelocationJournal`, `plan_migration`, `plan_consolidation` and the `Relocation*` change variants are in place, but the driver is `crates/app/src/migration/mod.rs`; storage itself never emits `RelocationCommitted`.
 - **Some public helpers have no production caller yet.** `CrashDecision`/`after_crash`, `resume()` on each journal, `reconcile_reservations`, `stale_reservations`, `remaining_upload_parts`, `flag_reason_for_error` and `plan_consolidation` are exercised by tests but not called from `crates/app/src`.
+
+```mermaid
+flowchart LR
+    A["upload returns at PartsVerified"] --> A1["caller must commit vault then finish"]
+    B["rollback swallows failures"] --> B1["RolledBack does not prove objects are gone"]
+    C["resume needs stored bytes"] --> C1["MD5 over all, stream from confirmed offset"]
+    D["flagged download is Ok"] --> D1["check the flag before using bytes"]
+    E["Unknown capacity"] --> E1["account unusable, not unbounded"]
+    F["duplicate account ids"] --> F1["reported as PlacementOverflow"]
+```

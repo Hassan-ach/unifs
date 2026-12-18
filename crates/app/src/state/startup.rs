@@ -162,7 +162,6 @@ impl CoreState {
             }
         }
         let mut state = Self {
-            config: settings.config.clone(),
             settings,
             db,
             factory,
@@ -184,11 +183,16 @@ impl CoreState {
             session: None,
             key_blob: None,
             credstore_available,
-            recovery_present: 0,
             recovery_shared,
             applied: AppliedLog::empty(),
             sync_paused: false,
+            rebuild_in_progress: false,
+            rotation_in_progress: false,
+            master_move_in_progress: false,
+            migration_in_progress: false,
             backup_behind: false,
+            backup_due: false,
+            compaction_due: false,
             flag_reasons: BTreeMap::new(),
         };
         state.restore_launch_session();

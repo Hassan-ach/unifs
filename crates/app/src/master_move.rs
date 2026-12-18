@@ -1,11 +1,14 @@
+use std::sync::Arc;
+
 use protocol::CommandResult;
 use provider_api::{CancelFlag, ObjectInfo, ObjectName};
-use types::{AccountId, AccountRecordPatch, AccountRole, VaultOp};
+use tokio::sync::Mutex;
+use types::{AccountId, AccountRecordPatch, AccountRole, RequestId, VaultOp};
 
 use crate::commit::{commit_ops, load_store, now};
 use crate::error::AppError;
 use crate::objects::VaultStore;
-use crate::state::CoreState;
+use crate::state::{CoreState, KeyJournal};
 
 fn object_name(name: &[u8]) -> Result<ObjectName, AppError> {
     ObjectName::from_bytes(name).map_err(AppError::Provider)
@@ -51,32 +54,56 @@ async fn copy_object(
     Ok(())
 }
 
-async fn mirror_all(source: &VaultStore, target: &VaultStore) -> Result<(), AppError> {
+async fn mirror_all(source: &VaultStore, target: &VaultStore) -> Result<Vec<ObjectInfo>, AppError> {
+    let mut mirrored = Vec::new();
     for object in source.list_vault().await? {
         copy_object(source, target, &object, false).await?;
+        mirrored.push(object);
     }
     for object in source.list_recovery().await? {
         copy_object(source, target, &object, true).await?;
+        mirrored.push(object);
     }
-    Ok(())
+    Ok(mirrored)
 }
 
-async fn delete_all(store: &VaultStore) -> Result<(), AppError> {
-    for object in store.list_vault().await? {
-        store.delete(&object).await?;
+async fn mirror_and_drain(
+    source: &VaultStore,
+    target: &VaultStore,
+    cancel: &CancelFlag,
+) -> Result<(), AppError> {
+    for _ in 0..3 {
+        let mirrored = mirror_all(source, target).await?;
+        if cancel.is_cancelled() {
+            return Err(AppError::OperationCancelled);
+        }
+        if mirrored.is_empty() {
+            return Ok(());
+        }
+        for object in &mirrored {
+            if cancel.is_cancelled() {
+                return Err(AppError::OperationCancelled);
+            }
+            source.delete(object).await?;
+        }
     }
-    for object in store.list_recovery().await? {
-        store.delete(&object).await?;
-    }
-    Ok(())
+    Err(AppError::MasterMoveUnavailable)
 }
 
-pub(crate) async fn remove_master(
-    state: &mut CoreState,
-    request_id: types::RequestId,
+pub(crate) struct MasterMoveStart {
+    request_id: RequestId,
     account_id: AccountId,
-    cancel: CancelFlag,
-) -> Result<CommandResult, AppError> {
+    target: AccountId,
+    source_store: VaultStore,
+    target_store: VaultStore,
+    journal: KeyJournal,
+}
+
+async fn prepare_move(
+    state: &mut CoreState,
+    request_id: RequestId,
+    account_id: AccountId,
+) -> Result<MasterMoveStart, AppError> {
     state.session_state()?;
     if state
         .db
@@ -109,29 +136,51 @@ pub(crate) async fn remove_master(
         recovery_location: target_recovery,
         max_object_bytes: crate::commit::object_limit(state),
     };
+    if state.db.projection()?.parts.iter().any(|part| part.account_id == account_id) {
+        return Err(AppError::MasterMoveUnavailable);
+    }
     state.persist_key_journal(
         request_id,
         db::JournalKind::MasterAccountMove,
         &format!("started:{target}"),
         &[],
     )?;
-    mirror_all(&source_store, &target_store).await?;
-    if cancel.is_cancelled() {
-        return Err(AppError::OperationCancelled);
-    }
-    state.persist_key_journal(request_id, db::JournalKind::MasterAccountMove, "copied", &[])?;
+    state.master_move_in_progress = true;
+    Ok(MasterMoveStart {
+        request_id,
+        account_id,
+        target,
+        source_store,
+        target_store,
+        journal: state.key_journal(),
+    })
+}
+
+async fn copy_all(start: &MasterMoveStart) -> Result<(), AppError> {
+    mirror_all(&start.source_store, &start.target_store).await?;
+    start.journal.persist(
+        start.request_id,
+        db::JournalKind::MasterAccountMove,
+        "copied",
+        &[],
+        &[],
+    )?;
+    Ok(())
+}
+
+async fn commit_roles(state: &mut CoreState, start: &MasterMoveStart) -> Result<(), AppError> {
     commit_ops(
         state,
         vec![
             VaultOp::AccountUpdated {
-                account_id,
+                account_id: start.account_id,
                 patch: AccountRecordPatch {
                     role: Some(AccountRole::Secondary),
                     ..AccountRecordPatch::default()
                 },
             },
             VaultOp::AccountUpdated {
-                account_id: target,
+                account_id: start.target,
                 patch: AccountRecordPatch {
                     role: Some(AccountRole::Master),
                     ..AccountRecordPatch::default()
@@ -141,22 +190,32 @@ pub(crate) async fn remove_master(
     )
     .await?;
     crate::commit::after_commit(state).await;
-    if let Some(runtime) = state.accounts.get_mut(&account_id) {
+    if let Some(runtime) = state.accounts.get_mut(&start.account_id) {
         runtime.record.role = AccountRole::Secondary;
     }
-    if let Some(runtime) = state.accounts.get_mut(&target) {
+    if let Some(runtime) = state.accounts.get_mut(&start.target) {
         runtime.record.role = AccountRole::Master;
     }
     state.persist_key_journal(
-        request_id,
+        start.request_id,
         db::JournalKind::MasterAccountMove,
         "roles_committed",
         &[],
     )?;
-    mirror_all(&source_store, &target_store).await?;
-    delete_all(&source_store).await?;
-    let result = crate::accounts::finish_removal(state, account_id).await?;
-    state.finish_key_journal(request_id, db::JournalKind::MasterAccountMove, "done", &[])?;
+    Ok(())
+}
+
+async fn mirror_and_delete(start: &MasterMoveStart, cancel: &CancelFlag) -> Result<(), AppError> {
+    mirror_and_drain(&start.source_store, &start.target_store, cancel).await
+}
+
+async fn finish_move(
+    state: &mut CoreState,
+    start: MasterMoveStart,
+) -> Result<CommandResult, AppError> {
+    state.master_move_in_progress = false;
+    let result = crate::accounts::finish_removal(state, start.account_id).await?;
+    state.finish_key_journal(start.request_id, db::JournalKind::MasterAccountMove, "done", &[])?;
     let at = now(state)?;
     state.db.set_sync_state(&db::SyncState {
         remote_revision: state.session.as_ref().map(|session| session.state.revision()),
@@ -164,4 +223,71 @@ pub(crate) async fn remove_master(
         envelope_revision: state.session.as_ref().map(|session| session.envelope_revision),
     })?;
     Ok(result)
+}
+
+pub(crate) async fn remove_master(
+    state: &Arc<Mutex<CoreState>>,
+    request_id: RequestId,
+    account_id: AccountId,
+    cancel: CancelFlag,
+) -> Result<CommandResult, AppError> {
+    let start = {
+        let mut guard = state.lock().await;
+        prepare_move(&mut guard, request_id, account_id).await?
+    };
+    if let Err(error) = copy_all(&start).await {
+        let mut guard = state.lock().await;
+        abandon_move(&mut guard, request_id);
+        return Err(error);
+    }
+    let committed = {
+        let mut guard = state.lock().await;
+        if cancel.is_cancelled() {
+            Err(AppError::OperationCancelled)
+        } else {
+            commit_roles(&mut guard, &start).await
+        }
+    };
+    if let Err(error) = committed {
+        let mut guard = state.lock().await;
+        abandon_move(&mut guard, request_id);
+        return Err(error);
+    }
+    let parts_left = {
+        let guard = state.lock().await;
+        guard.db.projection()?.parts.iter().any(|part| part.account_id == account_id)
+    };
+    if parts_left {
+        let mut guard = state.lock().await;
+        abandon_move(&mut guard, request_id);
+        return Err(AppError::MasterMoveUnavailable);
+    }
+    if let Err(error) = mirror_and_delete(&start, &cancel).await {
+        let mut guard = state.lock().await;
+        abandon_move(&mut guard, request_id);
+        return Err(error);
+    }
+    let mut guard = state.lock().await;
+    finish_move(&mut guard, start).await
+}
+
+fn abandon_move(state: &mut CoreState, request_id: RequestId) {
+    state.master_move_in_progress = false;
+    let entry = match state.db.journal_entry(request_id) {
+        Ok(Some(entry)) => entry,
+        Ok(None) => return,
+        Err(error) => {
+            tracing::warn!(code = error.code(), "could not read the master move journal");
+            return;
+        }
+    };
+    if entry.state != db::JournalState::Pending {
+        return;
+    }
+    if let Err(error) = state.db.release_transaction(request_id) {
+        tracing::warn!(code = error.code(), "could not release the master move transaction");
+    }
+    if let Err(error) = state.db.mark_journal_failed(request_id, entry.updated_at) {
+        tracing::warn!(code = error.code(), "could not mark the master move journal failed");
+    }
 }

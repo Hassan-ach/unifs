@@ -6,6 +6,17 @@
 
 It does not download, decrypt, encode, verify hashes, write the database or schedule itself. `app` performs those steps and passes the results back in.
 
+```mermaid
+flowchart LR
+    IN["listed vault objects and local state"] --> SYNC["sync: decisions as data"]
+    SYNC --> OUT1["winner and race resolutions"]
+    SYNC --> OUT2["PollPlan: Apply, Rebuild, Pause, Resume"]
+    SYNC --> OUT3["RebasePlan: operations or conflicts"]
+    SYNC --> OUT4["RotationPhase and guard"]
+    SYNC --> OUT5["orphan plan, free names, upload"]
+    APP["app: performs downloads, writes, scheduling"] -.-> SYNC
+```
+
 ## Position in the workspace
 
 Dependencies (`crates/sync/Cargo.toml`):
@@ -18,29 +29,23 @@ Dependencies (`crates/sync/Cargo.toml`):
 
 `sync` does not depend on [`db`](db.md), [`app`](app.md), [`crypto`](crypto.md), [`storage`](storage.md) or the provider implementations. It sees providers only through the `provider-api` traits.
 
-`app` is the only dependent. It calls the crate from `crates/app/src/sync_flow.rs` (poll planning), `crates/app/src/commit.rs` (change-record intent, race resolution, commit verification), `crates/app/src/vault_rotation.rs` (rotation guard and envelope selection), `crates/app/src/vault_recovery.rs` and `crates/app/src/vault_rebuild.rs` (envelope selection, applied log), `crates/app/src/builder/app.rs` (orphan scan), `crates/app/src/objects.rs` (object upload) and `crates/app/src/state/mod.rs` (holds `AppliedLog`). [`ui-nsh`](ui-nsh.md) and [`daemon`](daemon.md) never import it; they observe results through [`protocol`](protocol.md).
+`app` is the only dependent. It calls the crate from `crates/app/src/sync_flow.rs` (poll planning), `crates/app/src/commit.rs` (change-record intent, race resolution, commit verification), `crates/app/src/vault_rotation/` (rotation guard and envelope selection), `crates/app/src/vault_recovery/` and `crates/app/src/vault_rebuild.rs` (envelope selection, applied log), `crates/app/src/builder/app.rs` (orphan scan), `crates/app/src/objects.rs` (object upload) and `crates/app/src/state/mod.rs` (holds `AppliedLog`). [`ui-nsh`](ui-nsh.md) and [`daemon`](daemon.md) never import it; they observe results through [`protocol`](protocol.md).
 
 The crate exists so that the decisions above can be tested without a network, a database or a clock, while the effects stay in `app`. The protocol it implements is described in [sync protocol](../concepts/sync-protocol.md).
 
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
 ```mermaid
 flowchart LR
-    provider_api --> sync
-    support --> sync
-    types --> sync
-    vault --> sync
-    sync --> app
-    app["app"]
-    provider_api["provider-api"]
-    support["support"]
-    sync["sync"]
-    types["types"]
-    vault["vault"]
+    APP["app"] --> SF["sync_flow: poll planning"]
+    APP --> CM["commit: intent, race, verification"]
+    APP --> VR["vault_rotation: guard, envelope selection"]
+    APP --> RC["vault_recovery / vault_rebuild"]
+    APP --> OS["objects: upload, orphan scan"]
+    APP --> ST["state: AppliedLog"]
+    SF --> SYNC["sync"]
+    CM --> SYNC
+    VR --> SYNC
+    RC --> SYNC
+    OS --> SYNC
 ```
 
 ## Main types and traits
@@ -88,6 +93,24 @@ flowchart LR
 ### One poll
 
 `plan_poll` is called with the device's `PollState` (applied log, paused flag) and a `PollInput` (listed change records, rotation observation, now, interval, newest snapshot revision). It checks, in this order:
+
+```mermaid
+flowchart TD
+    A["PollState, PollInput"] --> B{"paused for rotation?"}
+    B -->|yes| C{"observation Finished?"}
+    C -->|yes| C1["ResumeAfterRotation request_password"]
+    C -->|no| C2["no actions"]
+    B -->|no| D{"StartedByOther?"}
+    D -->|yes| D1["PauseForRotation"]
+    D -->|no| E["group records by revision, select one winner"]
+    E --> F{"recorded winner differs from the listed one?"}
+    F -->|yes| F1["Rebuild LateWinner, nothing else"]
+    F -->|no| G["walk applied_through + 1, emit Apply while contiguous"]
+    G --> H{"no apply and next revision missing?"}
+    H -->|yes, snapshot ahead| H1["Rebuild SnapshotAhead"]
+    H -->|no| I["no actions"]
+    B --> J["next_poll_at = now + poll_interval_ms, clamped"]
+```
 
 1. If the device is paused and the rotation observation is `Finished`, return one `ResumeAfterRotation { request_password: true }`. If it is paused and not finished, return no actions.
 2. If the observation is `StartedByOther`, return `PauseForRotation` and nothing else.
@@ -139,6 +162,21 @@ flowchart TD
 
 ### Rotation coordination
 
+```mermaid
+flowchart LR
+    S["VaultState, device id"] --> P{"open rotation?"}
+    P -->|no| I["RotationPhase::Idle"]
+    P -->|yes| Q{"pending VaultKeyRotation started by this device?"}
+    Q -->|yes| O1["OpenBySelf"]
+    Q -->|no| O2["OpenByOther"]
+    O2 --> R["rotation_pause_required = true"]
+    G["rotation_guard"] --> L{"local uncommitted?"}
+    L -->|yes| E1["sync.rotation.local_pending"]
+    L -->|no| M{"pending op from another device?"}
+    M -->|yes| E2["sync.rotation.other_device_pending"]
+    M -->|no| OK["ok"]
+```
+
 `rotation_phase` reports `Idle` when the vault state has no open rotation, `OpenBySelf` when the pending rotation operation was started by this device, and `OpenByOther` otherwise. `rotation_pause_required` is true only for `OpenByOther`. `rotation_guard` refuses to start a rotation when the device has uncommitted local changes (`sync.rotation.local_pending`) or when any pending operation belongs to another device (`sync.rotation.other_device_pending`). `app` maps the phase to a `RotationObservation` for the next poll. The rotation flow itself is described in [Vault Key rotation](../concepts/vault-key-rotation.md).
 
 ### Orphan scan and names
@@ -166,6 +204,16 @@ flowchart TD
 - **Name collisions are repaired; structural violations are conflicts.** A suffixed name is deterministic and safe to choose. A create under a missing parent, a cycle or an operation on the root has no safe repair.
 - **`AppliedLog` prunes by revision.** `prune_below` keeps `applied_through` and drops only older winner names, so the sync position survives pruning.
 - **`sync` reads rotation state but never writes it.** `rotation_phase` and `rotation_guard` work from a `VaultState` and the device id; `app` writes the pending operation.
+
+```mermaid
+flowchart LR
+    D1["decisions are values, effects are ports"] --> P1["no I/O inside the crate"]
+    D2["rank duplicates by created_at, suffix, object id"] --> P2["same winner on every device"]
+    D3["highest envelope revision wins"] --> P3["revision, not creation time, decides"]
+    D4["rebase all-or-nothing"] --> P4["never a partial record"]
+    D5["polling never skips a revision"] --> P5["a gap stops apply"]
+    D6["names repaired, structure conflicts"] --> P6["deterministic safe rewrites"]
+```
 
 ## Errors
 
@@ -247,6 +295,16 @@ Helpers:
 
 Fixtures: `tests/fixtures/error_catalog.txt`, `suffixes.txt`, `winner_order.txt`. They are read at runtime through `CARGO_MANIFEST_DIR`. `determinism_properties.rs` adds proptest properties: winner selection, orphan planning and disjoint rebase creates are independent of input order, and a free suffixed name is never taken and keeps its extension. The general test layers are described in [testing approach](../concepts/testing.md).
 
+```mermaid
+flowchart TD
+    T["cargo nextest run -p sync"] --> W["winner and races<br/>winner_selection, revision_resolution, envelope_race"]
+    T --> P["polling<br/>polling_apply, polling_late_rebuild, polling_rotation"]
+    T --> R["rebase<br/>conflicts, branches, merge"]
+    T --> H["helpers<br/>commit_verification, change_record_intent, rotation_guard"]
+    T --> I["integration<br/>projection_port, provider_local_integration, error_catalog"]
+    T --> G["full workspace gate<br/>fmt, clippy, nextest, deny, dependency rules"]
+```
+
 Run the crate tests with:
 
 ```sh
@@ -273,3 +331,13 @@ The full gate still has to pass before a work unit is presented: `cargo fmt --al
 - `upload_object` sends the whole slice as one piece regardless of size. It is used for vault objects, not for file parts.
 - `plan_poll` returns `Result<PollPlan, Error>` but has no failing path today. Callers still use `?`, and the signature leaves the caller side unchanged if a check is added later.
 - `Error::catalog()` order is asserted against the fixture. Adding or reordering a code requires updating `crates/sync/tests/fixtures/error_catalog.txt` in the same change.
+
+```mermaid
+flowchart LR
+    A["paused device"] --> A1["records ignored, next_poll_at still set"]
+    B["AppliedLog pruned"] --> B1["late winner no longer detectable"]
+    C["any touched node"] --> C1["SameNode conflict, even for disjoint patches"]
+    D["move with name collision"] --> D1["rename then move: output longer than input"]
+    E["local rotation marker"] --> E1["always a Rotation conflict"]
+    F["plan_poll returns Result"] --> F1["no failing path today"]
+```

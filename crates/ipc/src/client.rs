@@ -17,9 +17,10 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpStream, UnixStream};
 use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::{client_async, tungstenite::Message, WebSocketStream};
+use tokio_tungstenite::{client_async_with_config, tungstenite::Message, WebSocketStream};
 use types::RequestId;
 
+use crate::connection::websocket_config;
 use crate::error::IpcdError;
 use crate::framing::{deserialize_core_to_ui, serialize};
 
@@ -51,7 +52,7 @@ pub async fn open_websocket(
 ) -> Result<WebSocketStream<UnixStream>, IpcdError> {
     let stream = UnixStream::connect(socket.as_ref()).await?;
     let request = WS_URL.into_client_request()?;
-    let (ws, _) = client_async(request, stream).await?;
+    let (ws, _) = client_async_with_config(request, stream, Some(websocket_config())).await?;
     Ok(ws)
 }
 
@@ -66,7 +67,7 @@ impl Client {
     pub async fn connect_tcp(addr: SocketAddr) -> Result<Self, IpcdError> {
         let stream = TcpStream::connect(addr).await?;
         let request = format!("ws://{}", addr).into_client_request()?;
-        let (ws, _) = client_async(request, stream).await?;
+        let (ws, _) = client_async_with_config(request, stream, Some(websocket_config())).await?;
         Self::post_connect(ws).await
     }
 

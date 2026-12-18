@@ -49,7 +49,7 @@ impl Serialize for SecretString {
     where
         S: Serializer,
     {
-        serializer.serialize_str("[secret]")
+        serializer.serialize_str(self.0.as_str())
     }
 }
 

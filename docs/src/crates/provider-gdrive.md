@@ -4,30 +4,26 @@
 
 `provider-gdrive` implements the [provider abstraction](../concepts/provider-abstraction.md) for Google Drive: the OAuth authorization-code flow with PKCE, the persisted credential blob, Drive REST calls, resumable uploads, ranged downloads, error mapping, quota mapping and upload rate-limit state. It is not responsible for the vault, cryptography, encryption, placement, the local database, sync policy or the local projection. It has no dependency on the vault, crypto, database, app or UI crates.
 
+```mermaid
+flowchart LR
+    subgraph OWN["provider-gdrive owns"]
+        O1["OAuth code flow with PKCE"]
+        O2["credential blob"]
+        O3["Drive REST calls"]
+        O4["resumable uploads, ranged downloads"]
+        O5["error, quota and rate-limit mapping"]
+    end
+    subgraph NOT["not responsible for"]
+        N1["vault, crypto, placement"]
+        N2["local database, sync policy"]
+    end
+```
+
 ## Position in the workspace
 
 The crate depends on [provider-api](provider-api.md) for the `StorageProvider` and `ProviderFactory` contracts and their types, on [oauth-kit](oauth-kit.md) for PKCE generation, the loopback listener and the callback wait, and on [support](support.md) for `Clock`, `Rng` and timestamp validation. Runtime libraries are `reqwest` with rustls, `serde`, `serde_json`, `ciborium`, `tokio` (sync only), `url`, `zeroize` and `tracing`. [types](types.md) is a dev-dependency used by the test clock; the library itself does not import it.
 
 Only [app](app.md) depends on this crate. The app reads `gdrive.client_id` and `gdrive.client_secret` from its configuration file, builds a `GDriveFactory`, and keeps it as `Arc<dyn ProviderFactory>`. The app stores and restores the opaque credential bytes; this crate never sees the credential store, the vault, the database or the bus. `scripts/check-dependency-rules.sh` forbids engine crates from depending on provider implementations, so all calls cross the `provider-api` boundary as trait objects.
-
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    oauth_kit --> provider_gdrive
-    provider_api --> provider_gdrive
-    support --> provider_gdrive
-    provider_gdrive --> app
-    app["app"]
-    oauth_kit["oauth-kit"]
-    provider_api["provider-api"]
-    provider_gdrive["provider-gdrive"]
-    support["support"]
-```
 
 ## Main types and traits
 
@@ -40,7 +36,7 @@ flowchart LR
 | `SessionToken` | [struct.SessionToken](../api/provider_gdrive/struct.SessionToken.html) | Encodes the resumable upload session URI and total size as an `UploadToken`. |
 | `UploadRateLimitState` | [struct.UploadRateLimitState](../api/provider_gdrive/struct.UploadRateLimitState.html) | Pure counter and streak used by the escalation rule. |
 | `DriveOperation` | [enum.DriveOperation](../api/provider_gdrive/enum.DriveOperation.html) | Call context used to choose the not-found error code. |
-| `map_drive_error_with_retry` | [fn.map_drive_error_with_retry](../api/provider_gdrive/fn.map_drive_error_with_retry.html) | Maps an HTTP status, `Retry-After` and Drive error body to a provider error. |
+| `map_drive_error_with_retry` | [fn.map_drive_error_with_retry](../api/provider_gdrive/fn.map_drive_error_with_retry.html) | Maps an HTTP status, `Retry-After` and Drive error body to a provider error; `map_drive_error` is the same mapping without a retry delay. |
 | `map_network_error`, `map_token_exchange_error`, `map_oauth_error` | [fn.map_network_error](../api/provider_gdrive/fn.map_network_error.html), [fn.map_token_exchange_error](../api/provider_gdrive/fn.map_token_exchange_error.html), [fn.map_oauth_error](../api/provider_gdrive/fn.map_oauth_error.html) | Map transport failures, token endpoint failures and oauth-kit errors. |
 | `map_quota` | [fn.map_quota](../api/provider_gdrive/fn.map_quota.html) | Turns the `storageQuota` JSON value into `QuotaState`. |
 | `parse_308_range` | [fn.parse_308_range](../api/provider_gdrive/fn.parse_308_range.html) | Converts a 308 `Range: bytes=0-N` header into the next byte offset. |
@@ -50,6 +46,49 @@ flowchart LR
 | `GDRIVE_PIECE_ALIGNMENT` | [constant.GDRIVE_PIECE_ALIGNMENT](../api/provider_gdrive/constant.GDRIVE_PIECE_ALIGNMENT.html) | Upload piece alignment: 262,144 bytes. |
 
 The `StorageProvider` implementation itself, `GDriveProvider`, and the upload and download session types are crate-private. Callers get `Box<dyn StorageProvider>`, `Box<dyn UploadSession>` and `Box<dyn DownloadBody>` from [provider-api](provider-api.md).
+
+```mermaid
+classDiagram
+    class GDriveFactory {
+      identify()
+      authorize()
+      restore()
+    }
+    class GDriveConfig {
+      api_base_url
+      token_base_url
+      consent_base_url
+      client_id
+      client_secret
+      folders
+      consent_timeout_ms
+    }
+    class FolderNames
+    class CredentialBlob {
+      encode_refresh_token()
+      decode()
+    }
+    class SessionToken {
+      UploadToken
+    }
+    class UploadRateLimitState
+    class DriveOperation {
+      <<enumeration>>
+    }
+    class ErrorMapping {
+      map_drive_error_with_retry()
+      map_network_error()
+      map_oauth_error()
+      map_quota()
+    }
+    GDriveConfig --> GDriveFactory
+    FolderNames --> GDriveConfig
+    GDriveFactory --> CredentialBlob
+    GDriveFactory --> SessionToken
+    GDriveFactory --> UploadRateLimitState
+    GDriveFactory --> DriveOperation
+    GDriveFactory --> ErrorMapping
+```
 
 ## How it works
 
@@ -76,7 +115,7 @@ flowchart TD
 3. It builds the consent URL from `authorization_url` with `client_id`, the loopback `redirect_uri`, `response_type=code`, scope `https://www.googleapis.com/auth/drive.file`, `access_type=offline`, `prompt=consent`, the S256 challenge and the state. `provider_api::validate_browser_url` checks the result before the `AuthHost` opens it (`crates/provider-gdrive/src/factory.rs:116`).
 4. `await_callback` waits for the redirect, validates the state and returns the authorization code, bounded by `consent_timeout_ms` and the host cancel flag (`crates/provider-gdrive/src/factory.rs:84`).
 5. `exchange_code` posts `grant_type=authorization_code`, the code, redirect URI, client id, client secret and verifier to the token endpoint (`crates/provider-gdrive/src/factory.rs:120`).
-6. After the exchange it checks cancellation, calls `/drive/v3/about` for the display identifier, checks cancellation again, encodes the refresh token, and returns a `ConnectedAccount` with the credential bytes and a live provider seeded with the new access token (`crates/provider-gdrive/src/factory.rs:204`).
+6. After the exchange it checks cancellation, calls `/drive/v3/about` for the display identifier, checks cancellation again, encodes the refresh token, and returns a `ConnectedAccount` with the credential bytes and a live provider seeded with the new access token (`crates/provider-gdrive/src/factory.rs:204-231`).
 
 ### Restore and token lifecycle
 
@@ -92,18 +131,37 @@ A refresh response can carry a rotated refresh token. The new token is encoded i
 
 The provider manages one root folder and three managed folders (data, vault, recovery) under it. `ensure_location` resolves the configured root name under the Drive `root` id, then resolves the configured name for `Data`, `Vault` or `Recovery` under that root (`crates/provider-gdrive/src/provider/mod.rs:64`).
 
-Resolution lists children by exact name and parent. If none exists it creates a folder and lists again. It untrashes any trashed folder returned, then elects the object with the earliest `created_at` (`crates/provider-gdrive/src/provider/http.rs:141`). Duplicate folders are used, not deleted.
+Resolution lists children by exact name and parent. If none exists it creates a folder and lists again. It untrashes any trashed folder returned, then elects the object with the earliest `created_at` (`crates/provider-gdrive/src/provider/http.rs:202-209`). Duplicate folders are used, not deleted.
 
 ### Listing and find
 
-`list_page` validates the page request, verifies that the location id is an untrashed folder, queries children ordered by `createdTime`, drops folder entries, untrashes trashed entries that a response still returned, and validates the page (`crates/provider-gdrive/src/provider/mod.rs:296`).
+`list_page` validates the page request, verifies that the location id is an untrashed folder, queries children ordered by `createdTime`, drops folder entries, untrashes trashed entries that a response still returned, and validates the page (`crates/provider-gdrive/src/provider/mod.rs:311`).
 
-`find_by_name` validates the object name, verifies the location, then queries `name = '<name>' and '<location>' in parents and trashed = false`. It follows page tokens with 1,000 items per page, rejects a repeated or over-long token, caps the walk at 10,000 pages, untrashes matches, sorts by `created_at`, name and object id, and validates that ids are unique and the order is strict (`crates/provider-gdrive/src/provider/mod.rs:250`).
+`find_by_name` validates the object name, verifies the location, then queries `name = '<name>' and '<location>' in parents and trashed = false`. It follows page tokens with 1,000 items per page, rejects a repeated or over-long token, caps the walk at 10,000 pages, untrashes matches, sorts by `created_at`, name and object id, and validates that ids are unique and the order is strict (`crates/provider-gdrive/src/provider/mod.rs:263`).
 
 ### Upload
 
-1. `begin_upload` validates the object name and MIME type, then starts a resumable session with a POST that carries `X-Upload-Content-Type`, `X-Upload-Content-Length` and JSON metadata (`name`, `mimeType`, `parents`) (`crates/provider-gdrive/src/provider/mod.rs:77`).
-2. The `Location` header becomes the session URI. It must use the same scheme, host and port as `api_base_url` and carry no user info; otherwise the call fails with `provider.upload.session_missing` (`crates/provider-gdrive/src/provider/http.rs:26`).
+```mermaid
+flowchart TD
+    A["begin_upload"] --> B["POST resumable session with metadata"]
+    B --> C["Location header must match the API origin"]
+    C --> D["SessionToken = session URI + total size"]
+    D --> E["send_piece: offset equals session offset, piece rules"]
+    E --> F["PUT with Content-Range"]
+    F --> G{"status"}
+    G -->|308| H["parse Range bytes=0-N, check alignment"]
+    H --> I{"confirmed equals end of piece?"}
+    I -->|no| T["provider.transient"]
+    I -->|yes| J["advance the local offset"]
+    G -->|200 or 201| K["cache the completed file"]
+    G -->|401| L["refresh the token, provider.transient"]
+    K --> M["finish: cached, or finalize with an empty PUT"]
+    M --> N{"Drive offset equals total?"}
+    N -->|no| O["provider.upload.incomplete"]
+```
+
+1. `begin_upload` validates the object name and MIME type, then starts a resumable session with a POST that carries `X-Upload-Content-Type`, `X-Upload-Content-Length` and JSON metadata (`name`, `mimeType`, `parents`) (`crates/provider-gdrive/src/provider/mod.rs:90`).
+2. The `Location` header becomes the session URI. It must use the same scheme, host and port as `api_base_url` and carry no user info; otherwise the call fails with `provider.upload.session_missing` (`crates/provider-gdrive/src/provider/http.rs:28-40`).
 3. The session URI and total size are encoded into a `SessionToken`, which is the resumable `UploadToken` returned to the caller.
 4. `send_piece` requires the supplied offset to equal the session offset, applies the piece rules from `provider_api::piece_accepted`, and PUTs the piece with `Content-Range: bytes <start>-<end>/<total>` (`crates/provider-gdrive/src/upload.rs:206`).
 5. A 308 response is parsed from `Range: bytes=0-N`; the confirmed offset is checked against the 262,144-byte alignment, and the local offset advances only to that value. If the confirmed offset differs from the end of the piece, the call returns transient.
@@ -114,9 +172,29 @@ Resolution lists children by exact name and parent. If none exists it creates a 
 
 ### Download
 
+```mermaid
+flowchart TD
+    A["open_download"] --> B["fetch file metadata"]
+    B --> C{"trashed?"}
+    C -->|yes| X["provider.download.not_found"]
+    C -->|no| D["download_plan from capabilities and size"]
+    D --> E{"plan"}
+    E -->|Empty| F["empty body, no media request"]
+    E -->|Window| G["GET alt=media, Range only when requested"]
+    G --> H{"status"}
+    H -->|206| I{"Content-Range start matches the plan?"}
+    I -->|no| T["provider.transient"]
+    I -->|yes| J["body with skip 0"]
+    H -->|200| K["body with skip = start"]
+    J --> L["bounded window, excess buffered"]
+    K --> L
+    L --> M{"stream ended early?"}
+    M -->|yes| S["sticky provider.download.short"]
+```
+
 `open_download` fetches file metadata, rejects a trashed object as `provider.download.not_found`, and computes a plan with `provider_api::download_plan`. A start at or past the object size, or a zero-length object, returns an empty body without a media request.
 
-The media request uses `alt=media` and adds `Range: bytes=<start>-<last>` only when the caller supplied a range. A 206 response must report the planned start in `Content-Range`, otherwise the call is transient. A 200 response to a ranged request is accepted: the body wrapper discards the first `start` bytes while streaming. The wrapper returns at most the planned window, buffers excess bytes for the next read, and converts a stream that ends early into the sticky `provider.download.short` error (`crates/provider-gdrive/src/download.rs:22`).
+The media request uses `alt=media` and adds `Range: bytes=<start>-<last>` only when the caller supplied a range. A 206 response must report the planned start in `Content-Range`, otherwise the call is transient. A 200 response to a ranged request is accepted: the body wrapper discards the first `start` bytes while streaming. The wrapper returns at most the planned window, buffers excess bytes for the next read, and converts a stream that ends early into the sticky `provider.download.short` error (`crates/provider-gdrive/src/download.rs:70-92`).
 
 ### Stat, delete and account info
 
@@ -128,11 +206,25 @@ The media request uses `alt=media` and adds `Range: bytes=<start>-<last>` only w
 
 ### Error, quota and rate-limit mapping
 
+```mermaid
+flowchart LR
+    S["HTTP status"] --> M["map_drive_error_with_retry"]
+    M -->|401| A["provider.auth.expired"]
+    M -->|403| R{"Drive reason"}
+    R -->|rate limits| RL["provider.rate_limited or daily_limit"]
+    R -->|quota| Q["provider.quota_exceeded"]
+    R -->|forbidden| FN["not-found by operation, or internal"]
+    M -->|404| N["not-found by DriveOperation"]
+    M -->|408 or 5xx| T["provider.transient"]
+    M -->|429| R429["provider.rate_limited"]
+    M -->|other| I["provider.internal"]
+```
+
 `map_drive_error_with_retry` maps status first: 401 to `provider.auth.expired`, 403 by Drive reason, 404 by `DriveOperation`, 408 and 5xx to transient, 429 to rate-limited with the header delay, everything else to `provider.internal` (`crates/provider-gdrive/src/error_map.rs:29`).
 
 `Retry-After` is read from the response header, parsed as whole seconds and converted to milliseconds. The mapping functions never include the Drive message text in the error; callers see only the stable code, detail token and numeric context.
 
-`map_quota` treats a missing, null or non-object `storageQuota` as `Unknown`. A missing or null `limit` is `Unlimited`; a numeric or numeric-string limit is `Finite`. An unparseable limit keeps the used bytes and returns `Unknown` (`crates/provider-gdrive/src/quota.rs:4`).
+`map_quota` treats a missing, null or non-object `storageQuota` as `Unknown`. A missing or null `limit` is `Unlimited` when usage is known and `Unknown` otherwise; a numeric or numeric-string limit is `Finite`. An unparseable limit keeps the used bytes and returns `Unknown` (`crates/provider-gdrive/src/quota.rs:4`).
 
 The upload limiter is per provider and in memory. Each rate-limited 403 observed during begin, send or finalize increments a consecutive counter and starts a streak timestamp. Three consecutive rate-limited uploads spanning at least 30 minutes produce `provider.daily_limit` with a one-hour retry delay instead of `provider.rate_limited`; any successful upload resets the counter (`crates/provider-gdrive/src/rate_limit.rs:41`).
 
@@ -146,9 +238,19 @@ The upload limiter is per provider and in memory. Each rate-limited 403 observed
 - **Uploads use a fixed 256 KiB alignment, MD5 checksums and range reads.** `Capabilities` advertises exactly what the Drive implementation enforces; `provider_api` owns the piece and confirmed-offset rules.
 - **Not-found codes are operation-specific.** A 404 from `stat`, `download`, `location`, `delete` and an upload session means different things to the caller, so the mapping takes `DriveOperation`.
 - **Trashed items are untrashed defensively.** Drive queries already exclude trashed items, but `stat`, `find_by_name`, `list_page` and folder resolution untrash anything a response still returns. The tests assert this behavior.
-- **Duplicate folders are resolved by earliest creation time.** Creating a folder is not atomic, so two callers can create the same name. The provider elects the earliest and does not delete the rest (`crates/provider-gdrive/src/provider/http.rs:159`).
+- **Duplicate folders are resolved by earliest creation time.** Creating a folder is not atomic, so two callers can create the same name. The provider elects the earliest and does not delete the rest (`crates/provider-gdrive/src/provider/http.rs:156-162`).
 - **Rate-limit escalation is local state.** Drive does not expose a daily upload budget, so the provider infers one from repeated rate limits and stops the caller with a long retry delay.
 - **Response bodies are capped at 1 MiB.** Metadata and error bodies are read through `read_text`, which checks both `Content-Length` and the accumulated size. Media bytes bypass this path and stream through the download body.
+
+```mermaid
+flowchart LR
+    D1["OAuth split with oauth-kit"] --> P1["provider-independent half stays testable"]
+    D2["only refresh token persisted"] --> P2["restart needs a refresh"]
+    D4["serialized refreshes"] --> P4["burst of 401s does one refresh"]
+    D5["origin-pinned upload token"] --> P5["bearer never sent to a foreign host"]
+    D6["operation-specific not-found"] --> P6["404 means different things"]
+    D7["local rate-limit escalation"] --> P7["inferred daily budget, long retry"]
+```
 
 ## Errors
 
@@ -172,6 +274,17 @@ Every failure is a [provider_api::Error](../api/provider_api/struct.Error.html) 
 | Offset mismatch, short non-final piece, incomplete finish | `provider.upload.offset_mismatch`, `provider.upload.piece_rule`, `provider.upload.incomplete` | Bug |
 | Malformed JSON, missing required field, oversized metadata body, page-token loop | `provider.internal` | Bug |
 | Invalid object name, MIME type, object id, timestamp or MD5 | `provider.object_name.invalid`, `provider.mime_type.invalid`, `provider.object_id.invalid`, `provider.object_info.timestamp`, `provider.checksum.invalid` | Integrity |
+
+```mermaid
+flowchart TD
+    E["provider_api::Error"] --> A["AuthExpired<br/>auth.expired, credentials.rejected"]
+    E --> R["RateLimited / QuotaExceeded<br/>rate_limited, daily_limit, quota_exceeded"]
+    E --> T["Transient<br/>transient"]
+    E --> U["UserActionRequired<br/>cancelled, browser_failed, url_invalid"]
+    E --> N["NotFound<br/>stat, download, location, delete, session"]
+    E --> I["Integrity<br/>download.short, credentials.*, upload_token.*"]
+    E --> B["Bug<br/>upload rules, internal"]
+```
 
 Callers handle the kind, not the HTTP status. Transient and rate-limited failures are retried by the core with backoff; `retry_after_ms` carries the server delay when present. AuthExpired sends the account back through authorization. NotFound is treated as an absent object. Integrity failures surface as an integrity problem rather than a transport problem. Bug failures indicate a provider contract violation. See [error model](../concepts/error-model.md) and [transport, retries and quota](../concepts/transport.md).
 
@@ -226,6 +339,16 @@ Tests are organized by behavior:
 - A source gate that rejects comments, `unwrap`, `expect`, `panic!` and `unsafe` in `src/*.rs`, and public items that mention `tokio::` types (`dependency_and_lint_gate.rs`).
 - A log gate that captures `tracing` output and asserts that Drive response text and secrets never appear (`log_and_secret_gate.rs`).
 
+```mermaid
+flowchart TD
+    T["cargo nextest run -p provider-gdrive"] --> H["common: TestClock, fixed RNG,<br/>MockServer config, RecordingHost, FailingHost"]
+    T --> O["OAuth success and failures"]
+    T --> TL["token refresh lifecycle, 401 mid-send"]
+    T --> F["golden credential and session token blobs"]
+    T --> W["wiremock flows: locations, list, find,<br/>upload, download, stat, delete, revoke"]
+    T --> G["gates: source lint and log/secret gate"]
+```
+
 Run the crate's tests with:
 
 ```sh
@@ -247,4 +370,15 @@ cargo nextest run -p provider-gdrive
 - Cancellation after the code exchange drops the tokens without revoking the grant, so a canceled authorization can leave a live Google grant.
 - The source lint gate reads only the top level of `src`; `crates/provider-gdrive/src/provider/mod.rs` and `crates/provider-gdrive/src/provider/http.rs` are not scanned for comments or panicking helpers.
 - `GDriveConfig` has public fields and a redacted `Debug`, but cloning it copies the client secret.
+
+```mermaid
+flowchart LR
+    A["untrashing calls"] --> A1["can restore an object the user deleted"]
+    B["forbidden delete"] --> B1["reported not_found while it may still use quota"]
+    C["Retry-After integer seconds only"] --> C1["HTTP-date ignored, no delay"]
+    D["ranged request gets 200"] --> D1["leading bytes skipped, not failed"]
+    E["short stream remembered"] --> E1["later reads return download.short"]
+    F["upload 401"] --> F1["refresh and transient, caller resends the piece"]
+    G["in-memory escalation counters"] --> G1["restart resets the streak"]
+```
 

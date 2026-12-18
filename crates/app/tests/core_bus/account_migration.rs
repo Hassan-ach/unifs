@@ -257,8 +257,54 @@ async fn removing_the_only_master_reports_master_move_unavailable() {
     assert_eq!(common::failed(&removed).code.as_str(), "app.account.master_move_unavailable");
 }
 #[tokio::test]
+async fn removing_a_master_that_holds_parts_is_refused_without_deleting_them() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 1);
+    let (vault_id, ids) = three_account_setup(&harness, &path).await;
+    for (index, id) in ids.iter().enumerate() {
+        let credentials =
+            harness.credstore.load(&CredentialSlot::oauth_account(vault_id, *id)).unwrap().unwrap();
+        let quota = if index == 0 {
+            QuotaState::Finite { total_bytes: 10_000_000_000, used_bytes: 0 }
+        } else {
+            QuotaState::Finite { total_bytes: 10, used_bytes: 0 }
+        };
+        harness.factory.set_quota(credentials.as_bytes(), quota).unwrap();
+    }
+    harness.files.put("/in/master-part.txt", b"a part that lives on the master");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/master-part.txt")],
+            encryption: None,
+        })
+        .await;
+    let file = match common::completed(&upload) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    {
+        let database = db::Database::open(&path).unwrap();
+        let parts = database.parts(file).unwrap();
+        assert_eq!(parts[0].account_id, ids[0]);
+    }
+    let removed = harness.submit_and_wait(Command::RemoveAccount { account_id: ids[0] }).await;
+    assert_eq!(common::failed(&removed).code.as_str(), "app.account.master_move_unavailable");
+    let download = harness
+        .submit_and_wait(Command::DownloadFile {
+            file_id: file,
+            destination: PathBuf::from("/out/master-part.txt"),
+        })
+        .await;
+    assert!(matches!(common::completed(&download), CommandResult::DownloadCompleted { .. }));
+    assert_eq!(
+        harness.files.get("/out/master-part.txt").as_deref(),
+        Some(b"a part that lives on the master".as_slice())
+    );
+}
+#[tokio::test]
 async fn the_backup_account_receives_vault_and_recovery_objects() {
-    let harness = common::build_harness();
+    let harness = common::build_harness_quiet();
     let first = harness.submit_and_wait(connect_command()).await;
     let master = match common::completed(&first) {
         CommandResult::AccountConnected { account } => account.account_id,
@@ -546,4 +592,28 @@ async fn a_pending_password_change_resumes_from_its_persisted_journal() {
     let database = db::Database::open(&path).unwrap();
     let entry = database.journal_entry(request_id).unwrap().unwrap();
     assert_eq!(entry.state, db::JournalState::Applied);
+}
+
+#[tokio::test]
+async fn a_failed_master_move_releases_its_journal() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at_quiet(path.clone());
+    let (vault_id, ids) = three_account_setup(&harness, &path).await;
+    let master_credentials =
+        harness.credstore.load(&CredentialSlot::oauth_account(vault_id, ids[0])).unwrap().unwrap();
+    harness
+        .factory
+        .arm_failure(master_credentials.as_bytes(), "read_chunk", "provider.cancelled", None)
+        .unwrap();
+    let removed = harness.submit_and_wait(Command::RemoveAccount { account_id: ids[0] }).await;
+    let error = common::failed(&removed);
+    assert_eq!(error.code.as_str(), "provider.cancelled");
+    let database = db::Database::open(&path).unwrap();
+    let pending = database
+        .journal_entries(Some(db::JournalKind::MasterAccountMove))
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.state == db::JournalState::Pending)
+        .count();
+    assert_eq!(pending, 0, "a failed master move must not leave a pending journal");
 }

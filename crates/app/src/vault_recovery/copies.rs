@@ -4,7 +4,6 @@ use crypto::{ContainerHeader, EnvelopeKeys, KeyPurpose};
 use types::{LookupId, VaultId};
 use vault::VaultObjectName;
 
-use crate::commit::decode_limits;
 use crate::error::AppError;
 use crate::objects::VaultStore;
 use crate::state::CoreState;
@@ -39,10 +38,10 @@ pub(crate) async fn count_recovery(
 }
 
 pub(crate) async fn prune_stale_recovery(
-    state: &CoreState,
+    db: &db::Database,
     store: &VaultStore,
 ) -> Result<(), AppError> {
-    let current = state.db.recovery_lookups()?;
+    let current = db.recovery_lookups()?;
     if current.is_empty() {
         return Ok(());
     }
@@ -59,14 +58,15 @@ pub(crate) async fn prune_stale_recovery(
 }
 
 pub(crate) async fn verify_recovery_keys_current(
-    state: &mut CoreState,
+    known_vault_id: Option<VaultId>,
+    limits: &vault::DecodeLimits,
     store: &VaultStore,
     keys: &EnvelopeKeys,
 ) -> Result<(), AppError> {
     for (name, object) in store.snapshots().await? {
         let bytes = store.download(&object).await?;
         let header = ContainerHeader::decode(&bytes)?;
-        let vault_id = match state.vault_id {
+        let vault_id = match known_vault_id {
             Some(vault_id) => vault_id,
             None => VaultId::from_uuid(uuid::Uuid::from_bytes(*header.binding_id().as_bytes())),
         };
@@ -74,7 +74,7 @@ pub(crate) async fn verify_recovery_keys_current(
         let Ok(key) = keys.key_for_version(KeyPurpose::Vault, key_version) else {
             return Err(AppError::RecoveryCopyStale);
         };
-        match vault::decode_snapshot(&name, key, vault_id, &bytes, &decode_limits(state)) {
+        match vault::decode_snapshot(&name, key, vault_id, &bytes, limits) {
             Ok(_) => return Ok(()),
             Err(_) => continue,
         }

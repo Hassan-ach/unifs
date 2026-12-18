@@ -16,8 +16,8 @@ use crate::state::{AccountRuntime, CoreState, LocationIds};
 mod connect;
 mod removal;
 
-pub(crate) use connect::connect;
-pub(crate) use removal::{disconnect, finish_removal, remove};
+pub(crate) use connect::{authorize, connect_finish, connect_guard};
+pub(crate) use removal::{disconnect, finish_removal, remove_account};
 
 pub(crate) struct ConnectHost {
     browser: Arc<dyn Browser>,

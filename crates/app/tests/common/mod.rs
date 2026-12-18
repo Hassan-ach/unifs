@@ -358,6 +358,23 @@ pub fn build_harness_at(path: PathBuf, retries: u32) -> Harness {
     build_harness_at_with_policy(path, retries, false)
 }
 
+pub fn build_harness_at_quiet(path: PathBuf) -> Harness {
+    let clock = default_clock();
+    let factory = default_factory(&clock, DEFAULT_QUOTA);
+    assemble_harness(
+        Some(path),
+        false,
+        clock,
+        factory,
+        Arc::new(MemoryCredStore::new()),
+        Arc::new(MemoryFiles::new()),
+        Arc::new(RecordingBrowser::new()),
+        None,
+        128,
+        quiet_test_config(),
+    )
+}
+
 pub fn build_harness_at_with_policy(
     path: PathBuf,
     retries: u32,

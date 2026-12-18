@@ -12,9 +12,11 @@ pub fn handle(core: &CoreHandle, name: Option<&str>) -> Result<(), String> {
         None => root_node_id(),
     };
     let handle = backend::query_folder(core, parent_id).map_err(|e| e.to_string())?;
-    let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
-        return Err("folder query timed out. Make sure the vault is unlocked (run 'unifs-cli session-state' to check).".to_owned());
-    };
+    let result = backend::wait_for_query_result(&handle, Duration::from_secs(10)).map_err(|failure| {
+        failure.describe(
+            "folder query timed out. Make sure the vault is unlocked (run 'unifs-cli session-state' to check).",
+        )
+    })?;
     print_folder_listing(result, name.unwrap_or("root"))?;
     Ok(())
 }

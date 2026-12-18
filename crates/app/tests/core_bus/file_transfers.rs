@@ -508,3 +508,26 @@ async fn polling_applies_a_remote_change_record_and_broadcasts_sync_state() {
     assert!(seen_folder, "the remote folder should appear");
     assert!(seen_sync, "a sync state event should report revision one");
 }
+
+#[tokio::test]
+async fn an_upload_with_a_missing_path_uploads_nothing() {
+    let harness = ready_harness().await;
+    harness.files.put("/in/present.txt", b"present");
+    let events = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/present.txt"), PathBuf::from("/in/missing.txt")],
+            encryption: None,
+        })
+        .await;
+    let error = common::failed(&events);
+    assert_eq!(error.code.as_str(), "app.file.read");
+    match harness.query(Query::ListFolder { parent_id: root_id() }).await {
+        QueryReply::Ok(QueryResult::FolderListing(listing)) => assert!(
+            listing.entries.is_empty(),
+            "a failed upload must not keep files: {:?}",
+            listing.entries
+        ),
+        other => panic!("unexpected reply {other:?}"),
+    }
+}

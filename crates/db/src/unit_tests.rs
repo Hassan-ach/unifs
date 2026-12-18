@@ -30,10 +30,9 @@ fn schema_objects() -> BTreeSet<String> {
 }
 
 fn existing_objects(database: &Database) -> BTreeSet<String> {
-    let mut statement = database
-        .connection()
-        .prepare("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")
-        .unwrap();
+    let conn = database.connection();
+    let mut statement =
+        conn.prepare("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").unwrap();
     let rows = statement.query_map([], |row| row.get::<_, String>(0)).unwrap();
     rows.map(|row| row.unwrap()).collect()
 }
@@ -372,4 +371,13 @@ fn error_catalog_is_stable() {
         assert_eq!(error.kind(), kind);
         assert_eq!(error.to_string(), code);
     }
+}
+
+#[test]
+fn cloned_handles_share_one_connection_across_threads() {
+    let database = Database::open_in_memory().unwrap();
+    let clone = database.clone();
+    let worker = std::thread::spawn(move || clone.schema_version().unwrap());
+    assert_eq!(worker.join().unwrap(), 3);
+    assert_eq!(database.schema_version().unwrap(), 3);
 }

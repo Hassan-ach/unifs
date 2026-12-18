@@ -64,7 +64,12 @@ async fn mirror_location(
     Ok(())
 }
 
-pub(crate) async fn mirror(state: &mut CoreState) -> Result<(), AppError> {
+pub(crate) struct MirrorPlan {
+    master: VaultStore,
+    backup: VaultStore,
+}
+
+pub(crate) async fn prepare(state: &mut CoreState) -> Result<Option<MirrorPlan>, AppError> {
     let backup_id = state
         .accounts
         .iter()
@@ -72,11 +77,11 @@ pub(crate) async fn mirror(state: &mut CoreState) -> Result<(), AppError> {
         .map(|(id, _)| *id);
     let Some(backup_id) = backup_id else {
         state.backup_behind = false;
-        return Ok(());
+        return Ok(None);
     };
     if state.accounts.get(&backup_id).and_then(|runtime| runtime.provider.as_ref()).is_none() {
         state.backup_behind = true;
-        return Ok(());
+        return Ok(None);
     }
     let master = load_store(state).await?;
     let provider = state.provider(backup_id)?;
@@ -90,12 +95,14 @@ pub(crate) async fn mirror(state: &mut CoreState) -> Result<(), AppError> {
         recovery_location,
         max_object_bytes: crate::commit::object_limit(state),
     };
-    let result = async {
-        mirror_location(&master, &backup, false).await?;
-        mirror_location(&master, &backup, true).await?;
-        Ok::<(), AppError>(())
-    }
-    .await;
+    Ok(Some(MirrorPlan { master, backup }))
+}
+
+pub(crate) async fn run(plan: &MirrorPlan) -> Result<(), AppError> {
+    mirror_location(&plan.master, &plan.backup, false).await?;
+    mirror_location(&plan.master, &plan.backup, true).await
+}
+
+pub(crate) fn finish(state: &mut CoreState, result: &Result<(), AppError>) {
     state.backup_behind = result.is_err();
-    result
 }

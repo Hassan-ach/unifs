@@ -72,8 +72,19 @@ The payload codec is `app::journal_codec`: a CBOR enum variant name, then one st
 - An operation id and a request id are the same 16 bytes, mapped by `from_bytes` in both directions.
 - Only upload, delete and migration journals are persisted. A download journal is silently dropped on save and never listed.
 - A new operation appends a row in `pending`. An existing `pending` row is updated.
-- A terminal state (`Complete` or `RolledBack` for upload and relocation, `Done` for delete) marks the row `applied`. An upload in `Complete` is deleted immediately after that; the other applied rows remain.
+- A terminal state (`Complete` or `RolledBack` for upload, `Done` or `RolledBack` for relocation, `Done` for delete) marks the row `applied`. An upload in `Complete` is deleted immediately after that; the other applied rows remain.
 - A row that is not `pending` is never modified again. A late save returns `Ok` and changes nothing.
+
+```mermaid
+flowchart TD
+    SAVE["journal save"] --> KIND{"kind?"}
+    KIND -- "upload, delete or migration" --> ROW["row: operation id, kind, state, payload"]
+    KIND -- download --> DROP["dropped"]
+    ROW --> PENDING["pending: append or update"]
+    ROW --> TERM{"terminal state?"}
+    TERM -- yes --> APPLIED["mark applied, a Complete upload deletes the row"]
+    TERM -- no --> PENDING
+```
 
 The operation id is derived, not random, in `app`: the node id XOR the request id, with the first byte XORed by a tag (`1` upload, `2` download, `3` delete, `4` migration). Repeating the same command with the same request id therefore targets the same journal row.
 
@@ -88,6 +99,21 @@ The upload pipeline stops at `PartsVerified`, and the journal is the handshake b
 
 If step 3 or 4 fails, the journal names the record and stays in `VaultCommitInFlight` or `VaultCommitted`. Recovery can then ask whether that record is the winner at its revision.
 
+```mermaid
+sequenceDiagram
+    participant S as storage
+    participant A as app
+    participant P as provider
+    participant J as journal row
+    S->>S: reach PartsVerified
+    S->>A: CommitSink commit StorageChange::Upload
+    A->>J: begin_vault_commit with the record name
+    A->>P: upload the change-record object
+    A->>A: apply the record locally
+    A->>J: finish_upload: VaultCommitted, release, Finish, Complete
+    J-->>A: row deleted
+```
+
 ### Recovery
 
 `UnifsApp::recover_interrupted` runs one pass ([app](../crates/app.md)):
@@ -95,13 +121,29 @@ If step 3 or 4 fails, the journal names the record and stays in `VaultCommitInFl
 1. Delete reservations whose journal row is missing or not pending.
 2. Read all journal rows in `created_at` order.
 3. For an applied upload in `VaultCommitted` or `Complete`: roll forward — rebuild the part list from the journal, set the node to `Complete`, leave the journal applied.
-4. For a pending entry that cannot be decoded: release its reservations and mark it `failed`.
-5. For a pending upload in `VaultCommitInFlight`: look for the change record named in the journal. If it is the revision winner, apply it and finish. If it lost, delete that object and roll back. If it is absent, roll back.
-6. For any other pending upload: roll back. Delete every part object that the projection does not reference, release the reservations, mark the journal applied, and delete the node if it is still `Pending`.
-7. For a pending delete: resume the delete from its saved state, then remove the node and finish.
-8. For a pending migration: if any destination object name is already referenced by the projection, the commit landed, so release reservations and mark it applied. Otherwise delete the copied objects and release.
+4. For a pending `master_account_move` or `recovery_set_replacement`: release its reservations, mark it `failed`, and log a warning. The operation is abandoned, not completed: a Master move leaves the old account in place, and a recovery replacement keeps the previous copies.
+5. For a pending entry that cannot be decoded: release its reservations and mark it `failed`.
+6. For a pending upload in `VaultCommitInFlight`: look for the change record named in the journal. If it is the revision winner, apply it and finish. If it lost, delete that object and roll back. If it is absent, roll back.
+7. For any other pending upload: roll back. Delete every part object that the projection does not reference, release the reservations, mark the journal applied, and delete the node if it is still `Pending`.
+8. For a pending delete: resume the delete from its saved state, then remove the node and finish.
+9. For a pending migration: if any destination object name is already referenced by the projection, the commit landed, so release reservations and mark it applied. Otherwise delete the copied objects and release.
 
 The sequence is idempotent: a second pass finds no pending work and returns zero counts. A `RecoveryReport` reports how many reservations, uploads, deletes and relocations were handled.
+
+```mermaid
+flowchart TD
+    A["pending upload"] --> B{"state?"}
+    B -- VaultCommitInFlight --> C{"record winner?"}
+    C -- yes --> D["apply and finish"]
+    C -- lost --> E["delete the object, roll back"]
+    C -- absent --> E
+    B -- other --> F["roll back: delete unreferenced parts, release, mark applied"]
+    G["pending delete"] --> H["resume from the saved state"]
+    I["pending migration"] --> J{"destination name referenced?"}
+    J -- yes --> K["release and mark applied"]
+    J -- no --> L["delete the copies and release"]
+    M["pending master move or recovery replacement"] --> N["release reservations, mark failed"]
+```
 
 ### Key journals
 
@@ -116,7 +158,19 @@ Key operations use the same table and a different payload:
 
 The state machine itself lives in `crypto` as [`PasswordChangeJournal`](../api/crypto/struct.PasswordChangeJournal.html), [`RotationJournal`](../api/crypto/struct.RotationJournal.html) and [`RecoveryReplacementJournal`](../api/crypto/struct.RecoveryReplacementJournal.html): they validate transitions and return the next effect. `app` persists the state string and the recovery lookup ids, then calls `finish_key_journal` to write `done` and mark the row applied.
 
-Key journals are not processed by `recover_interrupted`. They are resumed by explicit `UnifsApp` methods (`resume_password_change`, `resume_rotation`, `rollback_recovery_replacement`) that look up the pending row and continue from its state. A Master move has no resume method: a pending one blocks a new move with `app.operation.in_progress`. A pending recovery-set replacement blocks a new regeneration the same way.
+`recover_interrupted` handles key journals in two ways. A pending `master_account_move` or `recovery_set_replacement` is abandoned: its reservations are released, the row is marked failed, and a warning is logged. The other key journals are left alone and resumed by explicit `UnifsApp` methods (`resume_password_change`, `resume_rotation`, `rollback_recovery_replacement`) that look up the pending row and continue from its state. A Master move has no resume method: until a host runs the startup pass, a pending one blocks a new move with `app.operation.in_progress`. A pending recovery-set replacement blocks a new regeneration the same way.
+
+```mermaid
+flowchart LR
+    PC["password_change"] --> PCS["started, new_envelope_uploaded, done"]
+    ROT["vault_key_rotation"] --> ROTS["seven recorded steps to done"]
+    RS["recovery_set_replacement"] --> RSS["generated, new_copies_uploaded, user_confirmed, old_copies_deleted, done"]
+    MM["master_account_move"] --> MMS["started:target, copied, roles_committed, done"]
+    PCS --> RESUME["explicit resume methods"]
+    ROTS --> RESUME
+    RSS --> ABANDON["startup pass abandons a pending one"]
+    MMS --> ABANDON
+```
 
 ## Where it lives in the code
 
@@ -134,6 +188,33 @@ Key journals are not processed by `recover_interrupted`. They are resumed by exp
 | Key journal persistence | `crates/app/src/state/keys.rs` |
 | Operation id derivation | `crates/app/src/ids.rs` |
 
+```mermaid
+flowchart TB
+    subgraph STORAGE["storage"]
+        JT["journal/: types, transitions, crash decisions"]
+        JP["journal/mod.rs: JournalStore port"]
+        HAND["upload/control.rs: vault commit handshake"]
+    end
+    subgraph APP["app"]
+        CODEC["journal_codec/: CBOR"]
+        PORTS["storage_adapters/db_ports.rs: SQLite ports"]
+        REC["recovery/"]
+        KEY["state/keys.rs: key journal persistence"]
+    end
+    subgraph OTHER["db and crypto"]
+        DB["db: journal table"]
+        CRYPTO["crypto: journal state machines"]
+    end
+    HAND --> JT
+    JT --> JP
+    JP --> PORTS
+    PORTS --> DB
+    CODEC --> PORTS
+    CRYPTO --> KEY
+    KEY --> PORTS
+    REC --> PORTS
+```
+
 ## Rules and invariants
 
 - A journal changes state only through `apply`. Every illegal event is rejected, never ignored.
@@ -146,9 +227,23 @@ Key journals are not processed by `recover_interrupted`. They are resumed by exp
 - Recovery is idempotent and never deletes an object that the projection references.
 - Key journals end with `done` and an applied row; their `lookup_ids` survive so a pending replacement can be rolled back.
 
+```mermaid
+flowchart TD
+    A["journal row"] --> B["state changes only through apply"]
+    B --> C["saved after every state change and confirmed piece"]
+    C --> D{"row state?"}
+    D -- pending --> E["may be updated"]
+    D -- "applied or failed" --> F["immutable"]
+    E --> G["reservation exists only while pending"]
+    G --> H["released before the terminal save"]
+    I["same request id"] --> J["same operation id and row"]
+    K["recovery"] --> L["trusts the journal over the projection"]
+    L --> M["idempotent, never deletes a referenced object"]
+```
+
 ## Limitations and trade-offs
 
-- **Nothing calls recovery automatically.** `recover_interrupted` is a public method on `UnifsApp` (`crates/app/src/builder/app.rs:30`); `daemon` and `ui-nsh` never call it. After a crash the pending rows and orphan objects stay until a host runs the pass. Reservations are the exception: `CoreState::new` releases orphaned ones at startup.
+- **Recovery at startup is host-driven.** `recover_interrupted` is a public method on `UnifsApp` (`crates/app/src/builder/app.rs:30`); the daemon runs it at startup, while `ui-nsh` does not. After a crash the pending rows and orphan objects stay until a host runs the pass. Reservations are the exception: `CoreState::new` releases orphaned ones at startup.
 - **Downloads are not durable.** A download journal drives the in-memory state machine but is dropped by the store, so an interrupted download is retried from the beginning by the next command.
 - **Interrupted uploads are rolled back, not resumed.** The token and confirmed offset are persisted and `resume_part` exists, but recovery deletes the partial objects and the caller re-uploads the file. No production path calls `resume_part` or `remaining_upload_parts`.
 - **Rollback errors are swallowed.** The storage rollback uses `let _ =` for deletion, release and save; `app` logs failed cleanups with `tracing::warn!`. A `RolledBack` or applied journal therefore does not prove the provider objects are gone.
@@ -156,4 +251,29 @@ Key journals are not processed by `recover_interrupted`. They are resumed by exp
 - **`after_crash` and `resume` are unused by the app.** Every journal exposes them and tests pin them, but recovery matches the concrete states itself.
 - **A journal row is rewritten per piece.** Piece-level durability costs one SQLite update per confirmed piece, which is a lot of writes for a large file.
 - **Applied delete and migration rows accumulate.** Only a completed upload deletes its row.
-- **Key journals wait for the user.** They are never resumed by the startup pass; an interrupted rotation or password change needs the matching resume method and the password.
+- **Key journals wait for the user.** The startup pass abandons an interrupted Master move or recovery-set replacement but never resumes a rotation or password change; those need the matching resume method and the password.
+
+```mermaid
+flowchart LR
+    subgraph WEAK["durability gaps"]
+        W1["download journal is dropped"]
+        W2["rollback errors swallowed"]
+        W3["migration journal written in bursts"]
+    end
+    subgraph UNUSED["present but unused"]
+        U1["after_crash and resume"]
+        U2["resume_part and remaining parts"]
+    end
+    subgraph COST["costs"]
+        C1["one SQLite update per piece"]
+        C2["applied delete and migration rows accumulate"]
+        C3["key journals wait for the user"]
+    end
+    subgraph HOST["host-driven"]
+        H1["recover_interrupted runs at startup"]
+    end
+    WEAK --> CONSEQ["a terminal state does not prove cleanup; interrupted work restarts"]
+    UNUSED --> CONSEQ
+    COST --> CONSEQ
+    HOST --> CONSEQ
+```

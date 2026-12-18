@@ -12,6 +12,17 @@ The flow starts on a device with no vault yet. `unifsd` builds the core against 
 
 At least one account must be connected before `CreateVault` succeeds (`app.account.none_connected` otherwise). That connection is described in [Connect an account](connect-account.md). Accounts restored at daemon startup still appear in `Query::ListAccounts`. An account whose provider cannot be restored becomes deferred: its database row still appears, but it has no provider and is not pending.
 
+```mermaid
+flowchart TD
+    A["Client: GetSessionState"] --> B{"SessionState"}
+    B -->|"NoVault"| C["Create your vault: connect, then password"]
+    B -->|"Locked"| D["Unlock flow"]
+    B -->|"Unlocked"| E["Files, Accounts, Settings, Operations"]
+    C --> F{"At least one account connected?"}
+    F -->|"no"| G["CreateVault fails app.account.none_connected"]
+    F -->|"yes"| H["CreateVault proceeds"]
+```
+
 ## Steps
 
 1. **`daemon`.** `unifsd` loads `config.toml`, creates the data directory, and builds the core with the database at `<data>/unifs.sqlite` and the cache directory beside it. Configuration warnings go to stderr and the default stays in effect. A build failure is reported on stderr and the process exits.
@@ -20,7 +31,7 @@ At least one account must be connected before `CreateVault` succeeds (`app.accou
 
 3. **`ui-nsh` → `protocol` → `app`.** Connect Google Drive submits `Command::ConnectAccount`. That stores a pending account and a credential under the bootstrap vault id. The full path is on [Connect an account](connect-account.md).
 
-4. **`ui-nsh`.** With at least one account, the form asks for password, confirmation and encryption default. It sends `Command::CreateVault { password, encryption_default }` only when the password is non-empty and equal to the confirmation.
+4. **`ui-nsh`.** With at least one account, the form asks for password, confirmation and encryption default. It sends `Command::CreateVault { password, encryption_default }` only when the password is non-empty and equal to the confirmation; otherwise it shows `Passwords do not match` or `Password cannot be empty`.
 
 5. **`protocol`.** The client wraps the command in a `CommandEnvelope` with a new `RequestId` and submits it. The core records the operation as a mutation and sends `RequestEvent::Accepted`. One command runs at a time on the command worker. `commands::execute` routes `CreateVault` to `vault_flow::create`.
 
@@ -38,15 +49,31 @@ At least one account must be connected before `CreateVault` succeeds (`app.accou
 
 12. **`app` → `credstore`, `db`.** The core builds `VaultSession` and an `AppliedLog` at revision 0, then `save_keys` writes the key blob to the `vault_keys(vault_id)` slot. A keyring failure only marks the credential store unavailable; it does not fail the flow, and the keys stay in memory. The sync state is set to remote revision 0, last poll now and envelope revision 1. `initialize_vault_with_snapshot` writes vault id, device id, storage config, recovery lookups and sync state, and rebuilds the local projection in one transaction. A failure here deletes the uploaded objects.
 
-13. **`app`.** `publish_created` installs the session and the account runtimes, finishes the rebind (deletes the bootstrap credential slots, and clears the bootstrap vault id when no pending or deferred account remains). It mirrors the vault to the Backup account when one exists, and broadcasts `VaultUnlocked`, `RecoveryStatusChanged` (5 of 5) and `SyncStateChanged` (idle, revision 0). The terminal event is `CommandResult::VaultCreated` with the vault id, the encryption default and the five recovery keys. The local database stores the lookup ids, never the keys themselves.
+13. **`app`.** `publish_created` installs the session and the account runtimes, finishes the rebind (deletes the bootstrap credential slots, and clears the bootstrap vault id when no pending or deferred account remains and no bootstrap credential is left). It marks the Backup mirror due, and broadcasts `VaultUnlocked`, `RecoveryStatusChanged` (5 of 5) and `SyncStateChanged` (idle, revision 0). The terminal event is `CommandResult::VaultCreated` with the vault id, the encryption default and the five recovery keys. The local database stores the lookup ids, never the keys themselves.
 
 14. **`ui-nsh`.** On `Completed(VaultCreated)` the app reloads session state. The session is `Unlocked` and the window shows Files, Accounts, Settings and Operations. Recovery keys from this command are not shown on this screen; Settings can regenerate or download a later set.
 
 Only accounts that were pending before creation receive a role. A vault created after a single Google Drive connect has one `Master` and no `Backup`. Later accounts are connected from the Accounts screen as `Secondary`.
 
+```mermaid
+flowchart TD
+    A["Daemon: config, data dir, core"] --> B["CreateVault"]
+    B --> C["prepare_create_context: roles and VaultId"]
+    C --> D["RebindSession: move bootstrap credentials"]
+    D --> E["Ensure Vault and Recovery, must be empty"]
+    E --> F["Crypto: keys, envelope 1, five copies, snapshot"]
+    F --> G["Upload envelope, recovery copies, snapshot"]
+    G --> H["save_keys; initialize_vault_with_snapshot"]
+    H --> I["publish_created: session and runtimes"]
+    I --> J["VaultCreated"]
+    D -->|"copy fails"| K["Roll back: restore credentials, delete uploaded objects"]
+    G -->|"upload fails"| K
+    H -->|"database fails"| K
+```
+
 ## Sequence diagram
 
-This shows the create command from the form through the cloud upload to the key dialog, with the cleanup branch when an upload or the database write fails.
+This shows the create command from the form through the cloud upload, with the cleanup branch when an upload or the database write fails.
 
 ```mermaid
 sequenceDiagram
@@ -66,20 +93,18 @@ sequenceDiagram
     A->>G: ensure Vault and Recovery, list (must be empty)
     A->>C: seal envelope revision 1, five recovery copies, encode snapshot
     A->>G: upload envelope, five recovery copies, snapshot
-    A->>K: save keys
-    A->>D: initialize_vault_with_snapshot
-    A-->>B: CommandResult::VaultCreated with five keys
-    B-->>UI: Completed
-    UI->>U: Save your recovery keys dialog
-    U->>UI: Done
-    UI->>B: Command::AcknowledgeRecoveryKeys
-    B->>A: set_recovery_acknowledged(true)
-    A-->>UI: RecoveryKeysAcknowledged
     alt upload or database write fails
         A->>G: delete every uploaded object
         A->>A: rollback rebind, credentials and key state
         A-->>UI: Failed with an error code
         UI->>U: form alert with the catalog message
+    else uploaded and stored
+        A->>K: save keys
+        A->>D: initialize_vault_with_snapshot
+        A-->>B: CommandResult::VaultCreated with five keys
+        B-->>UI: Completed
+        UI->>U: workspace; this screen does not show the returned keys
+        Note over UI: the CLI prints the keys and offers a separate acknowledge-recovery-keys command
     end
 ```
 
@@ -87,30 +112,43 @@ sequenceDiagram
 
 | Point of failure | Code | What the user sees |
 | --- | --- | --- |
-| The data directory cannot be created | none | "Unifs cannot start" with the directory path and the OS error; exit status 1 |
-| The core cannot be built | the builder's error code, for example `app.database.unavailable` | "Unifs cannot start", the catalog sentence, the code and a Close button; exit status 1 |
-| Boot queries fail | the query's error code, for example `protocol.bus.query.closed` | `Failed` surface with the message and a Retry button |
-| Create is submitted with an empty or different confirmation | none | The command is not sent; the form shows "The passwords do not match." |
-| A session or stored vault id already exists | `app.vault.exists` | "A vault already exists on these accounts." |
-| No pending and no connected account | `app.account.none_connected` | "Connect a storage account first." |
-| The Master bootstrap credential is missing | `app.account.credential_missing` | "This account needs to be connected again before the vault can continue." |
+| The data directory cannot be created | none | `unifsd` prints the error to stderr and exits with status 1 |
+| The core cannot be built | the builder error code, for example `app.database.unavailable` | `unifsd` prints the error to stderr and exits with status 1 |
+| Boot queries fail | the query's error code, for example `protocol.bus.query.closed` | The "Cannot read vault status" stage with the message and a **Try again** button |
+| Create is submitted with an empty password or a different confirmation | none | The command is not sent; the form shows `Passwords do not match` or `Password cannot be empty` |
+| A session or stored vault id already exists | `app.vault.exists` | "A vault already exists on this device. Unlock it to continue." |
+| No pending and no connected account | `app.account.none_connected` | "Connect Google Drive in Accounts before creating a vault." |
+| The Master bootstrap credential is missing | `app.account.credential_missing` | "This account needs to be signed in again." |
 | The Master credential cannot be restored | `provider.*` | The provider message; nothing was written |
 | A secondary credential is missing or cannot be restored | none | Creation continues; that account is skipped with a warning and has no provider |
-| Copying a credential to the vault slot fails | `credstore.*` | "The system credential store is unavailable. Check the system keyring."; copies are rolled back |
+| Copying a credential to the vault slot fails | `credstore.*` | the credstore code with its error-kind hint; copies are rolled back |
 | Vault or Recovery location cannot be created or listed | `provider.*` | The provider message; credentials are rolled back |
-| The location already holds an object | `app.vault.exists` | "A vault already exists on these accounts."; nothing is uploaded |
-| Envelope, recovery-copy or snapshot encoding fails | `crypto.*` | "The encrypted data could not be verified. Try again, or restore from a recovery key." |
+| The location already holds an object | `app.vault.exists` | "A vault already exists on this device. Unlock it to continue."; nothing is uploaded |
+| Envelope, recovery-copy or snapshot encoding fails | `crypto.*` | the crypto code with its error-kind hint |
 | An upload fails | `provider.*`, for example `provider.quota_exceeded` or `provider.transient` | The provider message; every uploaded object is deleted and the credential copies are rolled back |
-| A database write fails | `db.*` | "The local index could not be read or updated. Restart the app."; uploaded objects are deleted |
+| A database write fails | `db.*` | the database code with its error-kind hint; uploaded objects are deleted |
 | The app crashes after an upload but before the database write | `app.vault.exists` on the retry | The uploaded objects remain in `Unifs/Vault` and `Unifs/Recovery`; the next create is refused until they are removed |
 | The key blob cannot be written to the keyring | none | Creation succeeds, with the key blob only in memory; the next start cannot restore the session and shows Unlock |
 | The Backup mirror fails | the mirror error is ignored | Creation succeeds; the next commit tries the mirror again |
-| `AcknowledgeRecoveryKeys` runs without an unlocked session | `app.vault.locked` | "Unlock the vault first." |
-| `AcknowledgeRecoveryKeys` fails | `db.*` | The dialog stays open and `Done` can be pressed again. The dialog was opened with no failure text and is not rebuilt, so no message appears in it; it also has no close button, so a repeated failure needs a restart or closing the window |
+| `AcknowledgeRecoveryKeys` runs without an unlocked session | `app.vault.locked` | "Unlock the vault to continue." |
+| `AcknowledgeRecoveryKeys` fails | `db.*` | The device-local flag stays unset; the client can retry the command |
 | The command bus is full or closed at submit | `protocol.bus.command.full`, `protocol.bus.command.closed` | The form alert shows the catalog message |
-| The request stream ends without a result | `protocol.bus.request_stream.closed` | "An operation ended without a result. Restart the app." |
+| The request stream ends without a result | `protocol.bus.request_stream.closed` | `command event stream closed` |
 
-A device that starts with no local vault cannot attach to a vault that already exists in the connected account. The interrupted screen offers only create, reconnect and remove; there is no restore action. Creation is then refused with `app.vault.exists`.
+A device that starts with no local vault cannot attach to a vault that already exists in the connected account. The `NoVault` screen offers only connect and create; there is no restore action. Creation is then refused with `app.vault.exists`.
+
+```mermaid
+flowchart TD
+    A["Create failure"] --> B{"Stage"}
+    B -->|"daemon start"| C["stderr; exit status 1"]
+    B -->|"form input"| D["No command; inline password message"]
+    B -->|"preconditions"| E["vault.exists, account.none_connected or credential_missing"]
+    B -->|"credential rebind"| F["credstore.*; copies rolled back"]
+    B -->|"locations or crypto"| G["provider.* or crypto.*; credentials rolled back"]
+    B -->|"upload"| H["Delete uploaded objects; roll back copies"]
+    B -->|"database write"| I["Delete uploaded objects"]
+    B -->|"keyring"| J["Creation succeeds; keys stay in memory"]
+```
 
 ## Links
 

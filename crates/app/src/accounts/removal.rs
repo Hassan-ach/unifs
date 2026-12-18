@@ -79,25 +79,39 @@ async fn remove_bootstrap(
     Ok(CommandResult::AccountRemoved { account_id })
 }
 
-pub(crate) async fn remove(
-    state: &mut CoreState,
+pub(crate) async fn remove_account(
+    state: &Arc<tokio::sync::Mutex<CoreState>>,
     request_id: types::RequestId,
     account_id: AccountId,
     cancel: CancelFlag,
 ) -> Result<CommandResult, AppError> {
-    if state.vault_id.is_none() {
-        return remove_bootstrap(state, account_id).await;
+    enum Route {
+        Master,
+        Migration,
     }
-    state.session_state()?;
-    let record = state.db.account(account_id)?.ok_or(AppError::AccountNotFound)?;
-    if record.role == AccountRole::Master {
-        return crate::master_move::remove_master(state, request_id, account_id, cancel).await;
+    let route = {
+        let mut guard = state.lock().await;
+        if guard.vault_id.is_none() {
+            return remove_bootstrap(&mut guard, account_id).await;
+        }
+        guard.session_state()?;
+        let record = guard.db.account(account_id)?.ok_or(AppError::AccountNotFound)?;
+        if record.role == AccountRole::Master {
+            Route::Master
+        } else if guard.db.projection()?.parts.iter().any(|part| part.account_id == account_id) {
+            Route::Migration
+        } else {
+            return finish_removal(&mut guard, account_id).await;
+        }
+    };
+    match route {
+        Route::Master => {
+            crate::master_move::remove_master(state, request_id, account_id, cancel).await
+        }
+        Route::Migration => {
+            crate::migration::remove_secondary(state, request_id, account_id, cancel).await
+        }
     }
-    let projection = state.db.projection()?;
-    if projection.parts.iter().any(|part| part.account_id == account_id) {
-        return crate::migration::remove_secondary(state, request_id, account_id, &cancel).await;
-    }
-    finish_removal(state, account_id).await
 }
 
 pub(crate) async fn finish_removal(

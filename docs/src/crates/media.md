@@ -12,21 +12,6 @@ The only workspace dependency is [`types`](types.md), for `MediaMetadata`, `Erro
 
 [`app`](app.md) is the only dependent. `crates/app/src/files/upload.rs` reads the first `transport.piece_size` bytes, then calls `detect_mime`, `probe_media` and `render_thumbnail`, and stores the resulting `MediaMetadata` and thumbnail. For video, `app` decodes a frame through the `VideoFrameDecoder` port and renders it with `RgbFrame` and `render_frame_thumbnail` (`crates/app/src/files/mod.rs::video_thumbnail`). [`ui-nsh`](ui-nsh.md) never links `media`; it receives thumbnail bytes in protocol messages.
 
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    types --> media
-    media --> app
-    app["app"]
-    media["media"]
-    types["types"]
-```
-
 ## Main types and traits
 
 | Name | Rustdoc | Role |
@@ -72,6 +57,24 @@ The parser walks ISO base media boxes:
 Duration is converted with integer division, so it is floored to whole milliseconds.
 
 ### Thumbnail from image bytes
+
+```mermaid
+flowchart TD
+    A["image bytes"] --> B["guess format, require a supported image"]
+    B --> C["read and check source dimensions"]
+    C --> D["decode with Limits: edge 65535, alloc 256 MiB"]
+    D --> E["apply EXIF orientation"]
+    E --> F["composite alpha over white"]
+    F --> G["scale long edge to policy, never enlarge"]
+    G --> H["resize with FilterType::Triangle"]
+    H --> I["encode JPEG at 85, 75, 65, 55, 45, 35"]
+    I --> J{"within byte budget?"}
+    J -->|yes| K["Thumbnail"]
+    J -->|no| L{"already 1x1?"}
+    L -->|yes| M["media.thumbnail.budget_unreachable"]
+    L -->|no| N["shrink both edges to three quarters"]
+    N --> H
+```
 
 1. Guess the format and require a supported image format.
 2. Read and check the source dimensions before decoding.
@@ -121,6 +124,16 @@ flowchart TD
 - **Policy as a validated value.** `ThumbnailPolicy` stores `NonZeroU32` and `NonZeroUsize`, so rendering cannot receive a zero edge or zero budget.
 - **Errors as values.** `Error` is a `Copy` struct built only through crate-private constructors, so callers cannot invent a code.
 
+```mermaid
+flowchart LR
+    D1["MIME by content"] --> P1["stored type describes the bytes"]
+    D3["quality before resolution"] --> P3["long edge kept when budget allows"]
+    D4["no enlargement"] --> P4["no wasted bytes"]
+    D5["orientation applied twice"] --> P5["metadata and thumbnail agree"]
+    D6["bounded decode"] --> P6["small file cannot request unbounded memory"]
+    D7["hand-written MP4 reader"] --> P7["no video decoder dependency"]
+```
+
 ## Errors
 
 | Code | Kind | Cause |
@@ -136,6 +149,13 @@ flowchart TD
 | `media.frame.length_mismatch` | `UserActionRequired` | Frame pixels are not exactly `width * height * 3` bytes. |
 | `media.thumbnail.encode_failed` | `Bug` | The JPEG encoder failed. |
 | `media.thumbnail.budget_unreachable` | `Bug` | A 1x1 JPEG still exceeds the byte budget. |
+
+```mermaid
+flowchart TD
+    E["media::Error"] --> U["UserActionRequired<br/>format.unsupported, video.unsupported,<br/>source.too_large, policy.*, frame.*"]
+    E --> I["Integrity<br/>image.corrupt, video.corrupt"]
+    E --> B["Bug<br/>thumbnail.encode_failed,<br/>thumbnail.budget_unreachable"]
+```
 
 `app` treats probe and thumbnail failures during upload as non-fatal: it keeps the file, stores whatever metadata was obtained, and falls back to `application/octet-stream` when `detect_mime` returns `None` (`crates/app/src/files/upload.rs`). If a caller propagates the error, `AppError::Media` forwards `code()` and `kind()` into `ErrorDto`, and `ui-nsh` shows the kind hint plus the code. `ErrorDetail` is read only by this crate's tests. See [Error model](../concepts/error-model.md).
 
@@ -170,6 +190,16 @@ Run `cargo nextest run -p media`.
 - `tests/property.rs` feeds arbitrary bytes to all three entry points without panicking, and checks that thumbnails never exceed the long edge or byte budget and that policy construction is total.
 - Fixtures: `tests/fixtures/landscape.png`, `orientation_6.jpg`, `oversized.png`.
 
+```mermaid
+flowchart TD
+    T["cargo nextest run -p media"] --> U["unit_tests.rs<br/>11 error codes, policy range"]
+    T --> C["tests/common/mod.rs<br/>fixtures and generated inputs"]
+    C --> I["image_probe, video_probe"]
+    C --> TH["image_thumbnail, frame_thumbnail"]
+    C --> X["corrupt_inputs"]
+    C --> P["property: arbitrary bytes, bounds"]
+```
+
 See [Testing approach](../concepts/testing.md).
 
 ## Gotchas
@@ -186,3 +216,12 @@ See [Testing approach](../concepts/testing.md).
 - Input length is never capped. The limits bound decoded pixels and allocation, not the size of the byte slice.
 - A probe can succeed while a thumbnail fails: dimensions live in the header, but `render_thumbnail` decodes every pixel.
 - Thumbnails are never cached. Each call re-decodes and re-encodes.
+
+```mermaid
+flowchart LR
+    A["detect_mime vs probe_media"] --> A1["MIME can exist and probing still fail"]
+    B["app probes only piece_size bytes"] --> B1["late moov fails, ignored on upload"]
+    C["tkhd 16.16 fixed point"] --> C1["640.5 reports 640"]
+    D["duration floored"] --> D1["valid video can have no duration"]
+    E["probe reads header, thumbnail decodes pixels"] --> E1["probe can succeed while thumbnail fails"]
+```

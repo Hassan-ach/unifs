@@ -13,25 +13,25 @@ impl Database {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
         let mut conn = Connection::open(path).map_err(|_| Error::open_failed())?;
         Self::prepare(&mut conn)?;
-        Ok(Self { conn })
+        Ok(Self { conn: Arc::new(Mutex::new(conn)) })
     }
 
     pub fn open_in_memory() -> Result<Self, Error> {
         let mut conn = Connection::open_in_memory()?;
         Self::prepare(&mut conn)?;
-        Ok(Self { conn })
+        Ok(Self { conn: Arc::new(Mutex::new(conn)) })
     }
 
     pub fn open_local(path: impl AsRef<Path>) -> Result<Self, Error> {
         let mut conn = Connection::open(path).map_err(|_| Error::open_failed())?;
         Self::prepare_local(&mut conn)?;
-        Ok(Self { conn })
+        Ok(Self { conn: Arc::new(Mutex::new(conn)) })
     }
 
     pub fn open_in_memory_local() -> Result<Self, Error> {
         let mut conn = Connection::open_in_memory()?;
         Self::prepare_local(&mut conn)?;
-        Ok(Self { conn })
+        Ok(Self { conn: Arc::new(Mutex::new(conn)) })
     }
 
     fn configure(conn: &mut Connection) -> Result<(), Error> {
@@ -108,7 +108,8 @@ impl Database {
         request_id: RequestId,
         at: Timestamp,
     ) -> Result<(), Error> {
-        self.conn.execute(
+        let conn = self.lock()?;
+        conn.execute(
             "INSERT OR IGNORE INTO command_results (request_id, completed_at) VALUES (?1, ?2)",
             rusqlite::params![request_id.wire_bytes().as_slice(), at.unix_ms],
         )?;
@@ -116,7 +117,8 @@ impl Database {
     }
 
     pub fn command_completed(&self, request_id: RequestId) -> Result<bool, Error> {
-        let count: i64 = self.conn.query_row(
+        let conn = self.lock()?;
+        let count: i64 = conn.query_row(
             "SELECT COUNT(*) FROM command_results WHERE request_id = ?1",
             rusqlite::params![request_id.wire_bytes().as_slice()],
             |row| row.get(0),
@@ -125,7 +127,8 @@ impl Database {
     }
 
     pub fn schema_version(&self) -> Result<u32, Error> {
-        let value = meta_text(&self.conn, META_SCHEMA_VERSION)?.ok_or_else(Error::meta_invalid)?;
+        let conn = self.lock()?;
+        let value = meta_text(&conn, META_SCHEMA_VERSION)?.ok_or_else(Error::meta_invalid)?;
         if value == LOCAL_SCHEMA_LABEL {
             return u32::try_from(SCHEMA_VERSION).map_err(|_| Error::meta_invalid());
         }

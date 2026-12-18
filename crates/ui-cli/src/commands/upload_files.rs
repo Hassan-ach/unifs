@@ -5,7 +5,6 @@ use protocol::CommandResult;
 use protocol::CoreHandle;
 use protocol::RequestEvent;
 use std::path::PathBuf;
-use std::time::Duration;
 
 fn local_path(path: &str) -> Result<PathBuf, String> {
     std::path::absolute(path).map_err(|error| format!("{path}: {error}"))
@@ -26,9 +25,9 @@ pub fn handle(core: &CoreHandle, parent: Option<&str>, paths: &[String]) -> Resu
     };
     let paths = paths.iter().map(|path| local_path(path)).collect::<Result<Vec<_>, _>>()?;
     let handle = backend::submit_upload_files(core, parent_id, paths).map_err(|e| e.to_string())?;
-    let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(30)) else {
+    let Some(event) = backend::wait_for_command_terminal_until_done(&handle) else {
         return Err(
-            "upload-files timed out. Make sure the vault is unlocked (run 'unifs-cli session-state' to check)."
+            "upload-files did not finish: the daemon connection was lost. Make sure the vault is unlocked (run 'unifs-cli session-state' to check)."
                 .to_owned(),
         );
     };

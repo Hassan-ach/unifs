@@ -73,7 +73,7 @@ pub(crate) async fn publish_created(
         state.accounts.entry(account_id).or_insert(runtime);
     }
     rebinds.finish(state, prepared.prepared);
-    let _ = crate::backup::mirror(state).await;
+    state.backup_due = true;
     emit_unlocked(state, vault_id);
     emit_recovery(state, 5);
     emit_sync(state, Some(VaultRevision(0)));

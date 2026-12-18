@@ -39,8 +39,6 @@ impl Sleeper for SystemSleeper {
 #[cfg(feature = "dev-local-provider")]
 const LOCAL_TOTAL_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 #[cfg(feature = "dev-local-provider")]
-const LOCAL_AUTHORIZE_DELAY_MS: u64 = 0;
-#[cfg(feature = "dev-local-provider")]
 const LOCAL_ROOT_NAME: &str = "local-provider";
 #[cfg(feature = "dev-local-provider")]
 const LOCAL_ALIGNMENT: u64 = 262_144;
@@ -81,7 +79,7 @@ pub fn bootstrap_daemon(data_dir: &Path) -> Result<BootstrapResult, Box<dyn std:
             true,
             QuotaState::Finite { total_bytes: LOCAL_TOTAL_BYTES, used_bytes: 0 },
             root,
-            LOCAL_AUTHORIZE_DELAY_MS,
+            loaded.local_authorize_delay_ms,
             Arc::new(SystemSleeper),
             Box::new(SystemRng),
             Arc::new(SilentReporter),

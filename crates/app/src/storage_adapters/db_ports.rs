@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use db::{Database, JournalKind, JournalState};
 use storage::{JournalRecord, JournalStore, Reservation, ReservationStore};
@@ -30,22 +30,18 @@ fn storage_kind(kind: JournalKind) -> bool {
     matches!(kind, JournalKind::Upload | JournalKind::Delete | JournalKind::Migration)
 }
 
-pub(crate) struct DbStoragePorts<'a, 'b> {
-    db: &'a Mutex<&'b mut Database>,
+pub(crate) struct DbStoragePorts {
+    db: Database,
     clock: Arc<dyn Clock>,
 }
 
-impl<'a, 'b> DbStoragePorts<'a, 'b> {
-    pub(crate) fn new(db: &'a Mutex<&'b mut Database>, clock: Arc<dyn Clock>) -> Self {
+impl DbStoragePorts {
+    pub(crate) fn new(db: Database, clock: Arc<dyn Clock>) -> Self {
         Self { db, clock }
-    }
-
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, &'b mut Database>, storage::Error> {
-        self.db.lock().map_err(|_| storage::Error::JournalStore)
     }
 }
 
-impl JournalStore for DbStoragePorts<'_, '_> {
+impl JournalStore for DbStoragePorts {
     fn save(&self, record: &JournalRecord) -> Result<(), storage::Error> {
         let Some(kind) = journal_kind(record.kind()) else {
             return Ok(());
@@ -54,7 +50,7 @@ impl JournalStore for DbStoragePorts<'_, '_> {
         let now = self.clock.now().map_err(|_| storage::Error::JournalStore)?;
         let payload = journal_codec::encode(record).map_err(|_| storage::Error::JournalStore)?;
         let terminal = journal_codec::journal_is_terminal(record);
-        let mut db = self.lock()?;
+        let mut db = self.db.clone();
         match db.journal_entry(operation) {
             Ok(Some(entry)) => {
                 if entry.state == JournalState::Pending {
@@ -100,8 +96,7 @@ impl JournalStore for DbStoragePorts<'_, '_> {
         operation_id: &storage::OperationId,
     ) -> Result<Option<JournalRecord>, storage::Error> {
         let operation = request_from_operation(operation_id);
-        let db = self.lock()?;
-        let entry = db.journal_entry(operation).map_err(|_| storage::Error::JournalStore)?;
+        let entry = self.db.journal_entry(operation).map_err(|_| storage::Error::JournalStore)?;
         match entry {
             Some(entry) if storage_kind(entry.kind) => journal_codec::decode(&entry.payload)
                 .map(Some)
@@ -113,13 +108,12 @@ impl JournalStore for DbStoragePorts<'_, '_> {
 
     fn remove(&self, operation_id: &storage::OperationId) -> Result<(), storage::Error> {
         let operation = request_from_operation(operation_id);
-        let mut db = self.lock()?;
+        let mut db = self.db.clone();
         db.remove_journal_entry(operation).map_err(|_| storage::Error::JournalStore)
     }
 
     fn list(&self) -> Result<Vec<JournalRecord>, storage::Error> {
-        let db = self.lock()?;
-        let entries = db.journal_entries(None).map_err(|_| storage::Error::JournalStore)?;
+        let entries = self.db.journal_entries(None).map_err(|_| storage::Error::JournalStore)?;
         let mut records = Vec::new();
         for entry in entries {
             if storage_kind(entry.kind) {
@@ -133,10 +127,10 @@ impl JournalStore for DbStoragePorts<'_, '_> {
     }
 }
 
-impl ReservationStore for DbStoragePorts<'_, '_> {
+impl ReservationStore for DbStoragePorts {
     fn set(&self, reservation: &Reservation) -> Result<(), storage::Error> {
         let transaction = request_from_operation(&reservation.transaction_id);
-        let mut db = self.lock()?;
+        let mut db = self.db.clone();
         db.reserve(transaction, reservation.account_id, reservation.bytes)
             .map_err(|_| storage::Error::ReservationStore)
     }
@@ -147,7 +141,7 @@ impl ReservationStore for DbStoragePorts<'_, '_> {
         account_id: &AccountId,
     ) -> Result<(), storage::Error> {
         let transaction = request_from_operation(transaction_id);
-        let mut db = self.lock()?;
+        let mut db = self.db.clone();
         db.release_reservation(transaction, *account_id)
             .map(|_| ())
             .map_err(|_| storage::Error::ReservationStore)
@@ -158,15 +152,14 @@ impl ReservationStore for DbStoragePorts<'_, '_> {
         transaction_id: &storage::OperationId,
     ) -> Result<(), storage::Error> {
         let transaction = request_from_operation(transaction_id);
-        let mut db = self.lock()?;
+        let mut db = self.db.clone();
         db.release_transaction(transaction)
             .map(|_| ())
             .map_err(|_| storage::Error::ReservationStore)
     }
 
     fn list(&self) -> Result<Vec<Reservation>, storage::Error> {
-        let db = self.lock()?;
-        let rows = db.reservations().map_err(|_| storage::Error::ReservationStore)?;
+        let rows = self.db.reservations().map_err(|_| storage::Error::ReservationStore)?;
         Ok(rows
             .into_iter()
             .map(|row| Reservation {

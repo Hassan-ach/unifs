@@ -38,7 +38,6 @@ impl CoreState {
     }
 
     pub(crate) fn set_recovery_present(&mut self, count: u8) {
-        self.recovery_present = count;
         self.recovery_shared.store(count, Ordering::Relaxed);
     }
 

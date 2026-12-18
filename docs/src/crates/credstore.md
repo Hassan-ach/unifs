@@ -8,29 +8,11 @@
 
 The crate depends on [types](types.md) for `VaultId`, `AccountId` and `ErrorKind`, plus `thiserror` and `zeroize`. `Cargo.toml` also declares [support](support.md), but no source file imports it (`crates/credstore/Cargo.toml:22`). The `keyring` dependency is optional, version-pinned and scoped per target OS.
 
-Two crates depend on it:
+One crate depends on it:
 
-- [app](app.md) holds an `Arc<dyn CredStore>`, stores its key blob and OAuth credentials, and probes the store at startup.
-- [daemon](daemon.md) builds the memory store in its tests.
+- [app](app.md) holds an `Arc<dyn CredStore>`, stores its key blob and OAuth credentials, and probes the store at startup. [daemon](daemon.md) reaches it through `app`.
 
 The port exists so the core never calls a keyring directly. Tests and headless runs replace the keyring with `MemoryCredStore` and keep the same call path.
-
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
-```mermaid
-flowchart LR
-    support --> credstore
-    types --> credstore
-    credstore --> app
-    app["app"]
-    credstore["credstore"]
-    support["support"]
-    types["types"]
-```
 
 ## Main types and traits
 
@@ -43,7 +25,7 @@ flowchart LR
 | `SERVICE_NAME` | [constant.SERVICE_NAME](../api/credstore/constant.SERVICE_NAME.html) | Keyring service name, `unifs`. |
 | `MemoryCredStore` | [struct.MemoryCredStore](../api/credstore/struct.MemoryCredStore.html) | In-memory adapter with unavailable mode and injected faults. |
 | `CredStoreOperation` | [enum.CredStoreOperation](../api/credstore/enum.CredStoreOperation.html) | `Probe`, `Store`, `Load` or `Delete`; selects the fault to inject. |
-| `KeyringCredStore` | [struct.KeyringCredStore](../api/credstore/struct.KeyringCredStore.html) | OS keyring adapter; behind `os-keyring` on Linux, macOS and Windows. |
+| `KeyringCredStore` | [struct.KeyringCredStore](../api/credstore/struct.KeyringCredStore.html) | OS keyring adapter; behind `os-keyring` on Linux and macOS. |
 | `Error` | [struct.Error](../api/credstore/struct.Error.html) | Stable code, `ErrorKind`, detail and optional numeric size context. |
 | `ErrorDetail` | [enum.ErrorDetail](../api/credstore/enum.ErrorDetail.html) | Machine-readable cause of an `Error`. |
 
@@ -51,7 +33,7 @@ flowchart LR
 
 ### Addressing
 
-A `CredentialSlot` is one of two shapes: `VaultKeys(VaultId)` or `OAuthAccount { vault_id, account_id }`. The app stores the encoded envelope key blob in the first and the provider credential blob in the second (`crates/app/src/state/keys.rs:10`, `crates/app/src/accounts/connect.rs:99`).
+A `CredentialSlot` is one of two shapes: `VaultKeys(VaultId)` or `OAuthAccount { vault_id, account_id }`. The app stores the encoded envelope key blob in the first and the provider credential blob in the second (`crates/app/src/state/keys.rs::CoreState::save_keys`, `crates/app/src/accounts/connect.rs::{connect_new, reconnect}`).
 
 The slot produces two strings:
 
@@ -107,6 +89,15 @@ Keyring failures map to three of the crate errors (`crates/credstore/src/keyring
 - **Delete is idempotent.** Absence is not an error, which keeps removal and cleanup paths simple.
 - **Probe reads, never writes.** Availability checks must not create entries or mutate the store.
 
+```mermaid
+flowchart LR
+    S["typed CredentialSlot"] --> L["logical_key: unifs/vault/keys or unifs/vault/oauth/account"]
+    L --> F["pinned by fixture"]
+    F -->|"rename"| O["stored credentials are orphaned"]
+    D["delete"] -->|"NoEntry is success"| I["idempotent cleanup"]
+    P["probe"] -->|"read only"| R["never creates entries"]
+```
+
 ## Errors
 
 `Error` carries a stable code, an `ErrorKind` and an `ErrorDetail`. `Display` is the code alone; the derived `Debug` prints all fields, including code, kind and detail. Only `payload_too_large` carries `actual()` and `maximum()`, and those are numbers, not payload bytes.
@@ -121,6 +112,20 @@ Keyring failures map to three of the crate errors (`crates/credstore/src/keyring
 
 `AppError::CredStore` forwards both `code()` and `kind()`, so the code reaches the UI unchanged (`crates/app/src/error.rs:129`). The startup probe only checks `is_ok()` and does not surface the error (`crates/app/src/state/startup.rs:156`). A failed `store` in `save_keys` flips `credstore_available` to false; the key blob stays in memory. A failed `delete` only logs a warning.
 
+```mermaid
+flowchart TD
+    E["credstore::Error"] --> U["credstore.unavailable"]
+    E --> P["credstore.payload.too_large"]
+    E --> C["credstore.entry.corrupt"]
+    E --> O["credstore.operation.failed"]
+    E --> L["credstore.internal.lock"]
+    U --> K1["UserActionRequired: keep key in memory"]
+    P --> K2["Bug: caller bug"]
+    C --> K3["Integrity: replace the value"]
+    O --> K4["Transient: retry"]
+    L --> K2
+```
+
 ## Configuration and features
 
 | Feature | Default | Effect |
@@ -128,7 +133,17 @@ Keyring failures map to three of the crate errors (`crates/credstore/src/keyring
 | `os-keyring` | yes | Enables the optional `keyring` dependency and `KeyringCredStore`. |
 | `test-util` | no | Exposes `MemoryCredStore::logical_keys()` for tests. |
 
-The keyring backend is built with `sync-secret-service` and `vendored` on Linux, `apple-native` on macOS and `windows-native` on Windows. There are no configuration keys. The only tunable constants are `MAX_SECRET_BYTES = 4096` and `SERVICE_NAME = "unifs"`.
+The keyring backend is built with `sync-secret-service` and `vendored` on Linux and `apple-native` on macOS. There are no configuration keys. The only tunable constants are `MAX_SECRET_BYTES = 4096` and `SERVICE_NAME = "unifs"`.
+
+```mermaid
+flowchart LR
+    F1["os-keyring, default on"] --> K["keyring dependency + KeyringCredStore"]
+    F2["test-util, off"] --> L["MemoryCredStore::logical_keys()"]
+    F3["no test-util"] --> X["logical_keys does not compile"]
+    K --> B["Linux: sync-secret-service + vendored"]
+    K --> M["macOS: apple-native"]
+    C["MAX_SECRET_BYTES 4096"] --> S["store bound"]
+```
 
 ## Testing
 
@@ -148,7 +163,7 @@ There is no fake keyring. The adapter's behavior is covered by unit tests on `cl
 
 ## Gotchas
 
-- `KeyringCredStore` exists only when `os-keyring` is enabled and the target is Linux, macOS or Windows. The module is gated at `crates/credstore/src/lib.rs:5`. On other targets the app falls back to `MemoryCredStore` and credentials do not survive a restart (`crates/app/src/builder/mod.rs:37`).
+- `KeyringCredStore` exists only when `os-keyring` is enabled and the target is Linux or macOS. The module is gated at `crates/credstore/src/lib.rs:4`. The default `UnifsAppBuilder` uses it directly (`crates/app/src/builder/mod.rs`); tests and headless runs opt into `MemoryCredStore` through `UnifsAppBuilder::with_credstore`, so their credentials do not survive a restart. The workspace itself only builds on Linux and macOS (`crates/support/src/lib.rs` rejects Windows).
 - `logical_key()` is public and is the persistence contract. Renaming it silently loses every stored credential.
 - `logical_keys()` is test-only and returns map keys, not values. It is behind `test-util`.
 - The probe address is `unifs/__probe__`. A real credential can never use that user name because both slot forms contain a vault ID.
@@ -157,3 +172,12 @@ There is no fake keyring. The adapter's behavior is covered by unit tests on `cl
 - `SecretBytes::new` accepts any length. The 4096-byte bound is enforced only by the two adapters at `store` time.
 - `MemoryCredStore` error precedence is fixed: unavailable beats a fault, and a fault beats a size check.
 - `support` is a declared dependency with no imports. The dependency gate test requires the manifest line, so removing it breaks `tests/security_gate.rs`.
+
+```mermaid
+flowchart LR
+    A["os-keyring off or not Linux/macOS"] --> A1["KeyringCredStore does not exist"]
+    B["logical_key is the persistence contract"] --> B1["renaming loses stored credentials"]
+    C["poisoned memory lock"] --> C1["every later call fails with internal.lock"]
+    D["SecretBytes::new accepts any length"] --> D1["the 4096 bound is enforced only at store"]
+    E["support is declared but unimported"] --> E1["removing it breaks security_gate"]
+```

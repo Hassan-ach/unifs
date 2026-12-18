@@ -4,11 +4,20 @@ Download rebuilds a file from its part records, verifies the stored bytes and wr
 
 ## Trigger
 
-The Drive page has a **Download** button, enabled only when the selected entry is a file. It opens the save dialog through the `FileDialogs` port, with the file name as the suggested name.
+The row menu of a file entry offers **Download** (`actions_for_entry` in `crates/ui-nsh/src/ui/file_row.rs`); folder rows have no Download item. It opens a native save dialog (`SaveDialog` through `pick_save_path` from `nsh_core`) with the file name as the suggested name.
 
 The chosen path becomes `destination`. The UI submits `Command::DownloadFile { file_id, destination }` with a new `RequestId` immediately after the dialog returns. There is no separate confirmation step.
 
 Cancelling the dialog submits nothing. Any core client can submit the same command.
+
+```mermaid
+flowchart TD
+    A["File row menu: Download"] --> B["Native save dialog with the file name"]
+    B -->|"Cancel"| C["Nothing submitted"]
+    B -->|"Path chosen"| D["destination is the chosen path"]
+    D --> E["Command::DownloadFile with file_id and destination"]
+    E --> F["New RequestId; no confirmation step"]
+```
 
 ## Steps
 
@@ -40,9 +49,19 @@ Cancelling the dialog submits nothing. Any core client can submit the same comma
 
 14. **app → ports (filesystem) and protocol.** Without a flag, the app calls `finish()` on the sink and renames the temporary file to `destination`. It returns `DownloadCompleted { file_id, bytes_written }`. With a flag, it removes the temporary file, commits `NodeStatus::Flagged` and returns `app.file.flagged`.
 
-15. **protocol → ui-nsh.** The UI reports the downloaded size or the catalog message. Success writes no vault revision.
+15. **protocol → ui-nsh.** On success the UI shows nothing and the file is at the chosen path; on failure it shows the catalog message. Success writes no vault revision.
 
 `Command::DownloadFile` always passes `range: None`. The storage window path and provider range reads are not reached by this command. `crates/provider-gdrive/src/range.rs` parses the `308` response of an upload session; it is not a read-range parser.
+
+```mermaid
+flowchart LR
+    A["Planned: journal is in memory only"] -->|"all parts stat and metadata match"| B["PartsChecked"]
+    B -->|"decoder created"| C["Streaming"]
+    C -->|"lengths, app hashes, decoder.finish"| D["Verified"]
+    D -->|"summary"| E["Done"]
+    B -->|"metadata mismatch"| F["Flagged"]
+    C -->|"short part, app hash or decode failure"| F
+```
 
 ### Provider checksum and app hash
 
@@ -116,10 +135,21 @@ sequenceDiagram
 | App hash mismatch while reading | Same flag path with `AppHashMismatch`, reported to the UI as `ProviderChecksumMismatch`. | Same flagged outcome. |
 | A part ends early | Same flag path with `DownloadShort`, reported as `ProviderSizeMismatch`. | Same flagged outcome. |
 | Decryption, binding or segment failure | Same flag path with `DecodeFailed`, reported as `AuthenticationFailed`. | Same flagged outcome. |
-| Cancel (`app.operation.cancelled`) | `CancelOperation` sets the operation flag and state. Provider reads are not interrupted, because each `read_chunk` receives a fresh flag; the operation flag is read only at command start and before a retry. A download already inside a read may finish, write and rename its file. | Notice "Download cancelled."; operation `Cancelled`. |
+| Cancel (`app.operation.cancelled`) | `CancelOperation` sets the operation flag and state. Provider reads are not interrupted, because each `read_chunk` receives a fresh flag; the operation flag is read only at command start and before a retry. A download already inside a read may finish, write and rename its file. | Notice `The operation was cancelled.`; operation `Cancelled`. |
 | Committing `NodeStatus::Flagged` fails | The temporary file is already removed. The command fails with the database or sync error, and the projection may still show the old status. | Notice with the database or sync message; operation `Failed`. |
 
-A flagged file keeps its parts and its provider objects. Only the node status changes, and the flag reason is kept in memory for the session. The catalog tells the user to re-upload the file to repair it.
+A flagged file keeps its parts and its provider objects. Only the node status changes, and the flag reason is kept in memory for the session. The catalog reports the file as flagged until it is repaired, and re-uploading it is the repair.
+
+```mermaid
+flowchart TD
+    A["Download failure"] --> B{"Kind"}
+    B -->|"node missing, not a file, Pending or Deleting"| C["Nothing opened or written"]
+    B -->|"local write or rename"| D["Temporary file removed"]
+    B -->|"provider stat, open or read"| E["Retries; temp removed; node unchanged, not flagged"]
+    B -->|"metadata, app hash, short part or decode"| F["Flag path: temp removed; node Flagged; parts kept"]
+    B -->|"cancel"| G["Flag read at start and before retry; a read may finish"]
+    B -->|"Flagged commit"| H["Temp gone; projection may show the old status"]
+```
 
 ## Links
 

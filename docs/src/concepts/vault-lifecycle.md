@@ -6,6 +6,17 @@ The vault lifecycle is the set of operations that create, open, repair and resha
 
 These operations change the object set or the local session. The metadata format itself is described in [Master Vault](master-vault.md).
 
+```mermaid
+flowchart LR
+    C[create] --> U[unlock]
+    U --> R[rebuild]
+    R --> PC[password change]
+    PC --> RR[recovery regeneration]
+    RR --> ROT[Vault Key rotation]
+    ROT --> MM[Master move]
+    MM --> MIG[account migration]
+```
+
 ## Why the project uses it
 
 Unifs has no server that owns the vault. A device must find the Key Envelope in cloud storage, prove knowledge of a password or recovery key, and rebuild metadata from a snapshot and change records. Accounts can be reconnected with new credentials, removed, or promoted to Master, and the vault must survive that without losing metadata or file parts.
@@ -18,18 +29,51 @@ Password change, recovery replacement, rotation and migration record progress in
 
 | Command | Entry point | Terminal result |
 | --- | --- | --- |
-| `CreateVault` | `vault_flow::create` | `VaultCreated` |
-| `UnlockVault` | `vault_flow::unlock` | `VaultUnlocked` with `UnlockMethod::Password` |
-| `UnlockWithRecoveryKey` | `vault_flow::unlock_with_recovery` | `VaultUnlocked` with `UnlockMethod::RecoveryKey` |
-| `ChangePassword` | `vault_recovery::change_password` | `PasswordChanged` |
-| `RegenerateRecoveryKeys` | `vault_recovery::regenerate_recovery` | `RecoveryKeysRegenerated` |
-| `ConfirmRecoveryKeysSaved` | `vault_recovery::confirm_recovery_keys` | `RecoveryKeysConfirmed` |
+| `CreateVault` | `vault_flow::create` (`prepare_create_context`, `prepare_fresh_vault`, `publish_created`) | `VaultCreated` |
+| `UnlockVault` | `vault_flow::unlock_prepare` → `unlock_discover` → `unlock_start` → `unlock_download` → `unlock_finish`; `vault_flow::unlock` wraps them | `VaultUnlocked` with `UnlockMethod::Password` |
+| `UnlockWithRecoveryKey` | `vault_flow::unlock_with_recovery_prepare` → `unlock_with_recovery_publish` → `unlock_with_recovery_start` → `unlock_with_recovery_download` → `unlock_with_recovery_finish` | `VaultUnlocked` with `UnlockMethod::RecoveryKey` |
+| `ChangePassword` | `vault_flow::change_password_start` → `change_password_publish` → `change_password_finish`, backed by `vault_recovery` | `PasswordChanged` |
+| `RegenerateRecoveryKeys` | `vault_flow::regenerate_recovery` → `vault_recovery::regenerate_recovery` | `RecoveryKeysRegenerated` |
+| `ConfirmRecoveryKeysSaved` | `vault_flow::confirm_recovery_keys` → `vault_recovery::confirm_recovery_keys` | `RecoveryKeysConfirmed` |
 | `AcknowledgeRecoveryKeys` | `vault_flow::acknowledge_recovery_keys` | `RecoveryKeysAcknowledged` |
-| `RotateVaultKey` | `vault_rotation::rotate_inner` | `VaultKeyRotated` |
-| `ConnectAccount` with `reconnect_account_id` | `accounts::connect` | `AccountConnected` |
-| `RemoveAccount` | `master_move::remove_master`, `migration::remove_secondary`, or `accounts::finish_removal` | `AccountRemoved` |
+| `RotateVaultKey` | `vault_flow::rotate_search` → `rotate_discover` → `rotate_prepare` → `rotate_run` → `rotate_finish`, backed by `vault_rotation::rotate_inner` | `VaultKeyRotated` |
+| `ConnectAccount` with `reconnect_account_id` | `accounts::connect_guard` → `accounts::authorize` → `accounts::connect_finish` | `AccountConnected` |
+| `RemoveAccount` | `accounts::remove_account` dispatches to `master_move::remove_master`, `migration::remove_secondary`, or `accounts::finish_removal` | `AccountRemoved` |
 
 A Vault Key rotation is a lifecycle operation, but its phases and key rules are on [Vault Key rotation and password change](vault-key-rotation.md). This page covers only its place among the other operations.
+
+```mermaid
+flowchart LR
+    CMD["Command"] --> FLOW{"which flow?"}
+    FLOW -- "CreateVault" --> CREATE["vault_flow::create"]
+    FLOW -- "UnlockVault, UnlockWithRecoveryKey" --> UNLOCK["vault_flow::unlock family"]
+    FLOW -- "ChangePassword, recovery commands" --> REC["vault_flow and vault_recovery"]
+    FLOW -- "RotateVaultKey" --> ROT["vault_flow and vault_rotation"]
+    FLOW -- "ConnectAccount" --> CONN["accounts::connect"]
+    FLOW -- "RemoveAccount" --> REM["master_move, migration or finish_removal"]
+    CREATE --> RESULT["one CommandResult"]
+    UNLOCK --> RESULT
+    REC --> RESULT
+    ROT --> RESULT
+    CONN --> RESULT
+    REM --> RESULT
+```
+
+### Lock phases
+
+The command worker runs one command at a time, but the long lifecycle flows do not hold the `CoreState` lock across provider I/O. Unlock, recovery unlock, password change, rotation, Master move and secondary migration are split into a short locked prepare, unlocked provider work, and a short locked finish.
+
+```mermaid
+flowchart LR
+    A["command worker"] --> B["locked prepare: session, keys, journal, start value"]
+    B --> C["unlocked provider work: authorize, list, download, upload"]
+    C --> D["locked finish: re-check, vault commit, projection, journal"]
+    D --> E{"envelope revision or key version changed?"}
+    E -- yes --> F["discard the upload, app.envelope.conflict"]
+    E -- no --> G["CommandResult"]
+```
+
+A flow that publishes an envelope re-checks the session's envelope revision and key version before it commits. A change made while it was unlocked means another writer moved the envelope, so the uploaded object is discarded and the command fails with `app.envelope.conflict`. In-progress flags (`rebuild_in_progress`, `rotation_in_progress`, `master_move_in_progress`, `migration_in_progress`) keep the sync poll out of the vault work between the phases.
 
 ### Storage locations
 
@@ -56,9 +100,24 @@ A provider account has three folders under one root:
 7. The root node is created with the nil UUID and the name `Unifs`. A snapshot is built at vault revision 0 with format version 1, `vault_key_version` 1, the account records, the root, no parts and an empty pending list.
 8. The device-local recovery marker is set to not acknowledged before the first upload.
 9. The envelope, the five recovery copies and the snapshot are uploaded in that order. Any failure deletes the uploaded objects and rolls the credential rebind back.
-10. The database is initialized with the snapshot and the recovery lookups, the session is installed, the Backup account is mirrored, and `VaultUnlocked`, `RecoveryStatusChanged` and `SyncStateChanged` are emitted.
+10. The database is initialized with the snapshot and the recovery lookups, the session is installed, and `VaultUnlocked`, `RecoveryStatusChanged` and `SyncStateChanged` are emitted. The Backup mirror is scheduled with `backup_due` and runs as maintenance after the command.
 
 The result carries all five recovery keys once. The local database stores no copy of them.
+
+```mermaid
+sequenceDiagram
+    participant A as app
+    participant P as provider
+    participant L as local db
+    A->>A: prepare context: master, roles, empty locations
+    A->>A: rebind pending credentials
+    A->>A: generate Vault Key, File Key, 5 recovery keys
+    A->>P: upload envelope revision 1
+    A->>P: upload 5 recovery copies
+    A->>P: upload snapshot revision 0
+    A->>L: initialize with snapshot and recovery lookups
+    A->>A: install session, schedule the backup mirror
+```
 
 ### Unlock with a password
 
@@ -67,7 +126,23 @@ The result carries all five recovery keys once. The local database stores no cop
 3. Envelopes are tried from the highest envelope revision down. Within one revision, the earliest provider creation time and then the smallest provider object id decide the order.
 4. `open_envelope` derives the key with Argon2id and decrypts the key lists. A failed authentication means the password does not open that envelope; the next envelope is tried. Other crypto errors stop the flow.
 5. If at least one envelope existed but none opened, the result is `app.vault.invalid_password`. If no envelope existed and no account access failed, the result is `app.vault.not_found`.
-6. The opened keys are passed to `rebuild_from_cloud` with the envelope revision.
+6. The opened keys and envelope revision are carried in an `UnlockStart`: `unlock_start` finds the newest decodable snapshot and starts the credential rebind, `unlock_download` collects the winning records, and `unlock_finish` rebuilds the projection and publishes the session.
+
+```mermaid
+flowchart TD
+    A["unlock request"] --> B{"vault id known?"}
+    B -- yes --> C["Master account only"]
+    B -- no --> D["every pending and connected account"]
+    C --> E["list envelopes, highest revision first"]
+    D --> E
+    E --> F{"open_envelope with the password?"}
+    F -- "AEAD failure" --> E
+    F -- "other crypto error" --> X["stop with that error"]
+    F -- opened --> G["UnlockStart with the envelope revision"]
+    E --> H{"saw an envelope?"}
+    H -- yes --> I["app.vault.invalid_password"]
+    H -- no --> J["app.vault.not_found or the last account error"]
+```
 
 ### Unlock with a recovery key
 
@@ -80,6 +155,18 @@ The result carries all five recovery keys once. The local database stores no cop
 
 The command requires a new password. It does not open the vault without replacing the password.
 
+```mermaid
+flowchart TD
+    A["recovery key"] --> B["derive lookup = copy object name"]
+    B --> C["candidates: Master if the vault id is known, else every account"]
+    C --> D["download and open the copy"]
+    D --> E{"keys open the newest snapshot?"}
+    E -- no --> F["app.recovery.copy_stale"]
+    E -- yes --> G["seal a new envelope at revision + 1 under the new password, publish, check the race"]
+    G --> H["generate 5 new recovery keys, journal the lookups, upload the copies"]
+    H --> I["rebuild from cloud, delete older envelopes, return the keys once"]
+```
+
 ### Password change
 
 1. The command requires an unlocked session.
@@ -90,6 +177,18 @@ The command requires a new password. It does not open the vault without replacin
 6. On success, every other envelope is deleted, the session envelope revision and the stored keyring are updated, sync state is refreshed, and the journal records `done`.
 
 The Vault Key and File Key do not change. Only the envelope wrap changes, so vault objects are not re-encrypted.
+
+```mermaid
+flowchart TD
+    A["unlocked session required"] --> B["open the newest envelope with the current password"]
+    B --> C["journal started"]
+    C --> D["attempt up to 3: re-read, seal the same keys at the next revision, publish"]
+    D --> E{"publish won?"}
+    E -- no --> D
+    E -- yes --> F["delete older envelopes"]
+    F --> G["update session revision and keyring, refresh sync state"]
+    G --> H["journal done"]
+```
 
 ### Recovery-set regeneration
 
@@ -102,17 +201,27 @@ The Vault Key and File Key do not change. Only the envelope wrap changes, so vau
 
 `AcknowledgeRecoveryKeys` only marks the set acknowledged. It does not change keys or copies.
 
+```mermaid
+flowchart TD
+    A["regenerate with the password"] --> B["journal generated with new and previous lookups"]
+    B --> C["upload 5 new copies"]
+    C --> D["journal new_copies_uploaded, return the keys once"]
+    D --> E["user confirms"]
+    E --> F["check that every new copy exists"]
+    F --> G["delete previous copies, replace the lookup list"]
+    G --> H["journal user_confirmed, old_copies_deleted, done, acknowledge the set"]
+```
+
 ### Rebuild from cloud objects
 
-`vault_flow::rebuild_from_cloud` is used by password unlock, recovery unlock, and polling.
+The rebuild helpers live in `crates/app/src/vault_rebuild.rs` and are used by password unlock, recovery unlock and polling.
 
 1. `find_bootstrap_snapshot` lists snapshots from the highest revision down. For each, it reads the container header, takes the key version and binding id, skips the snapshot when the keyring has no key for that version, and tries to decode it. The first snapshot that decodes becomes the base.
 2. The vault id comes from the snapshot, or from the container binding when the vault id is not yet known. The Master account is identified from the provider that holds the store.
-3. `RebindSession` is started, restricted to the snapshot accounts, committed, and its key state captured.
-4. `prepare_rebuild` starts at `snapshot revision + 1` and walks up to the highest change-record revision. At each revision the winner is selected, downloaded and decoded with the key version from its header. A missing winner, a missing key or a decode failure stops the walk and sets `truncated`.
-5. `vault::replay` applies the collected records in order. The resulting state, its revision and the winning record names form the session and applied log.
-6. The database projection is replaced in one transaction. Returned thumbnails are written to the cache.
-7. `publish_rebuilt` installs the session, finishes the rebind, mirrors to Backup and emits `VaultUnlocked`, `RecoveryStatusChanged` and `SyncStateChanged`. A truncated replay still unlocks, but emits `SyncState::Conflict`.
+3. `begin_rebuild` restores deferred accounts, starts a `RebindSession` restricted to the snapshot accounts, commits it, captures its key state and sets the known vault id.
+4. `download_rebuild` lists change records and walks from `snapshot revision + 1` to the highest change-record revision. At each revision it selects the winner, downloads it and decodes it with the key version from its header. A missing winner, a missing key or a decode failure stops the walk and sets `truncated`. `vault::replay` then applies the collected records in order.
+5. `prepare_rebuild` builds the session and the applied log from the replayed state and winner names, finalizes the account rebinds, saves the keys, writes sync state, replaces the database projection in one transaction and writes returned thumbnails to the cache.
+6. `publish_rebuilt` installs the session and applied log, finishes the rebind, schedules the Backup mirror, and emits `VaultUnlocked`, `RecoveryStatusChanged` and `SyncStateChanged`. A truncated replay still unlocks, but emits `SyncState::Conflict`.
 
 The diagram shows the rebuild decision path from an unlock request to a published session.
 
@@ -127,8 +236,8 @@ flowchart TD
     E -- "none opens" --> X["app.vault.invalid_password, app.vault.not_found or a provider error"]
     F --> G["Replay winning records from snapshot + 1"]
     G --> H{"Gap, missing key or decode failure?"}
-    H -- "no" --> I["Replace the local projection; unlock"]
-    H -- "yes" --> J["Replace a partial projection; unlock with SyncState::Conflict"]
+    H -- "no" --> I["Replace the local projection, unlock"]
+    H -- "yes" --> J["Replace a partial projection, unlock with SyncState::Conflict"]
 ```
 
 Polling calls the same rebuild when a late winner appears at an already applied revision, or when a snapshot revision is ahead of the applied revision. The second case emits `SyncState::Conflict`.
@@ -144,7 +253,16 @@ OAuth credentials are stored per vault and account: `CredentialSlot::oauth_accou
 3. `finish` installs the prepared account runtimes, deletes the bootstrap slots, and clears the bootstrap vault id when no pending account, deferred account or bootstrap credential remains.
 4. `rollback` restores the previous target credentials and key state.
 
-`accounts::reconnect` handles a changed credential for an existing account. It is allowed when the account is `Disconnected`, when its provider cannot be restored, or when the vault is locked. It authorizes again, rejects a duplicate display identifier, stores the new credential in the vault-scoped slot, deletes a stale bootstrap slot, and restores the provider. When a session is open, it commits `AccountUpdated` if the account is in the vault or `AccountAdded` if it is not. On failure it restores the credential, provider, locations, pending entry and deferred entry.
+```mermaid
+flowchart LR
+    BOOT["bootstrap vault credential slot"] --> BEGIN["RebindSession::begin"]
+    BEGIN --> COMMIT["commit: copy to the vault-scoped slot"]
+    COMMIT --> FINISH["finish: install runtimes, delete bootstrap slots"]
+    BEGIN --> SKIP["unrestorable secondary skipped with a warning"]
+    COMMIT --> ROLLBACK["rollback: restore target credentials and key state"]
+```
+
+A connect runs as `accounts::connect_guard` (locked checks), `accounts::authorize` (provider consent without the lock), and `accounts::connect_finish` (locked commit). `connect_guard` rejects a provider that does not match the factory and, while the vault is locked, requires a reconnect of an account that is still active. With `reconnect_account_id` set, `connect_finish` calls the internal `reconnect` path. It is allowed when the account is `Disconnected`, when its provider cannot be restored, or when the vault is locked. It rejects a duplicate display identifier, stores the new credential in the vault-scoped slot, deletes a stale bootstrap slot, and restores the provider. When a session is open, it commits `AccountUpdated` if the account is in the vault or `AccountAdded` if it is not. On failure it restores the credential, provider, locations, pending entry and deferred entry.
 
 ### Account migration
 
@@ -167,6 +285,18 @@ OAuth credentials are stored per vault and account: `CredentialSlot::oauth_accou
 6. It commits one `PartsSet` per affected file. Only then does it delete the old objects, release reservations and finish the journal.
 7. On failure it deletes the copied segments, applies `Rollback`, releases reservations and leaves the account in place.
 
+```mermaid
+flowchart TD
+    A["RemoveAccount"] --> B{"role or parts?"}
+    B -- Master --> M["master_move::remove_master"]
+    B -- "holds parts" --> G["migration::remove_secondary"]
+    B -- "otherwise" --> F["accounts::finish_removal"]
+    G --> H["plan_migration, reserve, write journal"]
+    H --> I["copy, verify, upload new parts"]
+    I --> J["commit PartsSet per file"]
+    J --> K["delete old objects, release, finish journal"]
+```
+
 ### Master move
 
 `remove_master` moves the Master role before the old account is removed.
@@ -176,6 +306,17 @@ OAuth credentials are stored per vault and account: `CredentialSlot::oauth_accou
 3. It journals `started:<target>` and copies every vault and recovery object to the target. An existing object of the same size is skipped; size and any provider checksum are checked after upload.
 4. It commits one record with two `AccountUpdated` operations: the source becomes `Secondary` and the target becomes `Master`.
 5. It copies again, deletes all vault and recovery objects from the old Master, removes the account and its credentials, and journals `done`.
+
+```mermaid
+flowchart TD
+    A["remove_master"] --> B["source must be Master and hold no parts"]
+    B --> C["target: smallest active account id with a provider"]
+    C --> D["journal started:target"]
+    D --> E["copy vault and recovery objects"]
+    E --> F["commit AccountUpdated twice: source Secondary, target Master"]
+    F --> G["copy again, delete source objects, remove the account"]
+    G --> H["journal done"]
+```
 
 ## Where it lives in the code
 
@@ -211,9 +352,36 @@ Key API items:
 
 The key model is described in [key hierarchy](key-hierarchy.md) and [recovery keys](recovery-keys.md). Journal states and resume rules are described in [operation journals](operation-journals.md).
 
+```mermaid
+flowchart TB
+    subgraph APP["app"]
+        FLOW["vault_flow, vault_create"]
+        RECOVERY["vault_recovery"]
+        REBUILD["vault_rebuild"]
+        ROTATION["vault_rotation"]
+        REBIND["vault_rebind"]
+        MOVE["master_move and migration"]
+    end
+    subgraph SUPPORT["supporting crates"]
+        DB["db: rebuild and reservations"]
+        SYNC["sync: envelope and polling"]
+        CRYPTO["crypto: envelope, recovery copy, key schedule"]
+        GDRIVE["provider-gdrive: folders"]
+        STORAGE["storage: migration planning and journals"]
+    end
+    FLOW --> CRYPTO
+    RECOVERY --> CRYPTO
+    REBUILD --> DB
+    REBUILD --> SYNC
+    ROTATION --> CRYPTO
+    REBIND --> GDRIVE
+    MOVE --> STORAGE
+    MOVE --> DB
+```
+
 ## Rules and invariants
 
-- One command runs at a time on the command worker. Lifecycle flows never overlap inside one process.
+- One command runs at a time on the command worker. Lifecycle flows never overlap inside one process; the long flows release the `CoreState` lock around provider I/O, and sync stands down while a rebuild, rotation, Master move or migration is in progress.
 - Create requires no local vault and both cloud locations empty. A leftover object blocks creation.
 - Every vault state has exactly one account with role `Master`. A `Backup` account is optional.
 - The Master account is chosen at creation by order, not by the user. The first eligible pending account wins.
@@ -229,6 +397,15 @@ The key model is described in [key hierarchy](key-hierarchy.md) and [recovery ke
 - Password change, recovery replacement and migration write their journal entry before the upload or copy they guard. Rotation commits its pending operation into the vault before it writes the key journal entry. Resume reads the journal, not an in-memory step counter.
 - Recovery keys are returned once in a command result. They are never put on the global event broadcast or in logs.
 
+```mermaid
+flowchart TD
+    IN["vault invariants"] --> ROLES["one Master; roles swap before the old account is removed"]
+    IN --> ORDER["commit before delete: PartsSet, role swap, recovery copies"]
+    IN --> CONTIG["rebuild applies contiguous records; projection replaced in one transaction"]
+    IN --> DURABLE["journal before guarded work; resume reads the journal"]
+    IN --> ONCE["recovery keys returned once, never broadcast"]
+```
+
 ## Limitations and trade-offs
 
 - The Master account is the only place unlock looks for envelopes when a vault id is known. Losing access to it blocks unlock even when the Backup account holds a mirror.
@@ -238,7 +415,7 @@ The key model is described in [key hierarchy](key-hierarchy.md) and [recovery ke
 - A rebuild stops at the first missing or undecodable record. It unlocks with the state it has and reports `SyncState::Conflict`; it does not fetch the missing record from another source.
 - Polling rebuilds on a late winner or a snapshot ahead of the applied revision. It does not repair an arbitrary gap while a session is active.
 - Compaction can delete records that an offline device still needs. That device must rebuild from the newest snapshot.
-- Master move is a single flow with a journal, but interrupted-operation recovery handles only upload, delete and relocation journals. A crash after the Master-move journal starts leaves the journal pending, and a retry is refused with `app.operation.in_progress`.
+- Master move is a single flow with a journal. A pending Master-move journal is abandoned, not resumed, by the startup recovery pass: it is marked failed and its reservations are released. Until a host runs that pass, a retry is refused with `app.operation.in_progress`.
 - Account migration runs one account at a time and one migration journal at a time. A large account can hold the command worker for the whole transfer.
 - Password change makes up to three attempts and returns `app.envelope.conflict` if none wins. A busy writer can therefore block a password change.
 - Vault Key rotation converges for at most eight rounds and then returns `app.sync.paused`.

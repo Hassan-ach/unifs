@@ -6,6 +6,16 @@
 
 It is not a production library: it has no runtime behaviour, no policy and no error catalog for users. It is a dev-dependency and must not appear on a normal dependency edge of any crate.
 
+```mermaid
+flowchart LR
+    TK["testkit"] --> C["provider contract suite"]
+    TK --> I["contract inputs and report types"]
+    TK --> CLK["manual clock"]
+    TK --> RNG["fixed and failing RNGs"]
+    TK --> POLL["single-poll helper"]
+    TK -.->|"not"| PROD["production library: no runtime behaviour,<br/>no policy, no user error catalog"]
+```
+
 ## Position in the workspace
 
 `testkit` depends on [`provider-api`](provider-api.md) (the factory, provider, upload, download and validation contracts), [`support`](support.md) (clock validation, `Clock`, `Rng`, and the `test_util` RNGs), [`types`](types.md) (error kinds), `md-5` for checksum comparisons and `thiserror` for the error enum (`crates/testkit/Cargo.toml:15-20`). `provider-local` is a dev-dependency, used only by its own tests.
@@ -17,21 +27,15 @@ Three crates use it as a dev-dependency:
 
 Nothing depends on it at runtime. `scripts/check-dependency-rules.sh` rule 4 fails any workspace package with a normal dependency edge to `testkit`; the check runs `cargo tree --edges normal`, so dev-dependencies are allowed and normal or transitive ones are not. `testkit` is exempt from the rule as the package itself. See [Testing approach](../concepts/testing.md) and [provider-local](provider-local.md).
 
-<!-- dependency-graph -->
-
-## Dependency graph
-
-Direct workspace dependencies and dependents, read from the Cargo manifests.
-
 ```mermaid
 flowchart LR
-    provider_api --> testkit
-    support --> testkit
-    types --> testkit
-    provider_api["provider-api"]
-    support["support"]
-    testkit["testkit"]
-    types["types"]
+    PA["provider-api"] --> TK["testkit"]
+    SU["support"] --> TK
+    TY["types"] --> TK
+    TK -->|"dev-dependency, test-util"| APP["app"]
+    TK -->|"dev-dependency, test-util"| SY["sync"]
+    TK -->|"dev-dependency, no feature"| ST["storage"]
+    TK -.->|"never a normal edge"| X["rule 4 in check-dependency-rules.sh"]
 ```
 
 ## Main types and traits
@@ -53,7 +57,7 @@ flowchart LR
 | `PREFIX_MAX_LEN`, `PAGE_CAP_MAX` | [constant.PREFIX_MAX_LEN.html](../api/testkit/constant.PREFIX_MAX_LEN.html), [constant.PAGE_CAP_MAX.html](../api/testkit/constant.PAGE_CAP_MAX.html) | Input limits, 16 bytes and 10 000. |
 | `build_fixed_rng`, `build_failing_rng` | no rustdoc page (feature `test-util`) | Deterministic `FixedSeedRng` and always-failing `FailingRng` from `support::test_util`. |
 
-The RNG builders and their types have no item pages because the API documentation is generated without `test-util`; they are exported only when that feature is on (`crates/testkit/src/lib.rs:9-10,18-19`).
+The RNG builders and their types have no item pages because the API documentation is generated without `test-util`; they are exported only when that feature is on (`crates/testkit/src/lib.rs:7-8,16-17`).
 
 ## How it works
 
@@ -108,6 +112,32 @@ A local `Ctx` carries the state the cases share: the factory, the provider, cred
 
 Each case is invoked through a `step!` macro with the indexes it depends on. A case runs only when every dependency row already has outcome `Passed`; otherwise the row is built with `CaseRow::skipped` (`crates/testkit/src/contract/mod.rs:112-123`).
 
+```mermaid
+flowchart LR
+    ensure_data["5 ensure_data"] --> upload_empty["8 upload_empty"]
+    ensure_data --> upload_short["9 upload_short"]
+    ensure_data --> upload_hidden["10 upload_hidden"]
+    restore["4 restore"] --> resume_partial["11 resume_partial"]
+    capabilities["2 capabilities"] --> resume_partial
+    ensure_data --> resume_partial
+    capabilities --> resume_bad_offset["12 resume_bad_offset"]
+    ensure_data --> resume_bad_offset
+    ensure_data --> finish_incomplete["13 finish_incomplete"]
+    upload_short --> download_full["14 download_full"]
+    capabilities --> download_range["15 download_range"]
+    upload_short --> download_range
+    ensure_data --> find_duplicates["18 find_duplicates"]
+    ensure_data --> list_pages["19 list_pages"]
+    ensure_data --> list_missing_location["20 list_missing_location"]
+    find_duplicates --> delete_one["21 delete_one"]
+    ensure_data --> delete_one
+    delete_one --> delete_missing["22 delete_missing"]
+    ensure_data --> cancel_send["23 cancel_send"]
+    upload_short --> cancel_read["24 cancel_read"]
+    ensure_data --> cancel_read
+    ensure_data --> cancel_list["25 cancel_list"]
+```
+
 The result is always 26 rows. Order and count are part of the contract; the tests assert both.
 
 ### Reading the report
@@ -133,6 +163,16 @@ The cases run in the order listed, each against the same provider. The suite lea
 - **Test inputs are bugs, not user errors.** All `testkit::Error` variants map to `ErrorKind::Bug` through `kind_of`, because a bad prefix, a bad page cap or a pending mock future is a mistake in the test code.
 - **The manual clock is shared state.** Clones share an `Arc<Mutex<i64>>`, and every mutation validates the instant, so a rejected `set` or `advance` leaves the clock unchanged.
 - **`poll_once` never blocks.** A no-op waker and one poll are enough for the mock providers, whose futures are immediately ready; a future that is not ready is reported as `testkit.contract.pending` rather than hanging a test.
+
+```mermaid
+flowchart LR
+    D1["results are data"] --> P1["each test decides which rows must pass"]
+    D2["skipped is failed"] --> P2["missing dependency never looks like success"]
+    D4["bounded reads"] --> P4["endless stream fails instead of exhausting memory"]
+    D5["deterministic payloads"] --> P5["no randomness, no wall clock"]
+    D6["named detail words"] --> P6["rows comparable across providers"]
+    D7["manual clock is shared"] --> P7["clones observe one validated instant"]
+```
 
 ## Errors
 
@@ -170,6 +210,16 @@ Helpers live in `crates/testkit/tests/common/mod.rs`: `TestHost` (an `AuthHost` 
 
 Fixtures: `crates/testkit/tests/fixtures/checksum_vectors.txt` holds the empty and `abc` MD5 digests; `fixed_rng` reads `crates/support/tests/fixtures/fixed_seed.txt`.
 
+```mermaid
+flowchart TD
+    T["cargo nextest run -p testkit"] --> C["contract_*: suite against provider-local<br/>different alignments, ranges, quotas"]
+    T --> F["contract_failures: Quirk and Op wrappers"]
+    T --> H["manual_clock, poll_once, fixed_rng, failing_rng"]
+    T --> G["feature_gate: RNG builders gated"]
+    T --> D["dependency_rules: rule 4 normal vs dev edge"]
+    C --> S["tests/common: TestHost, connect,<br/>run_contract, FauxMode"]
+```
+
 Run:
 
 ```sh
@@ -190,3 +240,13 @@ cargo nextest run -p testkit --features test-util
 - **`poll_once` assumes readiness.** It is correct for the mock providers and wrong for anything that needs to be woken; a network-backed provider under this helper reports `testkit.contract.pending`.
 - **A report is not comparable as a whole.** `CaseRow` implements `PartialEq`, `ContractReport` does not; compare `report.rows`.
 - **The error text is the identifier.** `Display` and `Debug` are the same `code detail` string, and several tests match on that exact text; keep the words stable.
+
+```mermaid
+flowchart LR
+    A["identify hard-codes Gdrive"] --> A1["provider-local dev factory would fail"]
+    B["page_cap counts pages"] --> B1["page size 1 needs a cap at least the item count"]
+    C["shared prefix and account"] --> C1["concurrent runs delete each other's objects"]
+    D["cleanup keeps locations"] --> D1["a failed case can leave an object"]
+    E["read_full returns over the limit"] --> E1["callers compare the result"]
+    F["CaseRow PartialEq, ContractReport not"] --> F1["compare report.rows"]
+```

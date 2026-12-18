@@ -6,11 +6,33 @@
 
 The Key Envelope is a sealed key blob. It is not a file container. Files and vault objects use the segmented container described in [File encryption](file-encryption.md).
 
+```mermaid
+flowchart LR
+    IN["inputs<br/>password or key, bytes, RNG"] --> CR["crypto crate"]
+    CR --> F1["key schedule"]
+    CR --> F2["Key Envelope"]
+    CR --> F3["segmented container"]
+    CR --> F4["recovery keys and copies"]
+    CR --> F5["BLAKE3 and zstd"]
+    CR --> OUT["outputs<br/>keys, bytes, journal effects"]
+    CR -. "no I/O, no config, no provider" .-> X["outside world"]
+```
+
 ## Why the project uses it
 
 Unifs keeps vault metadata and file bytes on providers it does not control. Every path that writes or reads those bytes must agree on how a password becomes a key, how a key list is sealed, and how a stored range is authenticated. Keeping those definitions in one crate means vault snapshots, change records, uploads, downloads, and recovery all use the same primitives.
 
 The crate is also the place where formats are pinned. Golden files under `crates/crypto/tests/fixtures` fix the envelope layout, the container layout, the header layout, the recovery copy, the Argon2id vectors, and the HKDF vectors. A change that alters output bytes fails those tests before it reaches the app; see [Testing approach](testing.md).
+
+```mermaid
+flowchart TD
+    A["vault snapshots"] --> D["one set of format definitions"]
+    B["change records"] --> D
+    C["uploads and downloads"] --> D
+    E["recovery"] --> D
+    F["golden fixtures"] -->|pin| D
+    D --> G["a format change fails tests early"]
+```
 
 ## How it works in Unifs
 
@@ -81,7 +103,7 @@ Sealing works in five steps:
 
 Opening reverses the process. It parses the header, checks magic, format version, and KDF id, checks that the ciphertext is at least one tag and at most the body cap, derives the key using the policy from the header, opens the body, and decodes the key lists. The header is authenticated by the tag, so a changed revision, salt, or nonce, or a policy changed to another in-bounds value, fails with `crypto.integrity.aead`. An out-of-bounds policy fails earlier with `crypto.integrity.kdf_bounds`.
 
-The returned revision is authenticated but not compared with the session revision. Choosing the newest genuine envelope is a sync decision; see [Recovery keys](recovery-keys.md).
+The returned revision is authenticated but not compared with the session revision. Choosing the newest genuine envelope is a sync decision; see [Key hierarchy](key-hierarchy.md).
 
 ### Recovery material
 
@@ -166,6 +188,18 @@ Rustdoc entry points: [`derive_envelope_key`](../api/crypto/fn.derive_envelope_k
 - Errors carry a stable code and kind, never a password, key, recovery text, or provider response. The codes and their handling are described in [Error model](error-model.md).
 - Randomness is injected. The crate never calls the operating system RNG directly.
 
+```mermaid
+flowchart TD
+    A["stored bytes"] --> B["parse header<br/>magic, version, KDF id"]
+    B --> C["check limits<br/>body cap, segment size"]
+    C --> D["derive key<br/>Argon2 bounds first"]
+    D --> E["AEAD open<br/>header is associated data"]
+    B --> H["container only:<br/>content type and binding"]
+    H --> E
+    E --> F["decode CBOR or plaintext"]
+    F --> G["payload checks<br/>revision, vault id, size"]
+```
+
 ## Limitations and trade-offs
 
 - **Vault Key rotation does not re-encrypt files.** Files are encrypted under per-file keys derived from the File Key, not under the Vault Key. Rotation rewrites vault objects only; see [Vault Key rotation and password change](vault-key-rotation.md).
@@ -178,3 +212,15 @@ Rustdoc entry points: [`derive_envelope_key`](../api/crypto/fn.derive_envelope_k
 - **Argon2 cost is paid on every password open and every envelope seal.** The default policy is 65_536 KiB, 3 iterations, and 4 lanes. Raising it slows unlock and recovery on every device; lowering it weakens resistance to offline guessing.
 - **KDF bounds are code constants.** `Argon2Limits::from_config` ignores the configuration. If the constants are narrowed later, an envelope sealed under a now-out-of-range policy cannot be opened until the bounds change back. See [Configuration](configuration.md).
 - **Stored hashes detect corruption, not authorship.** BLAKE3 over stored bytes proves that the bytes match a recorded hash. The trust in that recorded hash comes from the vault, not from the hash function.
+
+```mermaid
+flowchart TD
+    A["AEAD"] --> A1["integrity under a key"]
+    A --> A2["not: wrong key vs tampering"]
+    B["BLAKE3 stored hash"] --> B1["bytes match a recorded digest"]
+    B --> B2["not: the digest is trustworthy"]
+    C["Vault Key rotation"] --> C1["new Vault Key"]
+    C --> C2["not: new File Key"]
+    D["Argon2"] --> D1["offline guessing cost"]
+    D --> D2["not: free unlocks"]
+```

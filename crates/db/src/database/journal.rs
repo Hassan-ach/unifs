@@ -15,7 +15,8 @@ impl Database {
         payload: &[u8],
         at: Timestamp,
     ) -> Result<(), Error> {
-        insert_journal(&self.conn, operation_id, kind, JournalState::Pending, payload, at)
+        let conn = self.lock()?;
+        insert_journal(&conn, operation_id, kind, JournalState::Pending, payload, at)
     }
 
     pub fn append_vault_op(
@@ -25,7 +26,8 @@ impl Database {
         op: &VaultOp,
         at: Timestamp,
     ) -> Result<(), Error> {
-        let tx = self.conn.transaction()?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
         crate::apply::insert_guarded_entry(&tx, operation_id, revision, op, at)?;
         tx.commit()?;
         Ok(())
@@ -36,16 +38,17 @@ impl Database {
         operation_id: RequestId,
         at: Timestamp,
     ) -> Result<(), Error> {
-        let entry =
-            read_journal_entry(&self.conn, operation_id)?.ok_or_else(Error::journal_missing)?;
+        let conn = self.lock()?;
+        let entry = read_journal_entry(&conn, operation_id)?.ok_or_else(Error::journal_missing)?;
         if entry.state != JournalState::Pending {
             return Err(Error::journal_not_pending());
         }
-        set_journal_state(&self.conn, operation_id, JournalState::Failed, at)
+        set_journal_state(&conn, operation_id, JournalState::Failed, at)
     }
 
     pub fn journal_entry(&self, operation_id: RequestId) -> Result<Option<JournalEntry>, Error> {
-        read_journal_entry(&self.conn, operation_id)
+        let conn = self.lock()?;
+        read_journal_entry(&conn, operation_id)
     }
 
     pub fn update_journal_payload(
@@ -54,12 +57,12 @@ impl Database {
         payload: &[u8],
         at: Timestamp,
     ) -> Result<(), Error> {
-        let entry =
-            read_journal_entry(&self.conn, operation_id)?.ok_or_else(Error::journal_missing)?;
+        let conn = self.lock()?;
+        let entry = read_journal_entry(&conn, operation_id)?.ok_or_else(Error::journal_missing)?;
         if entry.state != JournalState::Pending {
             return Err(Error::journal_not_pending());
         }
-        self.conn.execute(
+        conn.execute(
             "UPDATE journal SET payload = ?1, updated_at = ?2 WHERE operation_id = ?3",
             rusqlite::params![payload, at.unix_ms, operation_id.wire_bytes().to_vec()],
         )?;
@@ -71,16 +74,17 @@ impl Database {
         operation_id: RequestId,
         at: Timestamp,
     ) -> Result<(), Error> {
-        let entry =
-            read_journal_entry(&self.conn, operation_id)?.ok_or_else(Error::journal_missing)?;
+        let conn = self.lock()?;
+        let entry = read_journal_entry(&conn, operation_id)?.ok_or_else(Error::journal_missing)?;
         if entry.state != JournalState::Pending {
             return Err(Error::journal_not_pending());
         }
-        set_journal_state(&self.conn, operation_id, JournalState::Applied, at)
+        set_journal_state(&conn, operation_id, JournalState::Applied, at)
     }
 
     pub fn remove_journal_entry(&mut self, operation_id: RequestId) -> Result<(), Error> {
-        self.conn.execute(
+        let conn = self.lock()?;
+        conn.execute(
             "DELETE FROM journal WHERE operation_id = ?1",
             [operation_id.wire_bytes().to_vec()],
         )?;
@@ -94,7 +98,8 @@ impl Database {
         operation_id: RequestId,
         at: Timestamp,
     ) -> Result<ApplyOutcome, Error> {
-        let tx = self.conn.transaction()?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
         let outcome = crate::apply::apply_guarded(&tx, revision, op, operation_id, at)?;
         tx.commit()?;
         Ok(outcome)
@@ -107,7 +112,8 @@ impl Database {
         op: &VaultOp,
         at: Timestamp,
     ) -> Result<ApplyOutcome, Error> {
-        let tx = self.conn.transaction()?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
         crate::apply::insert_guarded_entry(&tx, operation_id, revision, op, at)?;
         let outcome = crate::apply::apply_guarded(&tx, revision, op, operation_id, at)?;
         tx.commit()?;
@@ -121,17 +127,18 @@ impl Database {
         at: Timestamp,
     ) -> Result<Vec<ApplyOutcome>, Error> {
         record.validate_shape().map_err(|_| Error::record_sequence())?;
-        if self.vault_id()? != Some(record.vault_id) {
+        let mut conn = self.lock()?;
+        if read_vault_id(&conn)? != Some(record.vault_id) {
             return Err(Error::record_sequence());
         }
-        let current = self.local_revision()?;
+        let current = read_local_revision(&conn)?;
         if record.revision.0 != current.0 + 1 || record.base_revision != current {
             return Err(Error::record_sequence());
         }
         if operation_ids.len() != record.operations.len() {
             return Err(Error::record_sequence());
         }
-        let tx = self.conn.transaction()?;
+        let tx = conn.transaction()?;
         let mut outcomes = Vec::with_capacity(record.operations.len());
         for (op, operation_id) in record.operations.iter().zip(operation_ids) {
             crate::apply::insert_guarded_entry(&tx, *operation_id, record.revision, op, at)?;
@@ -148,9 +155,10 @@ impl Database {
     }
 
     pub fn journal_entries(&self, kind: Option<JournalKind>) -> Result<Vec<JournalEntry>, Error> {
+        let conn = self.lock()?;
         let raw = match kind {
             Some(kind) => {
-                let mut statement = self.conn.prepare(
+                let mut statement = conn.prepare(
                     "SELECT operation_id, kind, state, payload, created_at, updated_at
                      FROM journal WHERE kind = ?1 ORDER BY created_at, operation_id",
                 )?;
@@ -158,7 +166,7 @@ impl Database {
                 rows.collect::<Result<Vec<_>, _>>()?
             }
             None => {
-                let mut statement = self.conn.prepare(
+                let mut statement = conn.prepare(
                     "SELECT operation_id, kind, state, payload, created_at, updated_at
                      FROM journal ORDER BY created_at, operation_id",
                 )?;

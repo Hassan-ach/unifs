@@ -71,7 +71,9 @@ impl PartialOrd for ProviderTimestamp {
 impl Ord for ProviderTimestamp {
     fn cmp(&self, other: &Self) -> Ordering {
         match (self.parsed_unix_ms, other.parsed_unix_ms) {
-            (Some(a), Some(b)) => a.cmp(&b),
+            (Some(a), Some(b)) => {
+                a.cmp(&b).then_with(|| self.original_string.cmp(&other.original_string))
+            }
             _ => self.original_string.cmp(&other.original_string),
         }
     }

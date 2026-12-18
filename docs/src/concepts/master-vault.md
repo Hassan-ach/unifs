@@ -12,6 +12,16 @@ Unifs has no metadata server. Every device must be able to reconstruct the full 
 
 A single full-metadata object per change would be large and would make concurrent writes overwrite each other. For metadata, the vault uses two object types instead. A change record is small and appends one revision. A snapshot is a full state at one revision and bounds replay. Encryption under keys that exist only in the Key Envelope keeps metadata opaque to the provider. Deterministic object names make listing, comparison and backup mirroring possible without reading content.
 
+```mermaid
+flowchart TD
+    A["no metadata server, several writers"] --> B["small change records<br/>one revision each"]
+    A --> C["snapshots<br/>full state, bound replay"]
+    B --> D["replay: snapshot + records"]
+    C --> D
+    E["untrusted provider"] --> F["encrypt under Key Envelope keys"]
+    G["listing and mirroring"] --> H["deterministic object names"]
+```
+
 ## How it works in Unifs
 
 ### Object set
@@ -45,6 +55,8 @@ A **vault revision** is the position of a metadata state in the snapshot-and-rec
 An **envelope revision** counts writes of the Key Envelope. It starts at 1 at creation and rises by one for a password change or a recovery unlock. A Vault Key rotation writes a dual-key envelope and then a single-key envelope, so it raises the envelope revision by two. It is independent of the vault revision.
 
 A **key version** identifies one key in the envelope. Vault objects use the Vault Key version; file objects use the File Key version. New vaults start at version 1.
+
+The two counters move independently: a record advances the vault revision, and an envelope write advances the envelope revision.
 
 ### Snapshot payload
 
@@ -118,16 +130,32 @@ Decoding checks the content type, the binding id and the binding number before d
 
 `commit_ops` in `crates/app/src/commit.rs` writes one change record:
 
+```mermaid
+flowchart TD
+    A["operations to commit"] --> B["apply contiguous newer records<br/>rebase pending ops"]
+    B --> C["build record at current + 1<br/>base = current, random suffix"]
+    C --> D["encode under the session Vault Key"]
+    D --> E["upload"]
+    E --> F{"newest snapshot uses<br/>a newer Vault Key?"}
+    F -- yes, key held --> G["delete, re-encode under the newer key, upload"]
+    F -- yes, key missing --> H["app.sync.stale_key"]
+    F -- no --> I["resolve the revision race"]
+    G --> I
+    I -- won --> J["apply locally"]
+    I -- lost --> K["delete loser, apply winner,<br/>rebase, retry"]
+    K --> B
+```
+
 1. Refuse an empty operation list or a paused sync state.
-2. Load the keyring and the vault store on the Master account.
+2. Load the key list and the vault store on the Master account.
 3. Apply any contiguous newer change records, rebasing the pending operations against each one.
 4. Build the next record at `current revision + 1`, with `base_revision = current revision`, a new random suffix, the device id and the current time.
 5. Encode it under the current Vault Key version and check the object size.
 6. Upload the object.
-7. Compare the published key version with the newest envelope and snapshot. If another device rotated first, delete the uploaded object and re-encode under the newer Vault Key. If that key is unavailable, return `app.sync.stale_key`.
+7. Compare the published key version with the key version of the newest snapshot (the newest envelope supplies the revision context). If another device rotated first, delete the uploaded object and re-encode under the newer Vault Key. If that key is unavailable, return `app.sync.stale_key`.
 8. Resolve the revision race. The winner at one revision is the record with the earliest provider creation time, then the smallest 4-byte suffix, then the smallest provider object id.
 9. On a win, apply the record locally. On a loss, delete the losing object, apply the winner, rebase and retry.
-10. Mirror to the Backup account and run compaction. Neither failure fails the commit.
+10. Mark backup and compaction due. The maintenance pass that runs after the command mirrors to the Backup account and runs compaction. Neither failure fails the command.
 
 ### Replay and rebuild
 
@@ -137,7 +165,19 @@ The local projection is rebuilt in one SQLite transaction from the snapshot and 
 
 ### Compaction
 
-Compaction keeps replay bounded. The planner is pure and lives in `crates/vault/src/compaction.rs`. The execution path is `crates/app/src/compaction.rs::maybe_compact`.
+Compaction keeps replay bounded. The planner is pure and lives in `crates/vault/src/compaction.rs`. The execution path is `crates/app/src/compaction.rs` (`prepare`, `run`, `finish`).
+
+```mermaid
+flowchart TD
+    A["after a commit"] --> B{"rotation open?"}
+    B -- yes --> Z["skip"]
+    B -- no --> C{"no snapshot and revision above 0,<br/>or 100+ active records,<br/>or newest snapshot 7 days old,<br/>or snapshot at live revision with records?"}
+    C -- no --> Z
+    C -- yes --> D["plan at the live revision"]
+    D --> E["write snapshot if missing"]
+    E --> F["verify size, checksum, re-download and decode"]
+    F --> G["delete planned records and old snapshots"]
+```
 
 The policy has three parameters:
 
@@ -154,13 +194,13 @@ Compaction is planned when any of these holds:
 - the newest snapshot is at least `max_age` old and at least one active record exists;
 - a snapshot already exists at the live revision and records remain, which only cleans up.
 
-The plan writes a snapshot at the live revision unless one already exists there. It selects the winning record name at each revision, deletes those at or below the live revision, and keeps the three newest snapshot names. Execution writes the snapshot, verifies its stored size and any provider checksum, downloads it again and decodes it, then deletes the listed records and old snapshots.
+The plan writes a snapshot at the live revision unless one already exists there. It deletes every supplied record name at or below the live revision (the caller supplies only the winning record name per revision) and keeps the three newest snapshot names. Execution writes the snapshot, verifies its stored size and any provider checksum, downloads it again and decodes it, then deletes the listed records and old snapshots. When the target snapshot already exists, it downloads and decodes that one before deleting anything.
 
 Compaction does not run while a rotation is open. It also runs inline after a commit, not as a separate background job.
 
 ### Mirror
 
-After a commit, creation, rotation, migration or Master move, `crates/app/src/backup.rs::mirror` copies the Master Vault object set to the account that holds the `Backup` role. `plan_mirror` compares names only: `copy` is master minus backup, `delete` is backup minus master. A mirror failure sets `backup_behind`; the commit still succeeds.
+After a commit, creation, rotation, migration or Master move, `crates/app/src/backup.rs` (`prepare`, `run`, `finish`) copies the Master Vault object set to the account that holds the `Backup` role. `plan_mirror` compares names only: `copy` is master minus backup, `delete` is backup minus master. A mirror failure sets `backup_behind`; the command still succeeds.
 
 ## Where it lives in the code
 
@@ -214,6 +254,21 @@ The key files that make recovery copies and envelopes are described in [key hier
 - The mirror compares names, not content. It never makes the Backup account authoritative.
 - Vault revisions, object names, payload revisions and container bindings must all describe the same revision.
 
+```mermaid
+flowchart TD
+    R["change record"] --> A{"base == current?"}
+    A -- no --> X["reject or stop replay"]
+    A -- yes --> B{"revision == current + 1?"}
+    B -- no --> X
+    B -- yes --> C{"winner at this revision?"}
+    C -- no --> D["delete loser, apply winner"]
+    D --> G
+    C -- yes --> E["apply operations in list order"]
+    E --> F{"end-of-record invariants hold?"}
+    F -- no --> X
+    F -- yes --> G["state at revision + 1"]
+```
+
 ## Limitations and trade-offs
 
 - Each snapshot repeats the full metadata state. Snapshot size and write cost grow with the number of accounts, nodes, parts and inline thumbnails. This is accepted to keep restore independent of record history.
@@ -227,5 +282,17 @@ The key files that make recovery copies and envelopes are described in [key hier
 - There is no snapshot deduplication, delta snapshot or partial snapshot write.
 - Vault metadata is stored under one account role. There is no quorum, lease or server-side lock; concurrent writers rely on revision races and rebase.
 - The local projection is not validated against the vault on every start. It is trusted at launch and checked only when a rebuild or a poll detects a newer state.
+
+```mermaid
+flowchart TD
+    A["vault design"] --> B["guarantees"]
+    A --> C["does not guarantee"]
+    B --> B1["replay from a snapshot plus records"]
+    B --> B2["one deterministic winner per revision"]
+    C --> C1["bounded snapshot size"]
+    C --> C2["an offline device can always replay"]
+    C --> C3["access without the Master account"]
+    C --> C4["a mirror of same-name changed bytes"]
+```
 
 See [local projection](local-projection.md) for the SQLite side, [integrity](integrity.md) for verification layers, and [configuration](configuration.md) for the limits and policy values.

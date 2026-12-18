@@ -86,6 +86,16 @@ The verifier is a `SecretValue`. `Debug` prints `[redacted]`, and the buffer is 
 
 `LoopbackPort` is a trait with bind, accept, read, write, close-connection and close-listener operations. `TokioLoopbackPort` is the production implementation.
 
+```mermaid
+stateDiagram-v2
+    [*] --> Listening
+    Listening --> Reading: Accepted
+    Reading --> Listening: wrong path, non-GET or malformed request
+    Reading --> [*]: success, denied, state mismatch or malformed callback
+    Listening --> [*]: deadline, cancelled or accept error
+    Reading --> [*]: deadline or cancelled
+```
+
 | Rule | Value |
 | --- | --- |
 | Bind address | `127.0.0.1`, port `0`; the OS assigns the port. |
@@ -182,10 +192,13 @@ The provider must also match the configured factory. A mismatch fails with `app.
 | PKCE verifier and challenge | `crates/oauth-kit/src/pkce.rs` |
 | State generation and comparison | `crates/oauth-kit/src/state.rs` |
 | Secret value | `crates/oauth-kit/src/secret.rs` |
+| Base64url encoding | `crates/oauth-kit/src/base64url.rs` |
+| Size limits | `crates/oauth-kit/src/limits.rs` |
+| Browser launcher | `crates/oauth-kit/src/launcher.rs` |
 | Redirect path and URI | `crates/oauth-kit/src/redirect.rs` |
 | Loopback trait and Tokio port | `crates/oauth-kit/src/port.rs`, `crates/oauth-kit/src/default_port.rs` |
 | Session, timeout and callback wait | `crates/oauth-kit/src/session.rs` |
-| Request parsing and wait machine | `crates/oauth-kit/src/classify.rs`, `crates/oauth-kit/src/wait.rs` |
+| Request parsing and wait machine | `crates/oauth-kit/src/classify.rs`, `crates/oauth-kit/src/query.rs`, `crates/oauth-kit/src/wait.rs` |
 | Response pages | `crates/oauth-kit/src/pages.rs` |
 | Error catalog | `crates/oauth-kit/src/error.rs` |
 | Google flow, URLs and token exchange | `crates/provider-gdrive/src/factory.rs`, `crates/provider-gdrive/src/config.rs` |
@@ -217,6 +230,19 @@ Rustdoc: [generate_pkce](../api/oauth_kit/fn.generate_pkce.html), [challenge_of]
 12. A sign-in cancelled before the credential is stored stores nothing. A failed commit after storage restores the previous credential or deletes the new one.
 13. OAuth failures are mapped to `provider-api` codes. Raw OAuth codes and provider text never reach the UI or the event bus.
 
+```mermaid
+stateDiagram-v2
+    [*] --> Valid
+    Valid --> Refreshing: expiry or 401
+    Refreshing --> Valid: new access token
+    Refreshing --> Persisting: new refresh token
+    Persisting --> Valid: CredentialUpdate written
+    Persisting --> Failed: write failed
+    Refreshing --> Failed: invalid_grant
+    Valid --> Failed: second 401
+    Failed --> [*]
+```
+
 ## Limitations and trade-offs
 
 - **The loopback flow needs a browser on the same machine.** There is no device-code flow, no out-of-band code entry and no remote callback.
@@ -230,3 +256,12 @@ Rustdoc: [generate_pkce](../api/oauth_kit/fn.generate_pkce.html), [challenge_of]
 - **Refresh needs network access.** There is no offline mode; the first call after restore always waits for a token refresh.
 - **Revocation is best effort at disconnect.** `DisconnectAccount` calls `revoke()` and ignores its failure, then deletes the local credential.
 - **The success and failure pages are fixed local HTML.** They are compiled into the binary from test fixtures; they are not customizable.
+
+```mermaid
+flowchart TD
+    A["sign-in"] --> B["browser on this machine"]
+    A --> C["multi-thread Tokio runtime"]
+    A --> D["network for token refresh"]
+    A --> E["OS keyring for persistence"]
+    A --> F["provider-gdrive: the only adapter"]
+```

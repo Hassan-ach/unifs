@@ -8,7 +8,6 @@ use storage::{
 use types::{AccountId, AccountStatus, FileId, PartIndex};
 
 use crate::error::AppError;
-use crate::state::CoreState;
 
 #[cfg(test)]
 use crate::journal_codec;
@@ -67,12 +66,13 @@ fn capacity(quota: provider_api::QuotaState) -> AccountCapacity {
 }
 
 pub(crate) async fn account_spaces(
-    state: &CoreState,
+    db: &db::Database,
+    config: &support::AppConfig,
     providers: &[(AccountId, Arc<dyn StorageProvider>)],
 ) -> Result<Vec<AccountSpace>, AppError> {
     let mut spaces = Vec::with_capacity(providers.len());
     for (priority, (account_id, provider)) in providers.iter().enumerate() {
-        let record = state.db.account(*account_id)?.ok_or(AppError::AccountNotFound)?;
+        let record = db.account(*account_id)?.ok_or(AppError::AccountNotFound)?;
         if record.status != AccountStatus::Active {
             continue;
         }
@@ -82,8 +82,8 @@ pub(crate) async fn account_spaces(
             status: AccountStatus::Active,
             priority: u32::try_from(priority).unwrap_or(u32::MAX),
             capacity: capacity(info.quota),
-            reserved_bytes: state.db.reserved_bytes(*account_id)?,
-            headroom_bytes: state.config.placement_headroom(),
+            reserved_bytes: db.reserved_bytes(*account_id)?,
+            headroom_bytes: config.placement_headroom(),
         });
     }
     Ok(spaces)

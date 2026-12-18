@@ -1,0 +1,42 @@
+# Priority queue
+
+Ordering rule, highest first:
+
+1. **Severity** (`CRITICAL` > `HIGH` > `MEDIUM` > `LOW`).
+2. **Evidence**: an issue with an executable proof outranks one of the same severity that is only reasoned (`E1` > `E2` > `E3`).
+3. **Blast radius**: data loss, security exposure and silent corruption outrank slowdowns.
+4. **Reachability**: issues on the default daemon/UI path outrank dev-only or latent paths.
+5. **Fixability**: within a tier, a small verified fix outranks a large refactor.
+
+Fixed findings are removed from this folder once verified; their entries and verification live in the git history of `fix/audit-issues`. Only open and partial findings are listed.
+
+## Top of the queue
+
+| Rank | ID | Severity | Status | Evidence | Why here |
+|---|---|---|---|---|---|
+| 1 | PERF-01 | HIGH | open | E2 | 6-12 full remote listings per mutation |
+| 2 | PERF-02 | HIGH | open | E2 | Journal re-encode + fsync per 8 MiB piece |
+| 3 | PERF-03 / MEM-01 | HIGH | open | E2 | Full `VaultState` deep clone per applied record and per commit |
+| 4 | MEM-02 | HIGH | open | E2 | Inline thumbnails inside `VaultState`, duplicated per clone |
+| 5 | MEM-03 | HIGH | open | E2 | Compaction peak of 3-5 vault copies |
+| 6 | MEM-04 | HIGH | open | E2 | Rebuild retains every change record since the snapshot |
+| 7 | MEM-05 | HIGH | open | E2 | `vault_apply` journal never pruned; recovery loads all of it |
+| 8 | DOC-01 | HIGH | open | E1 | Docs promise a dev/real data-directory isolation that does not exist |
+| 9 | SEC-02 | HIGH | open (deprioritized) | E2 | Unauthenticated TCP WebSocket endpoint. Owner: unused until the browser client exists |
+| 10 | DATA-03 | MEDIUM | open | E2 | `Absent` commit resolution can delete parts of a record that later wins |
+| 11 | DATA-04 | MEDIUM | open | E2 | Thumbnail write failure desynchronizes DB and session, wedging the vault |
+
+## Session log (branch `fix/audit-issues`)
+
+Fixed entries keep their outcome summary here; the full entries live in the branch history.
+
+| ID | Outcome | Verification |
+|---|---|---|
+| IPC-01 | fixed | self-locking `Database` and `AppRng`; one transactional lock for the vault/account group; commands lock per command. Provider I/O now runs outside the lock for transfers, connect authorization, sync polls, rebuild downloads, backup/compaction maintenance, password change, unlock discovery, recovery-unlock preparation, key rotation (prepare / run / finish with a generation guard) and master move plus secondary migration (copy, role switch and drain phases). Vault creation stays locked by owner decision; the `resume_rotation` recovery API stays locked because it has no daemon command path. | `cargo test -p app -p ui-cli -p daemon` (12 + 21 + 6 + 2 suites), `cargo clippy -p app -p ui-cli -p daemon --all-targets -- -D warnings`, `cargo fmt --all --check` |
+| DATA-23 | fixed | the error path abandons the master-move journal and startup recovery marks interrupted master moves failed; `cargo test -p app --test core_bus`; daemon run: a `pending` journal was abandoned at startup and a retry no longer returned `app.operation.in_progress` |
+| IPC-16 | fixed | `wait_for_query_result` returns `Result<QueryResult, QueryFailure>` and the CLI prints the daemon error; `cargo test -p ui-cli`; daemon run: `resolve-path nope` prints `query failed: code=app.node.not_found` instead of a timeout |
+| DATA-25 | fixed | `upload_files` validates every path before uploading; `cargo test -p app --test core_bus an_upload_with_a_missing_path_uploads_nothing` |
+| DATA-24 | fixed | startup recovery abandons pending recovery-set journals and the CLI can confirm or regenerate them; `cargo test -p app --test core_bus startup_recovery_clears_an_unfinished_recovery_set` and `cargo test -p ui-cli` |
+| CQ-15 | fixed | the CLI now exposes unlock-with-recovery-key, regenerate/confirm/acknowledge-recovery-keys and rotate-vault-key, and prints recovery keys from create/rotate/regenerate/unlock; `cargo test -p ui-cli`; daemon run of the whole flow |
+
+With IPC-01 fixed and SEC-02 deprioritized by the owner (the browser client is not implemented yet), the next items by rank are the PERF/MEM cluster (`PERF-01`, `PERF-02`, `PERF-03`, `MEM-02`).

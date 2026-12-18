@@ -6,6 +6,16 @@
 
 It implements no provider and performs no I/O. It has no clock, network, filesystem or credential store of its own; a provider receives what it needs through `AuthHost` and `support::Clock`.
 
+```mermaid
+flowchart LR
+    CORE["core"] -->|"implements AuthHost"| P["provider-api contract"]
+    P -->|"ProviderFactory / StorageProvider"| PROV["provider implementation"]
+    P --> V["value types + pure rules"]
+    PROV -.-> G["provider-gdrive"]
+    PROV -.-> L["provider-local"]
+    P -.->|"not here"| X["no I/O, clock, network or credential store"]
+```
+
 ## Position in the workspace
 
 The crate depends on [`types`](types.md) for provider ids, object ids, timestamps, hashes and `ErrorKind`, and on [`support`](support.md) for `Clock` and `ErrorKindOf`. It also uses `thiserror` and `zeroize`.
@@ -17,7 +27,7 @@ The crate is consumed by:
 - [`sync`](sync.md), which selects and compares provider objects.
 - [`app`](app.md), which names providers in runtime state and maps provider errors with `error_kind_of`.
 - [`testkit`](testkit.md), whose contract suite runs against any `StorageProvider`.
-- [`daemon`](daemon.md), which stores a `ProviderFactory` in the dev build.
+- [`daemon`](daemon.md) indirectly, by enabling `app`'s `dev-local-provider` feature, whose bootstrap stores a locally built `ProviderFactory` (`crates/app/src/bootstrap.rs`).
 
 The dependency direction is one-way. `scripts/check-dependency-rules.sh` classifies `provider-api` as an engine crate, so it must not depend on `provider-gdrive` or `provider-local`, and no engine crate may depend on a provider implementation. The contract therefore stays independent of every implementation.
 
@@ -32,14 +42,12 @@ flowchart LR
     support --> provider_api
     types --> provider_api
     provider_api --> app
-    provider_api -.-> daemon
     provider_api --> provider_gdrive
     provider_api --> provider_local
     provider_api --> storage
     provider_api --> sync
     provider_api --> testkit
     app["app"]
-    daemon["daemon"]
     provider_api["provider-api"]
     provider_gdrive["provider-gdrive"]
     provider_local["provider-local"]
@@ -100,6 +108,55 @@ flowchart LR
 | `validate_credentials` | [fn.validate_credentials.html](../api/provider_api/fn.validate_credentials.html) | Bounds credential bytes to 1 to 4096. |
 | `validate_upload_token` | [fn.validate_upload_token.html](../api/provider_api/fn.validate_upload_token.html) | Bounds upload-token bytes to 1 to 8192. |
 
+```mermaid
+classDiagram
+    class ProviderFactory {
+        +identify() ProviderId
+        +authorize(host) ConnectedAccount
+        +restore(credentials) StorageProvider
+        +restore_with_credential_update()
+    }
+    class AuthHost {
+        <<trait>>
+        +open_url(url)
+        +cancel_flag() CancelFlag
+        +clock() Clock
+    }
+    class StorageProvider {
+        +capabilities()
+        +begin_upload()
+        +resume_upload()
+        +open_download()
+        +stat()
+        +find_by_name()
+        +list_page()
+        +delete_object()
+        +revoke()
+    }
+    class UploadSession {
+        +token()
+        +confirmed_offset()
+        +send_piece()
+        +finish()
+    }
+    class DownloadBody {
+        +read_chunk()
+    }
+    class ConnectedAccount {
+        +display_identifier
+        +credentials
+        +provider
+    }
+    class CancelFlag
+    ProviderFactory --> ConnectedAccount
+    ProviderFactory --> StorageProvider
+    ProviderFactory ..> AuthHost
+    StorageProvider ..> UploadSession
+    StorageProvider ..> DownloadBody
+    UploadSession ..> CancelFlag
+    DownloadBody ..> CancelFlag
+```
+
 ## How it works
 
 The diagram shows the factory entries, the provider methods that hand out sessions and bodies, and where the shared cancel flag is checked.
@@ -147,9 +204,9 @@ The crate does not run a browser or a listener. Its trait-surface test pins the 
 4. `resume_upload(token)` rebuilds a session from a stored token.
 5. `finish()` consumes the boxed session, requires the confirmed offset to equal `total_size`, and returns the finished `ObjectInfo`.
 
-`piece_accepted` checks in a fixed order: alignment must be non-zero; the piece must not be empty; `offset + length` must not overflow; the piece must not pass the declared size; every piece except the last must be a multiple of the alignment. A last piece may be short, but it must end exactly at the declared size. The rule returns `provider.upload.piece_rule` with one of the details `empty_piece`, `overflow`, `past_end` or `misaligned`.
+`piece_accepted` checks in a fixed order: alignment must be non-zero; the piece must not be empty; `offset + length` must not overflow; the piece must not pass the declared size; every piece except the last must be a multiple of the alignment. A last piece may be short, but it must end exactly at the declared size. The rule returns `provider.upload.piece_rule` with one of the details `empty_piece`, `overflow`, `past_end` or `misaligned`; a zero alignment is reported as `provider.capabilities.alignment` instead.
 
-`confirmed_offset_accepted` accepts `0`, an aligned middle offset, and the total size, which is always accepted even when it is not aligned. An offset past the end is `provider.upload.confirmed_offset` with `past_end`; an unaligned offset below the end is the same code with `unaligned`.
+`confirmed_offset_accepted` accepts `0`, an aligned middle offset, and the total size, which is always accepted even when it is not aligned. An offset past the end is `provider.upload.confirmed_offset` with `past_end`; an unaligned offset below the end is the same code with `unaligned`; a zero alignment is `provider.capabilities.alignment`.
 
 Offset equality is a separate check and is not part of `piece_accepted`; the provider reports `provider.upload.offset_mismatch` when the caller sends at the wrong offset.
 
@@ -198,6 +255,17 @@ The plan's `max_len` is a request, not a promise: a provider may return fewer by
 
 **Object names are restricted at the boundary.** `validate_object_name` accepts 1 to 255 bytes of ASCII alphanumerics, `.`, `_` and `-`. A name cannot contain a slash, a space or non-ASCII bytes, so no provider has to sanitize a path-like name.
 
+```mermaid
+flowchart LR
+    R["piece_accepted / download_plan / validators"]
+    G["provider-gdrive"] --> R
+    L["provider-local"] --> R
+    S["storage"] --> R
+    T["testkit"] --> R
+    U["unit tests"] --> R
+    R --> N["one implementation: providers cannot drift from the rule"]
+```
+
 ## Errors
 
 The catalog defines 40 codes in `crates/provider-api/src/error.rs`. Each constructor fixes the code, the detail token and the `ErrorKind`; only `piece_rule` and `confirmed_offset` take a detail string from the caller.
@@ -241,6 +309,17 @@ Limits are compile-time constants:
 
 These limits are fixed for every provider. Alignment and range support are reported per provider through `Capabilities`; the checksum algorithm is fixed to MD5.
 
+```mermaid
+flowchart LR
+    O["OBJECT_NAME_MAX_LEN 255"] --> ON["ObjectName"]
+    M["MIME_TYPE_MAX_LEN 255"] --> MT["MimeType"]
+    B["BROWSER_URL_MAX_LEN 4096"] --> BU["BrowserUrl"]
+    DI["DISPLAY_IDENTIFIER_MAX_CHARS 320"] --> DIN["DisplayIdentifier"]
+    P["PAGE_SIZE_MAX 1000 / PAGE_TOKEN_MAX_LEN 1024"] --> PR["PageRequest / ListPage"]
+    C["DOWNLOAD_CHUNK_MAX 16 MiB"] --> RC["read_chunk"]
+    S["CREDENTIALS_MAX_LEN 4096 / UPLOAD_TOKEN_MAX_LEN 8192"] --> CS["Credentials / UploadToken"]
+```
+
 ## Testing
 
 Run the crate's tests with:
@@ -272,3 +351,12 @@ The crate has 11 integration test files under `crates/provider-api/tests`. They 
 - `validate_object_info` accepts only an MD5 checksum with a 16-byte digest. Any other algorithm or length is `provider.checksum.invalid`, so a provider that gains a second checksum algorithm must change this crate first.
 - The catalog has 40 codes, but `tests/fixtures/error_kinds.txt` has 39 rows and omits `provider.daily_limit` (`crates/provider-api/src/error.rs:156`). The count assertion at `crates/provider-api/tests/error_catalog.rs:117` therefore does not cover that code, although `provider-gdrive` emits it. `ui-nsh` shows the kind hint plus the code.
 - The crate re-exports `support::Clock` and several `types` items. Their rustdoc pages appear under both crates, but their definitions and invariants belong to those crates.
+
+```mermaid
+flowchart LR
+    A["ProviderFuture borrows its arguments"] --> A1["session, flag and name must outlive the future"]
+    B["finish takes Box Self"] --> B1["retry means resume from the token"]
+    C["confirmed_offset_accepted accepts total_size"] --> C1["an unaligned final total is fine there only"]
+    D["download_plan checks max_len == 0 first"] --> D1["past end + zero length is range_empty, not Empty"]
+    E["DisplayIdentifier counts characters"] --> E1["320 non-ASCII chars can exceed 320 bytes"]
+```

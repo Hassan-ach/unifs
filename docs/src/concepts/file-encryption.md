@@ -18,7 +18,7 @@ A plain mode exists so the user can choose unencrypted storage. The choice is ex
 
 `EncryptionMode` has two wire values: `Encrypted` is `"encrypted"` and `Plain` is `"plain"` (`crates/types/src/enums.rs:74`). The value is stored on `NodeRecord::encryption_mode` (`crates/types/src/records/node.rs:40`) and is set when the node is created. No app command writes a different mode later.
 
-The vault has a default in `StorageConfig::encryption_default`. Vault creation sets it, and `Command::SetEncryptionDefault` changes it through a `VaultOp::ConfigChanged` patch (`crates/app/src/files/mutations.rs:173-185`). `Command::UploadFiles` carries an optional override (`crates/protocol/src/command.rs:22`). The UI offers three choices: use the vault default, encrypt this batch, or store this batch unencrypted (`crates/ui-nsh/src/state/app_state.rs:244-265`).
+The vault has a default in `StorageConfig::encryption_default`. Vault creation sets it, and `Command::SetEncryptionDefault` changes it through a `VaultOp::ConfigChanged` patch (`crates/app/src/files/mutations.rs:168-178`). `Command::UploadFiles` carries an optional override (`crates/protocol/src/command.rs:22`). The settings UI toggles the vault default between Encrypted and Plain (`crates/ui-nsh/src/components/settings/uploads.rs`); the current upload UI sends no per-batch override.
 
 The override applies to the whole upload command, not to each file inside it. Create folder copies the current default into the new folder record, but a folder has no stored bytes.
 
@@ -26,7 +26,7 @@ The code has no in-place re-encryption path. Switching an existing file would re
 
 ### Per-file keys
 
-The Key Envelope holds exactly one File Key with a version. For an encrypted upload, `app` reads `file_keys().first()`, records its version in `NodeRecord::key_version`, and derives the per-file key with that version (`crates/app/src/files/upload.rs:47-49`). Download derives with the version already stored on the node (`crates/app/src/files/download.rs:47-52`).
+The Key Envelope holds exactly one File Key with a version. For an encrypted upload, `app` reads `file_keys().first()`, records its version in `NodeRecord::key_version`, and derives the per-file key with that version (`crates/app/src/files/upload.rs:64`). Download derives with the version already stored on the node (`crates/app/src/files/download.rs:66-68`).
 
 The per-file key is:
 
@@ -38,7 +38,7 @@ HKDF-SHA256(
 )
 ```
 
-`FileId` is an alias for `NodeId` (`crates/types/src/id.rs:82`). Renaming or moving a file keeps its node id, so the derived key and the container binding stay valid. A zero key version is rejected by `derive_file_key`.
+`FileId` is an alias for `NodeId` (`crates/types/src/id.rs:81`). Renaming or moving a file keeps its node id, so the derived key and the container binding stay valid. A zero key version is rejected by `derive_file_key`.
 
 Download does not look the recorded version up in the envelope; it derives with the number stored on the node. App-produced nodes record the envelope's current File Key version, so the two agree.
 
@@ -52,13 +52,6 @@ For a plain file, no key is derived and `UploadRequest::key` or `DownloadRequest
 ### Container layout
 
 A container is a 57-byte header followed by segments, each sealed separately.
-
-```mermaid
-flowchart LR
-    H["header<br/>57 bytes"] --> S0["segment 0<br/>S plaintext + 16-byte tag"]
-    S0 --> S1["segment 1<br/>S plaintext + 16-byte tag"]
-    S1 --> SN["final segment<br/>remainder + 16-byte tag<br/>last flag = 1"]
-```
 
 The diagram shows the general case. A file can have one segment, which is also the final segment.
 
@@ -90,6 +83,21 @@ An empty encrypted file is one segment with empty plaintext: `57 + 16 = 73` byte
 
 ### Writing a file
 
+```mermaid
+flowchart TD
+    A["Pending node<br/>mode, File Key version, plaintext size"] --> B["commit to vault"]
+    B --> C{"mode?"}
+    C -- encrypted --> D["derive per-file key<br/>FileId + key version"]
+    C -- plain --> E["no key"]
+    D --> F["ObjectProfile<br/>segment size, plaintext size"]
+    E --> F
+    F --> G["stored size"]
+    G --> H["placement over stored size"]
+    H --> I["streaming upload<br/>header, sealed segments"]
+    I --> J["provider objects<br/>MD5, BLAKE3, app hash"]
+    J --> K["commit parts, stored size, app hash, Complete"]
+```
+
 1. `app` creates a `Pending` node with the chosen mode, the File Key version, the plaintext size, and the parent, then commits it to the vault.
 2. For `Encrypted`, `app` derives the per-file key with `derive_file_key`.
 3. It builds an `ObjectProfile` with the file id, key version, mode, `container.segment_size` from configuration, and `plaintext_size`.
@@ -101,6 +109,18 @@ An empty encrypted file is one segment with empty plaintext: `57 + 16 = 73` byte
 A failure before the vault commit deletes the pending node. If the commit is in doubt, `app` checks whether it landed and cleans up unreferenced provider objects when it did not.
 
 ### Reading a file
+
+```mermaid
+flowchart TD
+    A["load node and parts"] --> B["stat each part<br/>size, checksum, mtime"]
+    B --> C{"all match?"}
+    C -- no --> D["flag node<br/>app.file.flagged"]
+    C -- yes --> E["open parts in order"]
+    E --> F["decoder<br/>encrypted or plain"]
+    F --> G{"exact plaintext size<br/>and final segment authentic?"}
+    G -- no --> D
+    G -- yes --> H["rename .unifs-part to destination"]
+```
 
 1. `app` rejects `Pending` and `Deleting` nodes, loads the parts, and derives the per-file key for an encrypted file.
 2. It stats every part and compares the provider's size and modification time with the `PartRecord`, plus the checksum when the record carries one. A mismatch goes to the flag path.
@@ -114,6 +134,18 @@ A content or metadata mismatch is not a storage error. Storage returns a `Downlo
 ### Range reads
 
 A range read does not download the whole container. The arithmetic comes from the plaintext range and the segment size:
+
+```mermaid
+flowchart LR
+    A["plaintext start, length"] --> B["first = start / S"]
+    A --> C["last = (end - 1) / S"]
+    B --> D["stored offset<br/>57 + first * (S + 16)"]
+    C --> E["stored length<br/>covers first..last plus tags"]
+    D --> F["fetch header + covering window"]
+    E --> F
+    F --> G["decrypt covering segments"]
+    G --> H["slice the requested bytes"]
+```
 
 | Step | Calculation |
 | --- | --- |
@@ -131,11 +163,11 @@ The download window path performs three separate operations:
 2. Fetch only the covering stored region through `plan_download_ranges`, which clips the region per part and opens each affected provider object with a `ByteRange`.
 3. Decrypt the covering segments with `read_plaintext_range_stored` and return the requested slice.
 
-Google Drive receives a `Range: bytes=start-last` header. If the server answers `200` instead of `206`, the download body discards the first `start` bytes locally, so the result is still correct but more bytes cross the network (`crates/provider-gdrive/src/provider/mod.rs:229-231`).
+Google Drive receives a `Range: bytes=start-last` header. If the server answers `200` instead of `206`, the download body discards the first `start` bytes locally, so the result is still correct but more bytes cross the network (`crates/provider-gdrive/src/provider/mod.rs:216`, `:232-242`).
 
 For a non-empty range on a plain file, `stored_range` returns the request unchanged, no header is fetched, and `decode_range` requires the fetched slice to have exactly the requested length.
 
-The current `DownloadFile` command always asks for the whole file (`range: None` in `crates/app/src/files/download.rs:86`). Storage implements the range path and pipeline tests exercise it; no shipped UI action requests a range today.
+The current `DownloadFile` command always asks for the whole file (`range: None` in `crates/app/src/files/download.rs:129`). Storage implements the range path and pipeline tests exercise it; no shipped UI action requests a range today.
 
 ### Vault objects in the same container
 
@@ -195,6 +227,18 @@ Rustdoc entry points: [`EncryptionMode`](../api/types/enum.EncryptionMode.html),
 - The per-file key is derived on demand and never stored.
 - Secrets stay inside `crypto` types. Storage receives them as borrowed `SecretKey` values and never derives or persists them.
 
+```mermaid
+flowchart TD
+    A["read request"] --> B{"mode?"}
+    B -- plain --> C["exact requested length"]
+    B -- encrypted --> D["header: type File,<br/>binding FileId, number 0"]
+    D --> E{"full or range?"}
+    E -- full --> F["stat every part<br/>size, mtime, checksum, app hash"]
+    E -- range --> G["authenticate covering segments only"]
+    F --> H["decode, exact expected length"]
+    G --> H
+```
+
 ## Limitations and trade-offs
 
 - **The mode field is not enforced by the vault schema.** `NodeRecordPatch::encryption_mode` exists (`crates/types/src/records/node.rs:79`) and the vault applies it (`crates/vault/src/state/apply.rs:122-123`), but no app command sets it after creation. A patch that changed it without re-uploading would leave the record and the stored bytes disagreeing; the download then fails and flags the node rather than returning wrong bytes.
@@ -205,8 +249,8 @@ Rustdoc entry points: [`EncryptionMode`](../api/types/enum.EncryptionMode.html),
 - **One File Key protects every file.** The File Key is not rotated; rotation copies the File Key list unchanged (`crates/app/src/vault_rotation/rotate.rs`). Each per-file key is a deterministic function of that File Key and the node id, and the node id is visible as the container's binding id. A leaked File Key therefore exposes every file whose container an observer can reach. See [Vault Key rotation and password change](vault-key-rotation.md).
 - **There is no deduplication.** A fresh random nonce prefix per container and a per-file key mean the same plaintext encrypts to different bytes in different files, so the provider cannot deduplicate parts.
 - **A range read authenticates only the fetched segments.** Damage in an unfetched segment is invisible until a later read touches it. The part-level app hash is not checked on the range path at all.
-- **Range arithmetic uses the current segment size.** `app` fills `ObjectProfile::segment_size` from `container.segment_size` at download time (`crates/app/src/files/download.rs:57`), while the container header keeps the size used at upload (`crates/crypto/src/container/header.rs:109-110`). Changing the setting after files exist can make range reads compute the wrong stored window and fail. Full downloads are unaffected because the decoder reads the segment size from the header.
-- **The vault's segment-size field does not drive transfers.** `StorageConfig::container_segment_size_bytes` is persisted and validated (`crates/types/src/config.rs:14`, `:47-50`), but upload, download, and vault object encoding read `AppConfig::container_segment_size` (`crates/app/src/files/upload.rs:140`, `crates/app/src/files/download.rs:57`, `crates/app/src/commit.rs:29`). The stored value has no effect on new containers today.
+- **Range arithmetic uses the current segment size.** `app` fills `ObjectProfile::segment_size` from `container.segment_size` at download time (`crates/app/src/files/download.rs:76`), while the container header keeps the size used at upload (`crates/crypto/src/container/header.rs:109-110`). Changing the setting after files exist can make range reads compute the wrong stored window and fail. Full downloads are unaffected because the decoder reads the segment size from the header.
+- **The vault's segment-size field does not drive transfers.** `StorageConfig::container_segment_size_bytes` is persisted and validated (`crates/types/src/config.rs:14`, `:47-49`), but upload, download, and vault object encoding read `AppConfig::container_segment_size` (`crates/app/src/files/upload.rs:138`, `crates/app/src/files/download.rs:76`, `crates/app/src/commit.rs:28`). The stored value has no effect on new containers today.
 - **A part of a multi-part file is not a complete container.** Only the first part contains the container header, and every later part starts mid-stream. Losing the first part loses the ability to decrypt the rest, even if the bytes survive.
 - **Files can be split across accounts.** A file may span several provider objects and several accounts; when it does, no single provider holds the complete container. The provider also cannot find an object by the user's file name; object names are 16 random bytes rendered as hex.
 - **There is no redundancy across accounts.** Losing an account loses the parts stored in it. Five recovery copies protect keys, not file bytes.
@@ -215,3 +259,13 @@ Rustdoc entry points: [`EncryptionMode`](../api/types/enum.EncryptionMode.html),
 - **Interrupted parts are not resumed by the app.** `storage::resume_part` exists and tests cover it, but no `crates/app/src` caller uses it. For an encrypted part it needs the exact stored bytes produced by the original encoder, including the original header, not only the plaintext.
 - **Every segment adds 16 bytes, and every encrypted file adds 57.** The fixed overhead is small for large files and visible for tiny ones: an empty encrypted file is 73 bytes.
 - **Parts upload one at a time.** The journal records one confirmed piece at a time and part order is fixed, which makes resume simple but limits upload throughput for a single file.
+
+```mermaid
+flowchart LR
+    E["encrypted file"] --> H["hidden"]
+    E --> V["visible"]
+    H --> H1["content"]
+    V --> V1["object count"]
+    V --> V2["part sizes and timing"]
+    V --> V3["header: key version, segment size, node id"]
+```

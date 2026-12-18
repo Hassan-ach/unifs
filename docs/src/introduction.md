@@ -81,23 +81,18 @@ flowchart TB
     APP --> PROVIDER_API
     APP --> PROTOCOL
     SYNC --> VAULT
-    SYNC --> DB
-    SYNC --> STORAGE
     VAULT --> CRYPTO
     DB --> TYPES
     DB --> SUPPORT
     STORAGE --> PROVIDER_API
     STORAGE --> CRYPTO
-    STORAGE --> PROTOCOL
     MEDIA --> TYPES
     VFS --> TYPES
     CRYPTO --> TYPES
     CRYPTO --> SUPPORT
     PROTOCOL --> TYPES
-    PROTOCOL --> SUPPORT
     PROVIDER_API --> TYPES
     PROVIDER_API --> SUPPORT
-    OAUTH --> PROVIDER_API
     OAUTH --> SUPPORT
     OAUTH --> TYPES
     CREDSTORE --> SUPPORT
@@ -140,7 +135,7 @@ flowchart TB
 | Contract | [protocol](crates/protocol.md) | Command, query, event and DTO types for the UI-to-core bus. |
 | Contract | [provider-api](crates/provider-api.md) | `StorageProvider` and `ProviderFactory` traits and provider value types. |
 | Crypto | [crypto](crates/crypto.md) | Envelope, key schedule, recovery keys, segmented container, journal formats. |
-| Crypto | [vault](crates/vault.md) | Vault snapshot and change-record encoding, replay, compaction planning. |
+| Logic | [vault](crates/vault.md) | Vault snapshot and change-record encoding, replay, compaction planning. |
 | State | [db](crates/db.md) | SQLite projection of the vault, journals, search, rebuild. |
 | IO | [media](crates/media.md) | MIME detection, metadata probing and thumbnails. |
 | IO | [storage](crates/storage.md) | Placement, splitting, upload/download pipelines, verification. |

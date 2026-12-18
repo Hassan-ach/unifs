@@ -15,9 +15,8 @@ fn find_node_by_name(
     kind: Option<NodeKind>,
 ) -> Result<Option<NodeId>, String> {
     let handle = backend::query_folder(core, parent_id).map_err(|e| e.to_string())?;
-    let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
-        return Err("folder lookup timed out".to_owned());
-    };
+    let result = backend::wait_for_query_result(&handle, Duration::from_secs(10))
+        .map_err(|failure| failure.describe("folder lookup timed out"))?;
     match result {
         QueryResult::FolderListing(listing) => {
             let mut matches: Vec<_> = listing
@@ -71,9 +70,8 @@ pub(crate) fn resolve_node(
 
 pub(crate) fn resolve_account(core: &CoreHandle, identifier: &str) -> Result<AccountId, String> {
     let handle = backend::query_accounts(core).map_err(|e| e.to_string())?;
-    let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
-        return Err("account lookup timed out".to_owned());
-    };
+    let result = backend::wait_for_query_result(&handle, Duration::from_secs(10))
+        .map_err(|failure| failure.describe("account lookup timed out"))?;
     match result {
         QueryResult::Accounts(list) => {
             let mut matches: Vec<_> = list
@@ -99,9 +97,8 @@ pub(crate) fn resolve_path(core: &CoreHandle, path: &[String]) -> Result<NodeId,
         return Ok(root_node_id());
     }
     let handle = backend::query_resolve_path(core, path.to_vec()).map_err(|e| e.to_string())?;
-    let Some(result) = backend::wait_for_query_result(&handle, Duration::from_secs(10)) else {
-        return Err("path resolution timed out".to_owned());
-    };
+    let result = backend::wait_for_query_result(&handle, Duration::from_secs(10))
+        .map_err(|failure| failure.describe("path resolution timed out"))?;
     match result {
         QueryResult::ResolvedPath(resolved) => Ok(resolved.node_id),
         _ => Err("unexpected query result while resolving path".to_owned()),

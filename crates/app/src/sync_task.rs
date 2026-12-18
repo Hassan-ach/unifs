@@ -42,7 +42,23 @@ pub(crate) async fn run(
                 if guard.session.is_none() {
                     return was_offline;
                 }
-                match crate::sync_flow::poll_once(&mut guard).await {
+                let snapshot = match crate::sync_flow::prepare(&mut guard).await {
+                    Ok(Some(snapshot)) => snapshot,
+                    Ok(None) => return was_offline,
+                    Err(error) => {
+                        tracing::warn!(code = %error.code(), kind = ?error.kind(), "poll preparation failed");
+                        emit_offline(&guard);
+                        return true;
+                    }
+                };
+                drop(guard);
+                let planned = crate::sync_flow::plan(&snapshot).await;
+                let mut guard = state.lock().await;
+                let polled = match planned {
+                    Ok(work) => crate::sync_flow::apply(&mut guard, snapshot, work).await,
+                    Err(error) => Err(error),
+                };
+                let offline = match polled {
                     Ok(()) => {
                         if was_offline && !guard.sync_paused {
                             let _ = guard.global.try_broadcast(GlobalEvent::SyncStateChanged(
@@ -57,16 +73,13 @@ pub(crate) async fn run(
                     }
                     Err(error) => {
                         tracing::warn!(code = %error.code(), kind = ?error.kind(), "poll failed");
-                        let _ = guard.global.try_broadcast(GlobalEvent::SyncStateChanged(
-                            SyncStateChanged {
-                                state: SyncState::Offline,
-                                last_synced_revision: Some(guard.applied.applied_through()),
-                                pending_local_changes: guard.operations.running_mutations(),
-                            },
-                        ));
+                        emit_offline(&guard);
                         true
                     }
-                }
+                };
+                drop(guard);
+                crate::maintenance::run_backup(&state).await;
+                offline
             })
         })
         .await
@@ -74,6 +87,14 @@ pub(crate) async fn run(
             offline = next_offline;
         }
     }
+}
+
+fn emit_offline(state: &CoreState) {
+    let _ = state.global.try_broadcast(GlobalEvent::SyncStateChanged(SyncStateChanged {
+        state: SyncState::Offline,
+        last_synced_revision: Some(state.applied.applied_through()),
+        pending_local_changes: state.operations.running_mutations(),
+    }));
 }
 
 #[cfg(test)]

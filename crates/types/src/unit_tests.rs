@@ -69,6 +69,15 @@ fn provider_timestamp_orders_by_parsed_instant() {
 }
 
 #[test]
+fn provider_timestamp_order_agrees_with_equality() {
+    let a = ProviderTimestamp::from_provider_string("2020-01-01T00:00:00Z".to_owned());
+    let b = ProviderTimestamp::from_provider_string("2020-01-01T00:00:00+00:00".to_owned());
+    assert_eq!(a.parsed_unix_ms, b.parsed_unix_ms);
+    assert_ne!(a, b);
+    assert_ne!(a.cmp(&b), std::cmp::Ordering::Equal);
+}
+
+#[test]
 fn provider_ids_use_their_wire_values() {
     assert_eq!(ProviderId::try_from("local".to_owned()).unwrap(), ProviderId::Local);
     assert_eq!(ProviderId::try_from("gdrive".to_owned()).unwrap(), ProviderId::Gdrive);

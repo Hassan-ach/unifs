@@ -1,7 +1,9 @@
 use std::fmt::Write as _;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::Connection;
 
+use crate::error::Error;
 use crate::schema::SCHEMA_VERSION;
 
 const META_SCHEMA_VERSION: &str = "schema_version";
@@ -16,9 +18,15 @@ const META_PENDING_OPS: &str = "pending_ops";
 const META_ROTATION: &str = "rotation";
 const META_RECOVERY_LOOKUPS: &str = "recovery_lookups";
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Database {
-    conn: Connection,
+    conn: Arc<Mutex<Connection>>,
+}
+
+impl Database {
+    fn lock(&self) -> Result<MutexGuard<'_, Connection>, Error> {
+        self.conn.lock().map_err(|_| Error::storage_failed())
+    }
 }
 
 mod journal;

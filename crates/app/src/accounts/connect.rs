@@ -2,11 +2,15 @@ use std::sync::Arc;
 
 use credstore::CredentialSlot;
 use protocol::CommandResult;
-use provider_api::{AccountInfo, CancelFlag, Credentials, ProviderId, StorageProvider};
+use provider_api::{
+    AccountInfo, CancelFlag, Credentials, ProviderFactory, ProviderId, StorageProvider,
+};
+use support::Clock;
 use types::{AccountId, AccountRecord, AccountRecordPatch, AccountRole, AccountStatus, VaultOp};
 
 use crate::commit::commit_ops;
 use crate::error::AppError;
+use crate::ports::Browser;
 use crate::state::{AccountRuntime, CoreState, LocationIds, PendingAccount};
 
 use super::{
@@ -15,33 +19,55 @@ use super::{
     same_display_identifier, snapshot_runtime, ConnectHost,
 };
 
-async fn authorize(
-    state: &mut CoreState,
-    cancel: CancelFlag,
-) -> Result<(String, Credentials, Arc<dyn StorageProvider>, AccountInfo), AppError> {
-    let Some(factory) = state.factory.as_ref() else {
-        return Err(AppError::GdriveNotConfigured);
-    };
-    let host =
-        ConnectHost::new(Arc::clone(&state.browser), cancel.clone(), Arc::clone(&state.clock));
-    let account = factory.authorize(&host).await?;
-    if cancel.is_cancelled() {
-        return Err(AppError::OperationCancelled);
-    }
-    let (display, credentials, provider) = connected(account);
-    let info = provider.account_info().await?;
-    if cancel.is_cancelled() {
-        return Err(AppError::OperationCancelled);
-    }
-    Ok((display, credentials, provider, info))
+pub(crate) struct AuthorizeContext {
+    factory: Arc<dyn ProviderFactory>,
+    browser: Arc<dyn Browser>,
+    clock: Arc<dyn Clock>,
 }
 
-pub(crate) async fn connect(
-    state: &mut CoreState,
+pub(crate) struct ConnectAuth {
+    display: String,
+    credentials: Credentials,
+    info: AccountInfo,
+}
+
+fn reconnect_context(
+    state: &CoreState,
+    account_id: AccountId,
+) -> Result<(CredentialSlot, bool), AppError> {
+    let existing = state.db.account(account_id)?.ok_or(AppError::AccountNotFound)?;
+    let active = state.factory.as_ref().ok_or(AppError::GdriveNotConfigured)?.identify();
+    if existing.provider != active {
+        return Err(AppError::UnsupportedProvider);
+    }
+    let locked_repair = state.vault_id.is_some() && state.session.is_none();
+    match state.vault_id {
+        Some(vault_id) => {
+            let unrestorable =
+                state.accounts.get(&account_id).is_some_and(|runtime| runtime.provider.is_none())
+                    || state.deferred.contains_key(&account_id);
+            if existing.status != AccountStatus::Disconnected && !unrestorable && !locked_repair {
+                return Err(AppError::AccountNotDisconnected);
+            }
+            Ok((CredentialSlot::oauth_account(vault_id, account_id), false))
+        }
+        None => {
+            let slot = CredentialSlot::oauth_account(state.bootstrap_vault_id, account_id);
+            let needs_repair =
+                !state.pending.contains_key(&account_id) || state.credstore.load(&slot)?.is_none();
+            if !needs_repair {
+                return Err(AppError::AccountNotDisconnected);
+            }
+            Ok((slot, true))
+        }
+    }
+}
+
+pub(crate) fn connect_guard(
+    state: &CoreState,
     provider: ProviderId,
     reconnect_account_id: Option<AccountId>,
-    cancel: CancelFlag,
-) -> Result<CommandResult, AppError> {
+) -> Result<AuthorizeContext, AppError> {
     let Some(factory) = state.factory.as_ref() else {
         return Err(AppError::GdriveNotConfigured);
     };
@@ -62,17 +88,62 @@ pub(crate) async fn connect(
             return Err(AppError::VaultLocked);
         }
     }
-    match reconnect_account_id {
-        Some(account_id) => reconnect(state, account_id, cancel).await,
-        None => connect_new(state, cancel).await,
+    if let Some(account_id) = reconnect_account_id {
+        let _ = reconnect_context(state, account_id)?;
     }
+    Ok(AuthorizeContext {
+        factory: Arc::clone(factory),
+        browser: Arc::clone(&state.browser),
+        clock: Arc::clone(&state.clock),
+    })
 }
 
-async fn connect_new(state: &mut CoreState, cancel: CancelFlag) -> Result<CommandResult, AppError> {
-    let (display, credentials, _, info) = authorize(state, cancel.clone()).await?;
+pub(crate) async fn authorize(
+    context: &AuthorizeContext,
+    cancel: CancelFlag,
+) -> Result<ConnectAuth, AppError> {
+    let host =
+        ConnectHost::new(Arc::clone(&context.browser), cancel.clone(), Arc::clone(&context.clock));
+    let account = context.factory.authorize(&host).await?;
     if cancel.is_cancelled() {
         return Err(AppError::OperationCancelled);
     }
+    let (display, credentials, provider) = connected(account);
+    let info = provider.account_info().await?;
+    if cancel.is_cancelled() {
+        return Err(AppError::OperationCancelled);
+    }
+    Ok(ConnectAuth { display, credentials, info })
+}
+
+pub(crate) async fn connect_finish(
+    state: &mut CoreState,
+    provider: ProviderId,
+    reconnect_account_id: Option<AccountId>,
+    auth: ConnectAuth,
+    cancel: CancelFlag,
+) -> Result<CommandResult, AppError> {
+    let Some(factory) = state.factory.as_ref() else {
+        return Err(AppError::GdriveNotConfigured);
+    };
+    if provider != factory.identify() {
+        return Err(AppError::UnsupportedProvider);
+    }
+    match reconnect_account_id {
+        Some(account_id) => reconnect(state, account_id, auth, cancel).await,
+        None => connect_new(state, auth, cancel).await,
+    }
+}
+
+async fn connect_new(
+    state: &mut CoreState,
+    auth: ConnectAuth,
+    cancel: CancelFlag,
+) -> Result<CommandResult, AppError> {
+    if cancel.is_cancelled() {
+        return Err(AppError::OperationCancelled);
+    }
+    let ConnectAuth { display, credentials, info } = auth;
     let duplicate = state
         .accounts
         .values()
@@ -176,38 +247,16 @@ async fn connect_new(state: &mut CoreState, cancel: CancelFlag) -> Result<Comman
 async fn reconnect(
     state: &mut CoreState,
     account_id: AccountId,
+    auth: ConnectAuth,
     cancel: CancelFlag,
 ) -> Result<CommandResult, AppError> {
     let existing = state.db.account(account_id)?.ok_or(AppError::AccountNotFound)?;
-    let active = state.factory.as_ref().ok_or(AppError::GdriveNotConfigured)?.identify();
-    if existing.provider != active {
-        return Err(AppError::UnsupportedProvider);
-    }
     let locked_repair = state.vault_id.is_some() && state.session.is_none();
-    let (slot, bootstrap) = match state.vault_id {
-        Some(vault_id) => {
-            let unrestorable =
-                state.accounts.get(&account_id).is_some_and(|runtime| runtime.provider.is_none())
-                    || state.deferred.contains_key(&account_id);
-            if existing.status != AccountStatus::Disconnected && !unrestorable && !locked_repair {
-                return Err(AppError::AccountNotDisconnected);
-            }
-            (CredentialSlot::oauth_account(vault_id, account_id), false)
-        }
-        None => {
-            let slot = CredentialSlot::oauth_account(state.bootstrap_vault_id, account_id);
-            let needs_repair =
-                !state.pending.contains_key(&account_id) || state.credstore.load(&slot)?.is_none();
-            if !needs_repair {
-                return Err(AppError::AccountNotDisconnected);
-            }
-            (slot, true)
-        }
-    };
-    let (display, credentials, _, info) = authorize(state, cancel.clone()).await?;
+    let (slot, bootstrap) = reconnect_context(state, account_id)?;
     if cancel.is_cancelled() {
         return Err(AppError::OperationCancelled);
     }
+    let ConnectAuth { display, credentials, info } = auth;
     let duplicate = state.db.accounts()?.iter().any(|record| {
         record.account_id != account_id
             && same_display_identifier(&record.display_identifier, &display)

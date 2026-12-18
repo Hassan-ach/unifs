@@ -8,13 +8,17 @@ pub fn map_quota(storage_quota: Option<&serde_json::Value>) -> QuotaState {
     if !quota.is_object() {
         return QuotaState::Unknown { used_bytes: None };
     }
-    let used_bytes = quota.get("usage").and_then(parse_u64).unwrap_or(0);
+    let used_bytes = quota.get("usage").and_then(parse_u64);
     match quota.get("limit") {
-        Some(value) if !value.is_null() => match parse_u64(value) {
-            Some(total_bytes) => QuotaState::Finite { total_bytes, used_bytes },
-            None => QuotaState::Unknown { used_bytes: Some(used_bytes) },
+        Some(value) if !value.is_null() => match (parse_u64(value), used_bytes) {
+            (Some(total_bytes), Some(used_bytes)) => QuotaState::Finite { total_bytes, used_bytes },
+            (Some(_), None) => QuotaState::Unknown { used_bytes: None },
+            (None, used_bytes) => QuotaState::Unknown { used_bytes },
         },
-        _ => QuotaState::Unlimited { used_bytes },
+        _ => match used_bytes {
+            Some(used_bytes) => QuotaState::Unlimited { used_bytes },
+            None => QuotaState::Unknown { used_bytes: None },
+        },
     }
 }
 
