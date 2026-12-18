@@ -12,7 +12,7 @@ pub fn handle(core: &CoreHandle, name: &str) -> Result<(), String> {
     let handle = backend::submit_delete(core, node_id).map_err(|e| e.to_string())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
         return Err(
-            "delete timed out. Make sure the vault is unlocked (run 'unifs-cli session-state' to check)."
+            "delete timed out. Make sure the vault is unlocked (run 'unifs-cli session state' to check)."
                 .to_owned(),
         );
     };

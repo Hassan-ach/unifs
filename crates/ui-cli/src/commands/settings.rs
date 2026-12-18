@@ -9,7 +9,7 @@ pub fn handle(core: &CoreHandle) -> Result<(), String> {
     let handle = backend::query_settings(core).map_err(|e| e.to_string())?;
     let result = backend::wait_for_query_result(&handle, Duration::from_secs(10)).map_err(|failure| {
         failure.describe(
-            "settings query timed out. Make sure the vault is unlocked (run 'unifs-cli session-state' to check).",
+            "settings query timed out. Make sure the vault is unlocked (run 'unifs-cli session state' to check).",
         )
     })?;
     print_query_result(result)?;
