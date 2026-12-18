@@ -15,10 +15,16 @@ on:
       - "scripts/check-dependency-rules.sh"
       - ".github/workflows/checks.yml"
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  RUST_TOOLCHAIN: "1.97.1"
 
 jobs:
   changes:
@@ -55,9 +61,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          build-warnings: ""
+          cache: false
           components: rustfmt
       - run: bash scripts/ci/fmt.sh
 
@@ -68,9 +75,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          build-warnings: ""
+          cache: false
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: workspace

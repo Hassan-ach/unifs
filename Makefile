@@ -179,11 +179,21 @@ check-deps: ## Check crate dependency rules (CI dependency-rules job)
 	bash scripts/check-dependency-rules.sh
 
 check-coverage: ## Generate lcov coverage report (CI coverage job)
-	$(CARGO) llvm-cov --workspace --all-targets --features testkit/test-util --lcov --output-path lcov.info
+	$(CARGO) llvm-cov --workspace --all-targets --features testkit/test-util --lcov --output-path lcov.info --fail-under-lines 80
 
 check-checks: fmt-check check-deps ## Run format and dependency-rule checks (CI Checks workflow)
 
 check-tests: check-daemon check-cli check-ipc check-app check-core check-providers check-ui-nsh ## Run all crate clippy and test jobs (CI Tests workflow)
+
+# ---------------------------------------------------------------------------
+# Docs targets
+# ---------------------------------------------------------------------------
+
+docs: ## Build the mdBook documentation
+	mdbook build docs
+
+docs-serve: ## Serve the mdBook documentation locally
+	mdbook serve docs
 
 # ---------------------------------------------------------------------------
 # Run targets
@@ -229,5 +239,6 @@ release: build-release ## Build release profile for all crates
         clippy clippy-daemon clippy-cli clippy-ipc clippy-app clippy-ui-nsh \
         fmt fmt-check clean run-daemon run-daemon-release run-daemon-env \
         clean-daemon dev ci release check \
+        docs docs-serve \
         check-daemon check-cli check-ipc check-app check-core check-providers check-ui-nsh check-security \
         check-deps check-coverage check-checks check-tests
