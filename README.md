@@ -1,6 +1,9 @@
 # Unifs
 
-[![CI](https://github.com/Hassan-ach/unifs/actions/workflows/ci.yml/badge.svg)](https://github.com/Hassan-ach/unifs/actions/workflows/ci.yml)
+[![Checks](https://github.com/Hassan-ach/unifs/actions/workflows/checks.yml/badge.svg)](https://github.com/Hassan-ach/unifs/actions/workflows/checks.yml)
+[![Tests](https://github.com/Hassan-ach/unifs/actions/workflows/tests.yml/badge.svg)](https://github.com/Hassan-ach/unifs/actions/workflows/tests.yml)
+[![Security](https://github.com/Hassan-ach/unifs/actions/workflows/security.yml/badge.svg)](https://github.com/Hassan-ach/unifs/actions/workflows/security.yml)
+[![Coverage](https://github.com/Hassan-ach/unifs/actions/workflows/coverage.yml/badge.svg)](https://github.com/Hassan-ach/unifs/actions/workflows/coverage.yml)
 
 Unifs is a Rust daemon with a CLI and a native desktop client. They present several cloud storage accounts as one virtual drive. File metadata lives in a single encrypted vault stored in the user's own cloud accounts, and file contents can be encrypted per file or stored unencrypted. Google Drive is the cloud provider the daemon wires for real accounts.
 
@@ -120,7 +123,7 @@ make check-ui-nsh
 make check-security
 ```
 
-`make ci` runs the crate jobs in sequence. Coverage (`cargo llvm-cov`) and `cargo audit` run in CI before merging into `main`. Linux and macOS are both tested (see `.github/workflows/ci.yml`). The `fuzz/` directory holds fuzzing targets excluded from the workspace.
+`make ci` runs the crate jobs in sequence. Coverage (`cargo llvm-cov`) and `cargo audit` run in CI before merging into `main`. Linux and macOS are both tested (see `.github/workflows/`). The `fuzz/` directory holds fuzzing targets excluded from the workspace.
 
 ## Documentation
 

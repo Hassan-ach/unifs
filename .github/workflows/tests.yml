@@ -1,8 +1,6 @@
-name: CI
+name: Tests
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
 
@@ -12,17 +10,6 @@ env:
   RUST_TOOLCHAIN: "1.97.1"
 
 jobs:
-  fmt:
-    name: fmt
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-          components: rustfmt
-      - run: bash scripts/ci/fmt.sh
-
   daemon:
     name: daemon (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -172,58 +159,3 @@ jobs:
       - uses: taiki-e/install-action@nextest
       - run: cargo fetch --locked
       - run: bash scripts/ci/check-crate.sh ui-nsh
-
-  security:
-    name: security
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: workspace
-          cache-on-failure: true
-      - uses: taiki-e/install-action@cargo-deny
-      - uses: taiki-e/install-action@cargo-audit
-      - run: cargo fetch --locked
-      - run: bash scripts/ci/security.sh
-
-  coverage:
-    name: coverage
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install GTK4 system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-          components: llvm-tools-preview
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: workspace
-          cache-on-failure: true
-      - uses: taiki-e/install-action@cargo-llvm-cov
-      - run: cargo fetch --locked
-      - run: cargo llvm-cov --workspace --all-targets --features testkit/test-util --lcov --output-path lcov.info
-      - uses: actions/upload-artifact@v4
-        with:
-          name: lcov
-          path: lcov.info
-
-  dependency-rules:
-    name: dependency-rules
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: workspace
-          cache-on-failure: true
-      - run: cargo fetch --locked
-      - run: bash scripts/check-dependency-rules.sh
