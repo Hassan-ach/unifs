@@ -17,19 +17,16 @@ fn explicit_socket_flag() {
 
 #[test]
 fn existing_global_flags_and_subcommand_still_parse() {
-    let cli =
-        Cli::try_parse_from(["unifs-cli", "--socket", "/tmp/unifs.sock", "account", "list"])
-            .expect("parse");
+    let cli = Cli::try_parse_from(["unifs-cli", "--socket", "/tmp/unifs.sock", "account", "list"])
+        .expect("parse");
     assert_eq!(cli.daemon_socket(), std::path::PathBuf::from("/tmp/unifs.sock"));
-    assert!(matches!(
-        cli.command,
-        Some(Commands::Account { action: AccountAction::List })
-    ));
+    assert!(matches!(cli.command, Some(Commands::Account { action: AccountAction::List })));
 }
 
 #[test]
 fn account_subcommands_parse() {
-    let connect = Cli::try_parse_from(["unifs-cli", "account", "connect", "local"]).expect("connect");
+    let connect =
+        Cli::try_parse_from(["unifs-cli", "account", "connect", "local"]).expect("connect");
     assert!(matches!(
         connect.command,
         Some(Commands::Account { action: AccountAction::Connect { provider } }) if provider == "local"
@@ -55,8 +52,8 @@ fn account_subcommands_parse() {
 
 #[test]
 fn vault_and_recovery_subcommands_parse() {
-    let create = Cli::try_parse_from(["unifs-cli", "vault", "create", "pw", "encrypted"])
-        .expect("create");
+    let create =
+        Cli::try_parse_from(["unifs-cli", "vault", "create", "pw", "encrypted"]).expect("create");
     assert!(matches!(
         create.command,
         Some(Commands::Vault { action: VaultAction::Create { password, encryption } })
@@ -84,14 +81,10 @@ fn vault_and_recovery_subcommands_parse() {
     ));
 
     let status = Cli::try_parse_from(["unifs-cli", "recovery", "status"]).expect("status");
-    assert!(matches!(
-        status.command,
-        Some(Commands::Recovery { action: RecoveryAction::Status })
-    ));
+    assert!(matches!(status.command, Some(Commands::Recovery { action: RecoveryAction::Status })));
 
-    let rec_unlock =
-        Cli::try_parse_from(["unifs-cli", "recovery", "unlock", "key123", "newpw"])
-            .expect("rec unlock");
+    let rec_unlock = Cli::try_parse_from(["unifs-cli", "recovery", "unlock", "key123", "newpw"])
+        .expect("rec unlock");
     assert!(matches!(
         rec_unlock.command,
         Some(Commands::Recovery {
@@ -99,8 +92,7 @@ fn vault_and_recovery_subcommands_parse() {
         }) if recovery_key == "key123" && new_password == "newpw"
     ));
 
-    let regen =
-        Cli::try_parse_from(["unifs-cli", "recovery", "regenerate", "pw"]).expect("regen");
+    let regen = Cli::try_parse_from(["unifs-cli", "recovery", "regenerate", "pw"]).expect("regen");
     assert!(matches!(
         regen.command,
         Some(Commands::Recovery { action: RecoveryAction::Regenerate { password } })
@@ -178,8 +170,7 @@ fn folder_file_and_node_subcommands_parse() {
             if name == "a.txt" && new_name == "b.txt"
     ));
 
-    let mv =
-        Cli::try_parse_from(["unifs-cli", "node", "move", "b.txt", "Photos"]).expect("move");
+    let mv = Cli::try_parse_from(["unifs-cli", "node", "move", "b.txt", "Photos"]).expect("move");
     assert!(matches!(
         mv.command,
         Some(Commands::Node { action: NodeAction::Move { name, new_parent } })
@@ -200,8 +191,8 @@ fn folder_file_and_node_subcommands_parse() {
             if path == vec!["Photos", "notes.txt"]
     ));
 
-    let search = Cli::try_parse_from(["unifs-cli", "node", "search", "notes", "-l", "5"])
-        .expect("search");
+    let search =
+        Cli::try_parse_from(["unifs-cli", "node", "search", "notes", "-l", "5"]).expect("search");
     assert!(matches!(
         search.command,
         Some(Commands::Node {
@@ -213,14 +204,10 @@ fn folder_file_and_node_subcommands_parse() {
 #[test]
 fn settings_storage_operation_and_completions_parse() {
     let show = Cli::try_parse_from(["unifs-cli", "settings", "show"]).expect("settings show");
-    assert!(matches!(
-        show.command,
-        Some(Commands::Settings { action: SettingsAction::Show })
-    ));
+    assert!(matches!(show.command, Some(Commands::Settings { action: SettingsAction::Show })));
 
-    let set_enc =
-        Cli::try_parse_from(["unifs-cli", "settings", "set-encryption", "plain"])
-            .expect("set-encryption");
+    let set_enc = Cli::try_parse_from(["unifs-cli", "settings", "set-encryption", "plain"])
+        .expect("set-encryption");
     assert!(matches!(
         set_enc.command,
         Some(Commands::Settings {
@@ -229,16 +216,10 @@ fn settings_storage_operation_and_completions_parse() {
     ));
 
     let stats = Cli::try_parse_from(["unifs-cli", "storage", "stats"]).expect("storage stats");
-    assert!(matches!(
-        stats.command,
-        Some(Commands::Storage { action: StorageAction::Stats })
-    ));
+    assert!(matches!(stats.command, Some(Commands::Storage { action: StorageAction::Stats })));
 
     let ops = Cli::try_parse_from(["unifs-cli", "operation", "list"]).expect("operation list");
-    assert!(matches!(
-        ops.command,
-        Some(Commands::Operation { action: OperationAction::List })
-    ));
+    assert!(matches!(ops.command, Some(Commands::Operation { action: OperationAction::List })));
 
     let cancel = Cli::try_parse_from(["unifs-cli", "operation", "cancel", "req-1"])
         .expect("operation cancel");

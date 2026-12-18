@@ -241,7 +241,9 @@ pub fn format_command_error(error: &ErrorDto) -> String {
     let mut message = format!("command failed: code={code} kind={:?}", error.kind);
     match code {
         "app.account.exists" => {
-            message.push_str("\nThat Google account is already connected. Run: unifs-cli account list");
+            message.push_str(
+                "\nThat Google account is already connected. Run: unifs-cli account list",
+            );
         }
         "provider.internal" => {
             message.push_str(
