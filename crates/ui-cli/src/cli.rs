@@ -22,45 +22,89 @@ impl Cli {
 
 #[derive(clap::Subcommand, Debug)]
 pub(crate) enum Commands {
-    SessionState,
-    Accounts,
+    #[command(about = "Manage connected storage accounts")]
+    Account {
+        #[command(subcommand)]
+        action: AccountAction,
+    },
+    #[command(about = "Manage the Unifs vault")]
+    Vault {
+        #[command(subcommand)]
+        action: VaultAction,
+    },
+    #[command(about = "Manage recovery keys and recovery unlock")]
+    Recovery {
+        #[command(subcommand)]
+        action: RecoveryAction,
+    },
+    #[command(about = "Inspect daemon session state")]
+    Session {
+        #[command(subcommand)]
+        action: SessionAction,
+    },
+    #[command(about = "Browse and create folders")]
     Folder {
-        #[arg(help = "Folder name (defaults to listing the root folder)")]
-        name: Option<String>,
+        #[command(subcommand)]
+        action: FolderAction,
     },
+    #[command(about = "Inspect, upload, and download files")]
     File {
-        #[arg(help = "File name")]
-        name: String,
+        #[command(subcommand)]
+        action: FileAction,
     },
-    Search {
-        #[arg(help = "Search text")]
-        text: String,
-        #[arg(short, long, help = "Maximum number of results")]
-        limit: Option<u32>,
+    #[command(about = "Operate on files and folders")]
+    Node {
+        #[command(subcommand)]
+        action: NodeAction,
     },
-    StorageStats,
-    Operations,
-    RecoveryStatus,
-    Settings,
-    ConnectAccount {
+    #[command(about = "View and update settings")]
+    Settings {
+        #[command(subcommand)]
+        action: SettingsAction,
+    },
+    #[command(about = "Inspect storage usage")]
+    Storage {
+        #[command(subcommand)]
+        action: StorageAction,
+    },
+    #[command(about = "List and cancel active operations")]
+    Operation {
+        #[command(subcommand)]
+        action: OperationAction,
+    },
+    #[command(about = "Generate shell completion scripts")]
+    Completions {
+        #[arg(help = "Shell: bash, zsh, or fish")]
+        shell: String,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub(crate) enum AccountAction {
+    List,
+    Connect {
         #[arg(help = "Provider: local or gdrive")]
         provider: String,
     },
-    DisconnectAccount {
+    Disconnect {
         #[arg(help = "Account display identifier")]
         identifier: String,
     },
-    RemoveAccount {
+    Remove {
         #[arg(help = "Account display identifier")]
         identifier: String,
     },
-    CreateVault {
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub(crate) enum VaultAction {
+    Create {
         #[arg(help = "Vault password")]
         password: String,
         #[arg(help = "Encryption mode: encrypted or plain")]
         encryption: String,
     },
-    UnlockVault {
+    Unlock {
         #[arg(help = "Vault password")]
         password: String,
     },
@@ -70,44 +114,70 @@ pub(crate) enum Commands {
         #[arg(help = "New password")]
         new: String,
     },
-    UnlockWithRecoveryKey {
+    RotateKey {
+        #[arg(help = "Vault password")]
+        password: String,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub(crate) enum RecoveryAction {
+    Status,
+    Unlock {
         #[arg(help = "Recovery key")]
         recovery_key: String,
         #[arg(help = "New vault password")]
         new_password: String,
     },
-    RegenerateRecoveryKeys {
+    Regenerate {
         #[arg(help = "Vault password")]
         password: String,
     },
-    ConfirmRecoveryKeys,
-    AcknowledgeRecoveryKeys,
-    RotateVaultKey {
-        #[arg(help = "Vault password")]
-        password: String,
+    Confirm,
+    Acknowledge,
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub(crate) enum SessionAction {
+    State,
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub(crate) enum FolderAction {
+    List {
+        #[arg(help = "Folder name (defaults to listing the root folder)")]
+        name: Option<String>,
     },
-    SetEncryptionDefault {
-        #[arg(help = "Encryption mode: encrypted or plain")]
-        mode: String,
-    },
-    UploadFiles {
-        #[arg(help = "Comma-separated local file paths")]
-        paths: Vec<String>,
-        #[arg(long, help = "Parent folder name (defaults to root)")]
-        parent: Option<String>,
-    },
-    DownloadFile {
-        #[arg(help = "File name")]
-        name: String,
-        #[arg(help = "Destination path")]
-        destination: String,
-    },
-    CreateFolder {
+    Create {
         #[arg(help = "Folder name")]
         name: String,
         #[arg(help = "Parent folder name (defaults to root)")]
         parent: Option<String>,
     },
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub(crate) enum FileAction {
+    Info {
+        #[arg(help = "File name")]
+        name: String,
+    },
+    Upload {
+        #[arg(help = "Comma-separated local file paths")]
+        paths: Vec<String>,
+        #[arg(long, help = "Parent folder name (defaults to root)")]
+        parent: Option<String>,
+    },
+    Download {
+        #[arg(help = "File name")]
+        name: String,
+        #[arg(help = "Destination path")]
+        destination: String,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub(crate) enum NodeAction {
     Rename {
         #[arg(help = "Node name")]
         name: String,
@@ -120,21 +190,42 @@ pub(crate) enum Commands {
         #[arg(help = "New parent folder name")]
         new_parent: String,
     },
-    ResolvePath {
-        #[arg(help = "Path segments, e.g. Photos notes.txt")]
-        path: Vec<String>,
-    },
     Delete {
         #[arg(help = "Node name")]
         name: String,
     },
-    CancelOperation {
+    Resolve {
+        #[arg(help = "Path segments, e.g. Photos notes.txt")]
+        path: Vec<String>,
+    },
+    Search {
+        #[arg(help = "Search text")]
+        text: String,
+        #[arg(short, long, help = "Maximum number of results")]
+        limit: Option<u32>,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub(crate) enum SettingsAction {
+    Show,
+    SetEncryption {
+        #[arg(help = "Encryption mode: encrypted or plain")]
+        mode: String,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub(crate) enum StorageAction {
+    Stats,
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub(crate) enum OperationAction {
+    List,
+    Cancel {
         #[arg(help = "Target request UUID")]
         target_request_id: String,
-    },
-    Completions {
-        #[arg(help = "Shell: bash, zsh, or fish")]
-        shell: String,
     },
 }
 
