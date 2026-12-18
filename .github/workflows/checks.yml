@@ -3,6 +3,17 @@ name: Checks
 on:
   pull_request:
     branches: [main]
+    paths:
+      - "**/*.rs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/*/Cargo.toml"
+      - "rustfmt.toml"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - "scripts/ci/fmt.sh"
+      - "scripts/check-dependency-rules.sh"
+      - ".github/workflows/checks.yml"
 
 env:
   CARGO_TERM_COLOR: always
@@ -10,8 +21,37 @@ env:
   RUST_TOOLCHAIN: "1.97.1"
 
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    outputs:
+      fmt: ${{ steps.filter.outputs.fmt }}
+      dependency-rules: ${{ steps.filter.outputs.dependency-rules }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            fmt:
+              - '**/*.rs'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rustfmt.toml'
+              - 'rust-toolchain.toml'
+              - 'scripts/ci/fmt.sh'
+              - '.github/workflows/checks.yml'
+            dependency-rules:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'crates/*/Cargo.toml'
+              - 'scripts/check-dependency-rules.sh'
+              - '.github/workflows/checks.yml'
+
   fmt:
     name: fmt
+    needs: changes
+    if: needs.changes.outputs.fmt == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,6 +63,8 @@ jobs:
 
   dependency-rules:
     name: dependency-rules
+    needs: changes
+    if: needs.changes.outputs.dependency-rules == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

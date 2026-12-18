@@ -3,6 +3,13 @@ name: Coverage
 on:
   pull_request:
     branches: [main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - ".github/workflows/coverage.yml"
 
 env:
   CARGO_TERM_COLOR: always

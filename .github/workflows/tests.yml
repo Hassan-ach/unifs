@@ -3,6 +3,14 @@ name: Tests
 on:
   pull_request:
     branches: [main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - "scripts/ci/check-crate.sh"
+      - ".github/workflows/tests.yml"
 
 env:
   CARGO_TERM_COLOR: always
@@ -10,8 +18,194 @@ env:
   RUST_TOOLCHAIN: "1.97.1"
 
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    outputs:
+      daemon: ${{ steps.filter.outputs.daemon }}
+      cli: ${{ steps.filter.outputs.cli }}
+      ipc: ${{ steps.filter.outputs.ipc }}
+      app: ${{ steps.filter.outputs.app }}
+      core: ${{ steps.filter.outputs.core }}
+      providers: ${{ steps.filter.outputs.providers }}
+      ui-nsh: ${{ steps.filter.outputs.ui-nsh }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            daemon:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
+              - 'scripts/ci/check-crate.sh'
+              - '.github/workflows/tests.yml'
+              - 'crates/app/**'
+              - 'crates/credstore/**'
+              - 'crates/crypto/**'
+              - 'crates/daemon/**'
+              - 'crates/db/**'
+              - 'crates/ipc/**'
+              - 'crates/media/**'
+              - 'crates/oauth-kit/**'
+              - 'crates/protocol/**'
+              - 'crates/provider-api/**'
+              - 'crates/provider-gdrive/**'
+              - 'crates/provider-local/**'
+              - 'crates/storage/**'
+              - 'crates/support/**'
+              - 'crates/sync/**'
+              - 'crates/testkit/**'
+              - 'crates/types/**'
+              - 'crates/vault/**'
+              - 'crates/vfs/**'
+            cli:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
+              - 'scripts/ci/check-crate.sh'
+              - '.github/workflows/tests.yml'
+              - 'crates/app/**'
+              - 'crates/credstore/**'
+              - 'crates/crypto/**'
+              - 'crates/daemon/**'
+              - 'crates/db/**'
+              - 'crates/ipc/**'
+              - 'crates/media/**'
+              - 'crates/oauth-kit/**'
+              - 'crates/protocol/**'
+              - 'crates/provider-api/**'
+              - 'crates/provider-gdrive/**'
+              - 'crates/provider-local/**'
+              - 'crates/storage/**'
+              - 'crates/support/**'
+              - 'crates/sync/**'
+              - 'crates/testkit/**'
+              - 'crates/types/**'
+              - 'crates/ui-cli/**'
+              - 'crates/vault/**'
+              - 'crates/vfs/**'
+            ipc:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
+              - 'scripts/ci/check-crate.sh'
+              - '.github/workflows/tests.yml'
+              - 'crates/app/**'
+              - 'crates/credstore/**'
+              - 'crates/crypto/**'
+              - 'crates/daemon/**'
+              - 'crates/db/**'
+              - 'crates/ipc/**'
+              - 'crates/media/**'
+              - 'crates/oauth-kit/**'
+              - 'crates/protocol/**'
+              - 'crates/provider-api/**'
+              - 'crates/provider-gdrive/**'
+              - 'crates/provider-local/**'
+              - 'crates/storage/**'
+              - 'crates/support/**'
+              - 'crates/sync/**'
+              - 'crates/testkit/**'
+              - 'crates/types/**'
+              - 'crates/vault/**'
+              - 'crates/vfs/**'
+            app:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
+              - 'scripts/ci/check-crate.sh'
+              - '.github/workflows/tests.yml'
+              - 'crates/app/**'
+              - 'crates/credstore/**'
+              - 'crates/crypto/**'
+              - 'crates/db/**'
+              - 'crates/media/**'
+              - 'crates/oauth-kit/**'
+              - 'crates/protocol/**'
+              - 'crates/provider-api/**'
+              - 'crates/provider-gdrive/**'
+              - 'crates/provider-local/**'
+              - 'crates/storage/**'
+              - 'crates/support/**'
+              - 'crates/sync/**'
+              - 'crates/testkit/**'
+              - 'crates/types/**'
+              - 'crates/vault/**'
+              - 'crates/vfs/**'
+            core:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
+              - 'scripts/ci/check-crate.sh'
+              - '.github/workflows/tests.yml'
+              - 'crates/crypto/**'
+              - 'crates/db/**'
+              - 'crates/media/**'
+              - 'crates/protocol/**'
+              - 'crates/provider-api/**'
+              - 'crates/provider-local/**'
+              - 'crates/storage/**'
+              - 'crates/support/**'
+              - 'crates/sync/**'
+              - 'crates/testkit/**'
+              - 'crates/types/**'
+              - 'crates/vault/**'
+              - 'crates/vfs/**'
+            providers:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
+              - 'scripts/ci/check-crate.sh'
+              - '.github/workflows/tests.yml'
+              - 'crates/credstore/**'
+              - 'crates/crypto/**'
+              - 'crates/oauth-kit/**'
+              - 'crates/provider-api/**'
+              - 'crates/provider-gdrive/**'
+              - 'crates/provider-local/**'
+              - 'crates/support/**'
+              - 'crates/testkit/**'
+              - 'crates/types/**'
+            ui-nsh:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
+              - 'scripts/ci/check-crate.sh'
+              - '.github/workflows/tests.yml'
+              - 'crates/app/**'
+              - 'crates/credstore/**'
+              - 'crates/crypto/**'
+              - 'crates/daemon/**'
+              - 'crates/db/**'
+              - 'crates/ipc/**'
+              - 'crates/media/**'
+              - 'crates/oauth-kit/**'
+              - 'crates/protocol/**'
+              - 'crates/provider-api/**'
+              - 'crates/provider-gdrive/**'
+              - 'crates/provider-local/**'
+              - 'crates/storage/**'
+              - 'crates/support/**'
+              - 'crates/sync/**'
+              - 'crates/testkit/**'
+              - 'crates/types/**'
+              - 'crates/ui-nsh/**'
+              - 'crates/vault/**'
+              - 'crates/vfs/**'
+
   daemon:
     name: daemon (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.daemon == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -33,6 +227,8 @@ jobs:
 
   cli:
     name: cli (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.cli == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -54,6 +250,8 @@ jobs:
 
   ipc:
     name: ipc (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.ipc == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -75,6 +273,8 @@ jobs:
 
   app:
     name: app (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -96,6 +296,8 @@ jobs:
 
   core:
     name: core (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -117,6 +319,8 @@ jobs:
 
   providers:
     name: providers (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.providers == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -138,6 +342,8 @@ jobs:
 
   ui-nsh:
     name: ui-nsh (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.ui-nsh == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
