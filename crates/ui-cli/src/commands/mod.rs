@@ -6,6 +6,10 @@ use protocol::{CoreHandle, QueryResult, SessionState};
 
 use super::{Cli, Commands};
 use crate::backend;
+use crate::cli::{
+    AccountAction, FileAction, FolderAction, NodeAction, OperationAction, RecoveryAction,
+    SessionAction, SettingsAction, StorageAction, VaultAction,
+};
 
 mod accounts;
 mod acknowledge_recovery_keys;
@@ -115,49 +119,73 @@ pub(crate) fn daemon_connect_error_message(socket: &Path, err: &IpcdError) -> St
 
 fn run_subcommand(core: &CoreHandle, command: Commands) -> Result<(), String> {
     match command {
-        Commands::SessionState => handle_session_state(core),
-        Commands::Accounts => handle_accounts(core),
-        Commands::Folder { name } => handle_folder(core, name.as_deref()),
-        Commands::File { name } => handle_file(core, &name),
-        Commands::Search { text, limit } => handle_search(core, &text, limit),
-        Commands::StorageStats => handle_storage_stats(core),
-        Commands::Operations => handle_operations(core),
-        Commands::RecoveryStatus => handle_recovery_status(core),
-        Commands::Settings => handle_settings(core),
-        Commands::ConnectAccount { provider } => handle_connect_account(core, &provider),
-        Commands::DisconnectAccount { identifier } => handle_disconnect_account(core, &identifier),
-        Commands::RemoveAccount { identifier } => handle_remove_account(core, &identifier),
-        Commands::CreateVault { password, encryption } => {
-            handle_create_vault(core, &password, &encryption)
-        }
-        Commands::UnlockVault { password } => handle_unlock_vault(core, &password),
-        Commands::ChangePassword { current, new } => handle_change_password(core, &current, &new),
-        Commands::UnlockWithRecoveryKey { recovery_key, new_password } => {
-            handle_unlock_with_recovery_key(core, &recovery_key, &new_password)
-        }
-        Commands::RegenerateRecoveryKeys { password } => {
-            handle_regenerate_recovery_keys(core, &password)
-        }
-        Commands::ConfirmRecoveryKeys => handle_confirm_recovery_keys(core),
-        Commands::AcknowledgeRecoveryKeys => handle_acknowledge_recovery_keys(core),
-        Commands::RotateVaultKey { password } => handle_rotate_vault_key(core, &password),
-        Commands::SetEncryptionDefault { mode } => handle_set_encryption_default(core, &mode),
-        Commands::UploadFiles { parent, paths } => {
-            handle_upload_files(core, parent.as_deref(), &paths)
-        }
-        Commands::DownloadFile { name, destination } => {
-            handle_download_file(core, &name, &destination)
-        }
-        Commands::CreateFolder { parent, name } => {
-            handle_create_folder(core, parent.as_deref(), &name)
-        }
-        Commands::Rename { name, new_name } => handle_rename(core, &name, &new_name),
-        Commands::Move { name, new_parent } => handle_move(core, &name, &new_parent),
-        Commands::ResolvePath { path } => handle_resolve_path(core, path),
-        Commands::Delete { name } => handle_delete(core, &name),
-        Commands::CancelOperation { target_request_id } => {
-            handle_cancel_operation(core, &target_request_id)
-        }
+        Commands::Account { action } => match action {
+            AccountAction::List => handle_accounts(core),
+            AccountAction::Connect { provider } => handle_connect_account(core, &provider),
+            AccountAction::Disconnect { identifier } => {
+                handle_disconnect_account(core, &identifier)
+            }
+            AccountAction::Remove { identifier } => handle_remove_account(core, &identifier),
+        },
+        Commands::Vault { action } => match action {
+            VaultAction::Create { password, encryption } => {
+                handle_create_vault(core, &password, &encryption)
+            }
+            VaultAction::Unlock { password } => handle_unlock_vault(core, &password),
+            VaultAction::ChangePassword { current, new } => {
+                handle_change_password(core, &current, &new)
+            }
+            VaultAction::RotateKey { password } => handle_rotate_vault_key(core, &password),
+        },
+        Commands::Recovery { action } => match action {
+            RecoveryAction::Status => handle_recovery_status(core),
+            RecoveryAction::Unlock { recovery_key, new_password } => {
+                handle_unlock_with_recovery_key(core, &recovery_key, &new_password)
+            }
+            RecoveryAction::Regenerate { password } => {
+                handle_regenerate_recovery_keys(core, &password)
+            }
+            RecoveryAction::Confirm => handle_confirm_recovery_keys(core),
+            RecoveryAction::Acknowledge => handle_acknowledge_recovery_keys(core),
+        },
+        Commands::Session { action } => match action {
+            SessionAction::State => handle_session_state(core),
+        },
+        Commands::Folder { action } => match action {
+            FolderAction::List { name } => handle_folder(core, name.as_deref()),
+            FolderAction::Create { parent, name } => {
+                handle_create_folder(core, parent.as_deref(), &name)
+            }
+        },
+        Commands::File { action } => match action {
+            FileAction::Info { name } => handle_file(core, &name),
+            FileAction::Upload { parent, paths } => {
+                handle_upload_files(core, parent.as_deref(), &paths)
+            }
+            FileAction::Download { name, destination } => {
+                handle_download_file(core, &name, &destination)
+            }
+        },
+        Commands::Node { action } => match action {
+            NodeAction::Rename { name, new_name } => handle_rename(core, &name, &new_name),
+            NodeAction::Move { name, new_parent } => handle_move(core, &name, &new_parent),
+            NodeAction::Delete { name } => handle_delete(core, &name),
+            NodeAction::Resolve { path } => handle_resolve_path(core, path),
+            NodeAction::Search { text, limit } => handle_search(core, &text, limit),
+        },
+        Commands::Settings { action } => match action {
+            SettingsAction::Show => handle_settings(core),
+            SettingsAction::SetEncryption { mode } => handle_set_encryption_default(core, &mode),
+        },
+        Commands::Storage { action } => match action {
+            StorageAction::Stats => handle_storage_stats(core),
+        },
+        Commands::Operation { action } => match action {
+            OperationAction::List => handle_operations(core),
+            OperationAction::Cancel { target_request_id } => {
+                handle_cancel_operation(core, &target_request_id)
+            }
+        },
         Commands::Completions { .. } => unreachable!("completions handled in main"),
     }
 }
@@ -167,23 +195,23 @@ pub(crate) fn require_unlocked_vault(core: &CoreHandle) -> Result<(), String> {
     let result =
         backend::wait_for_query_result(&handle, Duration::from_secs(10)).map_err(|failure| {
             failure.describe(
-                "could not check vault state: session-state query timed out.\n\
+                "could not check vault state: session state query timed out.\n\
              Make sure an account is connected and the vault is unlocked:\n\
-              unifs-cli connect-account local\n\
-              unifs-cli create-vault <password> encrypted\n\
-              unifs-cli unlock-vault <password>",
+              unifs-cli account connect local\n\
+              unifs-cli vault create <password> encrypted\n\
+              unifs-cli vault unlock <password>",
             )
         })?;
     match result {
         QueryResult::SessionState(report) => match report.state {
             SessionState::Unlocked => Ok(()),
             SessionState::Locked => {
-                Err("the vault is locked. Unlock it first:\n  unifs-cli unlock-vault <password>"
+                Err("the vault is locked. Unlock it first:\n  unifs-cli vault unlock <password>"
                     .to_owned())
             }
             SessionState::NoVault => Err("no vault exists. Create and unlock one first:\n\
-                  unifs-cli create-vault <password> encrypted\n\
-                  unifs-cli unlock-vault <password>"
+                  unifs-cli vault create <password> encrypted\n\
+                  unifs-cli vault unlock <password>"
                 .to_owned()),
         },
         _ => Err("unexpected result while checking vault state".to_owned()),

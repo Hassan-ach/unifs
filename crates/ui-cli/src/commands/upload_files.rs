@@ -27,7 +27,7 @@ pub fn handle(core: &CoreHandle, parent: Option<&str>, paths: &[String]) -> Resu
     let handle = backend::submit_upload_files(core, parent_id, paths).map_err(|e| e.to_string())?;
     let Some(event) = backend::wait_for_command_terminal_until_done(&handle) else {
         return Err(
-            "upload-files did not finish: the daemon connection was lost. Make sure the vault is unlocked (run 'unifs-cli session-state' to check)."
+            "file upload did not finish: the daemon connection was lost. Make sure the vault is unlocked (run 'unifs-cli session state' to check)."
                 .to_owned(),
         );
     };

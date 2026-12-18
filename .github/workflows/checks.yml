@@ -1,0 +1,87 @@
+name: Checks
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "**/*.rs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/*/Cargo.toml"
+      - "rustfmt.toml"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - "scripts/ci/fmt.sh"
+      - "scripts/check-dependency-rules.sh"
+      - ".github/workflows/checks.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    outputs:
+      fmt: ${{ steps.filter.outputs.fmt }}
+      dependency-rules: ${{ steps.filter.outputs.dependency-rules }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            fmt:
+              - '**/*.rs'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rustfmt.toml'
+              - 'rust-toolchain.toml'
+              - 'scripts/ci/fmt.sh'
+              - '.github/workflows/checks.yml'
+            dependency-rules:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'crates/*/Cargo.toml'
+              - 'scripts/check-dependency-rules.sh'
+              - '.github/workflows/checks.yml'
+
+  fmt:
+    name: fmt
+    needs: changes
+    if: needs.changes.outputs.fmt == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          build-warnings: ""
+          cache: false
+          components: rustfmt
+      - run: bash scripts/ci/fmt.sh
+
+  dependency-rules:
+    name: dependency-rules
+    needs: changes
+    if: needs.changes.outputs.dependency-rules == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          build-warnings: ""
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
+          cache-on-failure: true
+      - run: cargo fetch --locked
+      - run: bash scripts/check-dependency-rules.sh

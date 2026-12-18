@@ -2,6 +2,7 @@ pub(crate) mod harness;
 
 mod accounts;
 mod change_password;
+mod command_handlers;
 mod disconnect_account;
 mod file;
 mod folder;

@@ -9,7 +9,7 @@ pub fn handle(core: &CoreHandle, text: &str, limit: Option<u32>) -> Result<(), S
     let handle = backend::query_search(core, text.to_owned(), limit).map_err(|e| e.to_string())?;
     let result = backend::wait_for_query_result(&handle, Duration::from_secs(10)).map_err(|failure| {
         failure.describe(
-            "search query timed out. Make sure the vault is unlocked (run 'unifs-cli session-state' to check).",
+            "search query timed out. Make sure the vault is unlocked (run 'unifs-cli session state' to check).",
         )
     })?;
     print_query_result(result)?;

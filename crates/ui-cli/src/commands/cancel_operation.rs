@@ -15,7 +15,7 @@ pub fn handle(core: &CoreHandle, target_request_id: &str) -> Result<(), String> 
         backend::submit_cancel_operation(core, target_request_id).map_err(|e| e.to_string())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
         return Err(
-            "cancel-operation timed out. Make sure the vault is unlocked (run 'unifs-cli session-state' to check)."
+            "cancel operation timed out. Make sure the vault is unlocked (run 'unifs-cli session state' to check)."
                 .to_owned(),
         );
     };

@@ -16,7 +16,7 @@ pub fn handle(core: &CoreHandle, parent: Option<&str>, name: &str) -> Result<(),
         .map_err(|e| e.to_string())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
         return Err(
-            "create-folder timed out. Make sure the vault is unlocked (run 'unifs-cli session-state' to check)."
+            "folder create timed out. Make sure the vault is unlocked (run 'unifs-cli session state' to check)."
                 .to_owned(),
         );
     };

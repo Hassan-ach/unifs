@@ -241,17 +241,19 @@ pub fn format_command_error(error: &ErrorDto) -> String {
     let mut message = format!("command failed: code={code} kind={:?}", error.kind);
     match code {
         "app.account.exists" => {
-            message.push_str("\nThat Google account is already connected. Run: unifs-cli accounts");
+            message.push_str(
+                "\nThat Google account is already connected. Run: unifs-cli account list",
+            );
         }
         "provider.internal" => {
             message.push_str(
                 "\nGoogle Drive rejected a vault setup step (permissions, API error, or folder layout).\n\
-                 Restart the daemon with verbose logs and retry create-vault:\n\
+                 Restart the daemon with verbose logs and retry vault create:\n\
                  RUST_LOG=provider_gdrive=debug,app=debug cargo run -p daemon",
             );
         }
         "app.vault.exists" => {
-            message.push_str("\nA vault already exists. Run: unifs-cli session-state");
+            message.push_str("\nA vault already exists. Run: unifs-cli session state");
         }
         _ => {}
     }
@@ -331,7 +333,7 @@ pub fn format_query_error(error: &ErrorDto) -> String {
     let mut message = format!("query failed: code={code} kind={:?}", error.kind);
     match code {
         "app.vault.locked" => {
-            message.push_str("\nThe vault is locked. Run: unifs-cli unlock-vault <password>");
+            message.push_str("\nThe vault is locked. Run: unifs-cli vault unlock <password>");
         }
         "app.node.not_found" => message.push_str("\nThe path does not exist in the vault."),
         _ => {}

@@ -74,3 +74,21 @@ impl ConnectionStatus {
         matches!(self, ConnectionStatus::Connected)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connection_status_labels_and_is_connected() {
+        assert_eq!(ConnectionStatus::Disconnected.label(), "Disconnected");
+        assert_eq!(ConnectionStatus::Connecting.label(), "Connecting\u{2026}");
+        assert_eq!(ConnectionStatus::Connected.label(), "Connected");
+        assert_eq!(ConnectionStatus::Failed("err".to_owned()).label(), "Connection failed");
+
+        assert!(!ConnectionStatus::Disconnected.is_connected());
+        assert!(!ConnectionStatus::Connecting.is_connected());
+        assert!(ConnectionStatus::Connected.is_connected());
+        assert!(!ConnectionStatus::Failed("err".to_owned()).is_connected());
+    }
+}

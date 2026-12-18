@@ -119,7 +119,7 @@ Some tests need a feature:
 - `ui-cli` command tests stand up an in-process daemon using `provider-local`, which is a dev-dependency rather than a Cargo feature.
 - `ui-nsh` unit tests plus `crates/ui-nsh/tests/daemon_ipc.rs` connect a client to an in-process daemon.
 
-The CI gate is format, clippy and tests per crate group, `cargo deny check` with `cargo audit`, a coverage run and the dependency-rule script (`.github/workflows/ci.yml`). `make ci` runs the format check and the per-crate clippy and test jobs locally; `make check-security` runs deny and audit. The commands are listed in [Testing approach](concepts/testing.md).
+The CI gate is format, clippy and tests per crate group, `cargo deny check` with `cargo audit`, a coverage run and the dependency-rule script (`.github/workflows/`). `make ci` runs the format check and the per-crate clippy and test jobs locally; `make check-security` runs deny and audit. The commands are listed in [Testing approach](concepts/testing.md).
 
 ## Documentation
 

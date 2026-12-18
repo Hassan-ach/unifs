@@ -45,7 +45,7 @@ fn print_command_result(event: RequestEvent, provider: &ProviderId) -> Result<()
                      • To use the local provider, rebuild the CLI with:\n\
                        cargo build -p ui-cli --features local-provider\n\
                      • To connect Google Drive instead, run:\n\
-                       unifs-cli connect-account gdrive"
+                       unifs-cli account connect gdrive"
                 ));
             }
             return Err(backend::format_command_error(&error));

@@ -15,7 +15,7 @@ pub fn handle(core: &CoreHandle, password: &str) -> Result<(), String> {
         RequestEvent::Completed(CommandResult::RecoveryKeysRegenerated { keys }) => {
             print_recovery_keys(&keys);
             println!("status: regenerated");
-            println!("After storing the keys, run: unifs-cli confirm-recovery-keys");
+            println!("After storing the keys, run: unifs-cli recovery confirm");
             Ok(())
         }
         RequestEvent::Completed(_) => Err("unexpected command result".to_owned()),
