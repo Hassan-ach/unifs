@@ -175,6 +175,16 @@ check-ui-nsh: ## Clippy and test the NSH desktop client (CI ui-nsh job)
 check-security: ## cargo deny and cargo audit (CI security job)
 	bash scripts/ci/security.sh
 
+check-deps: ## Check crate dependency rules (CI dependency-rules job)
+	bash scripts/check-dependency-rules.sh
+
+check-coverage: ## Generate lcov coverage report (CI coverage job)
+	$(CARGO) llvm-cov --workspace --all-targets --features testkit/test-util --lcov --output-path lcov.info
+
+check-checks: fmt-check check-deps ## Run format and dependency-rule checks (CI Checks workflow)
+
+check-tests: check-daemon check-cli check-ipc check-app check-core check-providers check-ui-nsh ## Run all crate clippy and test jobs (CI Tests workflow)
+
 # ---------------------------------------------------------------------------
 # Run targets
 # ---------------------------------------------------------------------------
@@ -209,7 +219,7 @@ clean-daemon: ## Clean daemon crate artifacts only
 
 dev: fmt-check clippy test build-daemon ## Full dev workflow: fmt, clippy, test, build
 
-ci: fmt-check check-daemon check-cli check-ipc check-app check-core check-providers check-ui-nsh ## Local stand-in for the split CI jobs
+ci: check-checks check-tests check-security ## Full local CI suite (Checks, Tests, Security)
 
 release: build-release ## Build release profile for all crates
 
@@ -219,4 +229,5 @@ release: build-release ## Build release profile for all crates
         clippy clippy-daemon clippy-cli clippy-ipc clippy-app clippy-ui-nsh \
         fmt fmt-check clean run-daemon run-daemon-release run-daemon-env \
         clean-daemon dev ci release check \
-        check-daemon check-cli check-ipc check-app check-core check-providers check-ui-nsh check-security
+        check-daemon check-cli check-ipc check-app check-core check-providers check-ui-nsh check-security \
+        check-deps check-coverage check-checks check-tests
