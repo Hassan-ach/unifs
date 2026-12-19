@@ -158,6 +158,7 @@ pub(crate) fn apply_record(
             removed.push(reference);
         }
     }
+    removed.retain(|reference| !assets.iter().any(|asset| &asset.thumb_ref == reference));
     write_thumbnails(state, &assets)?;
     remove_thumbnails(state, &removed)?;
     if let Some(session) = state.session.as_mut() {

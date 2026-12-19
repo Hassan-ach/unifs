@@ -632,3 +632,90 @@ async fn an_upload_with_a_missing_path_uploads_nothing() {
         other => panic!("unexpected reply {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn a_clear_then_set_in_one_record_keeps_the_thumbnail_file() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    let account_id = accounts[0].account_id;
+    let slot = CredentialSlot::oauth_account(vault_id, account_id);
+    let credentials = harness.credstore.load(&slot).unwrap().unwrap();
+    let provider = harness.factory.restore(credentials.as_bytes()).unwrap();
+    let vault_location = provider.ensure_location(LocationKind::Vault).await.unwrap();
+    let keys_blob = harness.credstore.load(&CredentialSlot::vault_keys(vault_id)).unwrap().unwrap();
+    let keys = decode_keys_blob(keys_blob.as_bytes()).unwrap();
+    let key = keys.key_for_version(KeyPurpose::Vault, KeyVersion(1)).unwrap();
+    let node_id = NodeId::from_uuid(Uuid::new_v4());
+    let at = Timestamp { unix_ms: common::START_MS + 1 };
+    let payload = ChangeRecordHeader {
+        vault_id,
+        revision: VaultRevision(1),
+        base_revision: VaultRevision(0),
+        device_id: DeviceId::from_uuid(Uuid::new_v4()),
+        created_at: at,
+        operations: vec![
+            VaultOp::NodeCreated {
+                record: NodeRecord {
+                    node_id,
+                    parent_id: Some(root_id()),
+                    kind: NodeKind::Folder,
+                    name: "Thumbnails".to_owned(),
+                    created_at: at,
+                    modified_at: at,
+                    mime_type: None,
+                    size_bytes: None,
+                    stored_size_bytes: None,
+                    encryption_mode: EncryptionMode::Plain,
+                    key_version: KeyVersion(1),
+                    provider_hash: None,
+                    app_hash: None,
+                    status: NodeStatus::Complete,
+                    media_metadata: None,
+                    inline_thumbnail: Some(vec![1, 2, 3]),
+                },
+            },
+            VaultOp::ThumbnailSet { node_id, inline_thumbnail: None },
+            VaultOp::ThumbnailSet { node_id, inline_thumbnail: Some(vec![7, 8]) },
+        ],
+    };
+    let name = ChangeRecordName::from_suffix(VaultRevision(1), [9, 9, 9, 9]);
+    let mut rng = testkit::build_fixed_rng(7);
+    let bytes = vault::encode_change_record(
+        &name,
+        &payload,
+        key,
+        KeyVersion(1),
+        &vault::EncodeOptions::new(1_048_576, 3),
+        &mut rng,
+    )
+    .unwrap();
+    let object_name = ObjectName::from_bytes(name.to_string().as_bytes()).unwrap();
+    let mime = MimeType::from_bytes(b"application/octet-stream").unwrap();
+    sync::upload_object(
+        &*provider,
+        &vault_location,
+        &object_name,
+        &bytes,
+        &mime,
+        &CancelFlag::new(),
+    )
+    .await
+    .unwrap();
+    let thumbnail = common::cache_path(&format!("thumbs/{node_id}.thumb"));
+    for _ in 0..200 {
+        if harness.files.get(&thumbnail).as_deref() == Some(&[7, 8][..]) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the thumbnail file should survive a clear followed by a set");
+}
