@@ -94,7 +94,7 @@ Every value that crosses the boundary is a validated newtype or a plain record.
 | `ObjectName` | 1 to 255 bytes of ASCII letters, digits, `.`, `_` or `-`. No slash. |
 | `MimeType` | 1 to 255 visible ASCII bytes (33 to 126), exactly one `/`, not first or last. |
 | `ProviderObjectId` | At most 256 bytes, valid UTF-8. |
-| `DisplayIdentifier` | 1 to 320 characters; redacted in `Debug`. |
+| `DisplayIdentifier` | 1 to 320 bytes; redacted in `Debug`. |
 | `BrowserUrl` | At most 4096 bytes; `https`, or `http` on `127.0.0.1` or `localhost`. |
 | `Credentials` | 1 to 4096 bytes; zeroizing. |
 | `UploadToken` | 1 to 8192 bytes; zeroizing. |
