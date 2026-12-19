@@ -282,7 +282,7 @@ cargo nextest run -p storage
 ## Gotchas
 
 - **An upload is not finished when it returns.** The state is `PartsVerified`. The caller must run `begin_vault_commit`, commit the vault, then `finish_upload`; reservations stay held until then. `crates/storage/src/upload/orchestration.rs:174` only commits `StorageChange::Upload`.
-- **`abort_upload` does not delete remote objects.** It applies `Rollback` and releases reservations (`crates/storage/src/upload/control.rs:50`). The internal failure path `rollback_upload` does delete them (`crates/storage/src/upload/pieces.rs:169`). `app` deletes orphan parts itself before calling `abort_upload`.
+- **`abort_upload` does not delete remote objects.** It applies `Rollback` and releases reservations (`crates/storage/src/upload/control.rs:50`). The internal failure path `rollback_upload` does delete them (`crates/storage/src/upload/pieces.rs:169`). `app` keeps orphan parts for its orphan scan.
 - **Rollback swallows its own failures.** Deletion, release and save errors in `rollback_upload` are discarded, so a `RolledBack` journal does not prove the objects are gone.
 - **Resume needs the stored bytes, not the plaintext.** `resume_part` takes `part_bytes`, computes the MD5 over all of them, and streams only from the confirmed offset. It does not write the part's app hash back into the journal.
 - **Parts run one at a time in plan order.** The journal's `BeginPart` rejects any part other than the next unfinished one, so the pipeline cannot upload parts concurrently.

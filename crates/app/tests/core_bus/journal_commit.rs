@@ -371,6 +371,77 @@ async fn a_commit_in_flight_without_its_record_rolls_back() {
         .expect("a committed part must survive the resolved rollback");
 }
 #[tokio::test]
+async fn an_absent_upload_commit_keeps_the_parts_for_orphan_collection() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at_quiet(path.clone());
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let credentials = master_credentials(&harness, vault_id).await;
+    harness.files.put("/in/source.txt", b"abc");
+    harness
+        .factory
+        .arm_failure_after(
+            credentials.as_bytes(),
+            "begin_upload",
+            "provider.object_name.invalid",
+            None,
+            2,
+        )
+        .expect("arm the upload commit");
+    let request_id = harness.request_id();
+    let upload = harness
+        .submit_and_wait_with_id(
+            request_id,
+            Command::UploadFiles {
+                parent_id: root_id(),
+                paths: vec![PathBuf::from("/in/source.txt")],
+                encryption: None,
+            },
+        )
+        .await;
+    assert_eq!(common::failed(&upload).code.as_str(), "provider.object_name.invalid");
+    let database = db::Database::open(&path).unwrap();
+    let entry = database
+        .journal_entries(None)
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.kind == db::JournalKind::Upload)
+        .expect("the upload journal");
+    assert_eq!(entry.state, db::JournalState::Applied);
+    let transaction = entry.operation_id;
+    assert!(database
+        .reservations()
+        .unwrap()
+        .iter()
+        .all(|reservation| reservation.transaction_id != transaction));
+    drop(database);
+    let provider = harness.factory.restore(credentials.as_bytes()).unwrap();
+    let data = provider.ensure_location(LocationKind::Data).await.unwrap();
+    let mut kept = 0;
+    let mut token = None;
+    loop {
+        let page = provider
+            .list_page(
+                &data,
+                &PageRequest { page_size: 1000, page_token: token.clone() },
+                &CancelFlag::new(),
+            )
+            .await
+            .unwrap();
+        kept += page.items.len();
+        token = page.next_token;
+        if token.is_none() {
+            break;
+        }
+    }
+    assert_eq!(kept, 1, "the uploaded part must stay for the orphan scan");
+}
+
+#[tokio::test]
 async fn a_commit_in_flight_with_its_record_rolls_forward() {
     let path = common::temp_database_path();
     let harness = common::build_harness_at(path.clone(), 1);
