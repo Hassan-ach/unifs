@@ -437,7 +437,7 @@ pub(crate) async fn rotation_finish(
     for (record, name) in &run.records {
         crate::commit::apply_record(state, record)?;
         state.applied.record(record.revision, *name)?;
-        crate::commit::update_sync_state(state, record.revision, record.created_at)?;
+        crate::commit::update_sync_state(state, record.revision)?;
     }
     state.session.as_mut().ok_or(AppError::VaultLocked)?.state = run.session;
     state.save_keys(&run.dual)?;
@@ -482,7 +482,7 @@ pub(crate) async fn rotation_finish(
     state.set_recovery_present(5);
     emit_recovery(state, 5);
     let revision = state.session_state()?.revision();
-    update_sync_state(state, revision, now(state)?)?;
+    update_sync_state(state, revision)?;
     emit_sync(state, Some(revision));
     Ok(CommandResult::VaultKeyRotated {
         key_version: run.key_version,

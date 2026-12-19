@@ -2,7 +2,6 @@ use super::{feed::*, *};
 
 use provider_api::{piece_accepted, CancelFlag, LocationKind, ProviderObjectId, StorageProvider};
 use support::{Clock, RetryPolicy, Rng};
-use types::Timestamp;
 
 use crate::error::Error;
 use crate::event::{ProgressPhase, ProgressSink, RetryControl};
@@ -170,7 +169,7 @@ pub(super) async fn rollback_upload(
     journal: &mut UploadJournal,
     ports: &UploadPorts<'_>,
     providers: &Providers<'_>,
-) {
+) -> Result<(), Error> {
     for part in &journal.parts {
         if let Some(object_id) = &part.provider_object_id {
             if let Ok(provider) = providers.get(&part.plan.account_id) {
@@ -179,6 +178,8 @@ pub(super) async fn rollback_upload(
         }
     }
     let _ = release_plan(ports.reservations, &journal.operation_id);
-    let _ = journal.apply(UploadEvent::Rollback, Timestamp { unix_ms: journal.updated_at.unix_ms });
+    let at = now(ports.clock)?;
+    let _ = journal.apply(UploadEvent::Rollback, at);
     let _ = save(ports.journal, journal);
+    Ok(())
 }

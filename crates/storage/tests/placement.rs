@@ -250,7 +250,13 @@ fn migration_returns_no_partial_plan_when_space_is_short() {
         byte_length: 100,
     }];
     let accounts = vec![space(A, 1, AccountCapacity::Known(40), 0, 0)];
-    assert!(plan_migration(&parts, &accounts).is_err());
+    match plan_migration(&parts, &accounts) {
+        Err(storage::Error::InsufficientSpace { required, available }) => {
+            assert_eq!(required, 100);
+            assert_eq!(available, 40);
+        }
+        other => panic!("unexpected result: {other:?}"),
+    }
 }
 
 #[test]
