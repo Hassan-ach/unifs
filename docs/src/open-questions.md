@@ -32,7 +32,6 @@ The code shows the decision; it does not show the reason. Answer in one or two s
 - `crates/provider-gdrive/tests/stat_and_delete.rs:174` is named `a_forbidden_delete_is_not_reported_as_missing`, but the assertion at `:192` expects `provider.delete.not_found`.
 - `crates/db/src/database/mod.rs:10-11` labels the local flavor `local-2` while `LOCAL_USER_VERSION` equals `SCHEMA_VERSION` (3). Does `local-2` track a separate revision or only a flavor?
 - `crates/storage/src/upload/pieces.rs:182` timestamps a rollback with `journal.updated_at` instead of the clock.
-- `crates/storage/src/upload/control.rs:13` maps both `ChecksumMismatch` and `MetadataMismatch` to `FlagReason::MetadataMismatch`, while the download path keeps them distinct at `crates/storage/src/download/mod.rs:117-119`.
 - `crates/storage/src/placement.rs:325` reports `InsufficientSpace { available: required_total - consumed }`, which is not the accounts' free space as `plan_placement` reports it.
 - `crates/protocol/src/error.rs:248` classifies `QueryReplyClosed` as `Transient`; every other "closed" variant is `Bug`.
 - `crates/app/src/error.rs:38,138` defines `app.database.unavailable`; `ui-nsh` maps it to an exact sentence. Engine codes still use the kind hint plus the code.
@@ -44,9 +43,7 @@ The code shows the decision; it does not show the reason. Answer in one or two s
 - `NodeRecordPatch::encryption_mode` exists and the vault applies it (`crates/types/src/records/node.rs:79`, `crates/vault/src/state/apply.rs:122-123`), but no command sets it after creation. A change without re-upload makes the record disagree with the stored bytes.
 - File download derives the per-file key from `NodeRecord::key_version` without checking it against the File Key list (`crates/app/src/files/download.rs:66-71`); vault objects do compare key versions (`crates/vault/src/stored.rs:106-108`).
 - An upload whose commit is absent marks the journal `RolledBack` and keeps the parts for the orphan scan, but never deletes the `Pending` node (`crates/app/src/files/upload.rs:253-274`); recovery deletes a `Pending` node only while the journal is still pending (`crates/app/src/recovery/mod.rs:94-101`).
-- `FlagReason::ProviderObjectMissing` exists in the protocol, but no storage path produces it (`crates/protocol/src/dto.rs:71-77`); a missing object surfaces as a provider `not_found` error.
 - A download flag is published as `GlobalEvent::FileFlagged` but is not visible to `Query::GetFile`: download is classified as non-mutating, so the query-side flag map is not refreshed (`crates/app/src/dispatch.rs:192,223`, `crates/app/src/queries/source.rs:116`).
-- An app-hash mismatch is collapsed into `ProviderChecksumMismatch` when it becomes a protocol flag reason (`crates/app/src/progress.rs:95`), losing the distinction between the two hashes.
 - Rotation keeps the old recovery copies and only replaces the lookup list (`crates/app/src/vault_rotation/rotate.rs:373-408,463`).
 - If the rotation's `started` journal write fails after `RotationStarted` is applied, the vault stays open for rotation with no local journal. `resume_rotation` then returns `app.operation.not_found`, and a fresh attempt is rejected with `vault.replay.rotation_open`; no repair path was found (`crates/app/src/vault_rotation/rotate.rs:149-193`).
 - `resume_password_change` ignores the persisted state string, re-runs from the newest envelope and does not unlock (`crates/app/src/builder/app.rs:39-57`); no production caller exists, and startup recovery skips key journals (`crates/app/src/recovery/mod.rs:79-84`).

@@ -75,14 +75,15 @@ The download path checks the two hashes at different moments.
 
 A provider modification time that differs from `PartRecord::provider_modified_at` also flags the file, even when size and checksum match.
 
-The protocol has no separate reason for an app-hash mismatch. Storage reason to protocol `FlagReason`:
+Storage reason to protocol `FlagReason`:
 
 | Storage `FlagReason` | Protocol `FlagReason` |
 | --- | --- |
 | `MetadataMismatch` | `ProviderModified` |
 | `ProviderSizeMismatch` | `ProviderSizeMismatch` |
 | `ChecksumMismatch` | `ProviderChecksumMismatch` |
-| `AppHashMismatch` | `ProviderChecksumMismatch` |
+| `AppHashMismatch` | `AppChecksumMismatch` |
+| `ObjectMissing` | `ProviderObjectMissing` |
 | `DownloadShort` | `ProviderSizeMismatch` |
 | `DecodeFailed` | `AuthenticationFailed` |
 
@@ -129,10 +130,11 @@ sequenceDiagram
 | --- | --- | --- |
 | Node missing, not a file, or still `Pending` or `Deleting` (`app.file.not_found`, `app.node.not_file`) | Nothing is opened and nothing is written. | Notice with the catalog message; operation `Failed`. |
 | Temporary file cannot be created, written or renamed (`app.file.write`) | The write fails through `LocalSink` or the rename fails. The temporary file is removed when it exists. | Notice with the file-write message; operation `Failed`. |
-| Provider `stat`, `open_download` or `read_chunk` fails after retries (`provider.stat.not_found`, `provider.download.not_found`, `provider.transient`, `provider.rate_limited`, `provider.auth.expired`) | Transient and rate-limited errors are retried up to `transport.max_retries`. A quota error with a retry-after waits; without one it fails at once. Auth expiry fails at once. The temporary file is removed. The node is unchanged and not flagged. | Notice with the provider code's message; operation `Failed`. |
-| A provider object is gone | The command fails with `provider.stat.not_found` or `provider.download.not_found`. The node is not flagged. `FlagReason::ProviderObjectMissing` exists in the protocol but no storage path emits it. | Notice with the provider namespace message; operation `Failed`. |
+| Provider `stat`, `open_download` or `read_chunk` fails after retries (`provider.download.not_found`, `provider.transient`, `provider.rate_limited`, `provider.auth.expired`) | Transient and rate-limited errors are retried up to `transport.max_retries`. A quota error with a retry-after waits; without one it fails at once. Auth expiry fails at once. The temporary file is removed. The node is unchanged and not flagged. | Notice with the provider code's message; operation `Failed`. |
+| A provider object is gone at the pre-download `stat` | The journal moves to `Flagged`, `GlobalEvent::FileFlagged` is broadcast, and `NodeUpdated` sets the node to `Flagged` with `ObjectMissing`, reported as `ProviderObjectMissing`. | `app.file.flagged` message; the node status is `Flagged`. |
+| A provider object is gone at `open_download` or `read_chunk` | The command fails with `provider.download.not_found`. The node is not flagged. | Notice with the provider namespace message; operation `Failed`. |
 | Metadata mismatch at `stat`: size, provider checksum or modification time | The journal moves to `Flagged`, `GlobalEvent::FileFlagged` is broadcast, the temporary file is removed, and `NodeUpdated` sets the node to `Flagged`. The provider object is not deleted. | `app.file.flagged` message; the node status is `Flagged` and the reason appears in the Flagged files summary. |
-| App hash mismatch while reading | Same flag path with `AppHashMismatch`, reported to the UI as `ProviderChecksumMismatch`. | Same flagged outcome. |
+| App hash mismatch while reading | Same flag path with `AppHashMismatch`, reported to the UI as `AppChecksumMismatch`. | Same flagged outcome. |
 | A part ends early | Same flag path with `DownloadShort`, reported as `ProviderSizeMismatch`. | Same flagged outcome. |
 | Decryption, binding or segment failure | Same flag path with `DecodeFailed`, reported as `AuthenticationFailed`. | Same flagged outcome. |
 | Cancel (`app.operation.cancelled`) | `CancelOperation` sets the operation flag and state. Provider reads are not interrupted, because each `read_chunk` receives a fresh flag; the operation flag is read only at command start and before a retry. A download already inside a read may finish, write and rename its file. | Notice `The operation was cancelled.`; operation `Cancelled`. |

@@ -135,6 +135,7 @@ pub(super) fn flag(value: storage::FlagReason) -> u8 {
         storage::FlagReason::AppHashMismatch => 3,
         storage::FlagReason::DownloadShort => 4,
         storage::FlagReason::DecodeFailed => 5,
+        storage::FlagReason::ObjectMissing => 6,
     }
 }
 
@@ -146,6 +147,7 @@ pub(super) fn flag_from(value: u8) -> Result<storage::FlagReason, AppError> {
         3 => Ok(storage::FlagReason::AppHashMismatch),
         4 => Ok(storage::FlagReason::DownloadShort),
         5 => Ok(storage::FlagReason::DecodeFailed),
+        6 => Ok(storage::FlagReason::ObjectMissing),
         _ => Err(AppError::Storage(storage::Error::JournalStore)),
     }
 }
