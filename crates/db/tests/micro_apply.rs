@@ -87,6 +87,18 @@ fn apply_rejects_a_revision_mismatch_and_keeps_the_entry_pending() {
 }
 
 #[test]
+fn apply_rejects_an_op_mismatch_and_keeps_the_entry_pending() {
+    let mut database = initialized();
+    let journaled = VaultOp::NodeCreated { record: folder_node(1, None, "root") };
+    let different = VaultOp::NodeCreated { record: folder_node(2, None, "other-root") };
+    database.append_vault_op(request(10), VaultRevision(1), &journaled, T0).unwrap();
+    let error = database.apply(VaultRevision(1), &different, request(10), T0).unwrap_err();
+    assert_eq!(error.code(), "db.journal.payload_mismatch");
+    assert_eq!(database.journal_entry(request(10)).unwrap().unwrap().state, JournalState::Pending);
+    assert!(database.nodes().unwrap().is_empty());
+}
+
+#[test]
 fn failed_commit_rolls_back_journal_and_projection() {
     let mut database = initialized();
     root(&mut database);

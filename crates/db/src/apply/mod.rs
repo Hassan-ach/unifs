@@ -80,7 +80,7 @@ pub(crate) fn apply_guarded(
         return Err(Error::journal_not_pending());
     }
     let journaled: JournaledOp = codec::decode(&entry.payload)?;
-    if journaled.revision != revision {
+    if journaled.revision != revision || journaled.op != codec::roundtrip(op)? {
         return Err(Error::journal_payload());
     }
     let outcome = apply_projection(conn, revision, op, at)?;
