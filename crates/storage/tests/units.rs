@@ -73,6 +73,18 @@ fn no_op_ports_do_nothing() {
 }
 
 #[test]
+fn upload_flag_reasons_keep_checksum_and_metadata_apart() {
+    assert_eq!(
+        storage::flag_reason_for_error(&Error::ChecksumMismatch),
+        FlagReason::ChecksumMismatch
+    );
+    assert_eq!(
+        storage::flag_reason_for_error(&Error::MetadataMismatch),
+        FlagReason::MetadataMismatch
+    );
+}
+
+#[test]
 fn plain_transform_round_trips_and_rejects_a_wrong_length() {
     let transform = ContainerTransform;
     assert_eq!(transform.stored_size(&plain(5)).expect("size"), 5);
