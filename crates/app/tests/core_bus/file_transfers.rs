@@ -1,5 +1,54 @@
 use super::*;
 
+async fn upload_thumbnail_file(harness: &common::Harness) -> NodeId {
+    harness.files.put("/in/pixel.png", include_bytes!("../fixtures/pixel.png"));
+    let events = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/pixel.png")],
+            encryption: None,
+        })
+        .await;
+    match common::completed(&events) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn deleting_a_file_removes_its_cached_thumbnail() {
+    let harness = common::build_harness_with_config(common::thumbnail_upload_config());
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let node_id = upload_thumbnail_file(&harness).await;
+    let thumbnail = common::cache_path(&format!("thumbs/{node_id}.thumb"));
+    assert!(harness.files.get(&thumbnail).is_some());
+    let events = harness.submit_and_wait(Command::Delete { node_id }).await;
+    assert!(matches!(common::completed(&events), CommandResult::Deleted { .. }));
+    assert!(harness.files.get(&thumbnail).is_none());
+}
+
+#[tokio::test]
+async fn the_startup_sweep_prunes_unreferenced_thumbnails_and_keeps_unknown_files() {
+    let path = common::temp_database_path();
+    let harness =
+        common::build_harness_at_with_config(path.clone(), common::thumbnail_upload_config());
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let node_id = upload_thumbnail_file(&harness).await;
+    let referenced = common::cache_path(&format!("thumbs/{node_id}.thumb"));
+    let orphan = common::cache_path(&format!("thumbs/{}.thumb", Uuid::new_v4()));
+    let unknown = common::cache_path("thumbs/notes.txt");
+    harness.files.put(&orphan, b"orphan");
+    harness.files.put(&unknown, b"unknown");
+    assert!(harness.files.get(&referenced).is_some());
+    let restarted = harness.restart(path, 0);
+    drop(harness);
+    assert!(restarted.files.get(&referenced).is_some());
+    assert!(restarted.files.get(&orphan).is_none());
+    assert!(restarted.files.get(&unknown).is_some());
+}
+
 #[tokio::test]
 async fn folder_lifecycle_round_trips_through_the_bus() {
     let harness = ready_harness().await;

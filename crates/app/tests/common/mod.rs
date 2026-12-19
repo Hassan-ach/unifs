@@ -165,6 +165,11 @@ impl LocalFiles for MemoryFiles {
         self.files.lock().map_err(|_| AppError::FileWrite)?.remove(path);
         Ok(())
     }
+
+    fn list_dir(&self, path: &Path) -> Result<Vec<PathBuf>, AppError> {
+        let files = self.files.lock().map_err(|_| AppError::FileRead)?;
+        Ok(files.keys().filter(|key| key.parent() == Some(path)).cloned().collect())
+    }
 }
 
 pub struct RecordingBrowser {
@@ -358,6 +363,23 @@ pub fn build_harness_at(path: PathBuf, retries: u32) -> Harness {
     build_harness_at_with_policy(path, retries, false)
 }
 
+pub fn build_harness_at_with_config(path: PathBuf, config: AppConfig) -> Harness {
+    let clock = default_clock();
+    let factory = default_factory(&clock, DEFAULT_QUOTA);
+    assemble_harness(
+        Some(path),
+        false,
+        clock,
+        factory,
+        Arc::new(MemoryCredStore::new()),
+        Arc::new(MemoryFiles::new()),
+        Arc::new(RecordingBrowser::new()),
+        None,
+        128,
+        config,
+    )
+}
+
 pub fn build_harness_at_quiet(path: PathBuf) -> Harness {
     let clock = default_clock();
     let factory = default_factory(&clock, DEFAULT_QUOTA);
@@ -398,6 +420,10 @@ pub fn build_harness_at_with_policy(
 
 pub fn temp_database_path() -> PathBuf {
     std::env::temp_dir().join(format!("unifs-app-{}.sqlite", Uuid::new_v4()))
+}
+
+pub fn cache_path(reference: &str) -> String {
+    std::env::temp_dir().join("unifs-cache").join(reference).to_string_lossy().into_owned()
 }
 
 #[allow(clippy::too_many_arguments)]

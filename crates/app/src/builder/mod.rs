@@ -210,6 +210,9 @@ impl UnifsAppBuilder {
         let files = self.files.unwrap_or_else(|| Arc::new(SystemFiles));
         let browser = self.browser.unwrap_or_else(|| Arc::new(SystemBrowser::new()));
         let database = open_database(self.database_path.as_ref(), self.local_database)?;
+        if self.database_path.is_some() {
+            crate::commit::sweep_thumbnail_cache(&self.cache_dir, files.as_ref(), &database);
+        }
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+use std::path::Path;
 use std::sync::Arc;
 
 use crypto::{ContainerHeader, KeyPurpose};
@@ -60,6 +62,53 @@ fn write_thumbnails(state: &CoreState, assets: &[db::ThumbnailAsset]) -> Result<
     write_thumbnail_assets(&state.settings.cache_dir, state.files.as_ref(), assets)
 }
 
+fn remove_thumbnails(state: &CoreState, references: &[String]) -> Result<(), AppError> {
+    for reference in references {
+        state.files.remove(&state.settings.cache_dir.join(reference))?;
+    }
+    Ok(())
+}
+
+const THUMBS_DIR: &str = "thumbs";
+const THUMB_SUFFIX: &str = ".thumb";
+
+fn thumbnail_reference(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+    let node = name.strip_suffix(THUMB_SUFFIX)?;
+    types::NodeId::parse_str(node).ok()?;
+    Some(format!("{THUMBS_DIR}/{name}"))
+}
+
+pub(crate) fn sweep_thumbnail_cache(
+    cache_dir: &Path,
+    files: &dyn crate::ports::LocalFiles,
+    database: &db::Database,
+) {
+    let referenced: HashSet<String> = match database.nodes() {
+        Ok(nodes) => nodes.into_iter().filter_map(|row| row.thumb_ref).collect(),
+        Err(error) => {
+            tracing::warn!(code = error.code(), "thumbnail cache sweep skipped");
+            return;
+        }
+    };
+    let entries = match files.list_dir(&cache_dir.join(THUMBS_DIR)) {
+        Ok(entries) => entries,
+        Err(error) => {
+            tracing::warn!(code = error.code(), "thumbnail cache sweep skipped");
+            return;
+        }
+    };
+    for path in entries {
+        let Some(reference) = thumbnail_reference(&path) else { continue };
+        if referenced.contains(&reference) {
+            continue;
+        }
+        if let Err(error) = files.remove(&path) {
+            tracing::warn!(code = error.code(), "thumbnail cache entry could not be removed");
+        }
+    }
+}
+
 pub(crate) fn write_thumbnail_assets(
     cache_dir: &std::path::Path,
     files: &dyn crate::ports::LocalFiles,
@@ -99,8 +148,18 @@ pub(crate) fn apply_record(
     let ids = operation_ids(record.revision, record.operations.len())?;
     let at = now(state)?;
     let outcomes = state.db.apply_change_record(record, &ids, at)?;
-    let assets: Vec<_> = outcomes.into_iter().filter_map(|outcome| outcome.thumbnail).collect();
+    let mut assets = Vec::new();
+    let mut removed = Vec::new();
+    for outcome in outcomes {
+        if let Some(asset) = outcome.thumbnail {
+            assets.push(asset);
+        }
+        if let Some(reference) = outcome.removed_thumbnail {
+            removed.push(reference);
+        }
+    }
     write_thumbnails(state, &assets)?;
+    remove_thumbnails(state, &removed)?;
     if let Some(session) = state.session.as_mut() {
         session.state = next;
     }
