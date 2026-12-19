@@ -54,36 +54,6 @@ pub fn select_envelope(candidates: &[EnvelopeCandidate]) -> Option<EnvelopeCandi
         .cloned()
 }
 
-pub fn resolve_envelope_race(
-    local: &EnvelopeCandidate,
-    listed: &[EnvelopeCandidate],
-) -> Result<EnvelopeResolution, Error> {
-    let local_is_listed = listed.iter().any(|candidate| same_object(candidate, local));
-    if !local_is_listed {
-        return Err(Error::envelope_missing());
-    }
-
-    let winner = select_envelope(listed).ok_or_else(Error::envelope_missing)?;
-
-    if same_object(&winner, local) {
-        return Ok(EnvelopeResolution::Won { revision: local.name.revision() });
-    }
-
-    let retry_revision = winner
-        .name
-        .revision()
-        .0
-        .checked_add(1)
-        .map(EnvelopeRevision)
-        .ok_or_else(Error::envelope_overflow)?;
-
-    Ok(EnvelopeResolution::Lost(EnvelopeLost {
-        winner,
-        delete_object_id: local.object.provider_object_id.clone(),
-        retry_revision,
-    }))
-}
-
 #[must_use]
 pub fn verify_commit(published: &EnvelopeHead, observed: &EnvelopeHead) -> CommitVerification {
     if published.key_version == observed.key_version {
@@ -91,10 +61,6 @@ pub fn verify_commit(published: &EnvelopeHead, observed: &EnvelopeHead) -> Commi
     } else {
         CommitVerification::ReencryptAndReupload { key_version: observed.key_version }
     }
-}
-
-fn same_object(left: &EnvelopeCandidate, right: &EnvelopeCandidate) -> bool {
-    left.name == right.name && left.object.provider_object_id == right.object.provider_object_id
 }
 
 fn compare_same_revision(left: &EnvelopeCandidate, right: &EnvelopeCandidate) -> Ordering {
