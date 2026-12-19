@@ -156,8 +156,12 @@ fn build_state(
         ("argon2.parallelism", ConfigValue::U32(1)),
     ])
     .expect("config");
-    let settings =
-        CoreSettings { config, cache_dir: root.to_path_buf(), password_at_launch: false };
+    let settings = CoreSettings {
+        config,
+        cache_dir: root.to_path_buf(),
+        password_at_launch: false,
+        config_warnings: Vec::new(),
+    };
     let now = Timestamp { unix_ms: 1_700_000_000_000 };
     let clock = Arc::new(build_manual_clock(now.unix_ms).expect("clock")) as Arc<dyn Clock>;
     let credstore = Arc::new(MemoryCredStore::new()) as Arc<dyn CredStore>;

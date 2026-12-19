@@ -15,6 +15,7 @@ pub(crate) struct QueryContext {
     pub(crate) operations: Arc<OperationRegistry>,
     pub(crate) recovery_present: Arc<AtomicU8>,
     pub(crate) password_at_launch: bool,
+    pub(crate) config_warnings: Vec<String>,
     pub(crate) flag_reasons: Mutex<BTreeMap<NodeId, FlagReason>>,
     pub(crate) vault_id: Mutex<Option<types::VaultId>>,
     pub(crate) session_state: Mutex<SessionState>,
@@ -27,6 +28,7 @@ impl QueryContext {
         db: Arc<Mutex<db::Database>>,
         operations: Arc<OperationRegistry>,
         password_at_launch: bool,
+        config_warnings: Vec<String>,
         recovery_present: Arc<AtomicU8>,
         cache_dir: std::path::PathBuf,
         files: Arc<dyn LocalFiles>,
@@ -36,6 +38,7 @@ impl QueryContext {
             operations,
             recovery_present,
             password_at_launch,
+            config_warnings,
             flag_reasons: Mutex::new(BTreeMap::new()),
             vault_id: Mutex::new(None),
             session_state: Mutex::new(SessionState::NoVault),
@@ -79,6 +82,8 @@ pub(crate) trait QuerySource {
 
     fn password_at_launch(&self) -> bool;
 
+    fn config_warnings(&self) -> &[String];
+
     fn flag_reason(&self, node_id: &NodeId) -> Result<Option<FlagReason>, AppError>;
 
     fn session_state(&self) -> Result<SessionState, AppError>;
@@ -111,6 +116,10 @@ impl QuerySource for CoreState {
 
     fn password_at_launch(&self) -> bool {
         self.settings.password_at_launch
+    }
+
+    fn config_warnings(&self) -> &[String] {
+        &self.settings.config_warnings
     }
 
     fn flag_reason(&self, node_id: &NodeId) -> Result<Option<FlagReason>, AppError> {
@@ -153,6 +162,10 @@ impl QuerySource for QueryContext {
 
     fn password_at_launch(&self) -> bool {
         self.password_at_launch
+    }
+
+    fn config_warnings(&self) -> &[String] {
+        &self.config_warnings
     }
 
     fn flag_reason(&self, node_id: &NodeId) -> Result<Option<FlagReason>, AppError> {

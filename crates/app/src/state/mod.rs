@@ -30,6 +30,7 @@ pub(crate) struct CoreSettings {
     pub config: AppConfig,
     pub cache_dir: PathBuf,
     pub password_at_launch: bool,
+    pub config_warnings: Vec<String>,
 }
 
 #[derive(Clone, Default)]

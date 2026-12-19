@@ -20,6 +20,13 @@ impl ConfigWarning {
             None => format!("{}: {}", self.path.display(), self.code),
         }
     }
+
+    pub fn sanitized_message(&self) -> String {
+        match self.key {
+            Some(key) => format!("{key}: {}", self.code),
+            None => self.code.to_owned(),
+        }
+    }
 }
 
 pub struct LoadedConfig {

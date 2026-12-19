@@ -29,7 +29,12 @@ fn bare_state() -> CoreState {
     let clock: Arc<dyn Clock> = Arc::new(build_manual_clock(0).expect("clock"));
     let (global, _receiver) = async_broadcast::broadcast(16);
     CoreState::new(
-        CoreSettings { config, cache_dir: std::path::PathBuf::new(), password_at_launch: false },
+        CoreSettings {
+            config,
+            cache_dir: std::path::PathBuf::new(),
+            password_at_launch: false,
+            config_warnings: Vec::new(),
+        },
         db::Database::open_in_memory().expect("db"),
         None,
         Arc::new(MemoryCredStore::new()),

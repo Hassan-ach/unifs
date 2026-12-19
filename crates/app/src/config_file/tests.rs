@@ -130,6 +130,17 @@ fn a_wrong_value_type_falls_back_only_for_that_key() {
 }
 
 #[test]
+fn a_sanitized_warning_names_the_key_without_the_value_or_path() {
+    let path = temp_path("[gdrive]\nclient_id = 987654321\n");
+    let loaded = load_config_from(&path);
+    assert_eq!(loaded.warnings.len(), 1);
+    let sanitized = loaded.warnings[0].sanitized_message();
+    assert_eq!(sanitized, "gdrive.client_id: support.config.invalid_type");
+    assert!(!sanitized.contains("987654321"));
+    assert!(!sanitized.contains(&path.display().to_string()));
+}
+
+#[test]
 fn the_config_path_is_the_os_config_directory() {
     assert_eq!(config_path().file_name().and_then(|name| name.to_str()), Some("config.toml"));
 }

@@ -8,6 +8,7 @@ fn a_poisoned_query_lock_is_an_error_not_empty_state() {
         Arc::new(Mutex::new(db::Database::open_in_memory().expect("db"))),
         Arc::new(OperationRegistry::new()),
         false,
+        Vec::new(),
         Arc::new(AtomicU8::new(0)),
         PathBuf::new(),
         Arc::new(crate::ports::SystemFiles),
@@ -25,11 +26,32 @@ fn a_poisoned_query_lock_is_an_error_not_empty_state() {
 }
 
 #[test]
+fn settings_include_configuration_warnings_without_a_vault() {
+    let context = QueryContext::new(
+        Arc::new(Mutex::new(db::Database::open_in_memory().expect("db"))),
+        Arc::new(OperationRegistry::new()),
+        false,
+        vec!["sync.poll_interval: support.config.out_of_range".to_owned()],
+        Arc::new(AtomicU8::new(0)),
+        PathBuf::new(),
+        Arc::new(crate::ports::SystemFiles),
+    );
+    match settings(&context).expect("settings") {
+        QueryResult::Settings(snapshot) => assert_eq!(
+            snapshot.warnings,
+            vec!["sync.poll_interval: support.config.out_of_range".to_owned()]
+        ),
+        other => panic!("unexpected result {other:?}"),
+    }
+}
+
+#[test]
 fn a_poisoned_database_lock_reports_database_unavailable() {
     let context = QueryContext::new(
         Arc::new(Mutex::new(db::Database::open_in_memory().expect("db"))),
         Arc::new(OperationRegistry::new()),
         false,
+        Vec::new(),
         Arc::new(AtomicU8::new(0)),
         PathBuf::new(),
         Arc::new(crate::ports::SystemFiles),
