@@ -392,7 +392,7 @@ flowchart TB
 - A rebuild applies records contiguously from `snapshot revision + 1`. It never skips a missing revision.
 - The local projection is replaced in one database transaction. A failed rebuild leaves the previous projection intact.
 - A credential is copied to the vault-scoped slot during the rebind commit. The bootstrap slot is deleted only after the vault exists and the rebind finishes.
-- A migration commits the new `PartsSet` before deleting any old part. A failure deletes only the new segments.
+- A migration commits the new `PartsSet` before deleting any old part. A failed commit is resolved against the vault: a present record keeps the new segments, and an absent one deletes them.
 - A Master move commits the role swap before deleting the old Master's objects. The old account is removed only after the copy succeeds twice.
 - Password change, recovery replacement and migration write their journal entry before the upload or copy they guard. Rotation commits its pending operation into the vault before it writes the key journal entry. Resume reads the journal, not an in-memory step counter.
 - Recovery keys are returned once in a command result. They are never put on the global event broadcast or in logs.

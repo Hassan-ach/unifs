@@ -10,7 +10,7 @@ use support::Clock;
 use tokio::sync::Mutex;
 use types::{AccountId, NodeId, PartRecord, RequestId, Timestamp, VaultOp};
 
-use crate::commit::{commit_ops, now};
+use crate::commit::{commit_ops_tracked, now};
 use crate::error::AppError;
 use crate::state::CoreState;
 use crate::storage_adapters::{account_spaces, DbStoragePorts};
@@ -300,9 +300,26 @@ async fn rollback_copy(
     reservations: &BTreeMap<AccountId, u64>,
     copied: &[PartRecord],
 ) {
-    for part in copied {
-        if let Ok(provider) = start.provider(part.account_id) {
-            let _ = provider.delete_object(&part.provider_object_id).await;
+    let referenced: Option<std::collections::HashSet<_>> = match start.db.projection() {
+        Ok(projection) => {
+            Some(projection.parts.into_iter().map(|part| part.provider_object_id).collect())
+        }
+        Err(error) => {
+            tracing::warn!(
+                code = error.code(),
+                "the migration rollback skipped part deletion without a projection"
+            );
+            None
+        }
+    };
+    if let Some(referenced) = &referenced {
+        for part in copied {
+            if referenced.contains(&part.provider_object_id) {
+                continue;
+            }
+            if let Ok(provider) = start.provider(part.account_id) {
+                let _ = provider.delete_object(&part.provider_object_id).await;
+            }
         }
     }
     let at = start.clock.now().unwrap_or(journal.updated_at);
@@ -328,6 +345,24 @@ fn same_parts(left: &[PartRecord], right: &[PartRecord]) -> bool {
     let ids: std::collections::HashSet<_> =
         right.iter().map(|part| &part.provider_object_id).collect();
     left.iter().all(|part| ids.contains(&part.provider_object_id))
+}
+
+async fn resolve_commit(
+    state: &mut CoreState,
+    operation: storage::OperationId,
+    journal: &RelocationJournal,
+    intended: Option<vault::ChangeRecordName>,
+) -> Result<bool, AppError> {
+    if crate::recovery::relocation_committed(state, operation, journal)? {
+        return Ok(true);
+    }
+    let Some(name) = intended else {
+        return Ok(false);
+    };
+    match crate::recovery::resolve_commit_record(state, &name.to_string()).await? {
+        crate::recovery::UploadCommitOutcome::Committed => Ok(true),
+        crate::recovery::UploadCommitOutcome::Absent => Ok(false),
+    }
 }
 
 async fn migration_commit(
@@ -370,7 +405,13 @@ async fn migration_commit(
         let storage = DbStoragePorts::new(state.db.clone(), Arc::clone(&state.clock));
         storage.save(&storage::JournalRecord::Relocation(verified.clone()))?;
     }
-    commit_ops(state, operations).await?;
+    let mut intended = None;
+    if let Err(error) = commit_ops_tracked(state, operations, &mut intended).await {
+        if !resolve_commit(state, copied.operation, &verified, intended).await? {
+            rollback_copy(start, &verified, &copied.reservations, &copied.copied).await;
+            return Err(error);
+        }
+    }
     crate::commit::after_commit(state).await;
     let mut committed = verified;
     let _ = committed.apply(RelocationEvent::Committed, at);

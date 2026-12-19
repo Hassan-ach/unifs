@@ -123,7 +123,7 @@ sequenceDiagram
         A-->>UI: AccountRemoved
     end
     alt No target account, provider failure, or rejected commit
-        Note over R,K: Before the role swap a Master-move failure abandons its journal; after the swap there is no rollback. Migration rolls back failures inside the copy step; a PartsSet commit failure leaves copied parts, the journal and reservations in place. finish_removal restores credentials.
+        Note over R,K: Before the role swap a Master-move failure abandons its journal; after the swap there is no rollback. Migration rolls back failures inside the copy step; a PartsSet commit failure is resolved against the vault, rolling forward when the record is present and rolling back when it is absent. finish_removal restores credentials.
         A-->>UI: Failed(code)
     end
 ```
@@ -152,7 +152,7 @@ sequenceDiagram
 | Migration plan | No destination has enough free space | It stops before the journal and reservations; nothing is copied or deleted. | `storage.placement.insufficient_space`; the account stays. |
 | Migration copy | Source metadata, size, checksum, length, or app hash does not match | It deletes the segments already copied, applies the relocation journal rollback, releases reservations, and leaves the account in place. | `storage.verify.metadata`, `storage.verify.provider_size`, `storage.verify.checksum`, `storage.verify.download_short`, or `storage.verify.app_hash`. |
 | Migration copy | Destination upload or provider call fails | Same rollback as a verification failure. | The provider code, for example `provider.quota_exceeded` or `provider.rate_limited`. |
-| Migration commit | `PartsSet` commit fails | The copied destination objects, the relocation journal, and the reservations remain. The account is not removed and the old parts are not deleted. | The commit error; a retry can copy the parts again. |
+| Migration commit | `PartsSet` commit fails | The outcome is resolved against the vault. When the intended change record is present the migration continues as committed, finishes the journal and deletes the old parts. When it is absent the unreferenced copied objects are deleted, the reservations released, the relocation journal rolled back, and the account is not removed. | The commit error for an absent record; the removal completes for a present one. |
 | Migration commit | The source part list changed since planning | `migration_commit` returns `None`, `rollback_copy` deletes the copied objects and releases the reservations, and the command fails. | `app.operation.in_progress`; the account stays. |
 | Migration cleanup | Deleting an old part fails | The failure is logged and the removal continues. | Nothing; an unreferenced object remains on the removed account. |
 | Final credentials | Credential delete fails | Both credential slots are restored and the command stops before `AccountRemoved`. | `credstore.unavailable`; the account stays and can be retried. |
@@ -167,7 +167,7 @@ flowchart TD
     B -->|"master move, pre-swap"| E["abandon_move marks the journal failed"]
     B -->|"master move, post-swap"| F["No rollback; journal can stay pending"]
     B -->|"migration copy"| G["Roll back the copy; release reservations"]
-    B -->|"migration commit"| H["Copied parts and journal remain"]
+    B -->|"migration commit"| H["Resolve the record: roll forward if present, roll back if absent"]
     B -->|"finish_removal"| I["Restore credentials; account stays"]
 ```
 

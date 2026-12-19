@@ -594,6 +594,119 @@ async fn a_pending_password_change_resumes_from_its_persisted_journal() {
     assert_eq!(entry.state, db::JournalState::Applied);
 }
 
+async fn migration_ready(
+    path: &std::path::Path,
+    file_path: &str,
+    bytes: &[u8],
+) -> (common::Harness, Vec<types::AccountId>, NodeId, credstore::SecretBytes) {
+    let harness = common::build_harness_at_quiet(path.to_path_buf());
+    let (vault_id, ids) = three_account_setup(&harness, path).await;
+    let master_credentials =
+        harness.credstore.load(&CredentialSlot::oauth_account(vault_id, ids[0])).unwrap().unwrap();
+    let secondary_credentials =
+        harness.credstore.load(&CredentialSlot::oauth_account(vault_id, ids[1])).unwrap().unwrap();
+    harness
+        .factory
+        .set_quota(
+            master_credentials.as_bytes(),
+            QuotaState::Finite { total_bytes: 10_000, used_bytes: 0 },
+        )
+        .unwrap();
+    harness
+        .factory
+        .set_quota(
+            secondary_credentials.as_bytes(),
+            QuotaState::Finite { total_bytes: 50, used_bytes: 0 },
+        )
+        .unwrap();
+    harness.files.put(file_path, bytes);
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from(file_path)],
+            encryption: None,
+        })
+        .await;
+    let file = match common::completed(&upload) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    {
+        let database = db::Database::open(path).unwrap();
+        assert_eq!(database.parts(file).unwrap()[0].account_id, ids[1]);
+    }
+    (harness, ids, file, master_credentials)
+}
+
+#[tokio::test]
+async fn a_commit_failure_with_the_record_present_keeps_the_migrated_parts() {
+    let path = common::temp_database_path();
+    let (harness, ids, file, master_credentials) =
+        migration_ready(&path, "/in/committed.txt", b"commit this small file").await;
+    harness
+        .factory
+        .arm_failure(
+            master_credentials.as_bytes(),
+            "open_download",
+            "provider.download.not_found",
+            None,
+        )
+        .unwrap();
+    let removed = harness.submit_and_wait(Command::RemoveAccount { account_id: ids[1] }).await;
+    assert!(matches!(common::completed(&removed), CommandResult::AccountRemoved { .. }));
+    let download = harness
+        .submit_and_wait(Command::DownloadFile {
+            file_id: file,
+            destination: PathBuf::from("/out/committed.txt"),
+        })
+        .await;
+    assert!(matches!(common::completed(&download), CommandResult::DownloadCompleted { .. }));
+    assert_eq!(
+        harness.files.get("/out/committed.txt").as_deref(),
+        Some(b"commit this small file".as_slice())
+    );
+    let database = db::Database::open(&path).unwrap();
+    assert!(database.parts(file).unwrap().iter().all(|part| part.account_id != ids[1]));
+    assert!(database.reservations().unwrap().is_empty());
+    assert!(database
+        .journal_entries(Some(db::JournalKind::Migration))
+        .unwrap()
+        .iter()
+        .all(|entry| entry.state == db::JournalState::Applied));
+}
+
+#[tokio::test]
+async fn a_commit_failure_without_the_record_rolls_back_the_migration() {
+    let path = common::temp_database_path();
+    let (harness, ids, file, master_credentials) =
+        migration_ready(&path, "/in/uncommitted.txt", b"never commit this file").await;
+    harness
+        .factory
+        .arm_failure_after(
+            master_credentials.as_bytes(),
+            "begin_upload",
+            "provider.object_name.invalid",
+            None,
+            1,
+        )
+        .unwrap();
+    let removed = harness.submit_and_wait(Command::RemoveAccount { account_id: ids[1] }).await;
+    assert_eq!(common::failed(&removed).code.as_str(), "provider.object_name.invalid");
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    assert_eq!(accounts.len(), 3);
+    let database = db::Database::open(&path).unwrap();
+    assert!(database.parts(file).unwrap().iter().all(|part| part.account_id == ids[1]));
+    assert!(database.reservations().unwrap().is_empty());
+    assert!(database
+        .journal_entries(Some(db::JournalKind::Migration))
+        .unwrap()
+        .iter()
+        .all(|entry| entry.state == db::JournalState::Applied));
+}
+
 #[tokio::test]
 async fn a_failed_master_move_releases_its_journal() {
     let path = common::temp_database_path();
