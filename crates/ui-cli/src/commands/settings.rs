@@ -31,6 +31,9 @@ fn print_query_result(result: QueryResult) -> Result<(), String> {
                 encryption_default_label(settings.encryption_default)
             );
             println!("password_at_launch: {}", settings.password_at_launch);
+            for warning in &settings.warnings {
+                println!("warning: {warning}");
+            }
         }
         _ => {
             eprintln!("unifs: unexpected query result");
