@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use protocol::{GlobalEvent, SyncState, SyncStateChanged};
 use tokio::runtime::Handle;
@@ -21,14 +20,13 @@ pub(crate) async fn run(
             let guard = state.lock().await;
             guard.config.sync_poll_interval()
         };
-        let wait = Duration::from_millis(interval_ms.max(50));
         tokio::select! {
             changed = shutdown.changed() => {
                 if changed.is_err() || *shutdown.borrow() {
                     break;
                 }
             }
-            () = tokio::time::sleep(wait) => {}
+            () = crate::sleep::sleep_ms(interval_ms.max(50)) => {}
         }
         if shutdown.has_changed().unwrap_or(false) || *shutdown.borrow() {
             break;
