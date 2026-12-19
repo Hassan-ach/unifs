@@ -107,7 +107,7 @@ sequenceDiagram
 | No `envelope-*` object exists | `app.vault.not_found` | The error banner |
 | Vault id is known but no Master account record exists | `app.account.master_missing` | Alert on the form |
 | Another device publishes a newer envelope first | `app.envelope.conflict` | `Another change conflicted with this action.` |
-| Uploading a new recovery copy fails | `provider.*` | Alert; no journal row is written for the new set, confirmation is refused with `app.operation.not_found`, and the old set still works. The new envelope is already published, so the new password works. |
+| Uploading a new recovery copy fails | `provider.*` | Alert; the journal row for the new set stays at `generated`, confirmation is refused with `app.operation.not_found`, and the old set still works. The new envelope is already published, so the new password works. |
 | The rebuild fails | `db.*`, `crypto.*`, `vault.*` or `app.account.not_found` | Alert. The new envelope and copies already exist, so the new password works and the old envelopes remain |
 | Deleting older envelopes fails | `provider.*` | The command fails after `VaultUnlocked` was broadcast. The workspace is already open; the request is marked Failed in the operation list |
 | A new copy disappears before confirmation | `app.recovery.copy_missing` | The confirmation does not complete; the pending set stays |
@@ -116,7 +116,7 @@ sequenceDiagram
 | The same key is used after confirmation, with no copy left | `app.recovery.copy_missing` | The same message |
 | The same key is used before confirmation | Success | No immediate effect; a later unlock with the same key still works and creates another new set |
 
-A failed upload is the designed rollback point. No journal row exists for the new set, so `ConfirmRecoveryKeysSaved` refuses to delete the old copies, and the previous keys keep working. This is pinned by `a_failed_recovery_upload_keeps_the_old_set_usable`.
+A failed upload is the designed rollback point. The journal row for the new set is written before the first copy upload and stays at `generated`, so `ConfirmRecoveryKeysSaved` refuses to delete the old copies, and the previous keys keep working. This is pinned by `a_failed_recovery_upload_keeps_the_old_set_usable` and `a_failed_recovery_unlock_upload_leaves_the_journal_for_rollback`.
 
 A failure after the envelope is published changes the password even though the command reported failure. The user can go back and unlock with the new password. The new recovery keys were not delivered, but the old copies were not deleted yet.
 

@@ -35,6 +35,7 @@ pub(crate) struct RecoveryPublished {
     set: RecoveryKeySet,
     lookup_texts: Vec<String>,
     previous_lookups: Vec<String>,
+    copies: Vec<Vec<u8>>,
 }
 
 pub(crate) async fn prepare_recovery_unlock(
@@ -123,10 +124,10 @@ pub(crate) async fn publish_recovery_unlock(
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
     let lookup_texts: Vec<String> = lookups.iter().map(|lookup| lookup.to_lower_hex()).collect();
-    for (recovery_key, lookup) in recovery_keys.iter().zip(&lookups) {
-        let copy = seal_recovery_copy(&keys, recovery_key, &mut rng)?;
-        store.upload_recovery_object(&lookup.to_lower_hex(), &copy).await?;
-    }
+    let copies = recovery_keys
+        .iter()
+        .map(|recovery_key| seal_recovery_copy(&keys, recovery_key, &mut rng))
+        .collect::<Result<Vec<_>, _>>()?;
     let secrets = recovery_keys.each_ref().map(|key| SecretString::new(key.encode()));
     Ok(RecoveryPublished {
         store,
@@ -136,6 +137,7 @@ pub(crate) async fn publish_recovery_unlock(
         set: RecoveryKeySet::new(secrets),
         lookup_texts,
         previous_lookups,
+        copies,
     })
 }
 
@@ -144,9 +146,19 @@ pub(crate) async fn start_recovery_unlock(
     request_id: RequestId,
     published: RecoveryPublished,
 ) -> Result<(VaultStore, EnvelopeKeys, EnvelopeRevision, RecoveryKeySet), AppError> {
+    let RecoveryPublished {
+        store,
+        keys,
+        revision,
+        object_id,
+        set,
+        lookup_texts,
+        previous_lookups,
+        copies,
+    } = published;
     if let Some(session) = state.session.as_ref() {
-        if session.envelope_revision >= published.revision {
-            published.store.discard_uploaded(&published.object_id).await;
+        if session.envelope_revision >= revision {
+            store.discard_uploaded(&object_id).await;
             return Err(AppError::EnvelopeConflict);
         }
     }
@@ -154,15 +166,18 @@ pub(crate) async fn start_recovery_unlock(
         request_id,
         db::JournalKind::RecoverySetReplacement,
         "generated",
-        &published.lookup_texts,
-        &published.previous_lookups,
+        &lookup_texts,
+        &previous_lookups,
     )?;
+    for (lookup, copy) in lookup_texts.iter().zip(&copies) {
+        store.upload_recovery_object(lookup, copy).await?;
+    }
     state.persist_key_journal_with_previous(
         request_id,
         db::JournalKind::RecoverySetReplacement,
         "new_copies_uploaded",
-        &published.lookup_texts,
-        &published.previous_lookups,
+        &lookup_texts,
+        &previous_lookups,
     )?;
-    Ok((published.store, published.keys, published.revision, published.set))
+    Ok((store, keys, revision, set))
 }

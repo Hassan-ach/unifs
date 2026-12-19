@@ -106,7 +106,7 @@ The same pattern runs after a Vault Key rotation, after a recovery-set regenerat
 3. Download each candidate and open it with the copy key. A wrong key fails with `crypto.integrity.aead`; if no object carries the lookup name, the command fails with `app.recovery.copy_missing`; if copies exist but none opens, it fails with `app.recovery.invalid_key`.
 4. Check that the recovered key list can decrypt at least one current snapshot. If it cannot, the copy is stale and the command fails with `app.recovery.copy_stale`.
 5. Seal a new Key Envelope under the new password at the current envelope revision plus one, using the recovered keys.
-6. Generate and upload a new recovery set, journal the new and previous lookup ids as a `recovery_set_replacement` operation, and return the new keys.
+6. Generate a new recovery set, journal the new and previous lookup ids as a `recovery_set_replacement` operation, upload the new copies, and return the new keys.
 7. Rebuild the vault from the cloud, delete older envelopes, and report five copies present.
 
 The new set is presented to the user for confirmation. The old copies stay on the provider until that confirmation.
@@ -122,7 +122,6 @@ stateDiagram-v2
     new_copies_uploaded --> user_confirmed: ConfirmRecoveryKeysSaved
     user_confirmed --> old_copies_deleted
     old_copies_deleted --> done
-    generated --> failed: rollback
     new_copies_uploaded --> failed: rollback
     done --> [*]
 ```
@@ -132,7 +131,7 @@ stateDiagram-v2
 3. Store the new lookup list, mark the journal `user_confirmed`, `old_copies_deleted`, then `done`.
 4. Mark the recovery set acknowledged for this device and emit `RecoveryStatusChanged`.
 
-`UnifsApp::rollback_recovery_replacement` is the other exit. It deletes the new copies and marks the journal failed, leaving the previous set usable as long as the journal has not reached `user_confirmed`; after that point the old copies are already gone. A failed upload during regeneration leaves the operation at `generated`; a later confirm returns `app.operation.not_found`, and the old keys still work.
+`UnifsApp::rollback_recovery_replacement` is the other exit. It is accepted only while the journal is at `new_copies_uploaded`: it deletes the new copies and marks the journal failed, leaving the previous set usable. Any other pending state is refused with `app.operation.in_progress`; in particular, after `user_confirmed` the old copies are already gone and the new set is the only valid one. A failed upload during regeneration or recovery unlock leaves the operation at `generated`; a later confirm returns `app.operation.not_found`, and the old keys still work.
 
 ### Status and acknowledgment
 
