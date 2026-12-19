@@ -1,4 +1,4 @@
-pub(crate) const SCHEMA_VERSION: i64 = 3;
+pub(crate) const SCHEMA_VERSION: i64 = 4;
 
 pub(crate) const SCHEMA_V1: &str = r#"
 CREATE TABLE meta (
@@ -191,5 +191,51 @@ CREATE TABLE recovery_ack (
     acknowledged INTEGER NOT NULL CHECK (acknowledged IN (0, 1))
 );
 "#;
+
+const ACCOUNTS_REBUILD: &str = r#"
+CREATE TABLE accounts_v4 (
+    account_id BLOB PRIMARY KEY NOT NULL CHECK (length(account_id) = 16),
+    provider TEXT NOT NULL CHECK (provider = '{PROVIDER}'),
+    display_identifier TEXT NOT NULL CHECK (length(CAST(display_identifier AS BLOB)) BETWEEN 1 AND 320),
+    status TEXT NOT NULL CHECK (status IN ('active', 'disconnected')),
+    role TEXT NOT NULL CHECK (role IN ('master', 'secondary', 'backup')),
+    total_capacity_bytes INTEGER CHECK (total_capacity_bytes IS NULL OR total_capacity_bytes >= 0),
+    used_capacity_bytes INTEGER CHECK (used_capacity_bytes IS NULL OR used_capacity_bytes >= 0),
+    provider_references BLOB NOT NULL
+);
+
+INSERT INTO accounts_v4 (
+    account_id, provider, display_identifier, status, role,
+    total_capacity_bytes, used_capacity_bytes, provider_references
+)
+SELECT
+    account_id, provider, display_identifier, status, role,
+    total_capacity_bytes, used_capacity_bytes, provider_references
+FROM accounts;
+
+DROP TABLE accounts;
+
+ALTER TABLE accounts_v4 RENAME TO accounts;
+
+CREATE TRIGGER accounts_single_master_insert
+BEFORE INSERT ON accounts
+WHEN NEW.role = 'master' AND EXISTS (SELECT 1 FROM accounts WHERE role = 'master')
+BEGIN
+    SELECT RAISE(ABORT, 'accounts.master_exists');
+END;
+
+CREATE TRIGGER accounts_single_master_update
+BEFORE UPDATE OF role ON accounts
+WHEN NEW.role = 'master' AND EXISTS (
+    SELECT 1 FROM accounts WHERE role = 'master' AND account_id <> NEW.account_id
+)
+BEGIN
+    SELECT RAISE(ABORT, 'accounts.master_exists');
+END;
+"#;
+
+pub(crate) fn accounts_rebuild_sql(provider: &str) -> String {
+    ACCOUNTS_REBUILD.replace("{PROVIDER}", provider)
+}
 
 pub(crate) const LOCAL_SCHEMA_V1: &str = include_str!("local_schema.sql");

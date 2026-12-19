@@ -5,7 +5,9 @@ use rusqlite_migration::{Migrations, M};
 use types::{RequestId, Timestamp};
 
 use crate::error::Error;
-use crate::schema::{LOCAL_SCHEMA_V1, SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_VERSION};
+use crate::schema::{
+    accounts_rebuild_sql, LOCAL_SCHEMA_V1, SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_VERSION,
+};
 
 use super::{meta_store::*, *};
 
@@ -42,9 +44,18 @@ impl Database {
 
     fn prepare(conn: &mut Connection) -> Result<(), Error> {
         Self::configure(conn)?;
-        let migrations =
-            Migrations::new(vec![M::up(SCHEMA_V1), M::up(SCHEMA_V2), M::up(SCHEMA_V3)]);
-        migrations.to_latest(conn).map_err(Self::migration_error)?;
+        truncate_display_identifiers(conn)?;
+        conn.pragma_update(None, "foreign_keys", false)?;
+        let rebuild = accounts_rebuild_sql("gdrive");
+        let migrations = Migrations::new(vec![
+            M::up(SCHEMA_V1),
+            M::up(SCHEMA_V2),
+            M::up(SCHEMA_V3),
+            M::up(&rebuild).foreign_key_check(),
+        ]);
+        let migrated = migrations.to_latest(conn).map_err(Self::migration_error);
+        conn.pragma_update(None, "foreign_keys", true)?;
+        migrated?;
         let user_version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if user_version != SCHEMA_VERSION {
             return Err(Error::schema_unsupported());
@@ -79,15 +90,15 @@ impl Database {
         } else if user_version > LOCAL_USER_VERSION {
             return Err(Error::schema_unsupported());
         } else {
+            if user_version < LOCAL_USER_VERSION {
+                migrate_local_accounts(conn)?;
+            }
             conn.execute_batch(
                 "CREATE TABLE IF NOT EXISTS recovery_ack (
                     vault_id BLOB PRIMARY KEY NOT NULL CHECK (length(vault_id) = 16),
                     acknowledged INTEGER NOT NULL CHECK (acknowledged IN (0, 1))
                 );",
             )?;
-            if user_version != LOCAL_USER_VERSION {
-                conn.pragma_update(None, "user_version", LOCAL_USER_VERSION)?;
-            }
         }
         match meta_text(conn, META_SCHEMA_VERSION)? {
             Some(value) if value == LOCAL_SCHEMA_LABEL => Ok(()),
@@ -135,4 +146,55 @@ impl Database {
         let parsed = value.parse::<u32>().map_err(|_| Error::meta_invalid())?;
         Ok(parsed)
     }
+}
+
+fn migrate_local_accounts(conn: &mut Connection) -> Result<(), Error> {
+    truncate_display_identifiers(conn)?;
+    conn.pragma_update(None, "foreign_keys", false)?;
+    let rebuild = accounts_rebuild_sql("local");
+    let migrated = (|| -> Result<(), Error> {
+        let tx = conn.transaction()?;
+        tx.execute_batch(&rebuild)?;
+        tx.pragma_update(None, "user_version", LOCAL_USER_VERSION)?;
+        tx.commit()?;
+        Ok(())
+    })();
+    conn.pragma_update(None, "foreign_keys", true)?;
+    migrated
+}
+
+fn truncate_display_identifiers(conn: &Connection) -> Result<(), Error> {
+    let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 0 || version >= SCHEMA_VERSION {
+        return Ok(());
+    }
+    let limit =
+        i64::try_from(types::DISPLAY_IDENTIFIER_MAX_BYTES).map_err(|_| Error::value_range())?;
+    let rows: Vec<(Vec<u8>, String)> = {
+        let mut statement = conn.prepare(
+            "SELECT account_id, display_identifier FROM accounts
+             WHERE length(CAST(display_identifier AS BLOB)) > ?1",
+        )?;
+        let rows = statement.query_map([limit], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for (account_id, text) in rows {
+        conn.execute(
+            "UPDATE accounts SET display_identifier = ?1 WHERE account_id = ?2",
+            rusqlite::params![truncate_to_byte_limit(&text), account_id],
+        )?;
+    }
+    Ok(())
+}
+
+fn truncate_to_byte_limit(text: &str) -> &str {
+    let limit = types::DISPLAY_IDENTIFIER_MAX_BYTES;
+    if text.len() <= limit {
+        return text;
+    }
+    let mut end = limit;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.get(..end).unwrap_or(text)
 }
