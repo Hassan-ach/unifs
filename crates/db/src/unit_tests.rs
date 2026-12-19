@@ -49,10 +49,10 @@ fn in_memory_database_contains_every_schema_object() {
 #[test]
 fn schema_version_is_mirrored_in_meta_and_user_version() {
     let database = Database::open_in_memory().unwrap();
-    assert_eq!(database.schema_version().unwrap(), 3);
+    assert_eq!(database.schema_version().unwrap(), 4);
     let user_version: i64 =
         database.connection().pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-    assert_eq!(user_version, 3);
+    assert_eq!(user_version, 4);
 }
 
 fn bootstrap_account() -> AccountRecord {
@@ -125,7 +125,7 @@ fn local_database_contains_every_schema_object() {
 fn a_local_database_reports_the_shared_schema_version() {
     let database = Database::open_in_memory_local().unwrap();
 
-    assert_eq!(database.schema_version().unwrap(), 3);
+    assert_eq!(database.schema_version().unwrap(), 4);
 }
 
 #[test]
@@ -235,10 +235,10 @@ fn foreign_keys_are_enabled() {
 fn file_database_open_is_idempotent() {
     let path = temp_path("idempotent");
     let first = Database::open(&path).unwrap();
-    assert_eq!(first.schema_version().unwrap(), 3);
+    assert_eq!(first.schema_version().unwrap(), 4);
     drop(first);
     let second = Database::open(&path).unwrap();
-    assert_eq!(second.schema_version().unwrap(), 3);
+    assert_eq!(second.schema_version().unwrap(), 4);
     drop(second);
     remove_database(&path);
 }
@@ -291,7 +291,7 @@ fn a_version_one_database_migrates_with_its_data() {
             .unwrap();
     }
     let database = Database::open(&path).unwrap();
-    assert_eq!(database.schema_version().unwrap(), 3);
+    assert_eq!(database.schema_version().unwrap(), 4);
     let name: String = database
         .connection()
         .query_row(
@@ -306,6 +306,151 @@ fn a_version_one_database_migrates_with_its_data() {
         .query_row("SELECT COUNT(*) FROM command_results", [], |row| row.get(0))
         .unwrap();
     assert_eq!(command_results, 0);
+    remove_database(&path);
+}
+
+#[test]
+fn a_version_three_database_migrates_accounts_to_the_byte_limit() {
+    let path = temp_path("migrate-v3-accounts");
+    let account = AccountRecord {
+        total_capacity_bytes: None,
+        used_capacity_bytes: None,
+        ..bootstrap_account()
+    };
+    let oversized = AccountRecord {
+        account_id: AccountId::parse_str("44444444-4444-4444-8444-444444444444").unwrap(),
+        display_identifier: "é".repeat(320),
+        ..account.clone()
+    };
+    let truncated = AccountRecord { display_identifier: "é".repeat(160), ..oversized.clone() };
+    let reservation = [9u8; 16];
+    {
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        connection.execute_batch(crate::schema::SCHEMA_V1).unwrap();
+        connection.execute_batch(crate::schema::SCHEMA_V2).unwrap();
+        connection.execute_batch(crate::schema::SCHEMA_V3).unwrap();
+        connection.pragma_update(None, "user_version", 3).unwrap();
+        connection
+            .execute("INSERT INTO meta (key, value) VALUES ('schema_version', '3')", [])
+            .unwrap();
+        for record in [&account, &oversized] {
+            connection
+                .execute(
+                    "INSERT INTO accounts (
+                        account_id, provider, display_identifier, status, role,
+                        total_capacity_bytes, used_capacity_bytes, provider_references
+                     ) VALUES (?1, 'gdrive', ?2, 'active', 'secondary', NULL, NULL, ?3)",
+                    rusqlite::params![
+                        record.account_id.wire_bytes().to_vec(),
+                        record.display_identifier,
+                        crate::codec::encode(&record.provider_references).unwrap(),
+                    ],
+                )
+                .unwrap();
+        }
+        connection
+            .execute(
+                "INSERT INTO reservations (transaction_id, account_id, reserved_bytes)
+                 VALUES (?1, ?2, 0)",
+                rusqlite::params![reservation.as_slice(), account.account_id.wire_bytes().to_vec()],
+            )
+            .unwrap();
+    }
+
+    let database = Database::open(&path).unwrap();
+    assert_eq!(database.schema_version().unwrap(), 4);
+    let accounts = database.accounts().unwrap();
+    assert_eq!(accounts.len(), 2);
+    assert!(accounts.contains(&account));
+    assert!(accounts.contains(&truncated));
+
+    let conn = database.connection();
+    let foreign_key_violations: i64 = conn
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(foreign_key_violations, 0);
+    conn.execute(
+        "DELETE FROM accounts WHERE account_id = ?1",
+        [account.account_id.wire_bytes().to_vec()],
+    )
+    .unwrap();
+    let remaining_reservations: i64 =
+        conn.query_row("SELECT COUNT(*) FROM reservations", [], |row| row.get(0)).unwrap();
+    assert_eq!(remaining_reservations, 0);
+    let account_triggers: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master \
+             WHERE type = 'trigger' AND name LIKE 'accounts_%'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(account_triggers, 2);
+    let insert = |id: [u8; 16], display: &str| {
+        conn.execute(
+            "INSERT INTO accounts (
+                account_id, provider, display_identifier, status, role,
+                total_capacity_bytes, used_capacity_bytes, provider_references
+             ) VALUES (?1, 'gdrive', ?2, 'active', 'secondary', NULL, NULL, ?3)",
+            rusqlite::params![
+                id.as_slice(),
+                display,
+                crate::codec::encode(&HashMap::<String, String>::new()).unwrap(),
+            ],
+        )
+    };
+    assert!(insert([7u8; 16], &"é".repeat(160)).is_ok());
+    assert!(insert([8u8; 16], &"é".repeat(161)).is_err());
+    drop(conn);
+    remove_database(&path);
+}
+
+#[test]
+fn a_version_three_local_database_migrates_accounts_to_the_byte_limit() {
+    let path = temp_path("migrate-v3-local-accounts");
+    let account =
+        AccountRecord { total_capacity_bytes: None, used_capacity_bytes: None, ..local_account() };
+    {
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        let old_schema = crate::schema::LOCAL_SCHEMA_V1
+            .replace("length(CAST(display_identifier AS BLOB))", "length(display_identifier)");
+        connection.execute_batch(&old_schema).unwrap();
+        connection.pragma_update(None, "user_version", 3).unwrap();
+        connection
+            .execute("INSERT INTO meta (key, value) VALUES ('schema_version', 'local-2')", [])
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO accounts (
+                    account_id, provider, display_identifier, status, role,
+                    total_capacity_bytes, used_capacity_bytes, provider_references
+                 ) VALUES (?1, 'local', ?2, 'active', 'secondary', NULL, NULL, ?3)",
+                rusqlite::params![
+                    account.account_id.wire_bytes().to_vec(),
+                    &account.display_identifier,
+                    crate::codec::encode(&account.provider_references).unwrap(),
+                ],
+            )
+            .unwrap();
+    }
+
+    let database = Database::open_local(&path).unwrap();
+    assert_eq!(database.schema_version().unwrap(), 4);
+    assert_eq!(database.accounts().unwrap(), vec![account]);
+    let insert = |display: &str| {
+        database.connection().execute(
+            "INSERT INTO accounts (
+                account_id, provider, display_identifier, status, role,
+                total_capacity_bytes, used_capacity_bytes, provider_references
+             ) VALUES (?1, 'local', ?2, 'active', 'secondary', NULL, NULL, ?3)",
+            rusqlite::params![
+                [5u8; 16].as_slice(),
+                display,
+                crate::codec::encode(&HashMap::<String, String>::new()).unwrap(),
+            ],
+        )
+    };
+    assert!(insert(&"é".repeat(161)).is_err());
     remove_database(&path);
 }
 
@@ -378,6 +523,6 @@ fn cloned_handles_share_one_connection_across_threads() {
     let database = Database::open_in_memory().unwrap();
     let clone = database.clone();
     let worker = std::thread::spawn(move || clone.schema_version().unwrap());
-    assert_eq!(worker.join().unwrap(), 3);
-    assert_eq!(database.schema_version().unwrap(), 3);
+    assert_eq!(worker.join().unwrap(), 4);
+    assert_eq!(database.schema_version().unwrap(), 4);
 }

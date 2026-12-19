@@ -11,7 +11,7 @@ use crate::time::ProviderTimestamp;
 use crate::{
     AccountRole, AccountStatus, EncryptionMode, EnvelopeRevision, KeyVersion, PartIndex,
     ProviderId, StorageConfig, Timestamp, ValidateShape, VaultId, VaultOp, VaultRevision,
-    THUMBNAIL_MAX_BYTES,
+    DISPLAY_IDENTIFIER_MAX_BYTES, THUMBNAIL_MAX_BYTES,
 };
 
 #[test]
@@ -342,6 +342,22 @@ fn account_patch_rejects_oversized_provider_refs() {
     assert!(patch.validate_shape().is_err());
     patch.provider_references = Some(Default::default());
     assert!(patch.validate_shape().is_ok());
+}
+
+#[test]
+fn account_display_identifier_is_limited_by_bytes() {
+    let accepted = "é".repeat(160);
+    let patch =
+        AccountRecordPatch { display_identifier: Some(accepted.clone()), ..Default::default() };
+    assert!(patch.validate_shape().is_ok());
+    assert_eq!(accepted.len(), DISPLAY_IDENTIFIER_MAX_BYTES);
+
+    let rejected = format!("{accepted}a");
+    let patch = AccountRecordPatch { display_identifier: Some(rejected), ..Default::default() };
+    assert_eq!(
+        patch.validate_shape().unwrap_err().error_code(),
+        "types.validate.account.display_identifier"
+    );
 }
 
 #[test]

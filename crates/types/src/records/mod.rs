@@ -1,5 +1,6 @@
 pub const THUMBNAIL_MAX_BYTES: usize = crate::serde_byte_vec::THUMBNAIL_DECODE_MAX;
 pub const NAME_MAX_SCALARS: usize = 255;
+pub const DISPLAY_IDENTIFIER_MAX_BYTES: usize = 320;
 
 mod account;
 mod node;

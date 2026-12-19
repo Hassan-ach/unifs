@@ -100,7 +100,7 @@ flowchart LR
 | `validate_object_name` | [fn.validate_object_name.html](../api/provider_api/fn.validate_object_name.html) | Builds an `ObjectName` or returns `provider.object_name.invalid`. |
 | `validate_mime_type` | [fn.validate_mime_type.html](../api/provider_api/fn.validate_mime_type.html) | Builds a `MimeType` or returns `provider.mime_type.invalid`. |
 | `validate_browser_url` | [fn.validate_browser_url.html](../api/provider_api/fn.validate_browser_url.html) | Accepts `https` or loopback `http` only. |
-| `validate_display_identifier` | [fn.validate_display_identifier.html](../api/provider_api/fn.validate_display_identifier.html) | Accepts 1 to 320 characters. |
+| `validate_display_identifier` | [fn.validate_display_identifier.html](../api/provider_api/fn.validate_display_identifier.html) | Accepts 1 to 320 bytes. |
 | `validate_capabilities` | [fn.validate_capabilities.html](../api/provider_api/fn.validate_capabilities.html) | Rejects a zero piece alignment. |
 | `validate_object_info` | [fn.validate_object_info.html](../api/provider_api/fn.validate_object_info.html) | Checks id, name, timestamps and checksum of one object. |
 | `validate_page_request` | [fn.validate_page_request.html](../api/provider_api/fn.validate_page_request.html) | Bounds page size and page token; drops an empty token. |
@@ -300,7 +300,7 @@ Limits are compile-time constants:
 | `OBJECT_NAME_MAX_LEN` | 255 bytes | `crates/provider-api/src/values.rs` |
 | `MIME_TYPE_MAX_LEN` | 255 bytes | `crates/provider-api/src/values.rs` |
 | `BROWSER_URL_MAX_LEN` | 4096 bytes | `crates/provider-api/src/values.rs` |
-| `DISPLAY_IDENTIFIER_MAX_CHARS` | 320 characters | `crates/provider-api/src/values.rs` |
+| `DISPLAY_IDENTIFIER_MAX_BYTES` | 320 bytes | `crates/types/src/records/mod.rs` (re-exported by `provider-api`) |
 | `PAGE_SIZE_MAX` | 1000 items | `crates/provider-api/src/values.rs` |
 | `PAGE_TOKEN_MAX_LEN` | 1024 bytes | `crates/provider-api/src/values.rs` |
 | `DOWNLOAD_CHUNK_MAX` | 16 777 216 bytes (16 MiB) | `crates/provider-api/src/values.rs` |
@@ -314,7 +314,7 @@ flowchart LR
     O["OBJECT_NAME_MAX_LEN 255"] --> ON["ObjectName"]
     M["MIME_TYPE_MAX_LEN 255"] --> MT["MimeType"]
     B["BROWSER_URL_MAX_LEN 4096"] --> BU["BrowserUrl"]
-    DI["DISPLAY_IDENTIFIER_MAX_CHARS 320"] --> DIN["DisplayIdentifier"]
+    DI["DISPLAY_IDENTIFIER_MAX_BYTES 320"] --> DIN["DisplayIdentifier"]
     P["PAGE_SIZE_MAX 1000 / PAGE_TOKEN_MAX_LEN 1024"] --> PR["PageRequest / ListPage"]
     C["DOWNLOAD_CHUNK_MAX 16 MiB"] --> RC["read_chunk"]
     S["CREDENTIALS_MAX_LEN 4096 / UPLOAD_TOKEN_MAX_LEN 8192"] --> CS["Credentials / UploadToken"]
@@ -345,7 +345,7 @@ The crate has 11 integration test files under `crates/provider-api/tests`. They 
 - `download_plan` returns `Empty` when `start >= object_size`, but checks `max_len == 0` first. A request with `start` past the end and `max_len == 0` is `provider.download.range_empty`, not an empty success.
 - `earliest_objects` compares only `created_at`. Two parsed timestamps compare by milliseconds; if either side is unparsed, both compare by their raw strings. The returned tie set is ordered by name, then id.
 - `validate_find_result` requires strictly increasing keys. Because the key ends in the object id and duplicate ids are rejected, equal keys cannot occur.
-- `DisplayIdentifier` counts characters, not bytes, so a 320-character non-ASCII identifier can be longer than 320 bytes. Every other length limit is a byte limit: names, MIME types, URLs, page tokens, credentials and upload tokens.
+- `DisplayIdentifier` counts bytes, like every other length limit: names, MIME types, URLs, page tokens, credentials and upload tokens. A 320-byte non-ASCII identifier has fewer than 320 characters.
 - `validate_browser_url` accepts the bare string `https://` and accepts loopback `http` only for `127.0.0.1` and `localhost` followed by end of string or one of `/ : ? #`.
 - `validate_mime_type` accepts any printable ASCII except space, requires exactly one `/`, and requires at least one byte on each side. `text/pl@in` is accepted.
 - `validate_object_info` accepts only an MD5 checksum with a 16-byte digest. Any other algorithm or length is `provider.checksum.invalid`, so a provider that gains a second checksum algorithm must change this crate first.
@@ -358,5 +358,5 @@ flowchart LR
     B["finish takes Box Self"] --> B1["retry means resume from the token"]
     C["confirmed_offset_accepted accepts total_size"] --> C1["an unaligned final total is fine there only"]
     D["download_plan checks max_len == 0 first"] --> D1["past end + zero length is range_empty, not Empty"]
-    E["DisplayIdentifier counts characters"] --> E1["320 non-ASCII chars can exceed 320 bytes"]
+    E["DisplayIdentifier counts bytes"] --> E1["320 non-ASCII bytes are fewer than 320 characters"]
 ```

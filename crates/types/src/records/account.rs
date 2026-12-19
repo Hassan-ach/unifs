@@ -3,6 +3,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use super::DISPLAY_IDENTIFIER_MAX_BYTES;
 use crate::enums::{AccountRole, AccountStatus, ProviderId};
 use crate::error::Error;
 use crate::id::AccountId;
@@ -71,7 +72,7 @@ fn validate_provider_references(map: &HashMap<String, String>) -> Result<(), Err
 }
 
 fn validate_display_identifier(s: &str) -> Result<(), Error> {
-    if s.is_empty() || s.len() > 320 {
+    if s.is_empty() || s.len() > DISPLAY_IDENTIFIER_MAX_BYTES {
         return Err(Error::validate("account", "display_identifier"));
     }
     require_nfc(s, "account", "display_identifier")

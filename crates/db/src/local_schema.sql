@@ -6,7 +6,7 @@ CREATE TABLE meta (
 CREATE TABLE accounts (
     account_id BLOB PRIMARY KEY NOT NULL CHECK (length(account_id) = 16),
     provider TEXT NOT NULL CHECK (provider = 'local'),
-    display_identifier TEXT NOT NULL CHECK (length(display_identifier) BETWEEN 1 AND 320),
+    display_identifier TEXT NOT NULL CHECK (length(CAST(display_identifier AS BLOB)) BETWEEN 1 AND 320),
     status TEXT NOT NULL CHECK (status IN ('active', 'disconnected')),
     role TEXT NOT NULL CHECK (role IN ('master', 'secondary', 'backup')),
     total_capacity_bytes INTEGER CHECK (total_capacity_bytes IS NULL OR total_capacity_bytes >= 0),
