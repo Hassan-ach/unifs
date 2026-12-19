@@ -50,6 +50,34 @@ async fn compaction_pass(state: &Arc<Mutex<CoreState>>) {
     }
 }
 
+pub(crate) async fn run_deletes(state: &Arc<Mutex<CoreState>>) {
+    let pending = {
+        let guard = state.lock().await;
+        crate::recovery::pending_deletes(&guard)
+    };
+    let pending = match pending {
+        Ok(pending) => pending,
+        Err(error) => {
+            tracing::warn!(code = %error.code(), kind = ?error.kind(), "delete retry preparation failed");
+            return;
+        }
+    };
+    for mut retry in pending {
+        let result = crate::recovery::run_delete(&mut retry).await;
+        let mut guard = state.lock().await;
+        match result {
+            Ok(outcome) => {
+                if let Err(error) = crate::recovery::finish_delete(&mut guard, outcome).await {
+                    tracing::warn!(code = %error.code(), kind = ?error.kind(), "delete retry could not finish");
+                }
+            }
+            Err(error) => {
+                tracing::debug!(code = %error.code(), kind = ?error.kind(), "delete retry failed");
+            }
+        }
+    }
+}
+
 pub(crate) async fn run_backup(state: &Arc<Mutex<CoreState>>) {
     loop {
         let backup_due = {

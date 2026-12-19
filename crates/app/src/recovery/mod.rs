@@ -12,6 +12,7 @@ mod relocation;
 mod upload;
 
 use delete::resume_delete;
+pub(crate) use delete::{finish as finish_delete, pending as pending_deletes, run as run_delete};
 use relocation::recover_relocation;
 pub(crate) use relocation::relocation_committed;
 use upload::{roll_forward_upload, rollback_upload, sweep_rolled_back_upload};
