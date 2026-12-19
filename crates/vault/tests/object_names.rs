@@ -5,8 +5,8 @@ mod fixtures;
 use proptest::prelude::*;
 
 use support::test_util::{FailingRng, FixedSeedRng};
-use support::Rng;
-use types::{EnvelopeRevision, LookupId, VaultRevision};
+use support::{AppConfig, Rng};
+use types::{EnvelopeRevision, KeyVersion, LookupId, VaultRevision};
 
 use vault::{
     ChangeRecordName, EnvelopeObjectName, SnapshotObjectName, VaultObjectKind, VaultObjectName,
@@ -111,6 +111,36 @@ fn recovery_copy_display_is_lowercase_hex() {
     let name = VaultObjectName::RecoveryCopy(LookupId::parse_hex(text).unwrap());
     assert_eq!(name.to_string(), text);
     assert_eq!(VaultObjectName::parse(text).unwrap(), name);
+}
+
+#[test]
+fn an_envelope_header_revision_must_match_its_object_name() {
+    let limits = crypto::Argon2Limits::from_config(&AppConfig::defaults());
+    let policy = crypto::Argon2Policy::new(19456, 2, 1);
+    let keys = crypto::EnvelopeKeys::new(
+        vec![crypto::VersionedKey::new(KeyVersion(1), crypto::SecretKey::from_bytes([0x11; 32]))],
+        vec![crypto::VersionedKey::new(KeyVersion(1), crypto::SecretKey::from_bytes([0x22; 32]))],
+    )
+    .unwrap();
+    let sealed = crypto::seal_envelope(
+        b"password",
+        EnvelopeRevision(4),
+        &keys,
+        &policy,
+        &limits,
+        &mut FixedSeedRng::new(21),
+    )
+    .unwrap();
+
+    let matching = EnvelopeObjectName::new(EnvelopeRevision(4));
+    assert!(matching.open(b"password", &sealed, &limits).is_ok());
+
+    let mismatched = EnvelopeObjectName::new(EnvelopeRevision(5));
+    assert_eq!(
+        mismatched.open(b"password", &sealed, &limits).unwrap_err(),
+        crypto::Error::EnvelopeShape
+    );
+    assert_eq!(mismatched.open(b"wrong", &sealed, &limits).unwrap_err(), crypto::Error::Aead);
 }
 
 proptest! {

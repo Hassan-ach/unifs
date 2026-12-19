@@ -12,6 +12,7 @@ mod commit;
 mod compaction;
 mod config_file;
 mod dispatch;
+mod envelope_guard;
 mod error;
 mod files;
 mod ids;

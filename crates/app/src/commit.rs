@@ -7,6 +7,7 @@ use sync::{prepare_change_record, rebase, resolve_revision_race, RevisionResolut
 use types::{ChangeRecordHeader, Timestamp, VaultOp, VaultRevision};
 use vault::{decode_change_record, encode_change_record, DecodeLimits, EncodeOptions};
 
+use crate::envelope_guard::record_envelope_revision;
 use crate::error::AppError;
 use crate::ids::derived_request;
 use crate::objects::VaultStore;
@@ -416,7 +417,7 @@ pub(crate) fn update_sync_state(
     sync.remote_revision = Some(revision);
     sync.last_poll = Some(now(state)?);
     if let Some(session) = &state.session {
-        sync.envelope_revision = Some(session.envelope_revision);
+        record_envelope_revision(&mut sync, session.envelope_revision);
     }
     state.db.set_sync_state(&sync)?;
     Ok(())

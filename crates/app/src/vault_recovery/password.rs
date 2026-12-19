@@ -1,4 +1,4 @@
-use crypto::{open_envelope, seal_envelope, Argon2Limits, Argon2Policy, EnvelopeKeys};
+use crypto::{seal_envelope, Argon2Limits, Argon2Policy, EnvelopeKeys};
 use protocol::CommandResult;
 use types::{EnvelopeRevision, RequestId, VaultRevision};
 use vault::EnvelopeObjectName;
@@ -66,7 +66,7 @@ pub(crate) async fn change_password_publish(
         let envelopes = start.store.envelopes().await?;
         let selected = sync::select_envelope(&envelopes).ok_or(AppError::VaultNotFound)?;
         let bytes = start.store.download(&selected.object).await?;
-        let opened = match open_envelope(&start.current, &bytes, &start.limits) {
+        let opened = match selected.name.open(&start.current, &bytes, &start.limits) {
             Ok(opened) => opened,
             Err(crypto::Error::Aead) => return Err(AppError::InvalidPassword),
             Err(error) => return Err(AppError::Crypto(error)),
