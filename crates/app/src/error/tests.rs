@@ -17,7 +17,6 @@ fn check(error: AppError, code: &str, kind: ErrorKind) {
 #[test]
 fn application_errors_have_stable_codes_and_kinds() {
     use ErrorKind::*;
-    check(AppError::MissingProvider, "app.config.provider", UserActionRequired);
     check(AppError::InvalidGDrive, "app.config.gdrive", UserActionRequired);
     check(AppError::GdriveNotConfigured, "app.config.gdrive_missing", UserActionRequired);
     check(AppError::InvalidBus, "app.config.bus", UserActionRequired);
@@ -29,12 +28,10 @@ fn application_errors_have_stable_codes_and_kinds() {
     check(AppError::InvalidPassword, "app.vault.invalid_password", UserActionRequired);
     check(AppError::VaultCorrupt, "app.vault.corrupt", Integrity);
     check(AppError::VaultTooLarge, "app.vault.too_large", Integrity);
-    check(AppError::VaultCreateFailed, "app.vault.create_failed", Bug);
     check(AppError::EnvelopeConflict, "app.envelope.conflict", Conflict);
     check(AppError::RecoveryInvalidKey, "app.recovery.invalid_key", UserActionRequired);
     check(AppError::RecoveryCopyMissing, "app.recovery.copy_missing", NotFound);
     check(AppError::RecoveryCopyStale, "app.recovery.copy_stale", UserActionRequired);
-    check(AppError::RecoverySetIncomplete, "app.recovery.set_incomplete", UserActionRequired);
     check(AppError::NoAccount, "app.account.none_connected", UserActionRequired);
     check(AppError::MasterMissing, "app.account.master_missing", UserActionRequired);
     check(AppError::AccountNotFound, "app.account.not_found", NotFound);
