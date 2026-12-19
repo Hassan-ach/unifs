@@ -8,6 +8,12 @@ use crate::error::AppError;
 use crate::objects::VaultStore;
 use crate::state::CoreState;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PrunePolicy {
+    Required,
+    BestEffort,
+}
+
 pub(super) fn recovery_name(name: &str) -> Option<LookupId> {
     match VaultObjectName::parse(name) {
         Ok(VaultObjectName::RecoveryCopy(lookup)) => Some(lookup),
@@ -38,19 +44,40 @@ pub(crate) async fn count_recovery(
 }
 
 pub(crate) async fn prune_stale_recovery(
-    db: &db::Database,
-    store: &VaultStore,
+    keep: &[String],
+    stores: &[(&VaultStore, PrunePolicy)],
 ) -> Result<(), AppError> {
-    let current = db.recovery_lookups()?;
-    if current.is_empty() {
-        return Ok(());
-    }
-    for object in store.list_recovery().await? {
-        if let Ok(text) = std::str::from_utf8(&object.name) {
-            if let Some(lookup) = recovery_name(text) {
-                if !current.iter().any(|entry| entry == &lookup.to_lower_hex()) {
-                    store.delete(&object).await?;
+    for (store, policy) in stores {
+        let objects = match store.list_recovery().await {
+            Ok(objects) => objects,
+            Err(error) if *policy == PrunePolicy::BestEffort => {
+                tracing::warn!(
+                    code = error.code(),
+                    "recovery copies could not be listed for pruning"
+                );
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        for object in objects {
+            let Ok(text) = std::str::from_utf8(&object.name) else {
+                continue;
+            };
+            let Some(lookup) = recovery_name(text) else {
+                continue;
+            };
+            if keep.iter().any(|entry| entry == &lookup.to_lower_hex()) {
+                continue;
+            }
+            match store.delete(&object).await {
+                Ok(()) => {}
+                Err(error) if *policy == PrunePolicy::BestEffort => {
+                    tracing::warn!(
+                        code = error.code(),
+                        "a stale recovery copy could not be deleted"
+                    );
                 }
+                Err(error) => return Err(error),
             }
         }
     }

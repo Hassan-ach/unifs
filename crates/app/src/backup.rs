@@ -1,10 +1,51 @@
-use types::AccountRole;
+use types::{AccountId, AccountRole};
 use vault::{plan_mirror, VaultObjectKind, VaultObjectName};
 
 use crate::commit::load_store;
 use crate::error::AppError;
 use crate::objects::VaultStore;
 use crate::state::CoreState;
+
+fn backup_account(state: &CoreState) -> Option<AccountId> {
+    state
+        .accounts
+        .iter()
+        .find(|(_, runtime)| runtime.record.role == AccountRole::Backup)
+        .map(|(id, _)| *id)
+}
+
+pub(crate) async fn store(state: &mut CoreState) -> Option<VaultStore> {
+    let account_id = backup_account(state)?;
+    let provider = match state.provider(account_id) {
+        Ok(provider) => provider,
+        Err(error) => {
+            tracing::warn!(code = error.code(), "the backup provider is unavailable");
+            return None;
+        }
+    };
+    let vault_location =
+        match state.ensure_location(account_id, provider_api::LocationKind::Vault).await {
+            Ok(location) => location,
+            Err(error) => {
+                tracing::warn!(code = error.code(), "the backup vault location is unavailable");
+                return None;
+            }
+        };
+    let recovery_location =
+        match state.ensure_location(account_id, provider_api::LocationKind::Recovery).await {
+            Ok(location) => location,
+            Err(error) => {
+                tracing::warn!(code = error.code(), "the backup recovery location is unavailable");
+                return None;
+            }
+        };
+    Some(VaultStore {
+        provider,
+        vault_location,
+        recovery_location,
+        max_object_bytes: crate::commit::object_limit(state),
+    })
+}
 
 async fn find(
     store: &VaultStore,
@@ -70,31 +111,12 @@ pub(crate) struct MirrorPlan {
 }
 
 pub(crate) async fn prepare(state: &mut CoreState) -> Result<Option<MirrorPlan>, AppError> {
-    let backup_id = state
-        .accounts
-        .iter()
-        .find(|(_, runtime)| runtime.record.role == AccountRole::Backup)
-        .map(|(id, _)| *id);
-    let Some(backup_id) = backup_id else {
-        state.backup_behind = false;
+    let has_backup = backup_account(state).is_some();
+    let Some(backup) = store(state).await else {
+        state.backup_behind = has_backup;
         return Ok(None);
     };
-    if state.accounts.get(&backup_id).and_then(|runtime| runtime.provider.as_ref()).is_none() {
-        state.backup_behind = true;
-        return Ok(None);
-    }
     let master = load_store(state).await?;
-    let provider = state.provider(backup_id)?;
-    let vault_location =
-        state.ensure_location(backup_id, provider_api::LocationKind::Vault).await?;
-    let recovery_location =
-        state.ensure_location(backup_id, provider_api::LocationKind::Recovery).await?;
-    let backup = VaultStore {
-        provider,
-        vault_location,
-        recovery_location,
-        max_object_bytes: crate::commit::object_limit(state),
-    };
     Ok(Some(MirrorPlan { master, backup }))
 }
 
