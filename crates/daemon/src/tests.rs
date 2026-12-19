@@ -34,6 +34,19 @@ fn args_defaults() {
     assert_eq!(args.socket, None);
     assert_eq!(args.data_dir, None);
     assert!(!args.ws_allow_remote);
+    assert!(args.ws_allow_origin.is_empty());
+}
+
+#[test]
+fn args_collects_repeated_ws_allow_origins() {
+    let args = Args::parse_from([
+        "unifsd",
+        "--ws-allow-origin",
+        "http://one.example",
+        "--ws-allow-origin",
+        "http://two.example",
+    ]);
+    assert_eq!(args.ws_allow_origin, ["http://one.example", "http://two.example"]);
 }
 
 #[test]
