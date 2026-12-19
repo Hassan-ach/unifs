@@ -29,7 +29,7 @@ pub use id::{
 };
 pub use records::{
     AccountRecord, AccountRecordPatch, MediaMetadata, NodeRecord, NodeRecordPatch, PartRecord,
-    PendingVaultOpSummary, SnapshotPayload, THUMBNAIL_MAX_BYTES,
+    PendingVaultOpSummary, SnapshotPayload, DISPLAY_IDENTIFIER_MAX_BYTES, THUMBNAIL_MAX_BYTES,
 };
 pub use scalar::{EnvelopeRevision, KeyVersion, PartIndex, VaultFormatVersion, VaultRevision};
 pub use text::{casefold, casefold_nfc, normalize_nfc};
