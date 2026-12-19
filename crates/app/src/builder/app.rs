@@ -56,11 +56,14 @@ impl UnifsApp {
 
     pub async fn rollback_recovery_replacement(&self) -> Result<(), AppError> {
         let mut state = self.state.lock().await;
-        let Some((request_id, _, lookups)) =
-            state.pending_key_journal(db::JournalKind::RecoverySetReplacement)?
+        let Some((request_id, journal_state, lookups, _)) =
+            state.pending_key_journal_full(db::JournalKind::RecoverySetReplacement)?
         else {
             return Err(AppError::OperationNotFound);
         };
+        if journal_state != "new_copies_uploaded" {
+            return Err(AppError::OperationInProgress);
+        }
         let store = crate::commit::load_store(&mut state).await?;
         for lookup in lookups {
             if let Some(object) = store.find_recovery(&lookup).await? {
