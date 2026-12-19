@@ -270,6 +270,15 @@ async fn finish_upload(
                         );
                     }
                 }
+                if let Err(cleanup) =
+                    commit_ops(state, vec![VaultOp::NodeDeleted { node_id }]).await
+                {
+                    tracing::warn!(
+                        node_id = %node_id,
+                        code = %cleanup.code(),
+                        "rollback cleanup failed"
+                    );
+                }
                 return Err(error);
             }
         }
