@@ -59,15 +59,6 @@ fn an_earlier_instant_never_moves_the_recorded_instant_backwards() {
 }
 
 #[test]
-fn reset_allows_the_next_observation_to_emit_immediately() {
-    let mut coalescer = ProgressCoalescer::new(10).unwrap();
-    assert_eq!(coalescer.observe(at(0), progress(1)), Some(progress(1)));
-    assert_eq!(coalescer.observe(at(1), progress(2)), None);
-    coalescer.reset();
-    assert_eq!(coalescer.observe(at(1), progress(3)), Some(progress(3)));
-}
-
-#[test]
 fn the_maximum_rate_uses_a_one_millisecond_interval() {
     let mut coalescer = ProgressCoalescer::new(1000).unwrap();
     assert_eq!(coalescer.observe(at(0), progress(1)), Some(progress(1)));

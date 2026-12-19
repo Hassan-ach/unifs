@@ -27,7 +27,6 @@ pub enum ErrorDetail {
     ParseProviderObjectIdInvalidUtf8,
     ValidateField,
     InternalInvalidEnum,
-    InternalEncoder,
 }
 
 #[derive(Debug, Clone, thiserror::Error)]

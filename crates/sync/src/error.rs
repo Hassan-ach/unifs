@@ -74,14 +74,6 @@ impl Error {
         Self::transient("sync.projection.rebuild")
     }
 
-    pub(crate) fn envelope_missing() -> Self {
-        Self::integrity("sync.envelope.missing")
-    }
-
-    pub(crate) fn envelope_overflow() -> Self {
-        Self::integrity("sync.envelope.overflow")
-    }
-
     pub(crate) fn is_name_too_long(&self) -> bool {
         self.code == "sync.rebase.name_too_long"
     }
