@@ -171,7 +171,7 @@ async fn a_missing_delete_is_delete_not_found() {
 }
 
 #[tokio::test]
-async fn a_forbidden_delete_is_not_reported_as_missing() {
+async fn a_forbidden_delete_is_reported_as_not_found() {
     let server = MockServer::start().await;
     mount_token(&server).await;
     Mock::given(method("DELETE"))
