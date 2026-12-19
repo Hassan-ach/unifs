@@ -43,9 +43,26 @@ const LOCAL_ROOT_NAME: &str = "local-provider";
 #[cfg(feature = "dev-local-provider")]
 const LOCAL_ALIGNMENT: u64 = 262_144;
 
+fn secure_data_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
 pub fn bootstrap_daemon(data_dir: &Path) -> Result<BootstrapResult, Box<dyn std::error::Error>> {
     std::fs::create_dir_all(data_dir).map_err(|error| {
         Box::new(std::io::Error::other(format!("create data dir {data_dir:?}: {error}")))
+            as Box<dyn std::error::Error>
+    })?;
+    secure_data_dir(data_dir).map_err(|error| {
+        Box::new(std::io::Error::other(format!("secure data dir {data_dir:?}: {error}")))
             as Box<dyn std::error::Error>
     })?;
 

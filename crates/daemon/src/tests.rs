@@ -28,6 +28,21 @@ async fn bootstrap_daemon_creates_database_file() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn bootstrap_daemon_restricts_data_directory_and_database_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = std::env::temp_dir().join(format!("unifs-perm-test-{}", uuid::Uuid::new_v4()));
+    let mut result = bootstrap_daemon(&tmp).expect("bootstrap daemon");
+    let dir_mode = std::fs::metadata(&tmp).expect("data dir").permissions().mode() & 0o777;
+    assert_eq!(dir_mode, 0o700);
+    let database = tmp.join("unifs.sqlite");
+    let db_mode = std::fs::metadata(&database).expect("database").permissions().mode() & 0o777;
+    assert_eq!(db_mode, 0o600);
+    result.app.shutdown();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 #[test]
 fn args_defaults() {
     let args = Args::parse_from(["unifsd"]);
