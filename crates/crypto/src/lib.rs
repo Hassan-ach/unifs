@@ -32,7 +32,7 @@ pub use journal::{
     PasswordChangeEffect, PasswordChangeEvent, PasswordChangeJournal, PasswordChangeState,
     RecoveryCrashDecision, RecoveryReplacementEffect, RecoveryReplacementEvent,
     RecoveryReplacementJournal, RecoveryReplacementState, RotationEffect, RotationEvent,
-    RotationJournal, RotationState,
+    RotationState,
 };
 pub use key_schedule::{
     derive_envelope_key, derive_file_key, derive_recovery_copy_key, derive_recovery_lookup,
