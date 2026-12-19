@@ -1,11 +1,11 @@
 use std::fmt;
 
+pub use types::DISPLAY_IDENTIFIER_MAX_BYTES;
 use types::{ProviderChecksumAlg, ProviderHash, ProviderTimestamp};
 
 pub const OBJECT_NAME_MAX_LEN: usize = 255;
 pub const MIME_TYPE_MAX_LEN: usize = 255;
 pub const BROWSER_URL_MAX_LEN: usize = 4096;
-pub const DISPLAY_IDENTIFIER_MAX_CHARS: usize = 320;
 pub const PAGE_SIZE_MAX: u64 = 1000;
 pub const PAGE_TOKEN_MAX_LEN: usize = 1024;
 pub const DOWNLOAD_CHUNK_MAX: u64 = 16_777_216;

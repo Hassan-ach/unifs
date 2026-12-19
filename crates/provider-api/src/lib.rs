@@ -27,6 +27,6 @@ pub use validate::{
 pub use values::{
     BrowserUrl, ByteRange, Capabilities, DisplayIdentifier, DownloadPlan, ListPage, MimeType,
     ObjectInfo, ObjectName, PageRequest, QuotaState, BROWSER_URL_MAX_LEN,
-    DISPLAY_IDENTIFIER_MAX_CHARS, DOWNLOAD_CHUNK_MAX, MIME_TYPE_MAX_LEN, OBJECT_NAME_MAX_LEN,
+    DISPLAY_IDENTIFIER_MAX_BYTES, DOWNLOAD_CHUNK_MAX, MIME_TYPE_MAX_LEN, OBJECT_NAME_MAX_LEN,
     PAGE_SIZE_MAX, PAGE_TOKEN_MAX_LEN,
 };
