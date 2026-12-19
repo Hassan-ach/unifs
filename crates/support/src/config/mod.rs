@@ -41,7 +41,7 @@ impl BoundedU32 {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "AppConfigWire")]
 pub struct AppConfig {
     argon2_memory_kib: u32,
