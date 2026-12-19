@@ -174,13 +174,13 @@ impl GDriveFactory {
         pick_display_identifier(user)
     }
 
-    fn build_provider(
+    fn build_auth(
         &self,
         refresh_token: Zeroizing<String>,
         initial_access: Option<AccessToken>,
         credential_update: Option<Arc<dyn provider_api::CredentialUpdate>>,
-    ) -> Box<dyn StorageProvider> {
-        let auth = Arc::new(Auth::new(AuthConfig {
+    ) -> Arc<Auth> {
+        Arc::new(Auth::new(AuthConfig {
             refresh_token,
             client_id: self.config.client_id.clone(),
             client_secret: self.config.client_secret.clone(),
@@ -190,9 +190,24 @@ impl GDriveFactory {
             clock: Arc::clone(&self.clock),
             initial_access,
             credential_update,
-        }));
+        }))
+    }
+
+    fn build_provider(
+        &self,
+        refresh_token: Zeroizing<String>,
+        initial_access: Option<AccessToken>,
+        credential_update: Option<Arc<dyn provider_api::CredentialUpdate>>,
+    ) -> Box<dyn StorageProvider> {
+        let auth = self.build_auth(refresh_token, initial_access, credential_update);
         let rate_limit = Arc::new(UploadRateLimiter::new(Arc::clone(&self.clock)));
         Box::new(GDriveProvider::new(auth, self.config.clone(), self.http.clone(), rate_limit))
+    }
+
+    async fn revoke_grant(&self, refresh_token: Zeroizing<String>) {
+        if let Err(error) = self.build_auth(refresh_token, None, None).revoke().await {
+            tracing::warn!(code = error.code(), "gdrive.authorize.revoke_after_cancel_failed");
+        }
     }
 }
 
@@ -208,10 +223,12 @@ impl ProviderFactory for GDriveFactory {
                 self.exchange_code(&consent.code, &consent.redirect_uri, &consent.verifier).await?;
             drop(consent);
             if host.cancel_flag().is_cancelled() {
+                self.revoke_grant(tokens.refresh_token).await;
                 return Err(Error::cancelled());
             }
             let display = self.display_identifier(tokens.access_token.as_str()).await?;
             if host.cancel_flag().is_cancelled() {
+                self.revoke_grant(tokens.refresh_token).await;
                 return Err(Error::cancelled());
             }
             let blob = CredentialBlob::encode_refresh_token(tokens.refresh_token.as_str())?;
