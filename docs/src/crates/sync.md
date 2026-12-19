@@ -181,7 +181,7 @@ flowchart LR
 
 ### Orphan scan and names
 
-`plan_orphan_scan` skips referenced objects, puts unreferenced objects older than `safety_window_ms` into `candidates`, and everything else into `deferred`. Objects with no parsed creation time or a future creation time are deferred. Both lists are sorted by `created_at`, name and provider object id. The function deletes nothing; it is a report.
+`plan_orphan_scan` skips referenced objects, puts unreferenced objects older than `safety_window_ms` into `candidates`, and everything else into `deferred`. Objects with no parsed creation time or a future creation time are deferred. An object whose provider object id cannot be parsed is kept and never reported, because a deletion decision must not rest on an id the scan cannot understand. Both lists are sorted by `created_at`, name and provider object id. The function deletes nothing; it is a report.
 
 `suffixed_name(name, ordinal)` inserts ` (ordinal)` before the last extension and rejects names longer than 255 Unicode scalars. `next_free_name(name, taken)` starts at ordinal 2 and returns the first candidate the predicate reports free.
 
@@ -326,7 +326,7 @@ The full gate still has to pass before a work unit is presented: `cargo fmt --al
 - A local move into a folder with a name collision produces two operations: the rename `NodeUpdated` first, then `NodeMoved`. The output length can exceed the input length.
 - Rotation markers in the local operation list always conflict (`RebaseConflictReason::Rotation`), and markers in the winner are ignored. Local work can be rebased across another device's rotation start.
 - `next_free_name` is called only when the desired name is taken. It still starts at ordinal 2, so callers that skip that check would rename a free file.
-- `plan_orphan_scan` treats an unparsable provider object id as unreferenced. If the creation time is missing or in the future, the object is deferred instead.
+- `plan_orphan_scan` keeps an object whose provider object id is unparsable: it is never a candidate. If the creation time is missing or in the future, the object is deferred instead.
 - An unparsable change-record name never aborts a poll; `app` filters the listing before calling `plan_poll`. Only `change_record_candidate` on such an object returns `sync.name.change`.
 - `upload_object` sends the whole slice as one piece regardless of size. It is used for vault objects, not for file parts.
 - `plan_poll` returns `Result<PollPlan, Error>` but has no failing path today. Callers still use `?`, and the signature leaves the caller side unchanged if a check is added later.

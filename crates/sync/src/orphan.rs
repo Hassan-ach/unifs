@@ -27,9 +27,9 @@ pub fn plan_orphan_scan(
     let mut deferred = Vec::new();
 
     for object in listed {
-        if is_referenced(object, referenced) {
+        let Reference::Unreferenced = reference(object, referenced) else {
             continue;
-        }
+        };
         match age_ms(&object.created_at, now) {
             Some(age) if age >= safety_window_ms => {
                 candidates.push(OrphanCandidate { object: object.clone(), age_ms: age });
@@ -44,10 +44,17 @@ pub fn plan_orphan_scan(
     OrphanPlan { candidates, deferred }
 }
 
-fn is_referenced(object: &ObjectInfo, referenced: &HashSet<ProviderObjectId>) -> bool {
+enum Reference {
+    Referenced,
+    Unreferenced,
+    Unparseable,
+}
+
+fn reference(object: &ObjectInfo, referenced: &HashSet<ProviderObjectId>) -> Reference {
     match ProviderObjectId::parse_bytes(&object.provider_object_id) {
-        Ok(id) => referenced.contains(&id),
-        Err(_) => false,
+        Ok(id) if referenced.contains(&id) => Reference::Referenced,
+        Ok(_) => Reference::Unreferenced,
+        Err(_) => Reference::Unparseable,
     }
 }
 
