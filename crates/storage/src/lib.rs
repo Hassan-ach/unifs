@@ -21,7 +21,7 @@ pub use download::{
 pub use error::Error;
 pub use event::{
     FlagReason, FlagSink, NoFlags, NoProgress, NoRetryControl, ProgressEvent, ProgressPhase,
-    ProgressSink, RetryControl,
+    ProgressSink, RetryControl, RetryFuture,
 };
 pub use ids::{octet_stream_mime, random_object_name, ObjectNames, OperationId};
 pub use journal::{

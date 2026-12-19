@@ -19,7 +19,7 @@ pub(super) async fn stat_with_retry(
             Ok(info) => return Ok(info),
             Err(error) => {
                 let wrapped = Error::Provider(error);
-                if plan_retry(&wrapped, attempt, policy, rng, retry)? {
+                if plan_retry(&wrapped, attempt, policy, rng, retry).await? {
                     attempt = attempt.saturating_add(1);
                     continue;
                 }
@@ -43,7 +43,7 @@ pub(super) async fn open_with_retry<'a>(
             Ok(body) => return Ok(body),
             Err(error) => {
                 let wrapped = Error::Provider(error);
-                if plan_retry(&wrapped, attempt, policy, rng, retry)? {
+                if plan_retry(&wrapped, attempt, policy, rng, retry).await? {
                     attempt = attempt.saturating_add(1);
                     continue;
                 }
@@ -68,7 +68,7 @@ pub(super) async fn next_chunk_with_retry(
             Ok(chunk) => return Ok(Some(chunk)),
             Err(error) => {
                 let wrapped = Error::Provider(error);
-                if plan_retry(&wrapped, attempt, policy, rng, retry)? {
+                if plan_retry(&wrapped, attempt, policy, rng, retry).await? {
                     attempt = attempt.saturating_add(1);
                     continue;
                 }

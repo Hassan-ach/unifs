@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::TestRng;
+use common::{block_on, TestRng};
 use storage::ProgressEvent;
 use storage::{
     octet_stream_mime, random_object_name, AppHash, ContainerTransform, CryptoTransform,
@@ -69,7 +69,7 @@ fn no_op_ports_do_nothing() {
     let flags = NoFlags;
     flags.flag(&file(), FlagReason::MetadataMismatch);
     let retry = NoRetryControl;
-    retry.before_retry(0).expect("no retry wait");
+    block_on(retry.before_retry(0)).expect("no retry wait");
 }
 
 #[test]

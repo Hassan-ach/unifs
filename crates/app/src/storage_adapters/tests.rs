@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use super::*;
 use storage::{DeleteJournal, OperationId};
 
@@ -59,13 +61,32 @@ fn captured_commit_keeps_the_storage_change() {
     assert!(commit.take().is_none());
 }
 
-#[test]
-fn cancel_retry_stops_after_a_cancel() {
+#[tokio::test(start_paused = true)]
+async fn cancel_retry_stops_after_a_cancel() {
     let flag = provider_api::CancelFlag::new();
     let retry = CancelRetry { cancel: flag.clone() };
-    assert!(retry.before_retry(1).is_ok());
+    let started = tokio::time::Instant::now();
+    retry.before_retry(1_000).await.expect("waits for the delay");
+    assert!(started.elapsed() >= Duration::from_millis(1_000));
     flag.set();
-    assert!(retry.before_retry(1).is_err());
+    assert!(retry.before_retry(1_000).await.is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_retry_cancels_during_the_wait() {
+    let flag = provider_api::CancelFlag::new();
+    let retry = CancelRetry { cancel: flag.clone() };
+    let started = tokio::time::Instant::now();
+    let wait = tokio::spawn(async move { retry.before_retry(10_000).await });
+    tokio::time::advance(Duration::from_millis(100)).await;
+    flag.set();
+    let result = wait.await.expect("join");
+    assert!(result.is_err());
+    assert!(started.elapsed() >= Duration::from_millis(100));
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "a cancel must interrupt the wait within one bounded slice"
+    );
 }
 
 #[test]

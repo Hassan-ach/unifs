@@ -83,7 +83,9 @@ pub async fn upload_stream(
                             &request.retry_policy,
                             ports.rng,
                             ports.retry,
-                        )? {
+                        )
+                        .await?
+                        {
                             attempt = attempt.saturating_add(1);
                             continue;
                         }
@@ -232,7 +234,7 @@ pub async fn resume_part(
             Ok(session) => break session,
             Err(error) => {
                 let wrapped = Error::Provider(error);
-                if plan_retry(&wrapped, attempt, policy, rng, retry)? {
+                if plan_retry(&wrapped, attempt, policy, rng, retry).await? {
                     attempt = attempt.saturating_add(1);
                     continue;
                 }
