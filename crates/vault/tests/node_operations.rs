@@ -90,8 +90,8 @@ fn node_updated_applies_every_patch_field() {
         mime_type: Some(Some("text/markdown".into())),
         size_bytes: Some(Some(99)),
         stored_size_bytes: Some(Some(120)),
-        encryption_mode: Some(types::EncryptionMode::Plain),
-        key_version: Some(types::KeyVersion(3)),
+        encryption_mode: Some(types::EncryptionMode::Encrypted),
+        key_version: Some(types::KeyVersion(2)),
         provider_hash: Some(None),
         app_hash: Some(None),
         status: Some(NodeStatus::Complete),
@@ -109,12 +109,88 @@ fn node_updated_applies_every_patch_field() {
     assert_eq!(node.mime_type.as_deref(), Some("text/markdown"));
     assert_eq!(node.size_bytes, Some(99));
     assert_eq!(node.stored_size_bytes, Some(120));
-    assert_eq!(node.encryption_mode, types::EncryptionMode::Plain);
-    assert_eq!(node.key_version, types::KeyVersion(3));
+    assert_eq!(node.encryption_mode, types::EncryptionMode::Encrypted);
+    assert_eq!(node.key_version, types::KeyVersion(2));
     assert_eq!(node.provider_hash, None);
     assert_eq!(node.app_hash, None);
     assert_eq!(node.media_metadata.as_ref().unwrap().width_pixels, Some(10));
     assert_eq!(node.inline_thumbnail.as_deref(), Some([9, 9].as_slice()));
+}
+
+#[test]
+fn changing_the_encryption_mode_is_rejected() {
+    let error = apply(
+        base_state(),
+        vec![VaultOp::NodeUpdated {
+            node_id: file_id(),
+            patch: NodeRecordPatch {
+                encryption_mode: Some(types::EncryptionMode::Plain),
+                ..Default::default()
+            },
+        }],
+    )
+    .unwrap_err();
+    assert_eq!(error.code(), "vault.replay.node_identity");
+    assert_eq!(error.stable_kind(), ErrorKind::Integrity);
+}
+
+#[test]
+fn changing_the_key_version_is_rejected() {
+    let error = apply(
+        base_state(),
+        vec![VaultOp::NodeUpdated {
+            node_id: file_id(),
+            patch: NodeRecordPatch {
+                key_version: Some(types::KeyVersion(3)),
+                ..Default::default()
+            },
+        }],
+    )
+    .unwrap_err();
+    assert_eq!(error.code(), "vault.replay.node_identity");
+    assert_eq!(error.stable_kind(), ErrorKind::Integrity);
+}
+
+#[test]
+fn identical_identity_values_are_accepted() {
+    let state = apply(
+        base_state(),
+        vec![VaultOp::NodeUpdated {
+            node_id: file_id(),
+            patch: NodeRecordPatch {
+                encryption_mode: Some(types::EncryptionMode::Encrypted),
+                key_version: Some(types::KeyVersion(2)),
+                ..Default::default()
+            },
+        }],
+    )
+    .unwrap();
+    let node = state.nodes().get(&file_id()).unwrap();
+    assert_eq!(node.encryption_mode, types::EncryptionMode::Encrypted);
+    assert_eq!(node.key_version, types::KeyVersion(2));
+}
+
+#[test]
+fn a_patch_with_unchanged_identity_still_applies_other_fields() {
+    let state = apply(
+        base_state(),
+        vec![VaultOp::NodeUpdated {
+            node_id: file_id(),
+            patch: NodeRecordPatch {
+                name: Some("kept-identity.bin".into()),
+                status: Some(NodeStatus::Complete),
+                encryption_mode: Some(types::EncryptionMode::Encrypted),
+                key_version: Some(types::KeyVersion(2)),
+                ..Default::default()
+            },
+        }],
+    )
+    .unwrap();
+    let node = state.nodes().get(&file_id()).unwrap();
+    assert_eq!(node.name, "kept-identity.bin");
+    assert_eq!(node.status, NodeStatus::Complete);
+    assert_eq!(node.encryption_mode, types::EncryptionMode::Encrypted);
+    assert_eq!(node.key_version, types::KeyVersion(2));
 }
 
 #[test]

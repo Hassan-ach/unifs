@@ -104,6 +104,11 @@ impl VaultState {
             }
             VaultOp::NodeUpdated { node_id, patch } => {
                 let node = self.nodes.get_mut(node_id).ok_or_else(Error::node_missing)?;
+                if patch.encryption_mode.is_some_and(|mode| mode != node.encryption_mode)
+                    || patch.key_version.is_some_and(|version| version != node.key_version)
+                {
+                    return Err(Error::node_identity());
+                }
                 if let Some(name) = &patch.name {
                     node.name = name.clone();
                 }
@@ -118,12 +123,6 @@ impl VaultState {
                 }
                 if let Some(stored_size_bytes) = patch.stored_size_bytes {
                     node.stored_size_bytes = stored_size_bytes;
-                }
-                if let Some(encryption_mode) = patch.encryption_mode {
-                    node.encryption_mode = encryption_mode;
-                }
-                if let Some(key_version) = patch.key_version {
-                    node.key_version = key_version;
                 }
                 if let Some(provider_hash) = &patch.provider_hash {
                     node.provider_hash = provider_hash.clone();
