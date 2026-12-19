@@ -44,7 +44,7 @@ cargo run -p daemon
 
 This starts `unifsd`, which reads `config.toml` for the OS and owns the core. Without Google Drive credentials the daemon still starts, but connecting an account fails with `app.config.gdrive_missing` (Google Drive is not configured).
 
-`unifsd` accepts `--socket` (`UNIFS_SOCKET`), `--data-dir` (`UNIFS_DATA_DIR`) and `--ws-listen` (`UNIFS_WS_LISTEN`) to override the Unix socket path, the data directory and an optional TCP listen address (`crates/daemon/src/main.rs`).
+`unifsd` accepts `--socket` (`UNIFS_SOCKET`), `--data-dir` (`UNIFS_DATA_DIR`) and `--ws-listen` (`UNIFS_WS_LISTEN`) to override the Unix socket path, the data directory and an optional TCP listen address (`crates/daemon/src/main.rs`). The TCP listener refuses non-loopback addresses unless `--ws-allow-remote` is passed, and rejects browser WebSocket handshakes whose `Origin` is not listed with the repeatable `--ws-allow-origin`.
 
 ### Run the command-line interface
 

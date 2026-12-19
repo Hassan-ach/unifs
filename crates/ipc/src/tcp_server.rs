@@ -5,7 +5,11 @@ use std::sync::Arc;
 use protocol::CoreHandle;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
-use tokio_tungstenite::accept_async_with_config;
+use tokio_tungstenite::accept_hdr_async_with_config;
+use tokio_tungstenite::tungstenite::handshake::server::{
+    Callback, ErrorResponse, Request, Response,
+};
+use tokio_tungstenite::tungstenite::http::StatusCode;
 
 use crate::connection::{serve_connection, websocket_config, ConnectionGuard};
 use crate::error::IpcdError;
@@ -15,6 +19,7 @@ pub struct TcpServer {
     listener: TcpListener,
     addr: SocketAddr,
     max_connections: usize,
+    allowed_origins: Arc<[String]>,
     active_connections: Arc<Mutex<HashSet<uuid::Uuid>>>,
 }
 
@@ -23,6 +28,7 @@ impl TcpServer {
         handle: CoreHandle,
         addr: SocketAddr,
         max_connections: usize,
+        allowed_origins: Vec<String>,
     ) -> Result<Self, IpcdError> {
         let listener = TcpListener::bind(addr).await?;
         Ok(Self {
@@ -30,6 +36,7 @@ impl TcpServer {
             listener,
             addr,
             max_connections,
+            allowed_origins: allowed_origins.into(),
             active_connections: Arc::new(Mutex::new(HashSet::new())),
         })
     }
@@ -43,11 +50,13 @@ impl TcpServer {
 
         let active_connections = self.active_connections;
         let handle = self.handle;
+        let allowed_origins = self.allowed_origins;
 
         loop {
             let (stream, peer) = self.listener.accept().await?;
             let handle = handle.clone();
             let active_connections = Arc::clone(&active_connections);
+            let allowed_origins = Arc::clone(&allowed_origins);
             let max_connections = self.max_connections;
 
             tracing::debug!(peer = %peer, "new tcp connection accepted");
@@ -65,7 +74,13 @@ impl TcpServer {
                 let _guard = ConnectionGuard { active_connections, connection_id };
 
                 let result: Result<(), IpcdError> = async {
-                    let ws = accept_async_with_config(stream, Some(websocket_config())).await?;
+                    let origin_check = OriginCheck { allowed_origins };
+                    let ws = accept_hdr_async_with_config(
+                        stream,
+                        origin_check,
+                        Some(websocket_config()),
+                    )
+                    .await?;
                     serve_connection(ws, handle).await
                 }
                 .await;
@@ -77,4 +92,30 @@ impl TcpServer {
             });
         }
     }
+}
+
+struct OriginCheck {
+    allowed_origins: Arc<[String]>,
+}
+
+impl Callback for OriginCheck {
+    fn on_request(self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+        let Some(origin) = request.headers().get("origin") else {
+            return Ok(response);
+        };
+        let allowed = origin
+            .to_str()
+            .is_ok_and(|origin| self.allowed_origins.iter().any(|allowed| allowed == origin));
+        if allowed {
+            Ok(response)
+        } else {
+            Err(forbidden_response())
+        }
+    }
+}
+
+fn forbidden_response() -> ErrorResponse {
+    let mut response = ErrorResponse::new(None);
+    *response.status_mut() = StatusCode::FORBIDDEN;
+    response
 }
