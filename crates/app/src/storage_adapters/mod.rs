@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use provider_api::StorageProvider;
 use storage::{
     AccountCapacity, AccountSpace, CommitSink, CommittedPart, PartRecord, RetryControl,
-    StorageChange,
+    RetryFuture, StorageChange,
 };
 use types::{AccountId, AccountStatus, FileId, PartIndex};
 
@@ -42,16 +42,28 @@ impl CommitSink for CapturedCommit {
     }
 }
 
+const CANCEL_CHECK_SLICE_MS: u64 = 25;
+
 pub(crate) struct CancelRetry {
     pub cancel: provider_api::CancelFlag,
 }
 
 impl RetryControl for CancelRetry {
-    fn before_retry(&self, _delay_ms: u64) -> Result<(), storage::Error> {
-        if self.cancel.is_cancelled() {
-            return Err(storage::Error::Provider(provider_api::Error::cancelled()));
-        }
-        Ok(())
+    fn before_retry(&self, delay_ms: u64) -> RetryFuture<'_> {
+        Box::pin(async move {
+            let mut remaining = delay_ms;
+            loop {
+                if self.cancel.is_cancelled() {
+                    return Err(storage::Error::Provider(provider_api::Error::cancelled()));
+                }
+                if remaining == 0 {
+                    return Ok(());
+                }
+                let slice = remaining.min(CANCEL_CHECK_SLICE_MS);
+                crate::sleep::sleep_ms(slice).await;
+                remaining -= slice;
+            }
+        })
     }
 }
 

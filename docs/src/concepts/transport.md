@@ -83,8 +83,8 @@ flowchart TD
     A["error kind, attempt, retry-after"] --> B{"attempt below max_retries?"}
     B -- no --> F["Fail, or UserActionRequired"]
     B -- yes --> C{"kind"}
-    C -- "Transient or RateLimited" --> R["Retry with a jittered delay"]
-    C -- "QuotaExceeded with retry-after" --> W["Wait the provider delay"]
+    C -- "Transient, or RateLimited without retry-after" --> R["Retry with a jittered delay"]
+    C -- "RateLimited or QuotaExceeded with retry-after" --> W["Wait the provider delay"]
     C -- "QuotaExceeded without" --> F
     C -- "AuthExpired or UserActionRequired" --> U["UserActionRequired"]
     C -- "NotFound, Integrity, Conflict, Bug" --> F
@@ -93,7 +93,7 @@ flowchart TD
 | Error kind | Below `max_retries` | At the limit or above |
 | --- | --- | --- |
 | `Transient` | `Retry` with a jittered delay | `Fail` |
-| `RateLimited` | `Retry` with a jittered delay | `Fail` |
+| `RateLimited` | `Wait` with the provider retry-after, or `Retry` with a jittered delay when absent | `Fail` |
 | `QuotaExceeded` with a retry-after | `Wait` with the provider value | `Fail` |
 | `QuotaExceeded` without a retry-after | `Fail` | `Fail` |
 | `AuthExpired`, `UserActionRequired` | `UserActionRequired` | `UserActionRequired` |
@@ -103,7 +103,7 @@ A `Retry` delay is uniform in `0..=min(backoff_base * 2^attempt, backoff_cap)`. 
 
 ### Who waits
 
-`storage` never sleeps. `plan_retry` passes the delay to [`RetryControl::before_retry`](../api/storage/trait.RetryControl.html). The production implementation, `CancelRetry`, checks the cancel flag and ignores the delay (`crates/app/src/storage_adapters/mod.rs:50`). A retry in the current binary therefore follows immediately, including a `Wait` produced by a quota error.
+`storage` never sleeps. `plan_retry` passes the delay to [`RetryControl::before_retry`](../api/storage/trait.RetryControl.html). The production implementation, `CancelRetry`, waits through the app sleep port in short, cancel-aware slices (`crates/app/src/storage_adapters/mod.rs`). It checks the cancel flag between slices and returns a cancelled error instead of waiting the rest of the delay, so backoff and provider `Wait` values pace retries.
 
 ### Google Drive error mapping
 
@@ -130,7 +130,7 @@ The upload rate limiter escalates repeated throttling. Three consecutive rate-li
 
 `map_quota` reads Drive's `storageQuota` object: `usage` is the used byte count, `limit` present and numeric means `Finite`, a null or missing `limit` means `Unlimited` when `usage` parses, and an unparseable `limit` means `Unknown`. `app` converts that into placement capacity: `Finite` gives `total - used`, `Unlimited` gives `u64::MAX`, `Unknown` gives zero.
 
-Only `QuotaExceeded` consumes a retry-after value; `RateLimited` ignores it. This matters because a `429` with `Retry-After: 60` is retried with the jittered backoff, not after 60 seconds, and Drive's `storageQuotaExceeded` carries no retry-after at all, so it fails immediately.
+Both `QuotaExceeded` and `RateLimited` consume a retry-after value when the provider sends one. This matters because a `429` with `Retry-After: 60` waits 60 seconds, and Drive's `storageQuotaExceeded` carries no retry-after at all, so it fails immediately.
 
 ### Download path
 
@@ -164,7 +164,7 @@ Only `QuotaExceeded` consumes a retry-after value; `RateLimited` ignores it. Thi
 - A piece that does not end at the part end must be a multiple of the provider alignment.
 - The effective piece size is never zero and never below the alignment.
 - Retries stop at `transport.max_retries` per call. The piece counter resets only after a confirmed piece.
-- Only `QuotaExceeded` turns a provider retry-after into a `Wait`.
+- `QuotaExceeded` and `RateLimited` turn a provider retry-after into a `Wait`.
 - The download chunk size is always between 1 and 16 MiB.
 - The transport reads no configuration file and opens no socket itself. Providers, clock, randomness, journal and retry control arrive as ports.
 
@@ -182,8 +182,8 @@ flowchart TD
 
 ## Limitations and trade-offs
 
-- **The computed delay is not used by the app.** `CancelRetry` ignores the delay argument, so retries are immediate. The backoff policy exists and is tested, but it currently protects nothing in the real binary.
-- **`RateLimited` ignores `Retry-After`.** `retry_decision` reads the value only for `QuotaExceeded` (`crates/support/src/retry.rs:64`). Drive's rate-limit header is parsed, attached to the error, and then unused.
+- **Cancellation is noticed between sleep slices.** `CancelRetry` waits through the sleep port in bounded slices, so a cancel takes effect within one slice rather than immediately, and the computed backoff now paces retries in the real binary.
+- **`RateLimited` waits only when `Retry-After` is advertised.** `retry_decision` uses the value for both `RateLimited` and `QuotaExceeded` (`crates/support/src/retry.rs`); without a header, a rate limit retries with the jittered exponential delay.
 - **Only the numeric form of `Retry-After` is parsed.** An RFC 7231 HTTP-date is dropped (`crates/provider-gdrive/src/error_map.rs:46`; tracked as `KNOWN-05` in `issues/code-quality.md`). The same mapping passes no retry-after for `storageQuotaExceeded` (`crates/provider-gdrive/src/error_map.rs:83`).
 - **Transfers are sequential.** Parts run in plan order and pieces run one at a time; `transport.concurrency_per_account` is parsed and validated but no scheduler reads it. A slow round trip therefore limits throughput.
 - **Every download part is stat'ed, even for a small range.** The metadata pass covers all parts before the window path runs.
@@ -195,6 +195,6 @@ flowchart TD
     A["transport"] --> B["wrapped calls<br/>upload, download, stat, delete"]
     A --> C["not wrapped<br/>finish, confirmed_offset"]
     A --> D["not applied<br/>vault and recovery objects"]
-    A --> E["delay ignored<br/>CancelRetry"]
+    A --> E["cancel within one slice<br/>CancelRetry"]
     A --> F["no concurrency<br/>sequential pieces"]
 ```

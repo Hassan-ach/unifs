@@ -247,7 +247,7 @@ fn build_state(
     (Arc::new(Mutex::new(state)), receiver)
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(start_paused = true)]
 async fn sync_tick_failure_emits_offline_state() {
     let root = std::env::temp_dir().join(format!("unifs-sync-offline-{}", Uuid::new_v4()));
     let calls = Arc::new(AtomicUsize::new(0));
@@ -259,21 +259,23 @@ async fn sync_tick_failure_emits_offline_state() {
     });
     let (state, mut receiver) = build_state(&root, provider);
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let started = tokio::time::Instant::now();
     let task = tokio::spawn(run(state, Handle::current(), shutdown_rx));
 
-    let offline = tokio::time::timeout(Duration::from_secs(2), async {
-        loop {
-            if let Ok(protocol::GlobalEvent::SyncStateChanged(change)) = receiver.recv().await {
-                if change.state == protocol::SyncState::Offline {
-                    break change;
-                }
+    let mut offline_ticks = 0;
+    while offline_ticks < 2 {
+        if let Ok(protocol::GlobalEvent::SyncStateChanged(change)) = receiver.recv().await {
+            if change.state == protocol::SyncState::Offline {
+                offline_ticks += 1;
             }
         }
-    })
-    .await
-    .expect("expected SyncState::Offline event on poll failure");
+    }
 
-    assert_eq!(offline.state, protocol::SyncState::Offline);
+    assert!(
+        started.elapsed() >= Duration::from_millis(100),
+        "poll waits must be driven by the injected sleep port and pausable time"
+    );
+
     let _ = shutdown_tx.send(true);
     let _ = task.await;
     std::fs::remove_dir_all(&root).ok();

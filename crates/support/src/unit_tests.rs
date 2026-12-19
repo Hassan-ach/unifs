@@ -25,6 +25,19 @@ fn integrity_never_retries() {
 }
 
 #[test]
+fn rate_limited_waits_for_the_advertised_retry_after() {
+    let policy = RetryPolicy::from(&AppConfig::defaults());
+    assert_eq!(
+        retry_decision(ErrorKind::RateLimited, 0, Some(1_500), &policy),
+        crate::retry::RetryAction::Wait { delay_ms: 1_500 }
+    );
+    assert!(matches!(
+        retry_decision(ErrorKind::RateLimited, 0, None, &policy),
+        crate::retry::RetryAction::Retry { .. }
+    ));
+}
+
+#[test]
 fn config_error_stable_kind_user_action() {
     let err = Error::invalid_type("argon2.memory_kib");
     assert_eq!(err.stable_kind(), ErrorKind::UserActionRequired);

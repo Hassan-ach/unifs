@@ -6,6 +6,9 @@ RateLimited 0 - Retry
 RateLimited 4 - Retry
 RateLimited 5 - Fail
 RateLimited 6 - Fail
+RateLimited 0 1500 Wait
+RateLimited 4 1500 Wait
+RateLimited 5 1500 Fail
 AuthExpired 0 - UserActionRequired
 AuthExpired 5 - UserActionRequired
 UserActionRequired 0 - UserActionRequired

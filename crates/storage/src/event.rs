@@ -1,3 +1,6 @@
+use std::future::Future;
+use std::pin::Pin;
+
 use types::FileId;
 
 use crate::ids::OperationId;
@@ -54,14 +57,17 @@ impl FlagSink for NoFlags {
     fn flag(&self, _file_id: &FileId, _reason: FlagReason) {}
 }
 
+pub type RetryFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<(), crate::error::Error>> + Send + 'a>>;
+
 pub trait RetryControl {
-    fn before_retry(&self, delay_ms: u64) -> Result<(), crate::error::Error>;
+    fn before_retry(&self, delay_ms: u64) -> RetryFuture<'_>;
 }
 
 pub struct NoRetryControl;
 
 impl RetryControl for NoRetryControl {
-    fn before_retry(&self, _delay_ms: u64) -> Result<(), crate::error::Error> {
-        Ok(())
+    fn before_retry(&self, _delay_ms: u64) -> RetryFuture<'_> {
+        Box::pin(async { Ok(()) })
     }
 }

@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{RecordingRetry, TestRng};
+use common::{block_on, RecordingRetry, TestRng};
 use storage::{decide_retry, plan_retry, Error, RetryAction, RetryPolicy};
 use support::AppConfig;
 
@@ -19,7 +19,7 @@ fn transient_and_rate_limited_retry_below_the_maximum_and_fail_at_it() {
     let policy = policy();
     let mut rng = TestRng::new(1);
     let transient = provider(provider_api::Error::transient());
-    let rate = provider(provider_api::Error::rate_limited(Some(9)));
+    let rate = provider(provider_api::Error::rate_limited(None));
     for attempt in 0..policy.max_retries() {
         assert!(matches!(
             decide_retry(&transient, attempt, &policy, &mut rng).expect("decision"),
@@ -38,6 +38,20 @@ fn transient_and_rate_limited_retry_below_the_maximum_and_fail_at_it() {
         decide_retry(&rate, policy.max_retries(), &policy, &mut rng).expect("decision"),
         RetryAction::Fail
     );
+}
+
+#[test]
+fn rate_limited_uses_the_advertised_retry_after() {
+    let policy = policy();
+    let mut rng = TestRng::new(6);
+    let rate = provider(provider_api::Error::rate_limited(Some(9)));
+    assert_eq!(
+        decide_retry(&rate, 0, &policy, &mut rng).expect("decision"),
+        RetryAction::Wait { delay_ms: 9 }
+    );
+    let control = RecordingRetry::new();
+    assert!(block_on(plan_retry(&rate, 0, &policy, &mut rng, &control)).expect("plan"));
+    assert_eq!(control.delays(), vec![9]);
 }
 
 #[test]
@@ -98,12 +112,14 @@ fn retry_control_receives_the_chosen_delay_and_failures_do_not_call_it() {
     let mut rng = TestRng::new(4);
     let control = RecordingRetry::new();
     let transient = provider(provider_api::Error::transient());
-    assert!(plan_retry(&transient, 0, &policy, &mut rng, &control).expect("plan"));
+    assert!(block_on(plan_retry(&transient, 0, &policy, &mut rng, &control)).expect("plan"));
     assert_eq!(control.delays().len(), 1);
     assert!(control.delays()[0] <= policy.backoff_base());
 
     let before = control.delays().len();
-    assert!(!plan_retry(&Error::InvalidLayout, 0, &policy, &mut rng, &control).expect("plan"));
+    assert!(
+        !block_on(plan_retry(&Error::InvalidLayout, 0, &policy, &mut rng, &control)).expect("plan")
+    );
     assert_eq!(control.delays().len(), before);
 }
 
@@ -113,8 +129,7 @@ fn exhausted_retries_do_not_call_the_control() {
     let mut rng = TestRng::new(5);
     let control = RecordingRetry::new();
     let transient = provider(provider_api::Error::transient());
-    assert!(
-        !plan_retry(&transient, policy.max_retries(), &policy, &mut rng, &control).expect("plan")
-    );
+    assert!(!block_on(plan_retry(&transient, policy.max_retries(), &policy, &mut rng, &control))
+        .expect("plan"));
     assert!(control.delays().is_empty());
 }
