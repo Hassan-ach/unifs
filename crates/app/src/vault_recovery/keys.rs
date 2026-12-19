@@ -10,7 +10,7 @@ use crate::error::AppError;
 use crate::state::CoreState;
 use crate::vault_common::{argon2_limits, emit_recovery};
 
-use super::copies::count_recovery;
+use super::copies::{count_recovery, prune_stale_recovery, PrunePolicy};
 
 pub(crate) async fn regenerate_recovery(
     state: &mut CoreState,
@@ -76,7 +76,7 @@ pub(crate) async fn confirm_recovery_keys(
     _request_id: RequestId,
 ) -> Result<CommandResult, AppError> {
     state.session_state()?;
-    let Some((journal_request, journal_state, new_lookups, previous_lookups)) =
+    let Some((journal_request, journal_state, new_lookups, _)) =
         state.pending_key_journal_full(db::JournalKind::RecoverySetReplacement)?
     else {
         return Err(AppError::OperationNotFound);
@@ -90,11 +90,12 @@ pub(crate) async fn confirm_recovery_keys(
             return Err(AppError::RecoveryCopyMissing);
         }
     }
-    for lookup in &previous_lookups {
-        if let Some(object) = store.find_recovery(lookup).await? {
-            store.delete(&object).await?;
-        }
+    let backup = crate::backup::store(state).await;
+    let mut stores = vec![(&store, PrunePolicy::Required)];
+    if let Some(backup) = &backup {
+        stores.push((backup, PrunePolicy::BestEffort));
     }
+    prune_stale_recovery(&new_lookups, &stores).await?;
     state.db.set_recovery_lookups(&new_lookups)?;
     state.persist_key_journal(
         journal_request,

@@ -19,7 +19,7 @@ use crate::objects::VaultStore;
 use crate::ports::AppRng;
 use crate::state::{CoreState, KeyJournal};
 use crate::vault_common::{argon2_limits, argon2_policy, emit_recovery, emit_sync};
-use crate::vault_recovery::prune_stale_recovery;
+use crate::vault_recovery::{prune_stale_recovery, PrunePolicy};
 
 use super::snapshot::{converge_rotation_snapshot, RotationWorking};
 
@@ -369,9 +369,7 @@ pub(crate) async fn rotation_run(
         )?;
     }
 
-    if start.step <= 6 {
-        prune_stale_recovery(&start.journal_db(), &start.store).await?;
-    } else {
+    if start.step > 6 {
         for lookup in &start.resume_lookups {
             if let Some(object) = start.store.find_recovery(lookup).await? {
                 start.store.delete(&object).await?;
@@ -407,12 +405,6 @@ pub(crate) async fn rotation_run(
         recovery_set: RecoveryKeySet::new(recovery_secrets),
         lookup_texts,
     })
-}
-
-impl RotationStart {
-    fn journal_db(&self) -> db::Database {
-        self.journal.database()
-    }
 }
 
 pub(crate) async fn rotation_finish(
@@ -461,6 +453,12 @@ pub(crate) async fn rotation_finish(
         )?;
     }
     state.db.set_recovery_lookups(&run.lookup_texts)?;
+    let backup = crate::backup::store(state).await;
+    let mut stores = vec![(&start.store, PrunePolicy::Required)];
+    if let Some(backup) = &backup {
+        stores.push((backup, PrunePolicy::BestEffort));
+    }
+    prune_stale_recovery(&run.lookup_texts, &stores).await?;
     state.persist_key_journal(
         start.request_id,
         db::JournalKind::VaultKeyRotation,

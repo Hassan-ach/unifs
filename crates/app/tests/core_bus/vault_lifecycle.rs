@@ -392,3 +392,196 @@ async fn rotation_persists_started_journal_before_committing_rotation_started() 
     let entries = database.journal_entries(Some(db::JournalKind::VaultKeyRotation)).unwrap();
     assert!(!entries.is_empty(), "started key journal should be persisted before commit_ops");
 }
+
+const STALE_ROTATION_LOOKUP: &str = "0123456789abcdef0123456789abcdef";
+const STALE_CONFIRM_LOOKUP: &str = "fedcba9876543210fedcba9876543210";
+
+fn lookups(keys: &protocol::RecoveryKeySet) -> Vec<String> {
+    keys.keys()
+        .iter()
+        .map(|key| {
+            let recovery = crypto::RecoveryKey::parse(key.expose_secret()).expect("recovery key");
+            crypto::derive_recovery_lookup(&recovery).expect("recovery lookup").to_lower_hex()
+        })
+        .collect()
+}
+
+async fn role_accounts(harness: &common::Harness) -> (types::AccountId, Option<types::AccountId>) {
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    let master = accounts
+        .iter()
+        .find(|account| account.role == types::AccountRole::Master)
+        .expect("master account")
+        .account_id;
+    let backup = accounts
+        .iter()
+        .find(|account| account.role == types::AccountRole::Backup)
+        .map(|account| account.account_id);
+    (master, backup)
+}
+
+async fn account_provider(
+    harness: &common::Harness,
+    vault_id: types::VaultId,
+    account_id: types::AccountId,
+) -> Box<dyn provider_api::StorageProvider> {
+    let credentials = harness
+        .credstore
+        .load(&CredentialSlot::oauth_account(vault_id, account_id))
+        .expect("credential load")
+        .expect("oauth credentials");
+    harness.factory.restore(credentials.as_bytes()).expect("provider restore")
+}
+
+async fn recovery_names(
+    harness: &common::Harness,
+    vault_id: types::VaultId,
+    account_id: types::AccountId,
+) -> Vec<String> {
+    let provider = account_provider(harness, vault_id, account_id).await;
+    let recovery =
+        provider.ensure_location(LocationKind::Recovery).await.expect("recovery location");
+    let page = provider
+        .list_page(
+            &recovery,
+            &PageRequest { page_size: 1000, page_token: None },
+            &CancelFlag::new(),
+        )
+        .await
+        .expect("recovery listing");
+    page.items
+        .iter()
+        .filter_map(|object| std::str::from_utf8(&object.name).ok().map(str::to_owned))
+        .collect()
+}
+
+async fn upload_stale_recovery_copy(
+    harness: &common::Harness,
+    vault_id: types::VaultId,
+    account_id: types::AccountId,
+    name: &str,
+) {
+    let provider = account_provider(harness, vault_id, account_id).await;
+    let recovery =
+        provider.ensure_location(LocationKind::Recovery).await.expect("recovery location");
+    let object = ObjectName::from_bytes(name.as_bytes()).expect("object name");
+    sync::upload_object(
+        &*provider,
+        &recovery,
+        &object,
+        b"stale recovery copy",
+        &MimeType::from_bytes(b"application/octet-stream").expect("mime"),
+        &CancelFlag::new(),
+    )
+    .await
+    .expect("stale upload");
+}
+
+#[tokio::test]
+async fn rotation_prunes_every_recovery_copy_outside_the_new_set() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let (vault_id, old_keys) = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, recovery_keys, .. } => {
+            (*vault_id, recovery_keys.clone().expect("initial recovery set"))
+        }
+        other => panic!("unexpected result {other:?}"),
+    };
+    let old_lookups = lookups(&old_keys);
+    let (master, _) = role_accounts(&harness).await;
+    assert!(!old_lookups.iter().any(|lookup| lookup == STALE_ROTATION_LOOKUP));
+    upload_stale_recovery_copy(&harness, vault_id, master, STALE_ROTATION_LOOKUP).await;
+
+    let rotated = harness
+        .submit_and_wait(Command::RotateVaultKey { password: SecretString::new(common::PASSWORD) })
+        .await;
+    let new_keys = match common::completed(&rotated) {
+        CommandResult::VaultKeyRotated { recovery_keys, .. } => {
+            recovery_keys.clone().expect("rotated recovery set")
+        }
+        other => panic!("unexpected result {other:?}"),
+    };
+    let new_lookups = lookups(&new_keys);
+
+    let names = recovery_names(&harness, vault_id, master).await;
+    assert_eq!(names.len(), 5, "only the rotated set survives: {names:?}");
+    assert!(!names.iter().any(|name| name == STALE_ROTATION_LOOKUP));
+    assert!(old_lookups.iter().all(|lookup| !names.contains(lookup)));
+    assert!(new_lookups.iter().all(|lookup| names.contains(lookup)));
+}
+
+#[tokio::test]
+async fn confirming_with_an_empty_lookup_set_keeps_every_recovery_copy() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let request_id = RequestId::from_uuid(Uuid::new_v4());
+    let payload = app::encode_key_journal_payload("new_copies_uploaded", &[]).unwrap();
+    let now = Timestamp { unix_ms: common::START_MS + 40 };
+    {
+        let mut database = db::Database::open(&path).unwrap();
+        database
+            .append_journal(request_id, db::JournalKind::RecoverySetReplacement, &payload, now)
+            .unwrap();
+    }
+
+    let confirmed = harness.submit_and_wait(Command::ConfirmRecoveryKeysSaved).await;
+    assert!(matches!(common::completed(&confirmed), CommandResult::RecoveryKeysConfirmed));
+
+    match harness.query(Query::GetRecoveryStatus).await {
+        QueryReply::Ok(QueryResult::RecoveryStatus(status)) => {
+            assert_eq!(status.copies_present, 5);
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn confirming_recovery_keys_prunes_stale_copies_on_master_and_backup() {
+    let harness = common::build_harness_quiet();
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let (vault_id, old_keys) = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, recovery_keys, .. } => {
+            (*vault_id, recovery_keys.clone().expect("initial recovery set"))
+        }
+        other => panic!("unexpected result {other:?}"),
+    };
+    let old_lookups = lookups(&old_keys);
+    let (master, backup) = role_accounts(&harness).await;
+    let backup = backup.expect("backup account");
+    let regenerated = harness
+        .submit_and_wait(Command::RegenerateRecoveryKeys {
+            password: SecretString::new(common::PASSWORD),
+        })
+        .await;
+    let new_keys = match common::completed(&regenerated) {
+        CommandResult::RecoveryKeysRegenerated { keys } => keys.clone(),
+        other => panic!("unexpected result {other:?}"),
+    };
+    let new_lookups = lookups(&new_keys);
+    assert!(!old_lookups
+        .iter()
+        .chain(new_lookups.iter())
+        .any(|lookup| lookup == STALE_CONFIRM_LOOKUP));
+    for account in [master, backup] {
+        upload_stale_recovery_copy(&harness, vault_id, account, STALE_CONFIRM_LOOKUP).await;
+    }
+
+    let confirmed = harness.submit_and_wait(Command::ConfirmRecoveryKeysSaved).await;
+    assert!(matches!(common::completed(&confirmed), CommandResult::RecoveryKeysConfirmed));
+
+    for account in [master, backup] {
+        let names = recovery_names(&harness, vault_id, account).await;
+        assert_eq!(names.len(), 5, "only the confirmed set survives: {names:?}");
+        assert!(!names.iter().any(|name| name == STALE_CONFIRM_LOOKUP));
+        assert!(old_lookups.iter().all(|lookup| !names.contains(lookup)));
+        assert!(new_lookups.iter().all(|lookup| names.contains(lookup)));
+    }
+}
