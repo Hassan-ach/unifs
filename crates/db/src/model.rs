@@ -108,9 +108,10 @@ pub struct ThumbnailAsset {
     pub bytes: Vec<u8>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ApplyOutcome {
     pub thumbnail: Option<ThumbnailAsset>,
+    pub removed_thumbnail: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

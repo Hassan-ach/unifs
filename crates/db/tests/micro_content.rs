@@ -150,7 +150,7 @@ fn thumbnail_creation_and_update_return_cache_payloads() {
     let asset = outcome.thumbnail.unwrap();
     assert_eq!(asset.node_id, node_id(8));
     assert_eq!(asset.bytes, vec![1, 2, 3]);
-    assert_eq!(database.thumbnail_ref(node_id(8)).unwrap(), Some(asset.thumb_ref));
+    assert_eq!(database.thumbnail_ref(node_id(8)).unwrap(), Some(asset.thumb_ref.clone()));
 
     let outcome = commit_ok(
         &mut database,
@@ -158,12 +158,14 @@ fn thumbnail_creation_and_update_return_cache_payloads() {
         &VaultOp::ThumbnailSet { node_id: node_id(8), inline_thumbnail: Some(vec![9]) },
     );
     assert_eq!(outcome.thumbnail.unwrap().bytes, vec![9]);
+    assert_eq!(outcome.removed_thumbnail, None);
 
-    commit_ok(
+    let outcome = commit_ok(
         &mut database,
         104,
         &VaultOp::ThumbnailSet { node_id: node_id(8), inline_thumbnail: None },
     );
+    assert_eq!(outcome.removed_thumbnail, Some(asset.thumb_ref));
     assert!(database.thumbnail_ref(node_id(8)).unwrap().is_none());
 }
 

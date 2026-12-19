@@ -109,7 +109,7 @@ pub(crate) fn apply_projection(
                 return Err(Error::master_exists());
             }
             insert_account(conn, record)?;
-            ApplyOutcome { thumbnail: None }
+            ApplyOutcome::default()
         }
         VaultOp::AccountUpdated { account_id, patch } => {
             let current = load_account(conn, *account_id)?.ok_or_else(Error::account_missing)?;
@@ -140,14 +140,14 @@ pub(crate) fn apply_projection(
                 return Err(Error::master_exists());
             }
             update_account(conn, &updated)?;
-            ApplyOutcome { thumbnail: None }
+            ApplyOutcome::default()
         }
         VaultOp::AccountRemoved { account_id } => {
             if account_part_count(conn, *account_id)? > 0 {
                 return Err(Error::account_in_use());
             }
             delete_account(conn, *account_id)?;
-            ApplyOutcome { thumbnail: None }
+            ApplyOutcome::default()
         }
         VaultOp::NodeCreated { record } => apply_node_created(conn, record)?,
         VaultOp::NodeUpdated { node_id, patch } => apply_node_updated(conn, *node_id, patch)?,
@@ -175,7 +175,7 @@ pub(crate) fn apply_projection(
             }
             config.validate_shape().map_err(|_| Error::config_unsupported())?;
             write_storage_config(conn, &config)?;
-            ApplyOutcome { thumbnail: None }
+            ApplyOutcome::default()
         }
         VaultOp::PendingOpSet { summary } => {
             let mut pending = read_pending_ops(conn)?;
@@ -183,13 +183,13 @@ pub(crate) fn apply_projection(
             pending.push(summary.clone());
             pending.sort_by(|left, right| left.op_id.as_bytes().cmp(right.op_id.as_bytes()));
             write_pending_ops(conn, &pending)?;
-            ApplyOutcome { thumbnail: None }
+            ApplyOutcome::default()
         }
         VaultOp::PendingOpCleared { op_id } => {
             let mut pending = read_pending_ops(conn)?;
             pending.retain(|existing| existing.op_id != *op_id);
             write_pending_ops(conn, &pending)?;
-            ApplyOutcome { thumbnail: None }
+            ApplyOutcome::default()
         }
         VaultOp::RotationStarted { scope, device_id } => {
             if read_rotation_marker(conn)?.is_some() {
@@ -201,7 +201,7 @@ pub(crate) fn apply_projection(
                 started_at: at,
             };
             write_rotation_marker(conn, Some(&marker))?;
-            ApplyOutcome { thumbnail: None }
+            ApplyOutcome::default()
         }
         VaultOp::RotationFinished { scope } => {
             let marker = read_rotation_marker(conn)?.ok_or_else(Error::rotation_missing)?;
@@ -209,7 +209,7 @@ pub(crate) fn apply_projection(
                 return Err(Error::rotation_missing());
             }
             write_rotation_marker(conn, None)?;
-            ApplyOutcome { thumbnail: None }
+            ApplyOutcome::default()
         }
     };
     if revision > current {

@@ -41,7 +41,7 @@ pub(crate) fn apply_node_created(
         thumb_ref: thumb_ref_for(record.node_id),
         bytes: bytes.clone(),
     });
-    Ok(ApplyOutcome { thumbnail })
+    Ok(ApplyOutcome { thumbnail, ..Default::default() })
 }
 
 pub(crate) fn apply_node_updated(
@@ -87,22 +87,26 @@ pub(crate) fn apply_node_updated(
     updated.validate_shape().map_err(|_| Error::invalid_node())?;
     let mut thumb_ref = current.thumb_ref;
     let mut thumbnail = None;
+    let mut removed_thumbnail = None;
     if let Some(value) = &patch.inline_thumbnail {
         match value {
-            None => thumb_ref = None,
+            None => removed_thumbnail = thumb_ref.take(),
             Some(bytes) => {
                 if bytes.len() > THUMBNAIL_MAX_BYTES {
                     return Err(Error::thumbnail_too_large());
                 }
                 let reference = thumb_ref_for(node_id);
-                thumb_ref = Some(reference.clone());
+                let previous = thumb_ref.replace(reference.clone());
+                if previous.as_deref() != Some(reference.as_str()) {
+                    removed_thumbnail = previous;
+                }
                 thumbnail =
                     Some(ThumbnailAsset { node_id, thumb_ref: reference, bytes: bytes.clone() });
             }
         }
     }
     update_node(conn, &updated, thumb_ref.as_deref())?;
-    Ok(ApplyOutcome { thumbnail })
+    Ok(ApplyOutcome { thumbnail, removed_thumbnail })
 }
 
 pub(crate) fn apply_node_moved(
@@ -131,7 +135,7 @@ pub(crate) fn apply_node_moved(
         cursor = node.record.parent_id;
     }
     move_node(conn, node_id, new_parent_id)?;
-    Ok(ApplyOutcome { thumbnail: None })
+    Ok(ApplyOutcome::default())
 }
 
 pub(crate) fn apply_node_deleted(
@@ -139,11 +143,11 @@ pub(crate) fn apply_node_deleted(
     node_id: types::NodeId,
 ) -> Result<ApplyOutcome, Error> {
     let Some(node) = load_node(conn, node_id)? else {
-        return Ok(ApplyOutcome { thumbnail: None });
+        return Ok(ApplyOutcome::default());
     };
     if node.record.parent_id.is_none() {
         return Err(Error::root_delete());
     }
     delete_node(conn, node_id)?;
-    Ok(ApplyOutcome { thumbnail: None })
+    Ok(ApplyOutcome { removed_thumbnail: node.thumb_ref, ..Default::default() })
 }
