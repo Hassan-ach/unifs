@@ -53,6 +53,7 @@ pub trait CryptoTransform: Send + Sync {
     fn stored_range(
         &self,
         profile: &ObjectProfile,
+        header_prefix: &[u8],
         start: u64,
         length: u64,
     ) -> Result<(u64, u64), Error>;

@@ -150,6 +150,7 @@ impl CryptoTransform for ContainerTransform {
     fn stored_range(
         &self,
         profile: &ObjectProfile,
+        header_prefix: &[u8],
         start: u64,
         length: u64,
     ) -> Result<(u64, u64), Error> {
@@ -163,18 +164,19 @@ impl CryptoTransform for ContainerTransform {
         match profile.encryption_mode {
             EncryptionMode::Plain => Ok((start, length)),
             EncryptionMode::Encrypted => {
+                let header = ContainerHeader::decode(header_prefix)?;
+                header.verify_binding(
+                    ContainerContentType::File,
+                    binding_for(&profile.file_id),
+                    0,
+                )?;
+                let segment_size = header.segment_size();
                 let Some((first, last)) =
-                    segments_covering(start, length, profile.plaintext_size, profile.segment_size)?
+                    segments_covering(start, length, profile.plaintext_size, segment_size)?
                 else {
                     return Ok((0, 0));
                 };
-                let (offset, region_length) = stored_range_for_segments(
-                    first,
-                    last,
-                    profile.plaintext_size,
-                    profile.segment_size,
-                )?;
-                Ok((offset, region_length))
+                Ok(stored_range_for_segments(first, last, profile.plaintext_size, segment_size)?)
             }
         }
     }
