@@ -68,7 +68,7 @@ pub(crate) async fn resolve_upload_commit(
     )?;
     apply_record(state, &record)?;
     state.applied.record(record.revision, candidate.name)?;
-    update_sync_state(state, record.revision, record.created_at)?;
+    update_sync_state(state, record.revision)?;
     Ok(UploadCommitOutcome::Committed)
 }
 

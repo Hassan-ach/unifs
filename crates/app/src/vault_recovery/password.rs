@@ -3,7 +3,7 @@ use protocol::CommandResult;
 use types::{EnvelopeRevision, RequestId, VaultRevision};
 use vault::EnvelopeObjectName;
 
-use crate::commit::{load_store, now, update_sync_state};
+use crate::commit::{load_store, update_sync_state};
 use crate::error::AppError;
 use crate::objects::VaultStore;
 use crate::ports::AppRng;
@@ -117,11 +117,9 @@ pub(crate) async fn change_password_finish(
         session.envelope_revision = published.revision;
     }
     state.save_keys(&published.keys)?;
-    update_sync_state(
-        state,
-        state.session.as_ref().map(|session| session.state.revision()).unwrap_or(VaultRevision(0)),
-        now(state)?,
-    )?;
+    let revision =
+        state.session.as_ref().map(|session| session.state.revision()).unwrap_or(VaultRevision(0));
+    update_sync_state(state, revision)?;
     state.finish_key_journal(start.request_id, db::JournalKind::PasswordChange, "done", &[])?;
     Ok(CommandResult::PasswordChanged { envelope_revision: published.revision })
 }

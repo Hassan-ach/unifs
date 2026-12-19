@@ -137,7 +137,7 @@ async fn apply_contiguous_winners(
         )?;
         apply_record(state, &record)?;
         state.applied.record(record.revision, winner.name)?;
-        update_sync_state(state, record.revision, record.created_at)?;
+        update_sync_state(state, record.revision)?;
         let after = state.session_state()?.clone();
         let plan = rebase(pending_ops, &record, &after)?;
         if !plan.is_mergeable() {
@@ -296,7 +296,7 @@ async fn commit_ops_inner(
             RevisionResolution::Won { name } => {
                 apply_record(state, &intent.record)?;
                 state.applied.record(intent.record.revision, name)?;
-                update_sync_state(state, intent.record.revision, intent.record.created_at)?;
+                update_sync_state(state, intent.record.revision)?;
                 return Ok(intent.record.revision);
             }
             RevisionResolution::Lost(lost) => {
@@ -318,7 +318,7 @@ async fn commit_ops_inner(
                 )?;
                 apply_record(state, &record)?;
                 state.applied.record(record.revision, lost.winner.name)?;
-                update_sync_state(state, record.revision, record.created_at)?;
+                update_sync_state(state, record.revision)?;
                 let after = state.session.as_ref().ok_or(AppError::VaultLocked)?.state.clone();
                 let plan = rebase(&pending_ops, &record, &after)?;
                 if !plan.is_mergeable() {
@@ -339,11 +339,10 @@ async fn commit_ops_inner(
 pub(crate) fn update_sync_state(
     state: &mut CoreState,
     revision: VaultRevision,
-    at: Timestamp,
 ) -> Result<(), AppError> {
     let mut sync = state.db.sync_state()?;
     sync.remote_revision = Some(revision);
-    sync.last_poll = Some(at);
+    sync.last_poll = Some(now(state)?);
     if let Some(session) = &state.session {
         sync.envelope_revision = Some(session.envelope_revision);
     }

@@ -195,7 +195,7 @@ pub(crate) async fn apply(
                 }
                 apply_record(state, &record)?;
                 state.applied.record(revision, name)?;
-                update_sync_state(state, revision, record.created_at)?;
+                update_sync_state(state, revision)?;
                 emit(state, protocol::SyncState::Idle, Some(revision));
             }
             PollWork::Rebuild { reason, snapshot: payload, download } => {
