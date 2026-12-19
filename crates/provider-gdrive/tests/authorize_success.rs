@@ -84,6 +84,10 @@ async fn full_installed_app_flow_returns_a_connected_account() {
     assert!(redirect.ends_with("/oauth/callback"), "{redirect}");
 
     let requests = server.received_requests().await.expect("requests are recorded");
+    assert!(
+        requests.iter().all(|request| request.url.path() != "/revoke"),
+        "an uncancelled flow does not revoke the grant"
+    );
     let token_request = requests
         .iter()
         .find(|request| request.url.path() == "/token")
