@@ -187,8 +187,16 @@ fn truncate_display_identifiers(conn: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-fn truncate_to_byte_limit(text: &str) -> &str {
+fn truncate_to_byte_limit(text: &str) -> String {
     let limit = types::DISPLAY_IDENTIFIER_MAX_BYTES;
+    if text.len() <= limit {
+        return text.to_owned();
+    }
+    let normalized = types::normalize_nfc(char_prefix(text, limit));
+    char_prefix(&normalized, limit).to_owned()
+}
+
+fn char_prefix(text: &str, limit: usize) -> &str {
     if text.len() <= limit {
         return text;
     }
@@ -197,4 +205,21 @@ fn truncate_to_byte_limit(text: &str) -> &str {
         end -= 1;
     }
     text.get(..end).unwrap_or(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use types::{AccountRecordPatch, ValidateShape};
+
+    #[test]
+    fn truncation_normalizes_a_combining_sequence_to_nfc_within_the_limit() {
+        let input = format!("{}e\u{301}tail", "x".repeat(317));
+        let migrated = truncate_to_byte_limit(&input);
+        assert_eq!(migrated, format!("{}é", "x".repeat(317)));
+        assert!(migrated.len() <= types::DISPLAY_IDENTIFIER_MAX_BYTES);
+        assert_eq!(types::normalize_nfc(&migrated), migrated);
+        let patch = AccountRecordPatch { display_identifier: Some(migrated), ..Default::default() };
+        assert!(patch.validate_shape().is_ok());
+    }
 }
