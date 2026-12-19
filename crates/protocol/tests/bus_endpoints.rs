@@ -25,6 +25,7 @@ fn settings() -> QueryResult {
     QueryResult::Settings(SettingsSnapshot {
         encryption_default: EncryptionMode::Plain,
         password_at_launch: false,
+        warnings: Vec::new(),
     })
 }
 

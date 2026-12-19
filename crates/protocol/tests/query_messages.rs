@@ -125,6 +125,7 @@ fn result_samples() -> Vec<QueryResult> {
         QueryResult::Settings(SettingsSnapshot {
             encryption_default: EncryptionMode::Plain,
             password_at_launch: true,
+            warnings: vec!["sync.poll_interval: support.config.out_of_range".to_owned()],
         }),
         QueryResult::Operations(OperationList {
             operations: vec![OperationSummary {
@@ -164,6 +165,23 @@ fn every_query_result_round_trips() {
     for result in result_samples() {
         round_trip(&result);
     }
+}
+
+#[test]
+fn settings_without_the_warnings_field_decode_with_empty_warnings() {
+    let legacy = ciborium::Value::Map(vec![
+        (
+            ciborium::Value::Text("encryption_default".to_owned()),
+            ciborium::Value::Text("plain".to_owned()),
+        ),
+        (ciborium::Value::Text("password_at_launch".to_owned()), ciborium::Value::Bool(false)),
+    ]);
+    let mut bytes = Vec::new();
+    ciborium::into_writer(&legacy, &mut bytes).unwrap();
+    let decoded: SettingsSnapshot = ciborium::from_reader(bytes.as_slice()).unwrap();
+    assert_eq!(decoded.encryption_default, EncryptionMode::Plain);
+    assert!(!decoded.password_at_launch);
+    assert!(decoded.warnings.is_empty());
 }
 
 #[test]
