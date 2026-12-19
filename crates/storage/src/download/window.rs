@@ -9,6 +9,20 @@ use super::{
     PlaintextSink,
 };
 
+pub(super) async fn fetch_header_prefix(
+    request: &DownloadRequest<'_>,
+    ports: &mut DownloadPorts<'_>,
+    providers: &crate::ports::Providers<'_>,
+) -> Result<Vec<u8>, Error> {
+    if request.profile.encryption_mode != types::EncryptionMode::Encrypted {
+        return Ok(Vec::new());
+    }
+    let header_len =
+        u64::try_from(crypto::CONTAINER_HEADER_LEN).map_err(|_| Error::InvalidLayout)?;
+    fetch_stored_window(request, ports, providers, 0, header_len).await
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn download_window(
     request: &DownloadRequest<'_>,
     ports: &mut DownloadPorts<'_>,
@@ -17,18 +31,12 @@ pub(super) async fn download_window(
     journal: &mut DownloadJournal,
     stored_size: u64,
     window: (u64, u64, u64, u64),
+    header_prefix: &[u8],
 ) -> Result<DownloadSummary, Error> {
     let (start, length, stored_start, stored_length) = window;
     journal.apply(DownloadEvent::StreamStarted, now(ports.clock)?)?;
     save(ports.journal, journal)?;
     emit(ports.progress, request.operation_id, ProgressPhase::Downloading, 0, stored_length);
-    let header_prefix = if request.profile.encryption_mode == types::EncryptionMode::Encrypted {
-        let header_len =
-            u64::try_from(crypto::CONTAINER_HEADER_LEN).map_err(|_| Error::InvalidLayout)?;
-        fetch_stored_window(request, ports, providers, 0, header_len).await?
-    } else {
-        Vec::new()
-    };
     let stored =
         fetch_stored_window(request, ports, providers, stored_start, stored_length).await?;
     emit(
@@ -43,7 +51,7 @@ pub(super) async fn download_window(
         &request.profile,
         request.key,
         crate::transform::StoredRange {
-            header_prefix: &header_prefix,
+            header_prefix,
             stored_start,
             stored: &stored,
             start,
