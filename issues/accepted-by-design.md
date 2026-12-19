@@ -9,13 +9,13 @@ Prefix `DESIGN` for accepted limitations (status `accepted`, not counted as issu
 ## 1. Accepted by design
 
 ### DESIGN-01 · accepted · E2
-**Envelope rollback to an older but genuine revision is not detected.** Design statement; selection uses `sync::select_envelope` (e.g. `crates/app/src/vault_recovery/unlock.rs:57`).
+**Envelope rollback to an older but genuine revision is not rejected.** A header/name revision mismatch is now rejected (`crates/vault/src/names.rs`), and the highest-seen revision is persisted and warned about (`crates/app/src/envelope_guard.rs`), but selection still accepts a lower genuine envelope (`sync::select_envelope`, e.g. `crates/app/src/vault_recovery/unlock.rs`).
 
 ### DESIGN-02 · accepted · E2
 **The File Key is not rotated.** An exposed File Key stays valid, and old vault snapshots remain readable with the old Vault Key. Confirmed: `crates/app/src/vault_rotation/rotate.rs:144,205` copy `keys.file_keys()` unchanged into dual and single envelopes.
 
 ### DESIGN-03 · accepted · E2
-**Recovery-key one-time use is enforced by deleting copies, not cryptographically.** Deletion is deferred to confirmation: `crates/app/src/vault_recovery/keys.rs:84-93` deletes only `previous_lookups` after `new_copies_uploaded`, so a used copy can persist in provider history or trash until then. (Note: the rotation ordering issue in DATA-06 is a different, open problem.)
+**Recovery-key one-time use is enforced by deleting copies, not cryptographically.** Confirmation now prunes every copy outside the confirmed set on Master and Backup (`crates/app/src/vault_recovery/keys.rs`), and a confirmed replacement can no longer be rolled back, but a used copy can still persist in provider history or trash until deletion happens.
 
 ### DESIGN-04 · accepted · E3
 **Password plus all five recovery keys lost means the vault and encrypted files are permanently unrecoverable.** Design statement, consistent with the key-sealed envelope.
@@ -39,22 +39,19 @@ Prefix `DESIGN` for accepted limitations (status `accepted`, not counted as issu
 **A compromised unlocked device is out of scope.** Design statement.
 
 ### DESIGN-11 · accepted · E2
-**Snapshot size grows with inline thumbnails**, so libraries with many inline thumbnails grow the snapshot. The field exists on `NodeRecord` (`crates/app/src/vault_create.rs:148`†); growth is not measured. (Memory impact of the same field is measured-by-analysis in MEM-02.)
+**Snapshot size grows with inline thumbnails**, so libraries with many inline thumbnails grow the snapshot. The field exists on `NodeRecord`; encoding is now bounded by a 32 MiB inline-thumbnail budget that drops the excess with a warning (`crates/vault/src/thumbnail_budget.rs`), but the snapshot still grows up to that budget. (Memory impact of the same field is measured-by-analysis in MEM-02.)
 
 ### DESIGN-12 · accepted · E3
 **Delete is permanent; there is no recycle bin.** Design statement.
 
 ### DESIGN-13 · accepted · E2
-**The OAuth client ID is fixed for the life of the account/build, but configurable rather than hard-coded:** `config.toml.example:56-58` and the parsing in `crates/app/src/config_file.rs`.
+**The OAuth client ID is fixed for the life of the account/build, but configurable rather than hard-coded:** `config.toml.example:56-57` and the parsing in `crates/app/src/config_file.rs`.
 
 ### DESIGN-14 · accepted · E2
 **Encrypted partial reads cannot detect damage in segments that were not fetched**; those are checked on later accesses. Consistent with `crates/crypto/src/container/streaming.rs:102-128`, which processes only pushed segments.
 
 ### DESIGN-15 · accepted · E2
 **The dev mock uses direct filesystem I/O** (`crates/provider-local/src/persist/mod.rs:44-47`). Accepted while dev-only.
-
-### DESIGN-16 · accepted · E2
-**Configuration warnings go to stderr.** `password_at_launch` exists in the protocol DTO (`crates/protocol/src/dto.rs:115`) and query (`crates/app/src/queries/mod.rs:246`) but is not surfaced as a CLI setting.
 
 ### DESIGN-17 · accepted · E2
 **Create folder, rename and move have no encryption override** because those protocol commands carry no encryption field (`crates/protocol/src/command.rs:24-26`).
@@ -67,11 +64,9 @@ These are described in `docs/` as known limitations but were neither in the form
 
 | ID | Limitation | Where documented | Code | Disposition |
 |---|---|---|---|---|
-| BOOK-02 | Retry delays are ignored by `CancelRetry` | `docs/src/concepts/transport.md:83` | `crates/storage/src/upload/pieces.rs:73`, `download/retry.rs:63` | Overlaps CQ-07 (decorative cancel flags) |
 | BOOK-03 | Storage rollback errors are swallowed | `docs/src/concepts/operation-journals.md:154` | `crates/storage/src/upload/pieces.rs:169-184` | Overlaps DATA-14; the journal-save error is not covered by the doc |
 | BOOK-04 | Removing the master account with parts stored on it is not allowed | `docs/src/flows/account-removal.md:121` | `crates/app/src/master_move.rs` | Likely accept |
-| BOOK-05 | Orphan scan treats invalid ids as unreferenced | `docs/src/crates/sync.md:271` | `crates/sync/src/orphan.rs` (scan) | Likely fix or flag |
 | BOOK-06 | Envelope download aborts discovery | `docs/src/flows/unlock.md:85` | `crates/app/src/vault_recovery/copies.rs` | Likely accept |
 | BOOK-07 | Launch-restore has a late-winner blind spot | `docs/src/flows/sync-poll-and-conflict.md:120` | `crates/app/src/sync_flow.rs` | Review |
 | BOOK-08 | Download journals are not persisted | `docs/src/data-layout.md:235` | `crates/storage/src/download` | Likely accept |
-| BOOK-09 | A not-yet-visible record can become visible and win later while the user saw a failure | `docs/src/concepts/sync-protocol.md:263` | `crates/app/src/files/upload.rs:223-275` | Overlaps DATA-03 (the part-deletion interaction is open, and can make the winner undownloadable) |
+| BOOK-09 | A not-yet-visible record can become visible and win later while the user saw a failure | `docs/src/concepts/sync-protocol.md:263` | `crates/app/src/files/upload.rs` | Partly addressed: uncommitted parts are kept and the pending node is swept, so the winner stays downloadable; the user can still be told about a failure for a record that later wins |
