@@ -515,6 +515,33 @@ async fn rotation_prunes_every_recovery_copy_outside_the_new_set() {
 }
 
 #[tokio::test]
+async fn confirming_with_an_empty_lookup_set_keeps_every_recovery_copy() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let request_id = RequestId::from_uuid(Uuid::new_v4());
+    let payload = app::encode_key_journal_payload("new_copies_uploaded", &[]).unwrap();
+    let now = Timestamp { unix_ms: common::START_MS + 40 };
+    {
+        let mut database = db::Database::open(&path).unwrap();
+        database
+            .append_journal(request_id, db::JournalKind::RecoverySetReplacement, &payload, now)
+            .unwrap();
+    }
+
+    let confirmed = harness.submit_and_wait(Command::ConfirmRecoveryKeysSaved).await;
+    assert!(matches!(common::completed(&confirmed), CommandResult::RecoveryKeysConfirmed));
+
+    match harness.query(Query::GetRecoveryStatus).await {
+        QueryReply::Ok(QueryResult::RecoveryStatus(status)) => {
+            assert_eq!(status.copies_present, 5);
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn confirming_recovery_keys_prunes_stale_copies_on_master_and_backup() {
     let harness = common::build_harness_quiet();
     harness.submit_and_wait(connect_command()).await;

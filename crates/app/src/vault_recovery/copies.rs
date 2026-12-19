@@ -47,6 +47,9 @@ pub(crate) async fn prune_stale_recovery(
     keep: &[String],
     stores: &[(&VaultStore, PrunePolicy)],
 ) -> Result<(), AppError> {
+    if keep.is_empty() {
+        return Ok(());
+    }
     for (store, policy) in stores {
         let objects = match store.list_recovery().await {
             Ok(objects) => objects,
