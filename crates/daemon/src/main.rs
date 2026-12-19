@@ -17,6 +17,18 @@ struct Args {
 
     #[arg(long, env = "UNIFS_WS_LISTEN")]
     ws_listen: Option<String>,
+
+    #[arg(long)]
+    ws_allow_remote: bool,
+}
+
+fn validate_ws_listen(addr: SocketAddr, allow_remote: bool) -> Result<(), String> {
+    if allow_remote || addr.ip().is_loopback() {
+        return Ok(());
+    }
+    Err(format!(
+        "--ws-listen {addr} is not a loopback address; pass --ws-allow-remote to bind it"
+    ))
 }
 
 fn init_logging() {
@@ -89,6 +101,7 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(listen_addr) = args.ws_listen {
         let addr = SocketAddr::from_str(&listen_addr)
             .map_err(|e| format!("invalid ws-listen address {listen_addr}: {e}"))?;
+        validate_ws_listen(addr, args.ws_allow_remote)?;
         let tcp_server = TcpServer::bind(handle, addr, 64).await?;
         let tcp_addr = tcp_server.addr();
         let tcp_server_handle = tokio::spawn(async move {
