@@ -236,6 +236,147 @@ async fn interrupted_upload_journal_rolls_back_after_database_restart() {
     provider.stat(&part_id).await.expect("a committed part must survive the rollback");
 }
 
+fn inject_terminal_upload_journal(
+    database: &mut db::Database,
+    node_id: NodeId,
+    state: storage::UploadState,
+    operation: [u8; 16],
+    at: Timestamp,
+) {
+    let operation = storage::OperationId::from_bytes(operation);
+    let request_id = RequestId::from_uuid(Uuid::from_bytes(*operation.as_bytes()));
+    let plan = storage::PlacementPlan { stored_size: 0, parts: Vec::new() };
+    let mut journal = storage::UploadJournal::start(operation, node_id, &plan, at);
+    journal.state = state;
+    let payload = app::encode_storage_journal(&storage::JournalRecord::Upload(journal)).unwrap();
+    database.append_journal(request_id, db::JournalKind::Upload, &payload, at).unwrap();
+    database.mark_journal_applied(request_id, at).unwrap();
+}
+
+async fn harness_with_blocked_rollback(path: &std::path::Path) -> common::Harness {
+    let harness = common::build_harness_at_quiet(path.to_path_buf());
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let credentials = master_credentials(&harness, vault_id).await;
+    harness.files.put("/in/source.txt", b"abc");
+    harness
+        .factory
+        .arm_failure_after(
+            credentials.as_bytes(),
+            "begin_upload",
+            "provider.object_name.invalid",
+            None,
+            2,
+        )
+        .expect("arm the upload commit");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/source.txt")],
+            encryption: None,
+        })
+        .await;
+    assert_eq!(common::failed(&upload).code.as_str(), "provider.object_name.invalid");
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "revoke", "provider.transient", None)
+        .expect("disarm the staged failure");
+    harness
+}
+
+fn pending_upload_node(path: &std::path::Path) -> NodeId {
+    let database = db::Database::open(path).unwrap();
+    let pending: Vec<_> = database
+        .children_of(root_id())
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.record.status == NodeStatus::Pending)
+        .collect();
+    assert_eq!(pending.len(), 1, "the pending upload node");
+    pending[0].record.node_id
+}
+
+#[tokio::test]
+async fn restart_recovery_sweeps_a_rolled_back_upload_node() {
+    let path = common::temp_database_path();
+    let harness = harness_with_blocked_rollback(&path).await;
+    harness.files.put("/in/keep.txt", b"keep me");
+    let kept_upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/keep.txt")],
+            encryption: None,
+        })
+        .await;
+    let kept = match common::completed(&kept_upload) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let swept = pending_upload_node(&path);
+    {
+        let mut database = db::Database::open(&path).unwrap();
+        inject_terminal_upload_journal(
+            &mut database,
+            kept,
+            storage::UploadState::RolledBack,
+            [51u8; 16],
+            Timestamp { unix_ms: common::START_MS + 30 },
+        );
+    }
+    let restarted = harness.restart(path.clone(), 0);
+    drop(harness);
+    let unlocked = restarted.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+    restarted.app.recover_interrupted().await.unwrap();
+    let database = db::Database::open(&path).unwrap();
+    assert!(
+        database.node(swept).unwrap().is_none(),
+        "a pending node behind a rolled-back upload journal is swept"
+    );
+    assert!(
+        database.node(kept).unwrap().is_some(),
+        "a complete node behind a rolled-back upload journal is not swept"
+    );
+}
+
+#[tokio::test]
+async fn restart_recovery_keeps_a_node_behind_a_complete_upload_journal() {
+    let path = common::temp_database_path();
+    let harness = harness_with_blocked_rollback(&path).await;
+    let kept = pending_upload_node(&path);
+    {
+        let mut database = db::Database::open(&path).unwrap();
+        let entry = database
+            .journal_entries(Some(db::JournalKind::Upload))
+            .unwrap()
+            .into_iter()
+            .next()
+            .expect("the rolled-back journal");
+        database.remove_journal_entry(entry.operation_id).unwrap();
+        inject_terminal_upload_journal(
+            &mut database,
+            kept,
+            storage::UploadState::Complete,
+            [52u8; 16],
+            Timestamp { unix_ms: common::START_MS + 31 },
+        );
+    }
+    let restarted = harness.restart(path.clone(), 0);
+    drop(harness);
+    let unlocked = restarted.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+    restarted.app.recover_interrupted().await.unwrap();
+    let database = db::Database::open(&path).unwrap();
+    assert!(
+        database.node(kept).unwrap().is_some(),
+        "a complete upload journal rolls the node forward instead of sweeping it"
+    );
+}
+
 #[tokio::test]
 async fn deleting_folder_records_distinct_delete_journals() {
     let path = common::temp_database_path();

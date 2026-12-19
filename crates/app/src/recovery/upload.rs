@@ -121,6 +121,28 @@ pub(super) async fn rollback_upload(
     Ok(())
 }
 
+pub(super) async fn sweep_rolled_back_upload(
+    state: &mut CoreState,
+    journal: &storage::UploadJournal,
+) -> Result<(), AppError> {
+    let Some(node) = state.db.node(journal.file_id)? else {
+        return Ok(());
+    };
+    if node.record.status != NodeStatus::Pending {
+        return Ok(());
+    }
+    if let Err(cleanup) =
+        commit_ops(state, vec![VaultOp::NodeDeleted { node_id: journal.file_id }]).await
+    {
+        tracing::warn!(
+            node_id = %journal.file_id,
+            code = %cleanup.code(),
+            "rollback cleanup failed"
+        );
+    }
+    Ok(())
+}
+
 pub(super) async fn roll_forward_upload(
     state: &mut CoreState,
     journal: &storage::UploadJournal,
