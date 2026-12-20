@@ -49,7 +49,7 @@ pub(crate) fn apply_parts_set(
     for part in parts {
         insert_part(conn, part)?;
     }
-    Ok(ApplyOutcome { thumbnail: None })
+    Ok(ApplyOutcome::default())
 }
 
 pub(crate) fn apply_thumbnail_set(
@@ -57,19 +57,19 @@ pub(crate) fn apply_thumbnail_set(
     node_id: types::NodeId,
     inline_thumbnail: Option<&[u8]>,
 ) -> Result<ApplyOutcome, Error> {
-    if load_node(conn, node_id)?.is_none() {
-        return Err(Error::node_missing());
-    }
+    let node = load_node(conn, node_id)?.ok_or_else(Error::node_missing)?;
     let Some(bytes) = inline_thumbnail else {
         update_thumbnail_ref(conn, node_id, None)?;
-        return Ok(ApplyOutcome { thumbnail: None });
+        return Ok(ApplyOutcome { removed_thumbnail: node.thumb_ref, ..Default::default() });
     };
     if bytes.len() > THUMBNAIL_MAX_BYTES {
         return Err(Error::thumbnail_too_large());
     }
     let reference = thumb_ref_for(node_id);
     update_thumbnail_ref(conn, node_id, Some(&reference))?;
+    let removed_thumbnail = node.thumb_ref.filter(|existing| existing != &reference);
     Ok(ApplyOutcome {
         thumbnail: Some(ThumbnailAsset { node_id, thumb_ref: reference, bytes: bytes.to_vec() }),
+        removed_thumbnail,
     })
 }

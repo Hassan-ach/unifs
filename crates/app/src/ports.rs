@@ -37,6 +37,8 @@ pub trait LocalFiles: Send + Sync {
     fn rename(&self, from: &Path, to: &Path) -> Result<(), AppError>;
 
     fn remove(&self, path: &Path) -> Result<(), AppError>;
+
+    fn list_dir(&self, path: &Path) -> Result<Vec<std::path::PathBuf>, AppError>;
 }
 
 pub trait Browser: Send + Sync {
@@ -123,6 +125,22 @@ impl LocalFiles for SystemFiles {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(_) => Err(AppError::FileWrite),
         }
+    }
+
+    fn list_dir(&self, path: &Path) -> Result<Vec<std::path::PathBuf>, AppError> {
+        let entries = match fs::read_dir(path) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(_) => return Err(AppError::FileRead),
+        };
+        let mut paths = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|_| AppError::FileRead)?;
+            if entry.file_type().map_err(|_| AppError::FileRead)?.is_file() {
+                paths.push(entry.path());
+            }
+        }
+        Ok(paths)
     }
 }
 

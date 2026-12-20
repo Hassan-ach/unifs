@@ -13,7 +13,9 @@ use super::{meta_store::*, *};
 
 impl Database {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
+        let path = path.as_ref();
         let mut conn = Connection::open(path).map_err(|_| Error::open_failed())?;
+        restrict_database_file(path)?;
         Self::prepare(&mut conn)?;
         Ok(Self { conn: Arc::new(Mutex::new(conn)) })
     }
@@ -25,7 +27,9 @@ impl Database {
     }
 
     pub fn open_local(path: impl AsRef<Path>) -> Result<Self, Error> {
+        let path = path.as_ref();
         let mut conn = Connection::open(path).map_err(|_| Error::open_failed())?;
+        restrict_database_file(path)?;
         Self::prepare_local(&mut conn)?;
         Ok(Self { conn: Arc::new(Mutex::new(conn)) })
     }
@@ -146,6 +150,18 @@ impl Database {
         let parsed = value.parse::<u32>().map_err(|_| Error::meta_invalid())?;
         Ok(parsed)
     }
+}
+
+fn restrict_database_file(path: &Path) -> Result<(), Error> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|_| Error::open_failed())?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
 }
 
 fn migrate_local_accounts(conn: &mut Connection) -> Result<(), Error> {

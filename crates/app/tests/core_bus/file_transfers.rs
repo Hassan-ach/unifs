@@ -1,5 +1,54 @@
 use super::*;
 
+async fn upload_thumbnail_file(harness: &common::Harness) -> NodeId {
+    harness.files.put("/in/pixel.png", include_bytes!("../fixtures/pixel.png"));
+    let events = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/pixel.png")],
+            encryption: None,
+        })
+        .await;
+    match common::completed(&events) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn deleting_a_file_removes_its_cached_thumbnail() {
+    let harness = common::build_harness_with_config(common::thumbnail_upload_config());
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let node_id = upload_thumbnail_file(&harness).await;
+    let thumbnail = common::cache_path(&format!("thumbs/{node_id}.thumb"));
+    assert!(harness.files.get(&thumbnail).is_some());
+    let events = harness.submit_and_wait(Command::Delete { node_id }).await;
+    assert!(matches!(common::completed(&events), CommandResult::Deleted { .. }));
+    assert!(harness.files.get(&thumbnail).is_none());
+}
+
+#[tokio::test]
+async fn the_startup_sweep_prunes_unreferenced_thumbnails_and_keeps_unknown_files() {
+    let path = common::temp_database_path();
+    let harness =
+        common::build_harness_at_with_config(path.clone(), common::thumbnail_upload_config());
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let node_id = upload_thumbnail_file(&harness).await;
+    let referenced = common::cache_path(&format!("thumbs/{node_id}.thumb"));
+    let orphan = common::cache_path(&format!("thumbs/{}.thumb", Uuid::new_v4()));
+    let unknown = common::cache_path("thumbs/notes.txt");
+    harness.files.put(&orphan, b"orphan");
+    harness.files.put(&unknown, b"unknown");
+    assert!(harness.files.get(&referenced).is_some());
+    let restarted = harness.restart(path, 0);
+    drop(harness);
+    assert!(restarted.files.get(&referenced).is_some());
+    assert!(restarted.files.get(&orphan).is_none());
+    assert!(restarted.files.get(&unknown).is_some());
+}
+
 #[tokio::test]
 async fn folder_lifecycle_round_trips_through_the_bus() {
     let harness = ready_harness().await;
@@ -582,4 +631,91 @@ async fn an_upload_with_a_missing_path_uploads_nothing() {
         ),
         other => panic!("unexpected reply {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn a_clear_then_set_in_one_record_keeps_the_thumbnail_file() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    let account_id = accounts[0].account_id;
+    let slot = CredentialSlot::oauth_account(vault_id, account_id);
+    let credentials = harness.credstore.load(&slot).unwrap().unwrap();
+    let provider = harness.factory.restore(credentials.as_bytes()).unwrap();
+    let vault_location = provider.ensure_location(LocationKind::Vault).await.unwrap();
+    let keys_blob = harness.credstore.load(&CredentialSlot::vault_keys(vault_id)).unwrap().unwrap();
+    let keys = decode_keys_blob(keys_blob.as_bytes()).unwrap();
+    let key = keys.key_for_version(KeyPurpose::Vault, KeyVersion(1)).unwrap();
+    let node_id = NodeId::from_uuid(Uuid::new_v4());
+    let at = Timestamp { unix_ms: common::START_MS + 1 };
+    let payload = ChangeRecordHeader {
+        vault_id,
+        revision: VaultRevision(1),
+        base_revision: VaultRevision(0),
+        device_id: DeviceId::from_uuid(Uuid::new_v4()),
+        created_at: at,
+        operations: vec![
+            VaultOp::NodeCreated {
+                record: NodeRecord {
+                    node_id,
+                    parent_id: Some(root_id()),
+                    kind: NodeKind::Folder,
+                    name: "Thumbnails".to_owned(),
+                    created_at: at,
+                    modified_at: at,
+                    mime_type: None,
+                    size_bytes: None,
+                    stored_size_bytes: None,
+                    encryption_mode: EncryptionMode::Plain,
+                    key_version: KeyVersion(1),
+                    provider_hash: None,
+                    app_hash: None,
+                    status: NodeStatus::Complete,
+                    media_metadata: None,
+                    inline_thumbnail: Some(vec![1, 2, 3]),
+                },
+            },
+            VaultOp::ThumbnailSet { node_id, inline_thumbnail: None },
+            VaultOp::ThumbnailSet { node_id, inline_thumbnail: Some(vec![7, 8]) },
+        ],
+    };
+    let name = ChangeRecordName::from_suffix(VaultRevision(1), [9, 9, 9, 9]);
+    let mut rng = testkit::build_fixed_rng(7);
+    let bytes = vault::encode_change_record(
+        &name,
+        &payload,
+        key,
+        KeyVersion(1),
+        &vault::EncodeOptions::new(1_048_576, 3),
+        &mut rng,
+    )
+    .unwrap();
+    let object_name = ObjectName::from_bytes(name.to_string().as_bytes()).unwrap();
+    let mime = MimeType::from_bytes(b"application/octet-stream").unwrap();
+    sync::upload_object(
+        &*provider,
+        &vault_location,
+        &object_name,
+        &bytes,
+        &mime,
+        &CancelFlag::new(),
+    )
+    .await
+    .unwrap();
+    let thumbnail = common::cache_path(&format!("thumbs/{node_id}.thumb"));
+    for _ in 0..200 {
+        if harness.files.get(&thumbnail).as_deref() == Some(&[7, 8][..]) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the thumbnail file should survive a clear followed by a set");
 }
