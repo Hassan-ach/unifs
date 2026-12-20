@@ -19,10 +19,6 @@ impl KeyJournal {
         Self { db, clock }
     }
 
-    pub(crate) fn database(&self) -> db::Database {
-        self.db.clone()
-    }
-
     pub(crate) fn persist(
         &self,
         operation_id: types::RequestId,
