@@ -13,27 +13,6 @@ Prefix `IPC`. Lock scope, async runtime, protocol, transport and database concur
 
 ---
 
-### IPC-07 · MEDIUM · open · E2
-**Daemon keeps running with no IPC endpoint when a server task dies**
-
-- **Where:** `crates/daemon/src/main.rs:56-58,66-68`, `crates/ipc/src/server.rs:63`, `crates/ipc/src/tcp_server.rs:48`
-- **Evidence:** `let _ = server.run().await;` discards `IpcdError`. `accept().await?` treats every accept error (`EMFILE`, `ECONNABORTED`, `EINTR`, listener failure) as fatal. The daemon then waits only for SIGINT/SIGTERM, so it keeps running and looks healthy while every client gets connection refused, with no log and no exit.
-- **Fix:** retry transient accept errors; observe the task result and either restart the listener with backoff or shut the daemon down; at minimum log at error level.
-- **Confirmed by:** three independent reviewers (daemon/desktop quality, core quality, undocumented-bug hunt).
-
----
-
-### IPC-08 · MEDIUM · open · E2
-**Two SQLite connections to the same file with no `busy_timeout`, so a successful command can be reported as failed**
-
-- **Where:** `crates/app/src/builder/mod.rs:212,221-228`, `crates/db/src/database/lifecycle.rs:37-41`, `crates/app/src/ops.rs:176-186`
-- **Evidence:** the daemon opens the DB twice (state connection and `shared_db` for `OperationRegistry` + `QueryContext`). Only `foreign_keys` and WAL are set (verified: `rg 'busy_timeout|synchronous' crates/db/src` returns no matches). A concurrent writer gets `SQLITE_BUSY` immediately; `OperationRegistry::finish` turns a failed `record_command_completion` into `RequestEvent::Failed`, i.e. a command that executed successfully is reported as failed to the client.
-- **Verify:** integration test holding a write transaction on one connection and writing on the other; expect an immediate busy error.
-- **Fix:** set `PRAGMA busy_timeout` (e.g. 5 s) on both connections, plus `synchronous=NORMAL` for WAL, or funnel all writes through one connection.
-- **Confirmed by:** three independent reviewers (performance, daemon/desktop quality, memory).
-
----
-
 ### IPC-10 · MEDIUM · open · E2
 **Blocking filesystem I/O and CPU-heavy media decode on the async runtime**
 

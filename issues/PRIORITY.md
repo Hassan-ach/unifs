@@ -23,7 +23,6 @@ Fixed findings are removed from this folder once verified; their entries and ver
 | 7 | MEM-05 | HIGH | open | E2 | `vault_apply` journal never pruned; recovery loads all of it |
 | 8 | SEC-02 | HIGH | partial (deprioritized) | E2 | TCP WebSocket has an Origin check and a loopback default, but no authentication. Owner: out of scope until the browser client exists |
 | 9 | DATA-03 | MEDIUM | partial | E2 | `Absent` commit resolution no longer deletes parts; the failure is still reported for a record that may later win |
-| 10 | DATA-04 | MEDIUM | open | E2 | Thumbnail write failure desynchronizes DB and session, wedging the vault |
 
 ## Session log (branch `fix/audit-issues`)
 
@@ -50,5 +49,6 @@ Fixed entries keep their outcome summary here; the full entries live in the bran
 | DATA-26 | fixed: storage statistics sum the stored part bytes | `cargo test -p app --all-targets --features testkit/test-util` |
 | DATA-06, IPC-06, IPC-11, IPC-13, MEM-06, KNOWN-01, DOC-01, DOC-08, DOC-09, DOC-10, DOC-13, DOC-14, DOC-16, DOC-20 | fixed after re-verification; removed from the inventory | re-checked against the current tree; the removed entries are in this branch's history |
 | DATA-03, SEC-02, SEC-03, MEM-12, DOC-04, DOC-12, DOC-15, DOC-17, DOC-18, DOC-24 | marked partial; the remaining part is named in each entry | same re-check |
+| DATA-04, DATA-07, DATA-09, DATA-10, DATA-11, IPC-07, IPC-08 | fixed in the tier-A release-blocker stack (stack #50) | `cargo test --workspace --all-targets --features testkit/test-util`, `cargo clippy --workspace --all-targets --features testkit/test-util -- -D warnings`, `cargo fmt --all --check` |
 
 With IPC-01 fixed and SEC-02 deprioritized by the owner (the browser client is not implemented yet), the next items by rank are the PERF/MEM cluster (`PERF-01`, `PERF-02`, `PERF-03`, `MEM-02`).

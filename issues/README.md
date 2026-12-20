@@ -53,7 +53,7 @@ Counts are unique remaining findings in the seven category files (a finding cros
 |---|---|---|
 | CRITICAL | 0 | 0 |
 | HIGH | 7 | 1 |
-| MEDIUM | 23 | 4 |
+| MEDIUM | 16 | 4 |
 | LOW | 33 | 5 |
 
 No CRITICAL finding remains. Ten entries are partial; each names its remaining part. Recommended order: the memory/perf cluster (`PERF-01`, `PERF-02`, `PERF-03`, `MEM-02`), then the documentation pass (`DOC-*`). `SEC-02` is deprioritized by the owner until the browser client ships.

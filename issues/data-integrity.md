@@ -16,61 +16,12 @@ Prefix `DATA`. Correctness, persisted state, corruption, loss and silent failure
 
 ---
 
-### DATA-04 · MEDIUM · open · E2
-**Thumbnail write failure leaves the DB applied but the session not advanced, wedging the vault**
-
-- **Where:** `crates/app/src/commit.rs:80-98`
-- **Evidence:** `state.db.apply_change_record(record, &ids, at)?` commits the projection, then `write_thumbnails(state, &assets)?` can fail (disk full, permissions), and only afterwards `session.state = next` runs. On failure the SQLite projection has advanced but `VaultState` has not. Every later `apply_record` for that revision is rejected by the DB (`record.revision.0 != current.0 + 1` → `db.schema.record_sequence`), so polling and committing stay broken until the process restarts or the vault is rebuilt.
-- **Verify:** unit test injecting a failing thumbnail writer; assert that applying the next revision still succeeds (or that state and DB stay consistent).
-- **Fix:** write thumbnails before the DB transaction, or make thumbnail failures non-fatal with a warning, so the in-memory state and the projection advance together.
-
----
-
-### DATA-07 · MEDIUM · open · E2
-**Master-move copy trusts an existing object by size alone**
-
-- **Where:** `crates/app/src/master_move.rs:14-25` (copy), `:157` (source delete)
-- **Evidence:** `copy_object` skips the copy when an object with the same name has the same size, without verifying checksum or content. A truncated or corrupted object of identical size is accepted, and then the source objects are deleted after the move. This is a recovery path where integrity matters most.
-- **Verify:** test with a corrupted destination object of identical size; assert it is re-copied. Today it is skipped.
-- **Fix:** compare the provider checksum (or download and compare the hash) before skipping; only trust an exact match.
-
----
-
 ### DATA-08 · MEDIUM · open · E2
 **`disconnect` commits state before deleting the credential**
 
 - **Where:** `crates/app/src/accounts/removal.rs:16-48`
 - **Evidence:** the account is marked `Disconnected` in the vault/DB (`:30`), the provider is revoked best-effort, and only then is the credential deleted (`:38`). If the credstore delete fails, the command returns an error while the DB says disconnected; the in-memory `AccountRuntime` keeps its provider (updated only after the delete) and the token remains in the keyring.
 - **Fix:** delete and verify the credential before committing the status change (restoring it on commit failure, as `finish_removal` already does), or always update runtime state and report the cleanup failure as a warning.
-
----
-
-### DATA-09 · MEDIUM · open · E2
-**`master_account_id` silently returns an arbitrary account when no master exists**
-
-- **Where:** `crates/app/src/state/session.rs:130-154`
-- **Evidence:** after failing to find a `Master` in the session and in the DB it returns `pending.keys().next()` or `accounts.keys().next()`. `load_store` uses this to decide where the vault lives, so in a corrupt or partial vault a commit can be written to an arbitrary account instead of failing with `MasterMissing`. The fallback is only needed for pre-vault bootstrap.
-- **Verify:** unit test with two non-master accounts and no master; today an arbitrary id is returned, after the fix `MasterMissing`.
-- **Fix:** return the fallback only when `vault_id.is_none()`; otherwise `Err(AppError::MasterMissing)`.
-- **Confirmed by:** two independent reviewers (daemon/desktop quality, undocumented-bug hunt).
-
----
-
-### DATA-10 · MEDIUM · open · E2
-**Recovery stops at the first failing journal, and roll-forward can silently strand a Pending node**
-
-- **Where:** `crates/app/src/recovery/mod.rs:38-114`, `crates/app/src/recovery/upload.rs:124-140`
-- **Evidence:** `recover_interrupted` propagates the first error with `?`, so later journals are never recovered. `roll_forward_upload` returns `Ok(())` when any part lacks `provider_object_id`/`cloud_object_name`/`app_hash`, leaving the node `Pending` and the journal `Applied` with no record of why.
-- **Fix:** collect per-entry errors into the `RecoveryReport` and continue; make `roll_forward_upload` return an explicit error (or roll back) for incomplete parts.
-
----
-
-### DATA-11 · MEDIUM · open · E2
-**Vault replay accepts duplicate sibling names that vfs later treats as fatal**
-
-- **Where:** `crates/vault/src/state/apply.rs:87-104` (`NodeCreated`), `:146-173` (`NodeMoved`) vs `crates/vfs/src/tree.rs:131-145`
-- **Evidence:** canonical replay enforces parent-exists/folder but not per-parent name uniqueness, and `NodeMoved` can move a node into a folder that already has that name. `Tree::build` treats duplicate sibling names as a fatal error, so a single such record makes every UI command fail until a rename happens.
-- **Fix:** enforce name uniqueness per parent in replay (and add a `UNIQUE(parent_id, name)` index in the SQLite projection), or make vfs tolerant by disambiguating.
 
 ---
 
