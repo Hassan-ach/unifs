@@ -233,7 +233,7 @@ async fn a_failed_rollback_cleanup_keeps_the_journal_pending() {
         .unwrap();
     restarted
         .factory
-        .arm_failure(credentials.as_bytes(), "delete_object", "provider.transient", None)
+        .arm_failure(credentials.as_bytes(), "delete_object", "provider.auth.expired", None)
         .unwrap();
     let unlocked = restarted.submit_and_wait(unlock_command(common::PASSWORD)).await;
     assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));

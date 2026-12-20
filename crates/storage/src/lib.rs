@@ -44,9 +44,9 @@ pub use transform::{
     HasherFactory, ObjectDecoder, ObjectEncoder, ObjectProfile, StoredHasher, StoredRange,
 };
 pub use upload::{
-    abort_upload, begin_vault_commit, finish_upload, flag_reason_for_error, remaining_upload_parts,
-    resume_part, upload, upload_stream, FinishedPart, PlaintextSource, SliceSource,
-    StreamingUploadRequest, UploadOutcome, UploadPorts, UploadRequest,
+    abort_upload, begin_vault_commit, cleanup_upload, finish_upload, flag_reason_for_error,
+    remaining_upload_parts, resume_part, upload, upload_stream, FinishedPart, PlaintextSource,
+    SliceSource, StreamingUploadRequest, UploadOutcome, UploadPorts, UploadRequest,
 };
 pub use verify::{
     md5_hash, plan_download_ranges, validate_part_plans, validate_part_records,

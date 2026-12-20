@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
 use crypto::{ContainerHeader, KeyPurpose};
-use storage::OperationId;
+use storage::{OperationId, Providers, RetryPolicy};
 use types::{NodeStatus, VaultOp};
 
 use crate::commit::{apply_record, commit_ops, decode_limits, load_store, update_sync_state};
 use crate::error::AppError;
 use crate::journal_codec;
 use crate::state::CoreState;
-use crate::storage_adapters::DbStoragePorts;
+use crate::storage_adapters::{CleanupRetry, DbStoragePorts};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UploadCommitOutcome {
@@ -82,6 +82,24 @@ pub(crate) async fn resolve_commit_record(
     Ok(UploadCommitOutcome::Committed)
 }
 
+async fn cleanup_journal(
+    state: &CoreState,
+    journal: &storage::UploadJournal,
+) -> Result<(), AppError> {
+    let referenced: Vec<_> =
+        state.db.projection()?.parts.into_iter().map(|part| part.provider_object_id).collect();
+    let providers = crate::files::providers(state)?;
+    let entries: Vec<_> =
+        providers.iter().map(|(account_id, provider)| (*account_id, provider.as_ref())).collect();
+    let provider_port = Providers::new(entries);
+    let policy = RetryPolicy::from(&state.config);
+    let mut rng = state.rng.clone();
+    let retry = CleanupRetry;
+    storage::cleanup_upload(journal, &provider_port, &referenced, &policy, &mut rng, &retry)
+        .await?;
+    Ok(())
+}
+
 pub(super) async fn rollback_upload(
     state: &mut CoreState,
     operation_id: OperationId,
@@ -90,23 +108,7 @@ pub(super) async fn rollback_upload(
     let storage::JournalRecord::Upload(journal) = record else {
         return Ok(());
     };
-    let referenced: Vec<_> =
-        state.db.projection()?.parts.into_iter().map(|part| part.provider_object_id).collect();
-    let mut failure = None;
-    for part in &journal.parts {
-        if let Some(object_id) = &part.provider_object_id {
-            if referenced.contains(object_id) {
-                continue;
-            }
-            let provider = state.provider(part.plan.account_id)?;
-            if let Err(error) = provider.delete_object(object_id).await {
-                failure = Some(AppError::Provider(error));
-            }
-        }
-    }
-    if let Some(error) = failure {
-        return Err(error);
-    }
+    cleanup_journal(state, journal).await?;
     let request = types::RequestId::from_uuid(uuid::Uuid::from_bytes(*operation_id.as_bytes()));
     state.db.release_transaction(request)?;
     if let Some(entry) = state.db.journal_entry(request)? {
@@ -135,6 +137,9 @@ pub(super) async fn sweep_rolled_back_upload(
     state: &mut CoreState,
     journal: &storage::UploadJournal,
 ) -> Result<(), AppError> {
+    if journal.vault_commit_record.is_none() {
+        cleanup_journal(state, journal).await?;
+    }
     let Some(node) = state.db.node(journal.file_id)? else {
         return Ok(());
     };
