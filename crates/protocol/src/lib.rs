@@ -21,10 +21,10 @@ pub use command::{
 };
 pub use dto::{
     AccountSummary, AccountUsage, FileDetail, FlagReason, JournalEntrySummary, JournalKind,
-    JournalList, JournalState, MediaSummary, NodeSummary, OperationKind, OperationList,
-    OperationListDetailed, OperationState, OperationSummary, OperationSummaryDetailed, Progress,
-    ProgressUnit, RecoveryStatusReport, SessionState, SessionStateReport, SettingsSnapshot,
-    StorageStatsReport, SyncState,
+    JournalList, JournalState, LogLevel, LogLine, LogList, MediaSummary, NodeSummary,
+    OperationKind, OperationList, OperationListDetailed, OperationState, OperationSummary,
+    OperationSummaryDetailed, Progress, ProgressUnit, RecoveryStatusReport, SessionState,
+    SessionStateReport, SettingsSnapshot, StorageStatsReport, SyncState,
 };
 pub use error::{ContextToken, ErrorCode, ErrorContext, ErrorDto, ProtocolError};
 pub use event::{

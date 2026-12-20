@@ -51,6 +51,7 @@ query.GetSessionState
 query.GetThumbnail
 query.ListOperationsDetailed
 query.ListJournal
+query.GetLogs
 query_result.FolderListing
 query_result.File
 query_result.ResolvedPath
@@ -64,6 +65,7 @@ query_result.OperationsDetailed
 query_result.SessionStateReport
 query_result.Thumbnail
 query_result.JournalList
+query_result.LogList
 request_event.Accepted
 request_event.Progress
 request_event.Completed
