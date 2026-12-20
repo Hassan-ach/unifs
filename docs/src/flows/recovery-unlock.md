@@ -113,7 +113,8 @@ sequenceDiagram
 | Deleting older envelopes fails | `provider.*` | The command fails after `VaultUnlocked` was broadcast. The workspace is already open; the request is marked Failed in the operation list |
 | A new copy disappears before confirmation | `app.recovery.copy_missing` | The confirmation does not complete; the pending set stays |
 | Deleting a previous copy fails | `provider.*` | The confirmation does not complete; the stored lookup list is unchanged, so a retry repeats the remaining deletes |
-| No pending set, or the journal is not at `new_copies_uploaded` | `app.operation.not_found` | The confirmation does not complete |
+| No pending set | Success | The confirmation is a no-op and reports `RecoveryKeysConfirmed` |
+| The journal is not at `new_copies_uploaded` | `app.operation.not_found` | The confirmation does not complete |
 | The same key is used after confirmation, with no copy left | `app.recovery.copy_missing` | The same message |
 | The same key is used before confirmation | Success | No immediate effect; a later unlock with the same key still works and creates another new set |
 

@@ -303,12 +303,25 @@ async fn a_failed_recovery_unlock_upload_leaves_the_journal_for_rollback() {
 }
 
 #[tokio::test]
-async fn confirming_recovery_keys_without_a_pending_set_fails() {
+async fn confirming_recovery_keys_is_idempotent() {
     let harness = common::build_harness();
     harness.submit_and_wait(connect_command()).await;
     harness.submit_and_wait(create_command()).await;
-    let events = harness.submit_and_wait(Command::ConfirmRecoveryKeysSaved).await;
-    assert_eq!(common::failed(&events).code.as_str(), "app.operation.not_found");
+    let without_pending = harness.submit_and_wait(Command::ConfirmRecoveryKeysSaved).await;
+    assert!(matches!(common::completed(&without_pending), CommandResult::RecoveryKeysConfirmed));
+    let regenerated = harness
+        .submit_and_wait(Command::RegenerateRecoveryKeys {
+            password: SecretString::new(common::PASSWORD),
+        })
+        .await;
+    assert!(matches!(
+        common::completed(&regenerated),
+        CommandResult::RecoveryKeysRegenerated { .. }
+    ));
+    let confirmed = harness.submit_and_wait(Command::ConfirmRecoveryKeysSaved).await;
+    assert!(matches!(common::completed(&confirmed), CommandResult::RecoveryKeysConfirmed));
+    let repeated = harness.submit_and_wait(Command::ConfirmRecoveryKeysSaved).await;
+    assert!(matches!(common::completed(&repeated), CommandResult::RecoveryKeysConfirmed));
 }
 #[tokio::test]
 async fn password_change_replaces_the_envelope_wrap_only() {

@@ -197,7 +197,7 @@ flowchart TD
 3. Five new recovery keys and their lookups are generated. The journal records the new and previous lookups.
 4. The five new copies are uploaded. The journal stops at `new_copies_uploaded` and the new keys are returned once.
 5. The old copies are not deleted yet. They stay usable until the user confirms.
-6. `ConfirmRecoveryKeysSaved` requires the journal at `new_copies_uploaded`. It checks that every new copy exists (`app.recovery.copy_missing`), deletes the previous copies, replaces the stored lookup list, records `user_confirmed`, `old_copies_deleted` and `done`, marks the set acknowledged, and emits the recovery status.
+6. `ConfirmRecoveryKeysSaved` is a no-op success when no replacement journal is pending, reporting `RecoveryKeysConfirmed`. With a pending journal it requires `new_copies_uploaded`. It checks that every new copy exists (`app.recovery.copy_missing`), deletes the previous copies, replaces the stored lookup list, records `user_confirmed`, `old_copies_deleted` and `done`, marks the set acknowledged, and emits the recovery status.
 
 `AcknowledgeRecoveryKeys` only marks the set acknowledged. It does not change keys or copies.
 
