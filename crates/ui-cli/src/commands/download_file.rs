@@ -1,6 +1,6 @@
 use crate::backend;
 use crate::commands::require_unlocked_vault;
-use crate::commands::resolve::{resolve_file, root_node_id};
+use crate::commands::resolve::resolve_file_path;
 use protocol::CommandResult;
 use protocol::CoreHandle;
 use protocol::RequestEvent;
@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 pub fn handle(core: &CoreHandle, name: &str, destination: &str) -> Result<(), String> {
     require_unlocked_vault(core)?;
-    let file_id = resolve_file(core, root_node_id(), name)?;
-    let dest = resolve_destination(destination, name)?;
+    let file_id = resolve_file_path(core, name)?;
+    let dest = resolve_destination(destination, last_segment(name))?;
     let handle =
         backend::submit_download_file(core, file_id, dest.clone()).map_err(|e| e.to_string())?;
     let Some(event) = backend::wait_for_command_terminal_until_done(&handle) else {
@@ -20,6 +20,10 @@ pub fn handle(core: &CoreHandle, name: &str, destination: &str) -> Result<(), St
     };
     print_command_result(event, name, &dest)?;
     Ok(())
+}
+
+fn last_segment(path: &str) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, leaf)| leaf)
 }
 
 fn resolve_destination(destination: &str, file_name: &str) -> Result<PathBuf, String> {
@@ -54,7 +58,7 @@ fn print_command_result(event: RequestEvent, name: &str, destination: &Path) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_destination;
+    use super::{last_segment, resolve_destination};
 
     #[test]
     fn a_relative_download_path_is_absolute_in_the_client() {
@@ -63,5 +67,13 @@ mod tests {
         assert_eq!(directory, cwd.join("README.md"));
         let file = resolve_destination("notes/out.md", "README.md").expect("file destination");
         assert_eq!(file, cwd.join("notes/out.md"));
+    }
+
+    #[test]
+    fn a_directory_destination_receives_only_the_last_vault_path_segment() {
+        let cwd = std::env::current_dir().expect("cwd");
+        let directory = resolve_destination("./", last_segment("Docs/notes.txt"))
+            .expect("directory destination");
+        assert_eq!(directory, cwd.join("notes.txt"));
     }
 }

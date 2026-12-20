@@ -1,6 +1,6 @@
 use crate::backend;
 use crate::commands::require_unlocked_vault;
-use crate::commands::resolve::{resolve_folder, root_node_id};
+use crate::commands::resolve::{resolve_folder_path, root_node_id};
 use protocol::CoreHandle;
 use protocol::QueryResult;
 use std::time::Duration;
@@ -8,7 +8,7 @@ use std::time::Duration;
 pub fn handle(core: &CoreHandle, name: Option<&str>) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let parent_id = match name {
-        Some(name) => resolve_folder(core, root_node_id(), name)?,
+        Some(name) => resolve_folder_path(core, name)?,
         None => root_node_id(),
     };
     let handle = backend::query_folder(core, parent_id).map_err(|e| e.to_string())?;

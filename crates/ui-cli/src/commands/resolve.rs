@@ -68,6 +68,42 @@ pub(crate) fn resolve_node(
     }
 }
 
+fn parse_path(input: &str) -> Result<Vec<&str>, String> {
+    let invalid = input.is_empty()
+        || input.starts_with('/')
+        || input.ends_with('/')
+        || input.split('/').any(|segment| segment.is_empty() || segment == "." || segment == "..");
+    if invalid {
+        return Err(format!("invalid path '{input}'"));
+    }
+    Ok(input.split('/').collect())
+}
+
+fn resolve_parent<'a>(core: &CoreHandle, path: &'a str) -> Result<(NodeId, &'a str), String> {
+    let segments = parse_path(path)?;
+    let Some((leaf, parents)) = segments.split_last() else {
+        return Err(format!("invalid path '{path}'"));
+    };
+    let parent_path: Vec<String> = parents.iter().map(|segment| (*segment).to_owned()).collect();
+    let parent_id = resolve_path(core, &parent_path)?;
+    Ok((parent_id, *leaf))
+}
+
+pub(crate) fn resolve_file_path(core: &CoreHandle, path: &str) -> Result<NodeId, String> {
+    let (parent_id, leaf) = resolve_parent(core, path)?;
+    resolve_file(core, parent_id, leaf)
+}
+
+pub(crate) fn resolve_folder_path(core: &CoreHandle, path: &str) -> Result<NodeId, String> {
+    let (parent_id, leaf) = resolve_parent(core, path)?;
+    resolve_folder(core, parent_id, leaf)
+}
+
+pub(crate) fn resolve_node_path(core: &CoreHandle, path: &str) -> Result<NodeId, String> {
+    let (parent_id, leaf) = resolve_parent(core, path)?;
+    resolve_node(core, parent_id, leaf)
+}
+
 pub(crate) fn resolve_account(core: &CoreHandle, identifier: &str) -> Result<AccountId, String> {
     let handle = backend::query_accounts(core).map_err(|e| e.to_string())?;
     let result = backend::wait_for_query_result(&handle, Duration::from_secs(10))

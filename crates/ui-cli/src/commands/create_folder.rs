@@ -1,6 +1,6 @@
 use crate::backend;
 use crate::commands::require_unlocked_vault;
-use crate::commands::resolve::{resolve_folder, root_node_id};
+use crate::commands::resolve::{resolve_folder_path, root_node_id};
 use protocol::CommandResult;
 use protocol::CoreHandle;
 use protocol::RequestEvent;
@@ -9,7 +9,7 @@ use std::time::Duration;
 pub fn handle(core: &CoreHandle, parent: Option<&str>, name: &str) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let parent_id = match parent {
-        Some(parent) => resolve_folder(core, root_node_id(), parent)?,
+        Some(parent) => resolve_folder_path(core, parent)?,
         None => root_node_id(),
     };
     let handle = backend::submit_create_folder(core, parent_id, name.to_owned())
