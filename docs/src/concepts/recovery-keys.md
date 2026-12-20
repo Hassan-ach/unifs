@@ -113,7 +113,7 @@ The new set is presented to the user for confirmation. The old copies stay on th
 
 ### Confirmation and rollback
 
-`ConfirmRecoveryKeysSaved` completes a pending `recovery_set_replacement` operation that is at `new_copies_uploaded`:
+`ConfirmRecoveryKeysSaved` completes a pending `recovery_set_replacement` operation that is at `new_copies_uploaded`. With no pending operation it succeeds as a no-op with `RecoveryKeysConfirmed`, matching `AcknowledgeRecoveryKeys`:
 
 ```mermaid
 stateDiagram-v2

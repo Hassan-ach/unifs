@@ -79,7 +79,7 @@ pub(crate) async fn confirm_recovery_keys(
     let Some((journal_request, journal_state, new_lookups, _)) =
         state.pending_key_journal_full(db::JournalKind::RecoverySetReplacement)?
     else {
-        return Err(AppError::OperationNotFound);
+        return Ok(CommandResult::RecoveryKeysConfirmed);
     };
     if journal_state != "new_copies_uploaded" {
         return Err(AppError::OperationNotFound);
