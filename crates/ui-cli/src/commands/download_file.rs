@@ -20,7 +20,7 @@ pub fn handle(
     ensure_destination_available(&dest, force)?;
     let handle =
         backend::submit_download_file(core, file_id, dest.clone()).map_err(|e| e.to_string())?;
-    let Some(event) = runner::finish(handle, detach, "download")? else {
+    let Some(event) = runner::finish(core, handle, detach, "download")? else {
         return Ok(());
     };
     print_command_result(event, name, &dest)?;

@@ -102,7 +102,9 @@ fn detached_connect_account_is_flushed_before_the_client_closes() {
         backend::submit_connect_account(session.core(), types::ProviderId::Local).expect("submit");
     let request_id = command.request_id();
     assert!(
-        runner::finish(command, true, "account connect").expect("detached finish").is_none(),
+        runner::finish(session.core(), command, true, "account connect")
+            .expect("detached finish")
+            .is_none(),
         "detached mode must not wait for a terminal event"
     );
     session.close();

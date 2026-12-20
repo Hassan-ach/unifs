@@ -16,7 +16,7 @@ pub fn handle(
     let node_id = resolve_node_path(core, old_name)?;
     let handle =
         backend::submit_rename(core, node_id, new_name.to_owned()).map_err(|e| e.to_string())?;
-    let Some(event) = runner::finish(handle, detach, "rename")? else {
+    let Some(event) = runner::finish(core, handle, detach, "rename")? else {
         return Ok(());
     };
     print_command_result(event, old_name, new_name)?;
