@@ -34,14 +34,33 @@ fn validate_ws_listen(addr: SocketAddr, allow_remote: bool) -> Result<(), String
     Err(format!("--ws-listen {addr} is not a loopback address; pass --ws-allow-remote to bind it"))
 }
 
-fn init_logging() {
+fn file_log_layer<S>(
+    dir: &Path,
+) -> std::io::Result<(impl tracing_subscriber::Layer<S>, logging::WorkerGuard)>
+where
+    S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+{
+    create_private_dir(dir)?;
+    let (writer, guard) = logging::non_blocking(dir)?;
+    let layer = tracing_subscriber::fmt::layer()
+        .event_format(logging::JsonEventFormatter)
+        .with_writer(writer)
+        .with_ansi(false);
+    Ok((layer, guard))
+}
+
+fn init_logging(data_dir: &Path) -> std::io::Result<logging::WorkerGuard> {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+
+    let (file_layer, guard) = file_log_layer(&data_dir.join("logs"))?;
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .with_ansi(false)
-        .try_init();
+    let stderr_layer =
+        tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_ansi(false);
+    let _ =
+        tracing_subscriber::registry().with(filter).with(stderr_layer).with(file_layer).try_init();
+    Ok(guard)
 }
 
 #[tokio::main]
@@ -72,7 +91,7 @@ fn recover_interrupted(app: &app::UnifsApp) -> Option<app::RecoveryReport> {
     })
 }
 
-fn create_lock_dir(data_dir: &Path) -> std::io::Result<()> {
+fn create_private_dir(data_dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -85,7 +104,7 @@ fn create_lock_dir(data_dir: &Path) -> std::io::Result<()> {
 }
 
 fn acquire_instance_lock(data_dir: &Path) -> Result<File, Box<dyn std::error::Error>> {
-    create_lock_dir(data_dir)?;
+    create_private_dir(data_dir)?;
     let lock_path = data_dir.join("unifsd.lock");
     let lock = std::fs::OpenOptions::new()
         .read(true)
@@ -114,11 +133,10 @@ fn describe_listener_exit(joined: Option<Result<ListenerRun, tokio::task::JoinEr
 }
 
 async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
-    init_logging();
-
     let socket = args.socket.unwrap_or_else(default_socket_path);
     let data_dir = args.data_dir.unwrap_or_else(data_dir);
 
+    let _log_guard = init_logging(&data_dir)?;
     let _instance_lock = acquire_instance_lock(&data_dir)?;
     let bootstrap = bootstrap_daemon(&data_dir)?;
     let app = bootstrap.app;

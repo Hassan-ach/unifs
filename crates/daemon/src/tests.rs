@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use app::bootstrap_daemon;
 use protocol::ProtocolVersion;
@@ -7,8 +7,48 @@ use super::*;
 
 #[test]
 fn init_logging_runs_without_panicking() {
-    init_logging();
-    init_logging();
+    let tmp = std::env::temp_dir().join(format!("unifs-logging-init-{}", uuid::Uuid::new_v4()));
+    let guard = init_logging(&tmp).expect("logging");
+    let second = init_logging(&tmp).expect("logging again");
+    drop(second);
+    drop(guard);
+    assert!(tmp.join("logs").is_dir());
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn file_log_layer_writes_json_events_with_their_fields() {
+    use tracing_subscriber::layer::SubscriberExt;
+
+    let tmp = std::env::temp_dir().join(format!("unifs-logging-file-{}", uuid::Uuid::new_v4()));
+    let logs = tmp.join("logs");
+    let (layer, guard) = file_log_layer(&logs).expect("file layer");
+    let subscriber = tracing_subscriber::registry().with(layer);
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::info!(request_id = "req-42", "upload started");
+    });
+    drop(guard);
+    let contents = std::fs::read_to_string(logs.join("unifsd.jsonl")).expect("log file");
+    let line = contents.lines().next().expect("log line");
+    let value: serde_json::Value = serde_json::from_str(line).expect("json line");
+    assert_eq!(value["message"], "upload started");
+    assert_eq!(value["fields"]["request_id"], "req-42");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[cfg(unix)]
+#[test]
+fn file_log_layer_creates_the_log_directory_as_private() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = std::env::temp_dir().join(format!("unifs-logging-mode-{}", uuid::Uuid::new_v4()));
+    let logs = tmp.join("logs");
+    let (_layer, guard) =
+        file_log_layer::<tracing_subscriber::Registry>(&logs).expect("file layer");
+    drop(guard);
+    let mode = std::fs::metadata(&logs).expect("logs dir").permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700);
+    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
