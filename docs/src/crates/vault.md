@@ -186,7 +186,7 @@ Operation rules:
 | `AccountUpdated` | The account must exist (`vault.replay.account_missing`); set fields from the patch. |
 | `AccountRemoved` | The account must exist and no part may reference it (`vault.replay.account_in_use`). |
 | `NodeCreated` | The id must be new; a root creation is rejected (`vault.replay.root`); the parent must exist and be a folder. |
-| `NodeUpdated` | The node must exist; set fields from the patch. |
+| `NodeUpdated` | The node must exist; `encryption_mode` and `key_version` are fixed at creation and a patch that changes them is rejected (`vault.replay.node_identity`); set the other fields from the patch. |
 | `NodeMoved` | The node must exist, must not be the root, and the new parent must exist, be a folder, and not be the node or one of its descendants. |
 | `NodeDeleted` | The node must exist, must not be the root, and a folder must be empty. Deleting a file also removes its parts. |
 | `ThumbnailSet` | The node must exist. |
