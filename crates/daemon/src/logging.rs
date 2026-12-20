@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
