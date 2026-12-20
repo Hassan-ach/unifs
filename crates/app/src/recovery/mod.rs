@@ -34,7 +34,11 @@ fn operation_from_request(request: types::RequestId) -> OperationId {
 }
 
 pub(crate) async fn recover_interrupted(state: &mut CoreState) -> Result<RecoveryReport, AppError> {
-    state.session_state()?;
+    match state.session_state() {
+        Ok(_) => {}
+        Err(AppError::VaultLocked) => return Ok(RecoveryReport::default()),
+        Err(error) => return Err(error),
+    }
     let mut report = RecoveryReport {
         reservations_released: state.db.release_orphaned_reservations()?,
         ..RecoveryReport::default()

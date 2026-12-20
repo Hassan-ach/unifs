@@ -33,6 +33,12 @@ async fn recovery_helpers_handle_empty_and_absent_state() {
         "app.operation.not_found"
     );
 }
+#[tokio::test]
+async fn recovery_is_a_no_op_while_the_vault_is_locked() {
+    let harness = common::build_harness();
+    let report = harness.app.recover_interrupted().await.unwrap();
+    assert_eq!(report, app::RecoveryReport::default());
+}
 async fn recovery_copy_present(
     harness: &common::Harness,
     vault_id: types::VaultId,
