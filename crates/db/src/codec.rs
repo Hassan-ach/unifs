@@ -13,6 +13,10 @@ pub(crate) fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
     ciborium::de::from_reader(bytes).map_err(|_| Error::decode())
 }
 
+pub(crate) fn roundtrip<T: Serialize + DeserializeOwned>(value: &T) -> Result<T, Error> {
+    decode(&encode(value)?)
+}
+
 pub(crate) fn u64_to_i64(value: u64) -> Result<i64, Error> {
     i64::try_from(value).map_err(|_| Error::value_range())
 }

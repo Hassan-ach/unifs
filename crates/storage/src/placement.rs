@@ -228,10 +228,7 @@ pub fn plan_placement(stored_size: u64, accounts: &[AccountSpace]) -> Result<Pla
     Ok(PlacementPlan { stored_size, parts })
 }
 
-fn take_whole_or_split(
-    available: &mut [ActiveAccount],
-    required: u64,
-) -> Result<Vec<(AccountId, u64)>, Error> {
+fn take_whole_or_split(available: &mut [ActiveAccount], required: u64) -> Vec<(AccountId, u64)> {
     let mut assigned = Vec::new();
     let fit = available
         .iter()
@@ -249,12 +246,7 @@ fn take_whole_or_split(
             slot.free -= required;
         }
         assigned.push((account_id, required));
-        return Ok(assigned);
-    }
-
-    let total = total_free(available);
-    if total < required {
-        return Err(Error::InsufficientSpace { required, available: total });
+        return assigned;
     }
 
     let mut remaining = required;
@@ -287,10 +279,7 @@ fn take_whole_or_split(
         remaining -= length;
         assigned.push((account_id, length));
     }
-    if remaining != 0 {
-        return Err(Error::InsufficientSpace { required, available: total });
-    }
-    Ok(assigned)
+    assigned
 }
 
 pub fn plan_migration(
@@ -306,7 +295,8 @@ pub fn plan_migration(
         }
         required_total =
             required_total.checked_add(part.byte_length).ok_or(Error::PlacementOverflow)?;
-        let assigned = take_whole_or_split(&mut available, part.byte_length)?;
+        let free_total = total_free(&available);
+        let assigned = take_whole_or_split(&mut available, part.byte_length);
         let mut consumed = 0u64;
         for (account_id, length) in assigned {
             let source_byte_offset =
@@ -324,7 +314,7 @@ pub fn plan_migration(
         if consumed != part.byte_length {
             return Err(Error::InsufficientSpace {
                 required: required_total,
-                available: required_total.saturating_sub(consumed),
+                available: free_total,
             });
         }
     }

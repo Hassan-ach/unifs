@@ -199,7 +199,7 @@ pub async fn upload_stream(
                     | UploadState::Uploading
                     | UploadState::PartsVerified
             ) {
-                rollback_upload(&mut journal, &ports, providers).await;
+                rollback_upload(&mut journal, &ports, providers).await?;
             }
             Err(error)
         }

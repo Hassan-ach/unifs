@@ -100,7 +100,7 @@ fn age_without_records_does_not_trigger() {
 }
 
 #[test]
-fn a_missing_snapshot_triggers_when_records_exist() {
+fn a_missing_snapshot_writes_the_target_snapshot_and_deletes_records() {
     let records = [record_name(1, 1), record_name(2, 2), record_name(3, 3)];
     let plan = plan_compaction(
         &policy(100, 1_000_000, 3),
