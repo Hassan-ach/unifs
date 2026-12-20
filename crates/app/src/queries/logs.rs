@@ -19,7 +19,6 @@ struct LogRecord {
     timestamp: String,
     level: String,
     target: String,
-    message: String,
     #[serde(default)]
     fields: BTreeMap<String, serde_json::Value>,
 }
@@ -111,27 +110,34 @@ fn parse_line(line: &[u8], level: Option<LogLevel>, contains: Option<&str>) -> O
     if level.is_some_and(|minimum| parsed < minimum) {
         return None;
     }
-    if contains.is_some_and(|needle| !record_matches(needle, &record)) {
+    let mut fields = record.fields;
+    let message = fields.remove("message").map(|value| field_text(&value)).unwrap_or_default();
+    if contains.is_some_and(|needle| !record_matches(needle, &message, &record.target, &fields)) {
         return None;
     }
     Some(LogLine {
         timestamp: record.timestamp,
         level: parsed,
         target: record.target,
-        message: record.message,
-        fields: record.fields.into_iter().map(|(key, value)| (key, field_text(value))).collect(),
+        message,
+        fields: fields.into_iter().map(|(key, value)| (key, field_text(&value))).collect(),
     })
 }
 
-fn record_matches(needle: &str, record: &LogRecord) -> bool {
-    record.message.contains(needle)
-        || record.target.contains(needle)
-        || record.fields.values().any(|value| field_text(value.clone()).contains(needle))
+fn record_matches(
+    needle: &str,
+    message: &str,
+    target: &str,
+    fields: &BTreeMap<String, serde_json::Value>,
+) -> bool {
+    message.contains(needle)
+        || target.contains(needle)
+        || fields.values().any(|value| field_text(value).contains(needle))
 }
 
-fn field_text(value: serde_json::Value) -> String {
+fn field_text(value: &serde_json::Value) -> String {
     match value {
-        serde_json::Value::String(text) => text,
+        serde_json::Value::String(text) => text.clone(),
         other => other.to_string(),
     }
 }

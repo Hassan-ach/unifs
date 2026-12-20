@@ -167,7 +167,7 @@ async fn logs_query_reads_newest_first_and_filters() {
     std::fs::create_dir_all(&harness.log_dir).unwrap();
     let line = |timestamp: &str, level: &str, message: &str, fields: &str| {
         format!(
-            r#"{{"timestamp":"{timestamp}","level":"{level}","target":"unifsd::sync","message":"{message}","fields":{{{fields}}}}}"#
+            r#"{{"timestamp":"{timestamp}","level":"{level}","fields":{{"message":"{message}",{fields}}},"target":"unifsd::sync"}}"#
         )
     };
     std::fs::write(

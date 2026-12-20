@@ -9,11 +9,11 @@ use crate::commands::run_subcommand;
 use super::harness::{build_daemon_core, next_test_dir, wait_for_query_result};
 
 const LOG_FILE: &str = concat!(
-    r#"{"timestamp":"2026-12-20T10:00:00Z","level":"INFO","target":"unifsd::sync","message":"sync started","fields":{"request_id":"req-1"}}"#,
+    r#"{"timestamp":"2026-12-20T10:00:00Z","level":"INFO","fields":{"message":"sync started","request_id":"req-1"},"target":"unifsd::sync"}"#,
     "\n",
-    r#"{"timestamp":"2026-12-20T10:00:01Z","level":"WARN","target":"unifsd::recovery","message":"recovery retried","fields":{}}"#,
+    r#"{"timestamp":"2026-12-20T10:00:01Z","level":"WARN","fields":{"message":"recovery retried"},"target":"unifsd::recovery"}"#,
     "\n",
-    r#"{"timestamp":"2026-12-20T10:00:02Z","level":"ERROR","target":"unifsd::sync","message":"sync failed","fields":{"code":"app.sync"}}"#,
+    r#"{"timestamp":"2026-12-20T10:00:02Z","level":"ERROR","fields":{"message":"sync failed","code":"app.sync"},"target":"unifsd::sync"}"#,
     "\n",
 );
 

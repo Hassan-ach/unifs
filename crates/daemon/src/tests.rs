@@ -31,7 +31,7 @@ fn file_log_layer_writes_json_events_with_their_fields() {
     let contents = std::fs::read_to_string(logs.join("unifsd.jsonl")).expect("log file");
     let line = contents.lines().next().expect("log line");
     let value: serde_json::Value = serde_json::from_str(line).expect("json line");
-    assert_eq!(value["message"], "upload started");
+    assert_eq!(value["fields"]["message"], "upload started");
     assert_eq!(value["fields"]["request_id"], "req-42");
     let _ = std::fs::remove_dir_all(&tmp);
 }

@@ -180,7 +180,7 @@ flowchart LR
 
 ### Daemon logs
 
-The daemon also writes a structured log next to the database: `data_dir/logs/unifsd.jsonl` under the daemon data directory (`--data-dir` or `UNIFS_DATA_DIR`), one JSON object per line with `timestamp`, `level`, `target`, `message` and a `fields` object. The `logs/` directory is created with mode 0700, and the plain text log still goes to stderr.
+The daemon also writes a structured log next to the database: `data_dir/logs/unifsd.jsonl` under the daemon data directory (`--data-dir` or `UNIFS_DATA_DIR`), one JSON object per line with `timestamp`, `level`, `target` and a `fields` object that holds `message` and the event fields. The `logs/` directory is created with mode 0700, and the plain text log still goes to stderr.
 
 Writing never blocks the runtime. The tracing layer formats each event and hands the line to a bounded channel (4096 lines) drained by one writer thread; when the channel is full the line is dropped instead of waiting on disk. The file rotates by size: at 16 MiB the current `unifsd.jsonl` becomes `unifsd.1.jsonl`, older files shift up, and seven files are kept in total (`unifsd.jsonl` plus `unifsd.1.jsonl` to `unifsd.6.jsonl`).
 
