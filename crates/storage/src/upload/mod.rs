@@ -11,11 +11,13 @@ use crate::ports::{CommitSink, CommittedPart};
 use crate::reservation::ReservationStore;
 use crate::transform::{CryptoTransform, HasherFactory, ObjectProfile};
 
+mod cleanup;
 mod control;
 mod feed;
 mod orchestration;
 mod pieces;
 
+pub use cleanup::cleanup_upload;
 pub use control::{
     abort_upload, begin_vault_commit, finish_upload, flag_reason_for_error, remaining_upload_parts,
 };
