@@ -46,8 +46,10 @@ flowchart LR
 
 | Name | Rustdoc link | Role |
 | --- | --- | --- |
-| `EncodeOptions` | [struct.EncodeOptions.html](../api/vault/struct.EncodeOptions.html) | Segment size and zstd level for one encode call. |
+| `EncodeOptions` | [struct.EncodeOptions.html](../api/vault/struct.EncodeOptions.html) | Segment size, zstd level and inline-thumbnail budget for one encode call. |
 | `DecodeLimits` | [struct.DecodeLimits.html](../api/vault/struct.DecodeLimits.html) | Maximum decompressed plaintext a decode call accepts. |
+| `INLINE_THUMBNAIL_BUDGET_BYTES` | [constant.INLINE_THUMBNAIL_BUDGET_BYTES.html](../api/vault/constant.INLINE_THUMBNAIL_BUDGET_BYTES.html) | Default inline-thumbnail budget: 32 MiB, a quarter of the default decode limit. |
+| `snapshot_inline_thumbnail_bytes`, `change_record_inline_thumbnail_bytes` | [fn.snapshot_inline_thumbnail_bytes.html](../api/vault/fn.snapshot_inline_thumbnail_bytes.html), [fn.change_record_inline_thumbnail_bytes.html](../api/vault/fn.change_record_inline_thumbnail_bytes.html) | Inline-thumbnail byte totals of a snapshot or a change record. |
 | `encode_snapshot`, `decode_snapshot` | [fn.encode_snapshot.html](../api/vault/fn.encode_snapshot.html), [fn.decode_snapshot.html](../api/vault/fn.decode_snapshot.html) | Snapshot payload through the stored container. |
 | `encode_change_record`, `decode_change_record` | [fn.encode_change_record.html](../api/vault/fn.encode_change_record.html), [fn.decode_change_record.html](../api/vault/fn.decode_change_record.html) | Change record payload through the stored container. |
 | `encode_snapshot_payload`, `decode_snapshot_payload` | [fn.encode_snapshot_payload.html](../api/vault/fn.encode_snapshot_payload.html), [fn.decode_snapshot_payload.html](../api/vault/fn.decode_snapshot_payload.html) | Logical canonical-CBOR snapshot payload without compression or encryption. |
@@ -125,12 +127,25 @@ payload -> canonical CBOR -> zstd -> container header + AEAD -> object bytes
 Encoding a snapshot in `crates/vault/src/stored.rs::encode_snapshot`:
 
 1. Reject a name whose revision differs from `snapshot.revision` with `vault.encode.revision`.
-2. Encode the payload.
-3. Compress it with the supplied zstd level.
-4. Build a `ContainerHeader` with content type `Snapshot`, the payload's `vault_key_version`, the segment size, a binding id made from the vault id bytes, the binding number set to the revision, and a fresh nonce prefix from the injected `Rng`.
-5. Encrypt with the supplied `SecretKey`, which is the Vault Key for that key version.
+2. Copy the payload and apply the inline-thumbnail budget (below).
+3. Encode the payload.
+4. Compress it with the supplied zstd level.
+5. Build a `ContainerHeader` with content type `Snapshot`, the payload's `vault_key_version`, the segment size, a binding id made from the vault id bytes, the binding number set to the revision, and a fresh nonce prefix from the injected `Rng`.
+6. Encrypt with the supplied `SecretKey`, which is the Vault Key for that key version.
 
 Encoding a change record is the same, except the caller supplies the key version and the binding number comes from `record.revision`. The suffix in the object name is not part of the binding.
+
+### Inline-thumbnail budget
+
+An inline thumbnail is capped at 8,192 bytes per node, but a vault can hold thousands of nodes, so the sum can outgrow the caller's decode limit and make the vault's own snapshot undecodable. Encoding therefore keeps inline thumbnails only while their cumulative total stays within `EncodeOptions::inline_thumbnail_budget`, which defaults to `INLINE_THUMBNAIL_BUDGET_BYTES` (32 MiB, a quarter of the default 128 MiB decode limit).
+
+1. Snapshot nodes are visited in `NodeId` order, independent of their order in the payload. Change-record operations are visited in operation order.
+2. A thumbnail is kept while the running total plus its length is at most the budget. The first one that does not fit ends the prefix: every later thumbnail is omitted, so the kept set is deterministic.
+3. An omitted snapshot node thumbnail becomes `None`. An omitted `NodeRecordPatch` thumbnail also becomes `None`, which means "no thumbnail change", not "clear".
+4. An omitted `ThumbnailSet` operation is removed, and an omitted `NodeUpdated` whose patch held only the thumbnail is removed, because neither has a neutral form. Other operations are never removed. If that would empty the operation list, the first omitted operation is kept so the record stays valid.
+5. A warning with kept and omitted counts and byte totals goes to stderr. Encoding never fails because of the budget; only thumbnail fields are lost.
+
+The budget is an encode-side policy only. Decoding never applies it: an older object whose thumbnails exceed the budget still decodes while it fits the decode limit.
 
 Decoding checks layers in this order:
 
@@ -270,6 +285,7 @@ flowchart LR
 ## Key design decisions
 
 - **Two codec layers.** The logical payload and the encrypted container are separate functions. Tests and tools can inspect or produce canonical CBOR without keys, while production objects always go through `crypto`.
+- **The thumbnail budget constrains writes, not reads.** Encoding keeps the inline-thumbnail total under a quarter of the default decode limit, in deterministic order, and drops only thumbnails with a warning. Decoding stays untouched so existing objects over the budget remain readable.
 - **Canonical CBOR on write, tolerant CBOR on read.** Encoding sorts map keys at every level, so equal payloads produce equal bytes. Decoding accepts any map order and unknown top-level fields.
 - **A structural scan before serde.** `crates/vault/src/cbor.rs` walks the input with a depth cap and an item budget before deserialization. The limits are enforced before serde sees the bytes.
 - **Strict succession, not gap repair.** A change record must extend the current revision by exactly one and name the current revision as its base. The crate reports a conflict; it does not search for the missing record.
@@ -337,6 +353,7 @@ The crate has no Cargo features and reads no configuration. Every tunable is an 
 | Segment size | `u32` | `EncodeOptions::segment_size` | `1..=16_777_216`, enforced by `crypto` | `container.segment_size`, default `1048576` |
 | zstd level | `i32` | `EncodeOptions::zstd_level` | `1..=22`, enforced by `crypto` | `compression.zstd_level`, default `3` |
 | Decode limit | `usize` | `DecodeLimits::max_plaintext_bytes` | Non-zero | `vault.decode_limit_bytes`, default `134217728` |
+| Inline-thumbnail budget | `usize` | `EncodeOptions::inline_thumbnail_budget` | Any | none, fixed default `33554432` |
 | Max records | `u32` | `CompactionPolicy::max_records` | Non-zero | `compaction.max_records`, default `100` |
 | Max age | `u64` | `CompactionPolicy::max_age_ms` | Non-zero | `compaction.max_age`, default `604800000` |
 | Keep snapshots | `u32` | `CompactionPolicy::keep_snapshots` | Non-zero | `compaction.keep_snapshots`, default `3` |
@@ -360,6 +377,7 @@ Fixed format constants, not tunables:
 - Object names use 20 decimal revision digits, a 4-byte change suffix rendered as 8 lowercase hex digits, and 32 lowercase hex digits for a recovery copy.
 - The CBOR scan rejects nesting deeper than 64 and more than 1,000,000 scanned items.
 - Snapshot and change-record containers are always built with the object layout defined by `crypto`.
+- The inline-thumbnail budget is 32 MiB by default. At the 8,192-byte per-thumbnail cap that is 4,096 thumbnails, while the 128 MiB decode limit holds 16,384.
 
 ## Testing
 
@@ -369,6 +387,7 @@ Integration tests in `crates/vault/tests/`:
 
 - `canonical_payload_cbor.rs` — payload goldens, round trips, operation order, key sorting, unknown fields, trailing bytes.
 - `snapshot_container.rs` and `change_record_container.rs` — container goldens, round trips, wrong key, wrong key version, wrong vault or revision, content-type confusion, header and ciphertext tampering, truncation, decompression bounds, RNG failure.
+- `thumbnail_budget.rs` — under-budget round trips, over-budget encode stays within the budget, deterministic omission under node reordering, a legacy over-budget object still decodes, change-record clear operations survive, and the state reports its thumbnail total.
 - `cbor_structure_limits.rs` — reserved CBOR headers, truncation, depth and item limits, arbitrary bytes.
 - `object_names.rs` — fixture round trips, invalid names, ordering, RNG failure, property round trips.
 - `state_from_snapshot.rs`, `revisions_and_replay.rs`, `account_operations.rs`, `node_operations.rs`, `parts_config_pending_rotation.rs`, `pending_summary_and_guard.rs` — every operation rule, revision rule, account and node invariant, pending summary and rotation guard.
@@ -408,6 +427,9 @@ cargo nextest run -p vault
 - `RotationStarted` carries a `device_id`, but the state ignores it. `rotation_guard` looks at `started_by_device` on pending operations, not at the open rotation.
 - `VaultState::Debug` prints the vault id, revision, key version, root id and collection counts. Account identifiers and node names are absent. Do not use it for diagnostics that need those values.
 - `to_snapshot_payload` emits maps in key order: accounts by id, nodes by id, pending operations by id, and parts grouped by file id in part-index order. A state loaded from a differently ordered snapshot saves in this order.
+- The thumbnail budget lives in the container encode functions only. `encode_snapshot_payload` and `encode_change_record_payload` encode whatever they are given, which is how a legacy over-budget object is produced in tests.
+- An omitted thumbnail is not a clear. A dropped `ThumbnailSet` leaves the previous thumbnail in place, while a `ThumbnailSet` with `None` still clears it.
+- The budget warning is written to stderr because `vault` has no logging dependency.
 - Canonical CBOR sorts map keys by raw UTF-8 bytes, not by RFC 7049 length-first ordering. Payload keys are text, so internal round trips are stable, but the bytes are not interchangeable with another canonical-CBOR implementation.
 - The decoder accepts unknown top-level fields and any map order. It rejects trailing bytes, nesting above 64 and more than 1,000,000 scanned items.
 - A zero `DecodeLimits` fails before the header is read, so even an empty input reports `vault.decode.limit`.

@@ -123,6 +123,11 @@ impl VaultState {
     }
 
     #[must_use]
+    pub fn inline_thumbnail_bytes(&self) -> usize {
+        self.nodes.values().filter_map(|node| node.inline_thumbnail.as_ref()).map(Vec::len).sum()
+    }
+
+    #[must_use]
     pub fn pending_ops(&self) -> &BTreeMap<Uuid, PendingVaultOpSummary> {
         &self.pending_ops
     }

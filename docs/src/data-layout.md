@@ -453,7 +453,7 @@ flowchart TB
 - File data has no redundancy. Placement assigns each part to exactly one account, and an account that is lost, or whose objects are deleted at the provider, takes those parts with it.
 - Metadata redundancy depends on the Backup account. Without a backup, losing the Master account loses the vault, the envelope and the recovery copies; with a backup, the mirrored state can lag by the last failed commit.
 - Recovery copies are copies of the key list, not copies of metadata. They cannot reconstruct nodes or parts without the vault objects.
-- Thumbnails are stored inline in `NodeRecord.inline_thumbnail` inside snapshots and change records, at most 8,192 bytes per node, and the generated snapshot therefore grows with library size. The cache file is not an independent copy.
+- Thumbnails are stored inline in `NodeRecord.inline_thumbnail` inside snapshots and change records, at most 8,192 bytes per node, and the generated snapshot therefore grows with library size. Encoding keeps at most 32 MiB of inline thumbnails per object and omits the rest with a warning; an older object over that budget still decodes while it fits the decode limit. The cache file is not an independent copy.
 - Thumbnail files are never deleted when a node is deleted, a thumbnail is cleared or a rebuild no longer contains it; stale files accumulate under `cache/thumbs`.
 - Download journals are not persisted, so an interrupted download restarts from the beginning; there is no resume token for reads.
 - Compaction deletes change records and older snapshots according to `compaction.max_records` (100), `compaction.max_age` (7 days) and `compaction.keep_snapshots` (3). Cloud history is bounded, and a rebuild can start only from a retained snapshot.
