@@ -87,7 +87,7 @@ Logs go to stderr. The default level is `info`; override it with `RUST_LOG`:
 RUST_LOG=info cargo run -p daemon
 ```
 
-`RUST_LOG=unifs=debug` is not a valid target: the workspace crates log under their own names, for example `app`, `storage` or `provider_gdrive`. Use `RUST_LOG=app=debug,storage=debug` for targeted output.
+Logging is workspace-crate-only: external crates are suppressed at every level, including their warnings and errors. `RUST_LOG` only configures workspace crate levels: a bare level (`RUST_LOG=debug`) sets the default, and `crate=level` directives override individual crates (`RUST_LOG=app=debug,storage=trace`). The workspace crates log under their own names, for example `app`, `storage` or `provider_gdrive`; `RUST_LOG=unifs=debug` is not a valid target and is ignored.
 
 Secrets are never logged. Do not add logging that prints key material, passwords or credential blobs.
 

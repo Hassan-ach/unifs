@@ -107,6 +107,8 @@ Logs go to stderr; the default level is `info`, override it with `RUST_LOG`:
 RUST_LOG=info cargo run -p daemon
 ```
 
+Logging is workspace-crate-only: external crates are suppressed at every level, including their warnings and errors. `RUST_LOG` only configures workspace crate levels, either as a bare level (`RUST_LOG=debug`) or as per-crate directives (`RUST_LOG=app=debug,storage=trace`).
+
 ## Testing and quality gate
 
 CI is split into focused jobs (fmt, daemon, cli, ipc, app, core, providers, ui-nsh, security, coverage, dependency-rules). Locally you can run the same checks:

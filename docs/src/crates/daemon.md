@@ -27,7 +27,7 @@ flowchart LR
 5. When `ws-listen` is set, `ipc::TcpServer` listens on that TCP address as well, also with a limit of 64. The repeatable `--ws-allow-origin` flag fills the browser-origin allowlist; without it any handshake carrying an `Origin` header is rejected.
 6. SIGINT or SIGTERM abort the servers, and the socket file is removed.
 
-Logging is `tracing` with `RUST_LOG` (`info` by default), written to two sinks: plain text without ANSI colors on stderr, and JSON lines to `data_dir/logs/unifsd.jsonl`. The file writer is non-blocking and drops lines when its bounded channel is full, the file rotates by size at 16 MiB keeping seven files, and `unifs-cli logs` reads them (see [operation journals](../concepts/operation-journals.md)).
+Logging is `tracing`, filtered to workspace crates only: external crates are suppressed at every level, including their warnings and errors, and `RUST_LOG` only configures workspace crate levels (`info` by default, a bare level such as `debug`, or directives such as `app=debug,storage=trace`). Records are written to two sinks: plain text without ANSI colors on stderr, and JSON lines to `data_dir/logs/unifsd.jsonl`. The filter lives in `crates/daemon/src/logging/filter.rs` and applies to both sinks. The file writer is non-blocking and drops lines when its bounded channel is full, the file rotates by size at 16 MiB keeping seven files, and `unifs-cli logs` reads them (see [operation journals](../concepts/operation-journals.md)).
 
 Without Google Drive credentials the process still starts. Connecting an account then reports `app.config.gdrive_missing`.
 
