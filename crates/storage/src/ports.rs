@@ -90,7 +90,7 @@ pub fn decide_retry(
     )?)
 }
 
-pub fn plan_retry(
+pub async fn plan_retry(
     error: &Error,
     attempt: u32,
     policy: &RetryPolicy,
@@ -99,7 +99,7 @@ pub fn plan_retry(
 ) -> Result<bool, Error> {
     match decide_retry(error, attempt, policy, rng)? {
         RetryAction::Retry { delay_ms } | RetryAction::Wait { delay_ms } => {
-            control.before_retry(delay_ms)?;
+            control.before_retry(delay_ms).await?;
             Ok(true)
         }
         RetryAction::Fail | RetryAction::UserActionRequired => Ok(false),

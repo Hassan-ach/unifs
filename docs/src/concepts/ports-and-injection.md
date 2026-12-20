@@ -92,7 +92,7 @@ flowchart LR
 
 Retry policy is a value: `RetryPolicy::from(&AppConfig)` copies three configuration keys. `retry_decision` maps an error kind and attempt to `Retry`, `Wait`, `Fail` or `UserActionRequired` without I/O. `jittered_delay` takes the RNG explicitly, so a caller can test the policy without entropy and can report an entropy failure where it occurs.
 
-Cancellation is one shared `CancelFlag`, an atomic boolean. Providers receive it in `list_page`, `send_piece` and `read_chunk`. The app exposes the same flag through `AuthHost::cancel_flag`. `CancelRetry::before_retry` checks it before another attempt and returns a cancelled error instead of continuing.
+Cancellation is one shared `CancelFlag`, an atomic boolean. Providers receive it in `list_page`, `send_piece` and `read_chunk`. The app exposes the same flag through `AuthHost::cancel_flag`. `CancelRetry::before_retry` waits for the retry delay through the sleep port in short slices, checks the flag between slices, and returns a cancelled error instead of waiting the rest of the delay.
 
 ```mermaid
 flowchart LR
@@ -202,7 +202,7 @@ flowchart TD
 - `LocalFiles` models whole-file and stream access, size, rename and remove. It has no permissions, ownership, fsync or atomic-replace operation. `SystemFiles::remove` treats a missing file as success.
 - `AppRng` serializes every random draw behind a mutex. This keeps one RNG instance across threads and gives up parallel entropy drawing.
 - The OS keyring store exists only on Linux and macOS with the `os-keyring` feature. Without it, the only credential store is `MemoryCredStore`, so stored credentials do not survive a restart. Windows builds are rejected by `compile_error!` in `crates/support/src/lib.rs`.
-- The app's `RetryControl` implementation (`CancelRetry` in `crates/app/src/storage_adapters/mod.rs`) checks cancellation and ignores the delay argument. Retry loops call `plan_retry` and continue immediately, so the computed backoff does not pace retries in the core today.
+- The app's `RetryControl` implementation (`CancelRetry` in `crates/app/src/storage_adapters/mod.rs`) waits for the retry delay through the sleep port in short, cancel-aware slices. Backoff and provider `Wait` values pace retries, and a cancel takes effect within one slice.
 - `.with_rng(...)` feeds the app's `AppRng` but not a `GDriveFactory` that the builder constructs itself. That factory is created with `Box::new(SystemRng)`, so the injected RNG does not reach provider flow material on that path. Tests that need control there inject the whole factory.
 - Adapters and the composition root are the deliberate exceptions to the no-direct-I/O rule: `crates/app/src/config_file.rs` reads the config file with `std::fs`, `bootstrap_daemon` creates the data directory before the app exists, and the local provider persists its state with direct filesystem I/O.
 
@@ -215,6 +215,6 @@ flowchart LR
     P --> L5["LocalFiles has no permissions, fsync or atomic replace"]
     P --> L6["AppRng serializes draws behind a mutex"]
     P --> L7["keyring only on Linux and macOS with os-keyring"]
-    P --> L8["CancelRetry ignores the delay, backoff does not pace retries"]
+    P --> L8["cancel noticed within one sleep slice"]
     P --> L9["with_rng does not reach the builder-made GDriveFactory"]
 ```

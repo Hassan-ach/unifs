@@ -10,7 +10,7 @@ use provider_local::{build_factory, MockFactory};
 use storage::{
     AccountCapacity, AccountSpace, CommitSink, Error, FlagReason, FlagSink, JournalRecord,
     JournalStore, OperationId, ProgressEvent, ProgressSink, Reservation, ReservationStore,
-    RetryControl, StorageChange,
+    RetryControl, RetryFuture, StorageChange,
 };
 use support::Rng;
 use types::{AccountId, AccountStatus, FileId, ProviderTimestamp, Timestamp};
@@ -282,12 +282,14 @@ impl RecordingRetry {
 }
 
 impl RetryControl for RecordingRetry {
-    fn before_retry(&self, delay_ms: u64) -> Result<(), Error> {
-        self.delays
-            .lock()
-            .map_err(|_| Error::Support(support::Error::entropy_unavailable()))?
-            .push(delay_ms);
-        Ok(())
+    fn before_retry(&self, delay_ms: u64) -> RetryFuture<'_> {
+        Box::pin(async move {
+            self.delays
+                .lock()
+                .map_err(|_| Error::Support(support::Error::entropy_unavailable()))?
+                .push(delay_ms);
+            Ok(())
+        })
     }
 }
 

@@ -56,9 +56,11 @@ pub fn retry_decision(
     let below_max = attempt < policy.max_retries;
 
     match kind {
-        ErrorKind::Transient | ErrorKind::RateLimited if below_max => {
-            RetryAction::Retry { delay_ms: 0 }
-        }
+        ErrorKind::Transient if below_max => RetryAction::Retry { delay_ms: 0 },
+        ErrorKind::RateLimited if below_max => match retry_after_ms {
+            Some(delay_ms) => RetryAction::Wait { delay_ms },
+            None => RetryAction::Retry { delay_ms: 0 },
+        },
         ErrorKind::Transient | ErrorKind::RateLimited => RetryAction::Fail,
         ErrorKind::AuthExpired | ErrorKind::UserActionRequired => RetryAction::UserActionRequired,
         ErrorKind::QuotaExceeded if retry_after_ms.is_some() && below_max => {

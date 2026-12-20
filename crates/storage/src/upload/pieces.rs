@@ -37,7 +37,7 @@ pub(super) async fn ensure_data_location(
             Ok(location) => return Ok(location),
             Err(error) => {
                 let wrapped = Error::Provider(error);
-                if plan_retry(&wrapped, attempt, policy, rng, retry)? {
+                if plan_retry(&wrapped, attempt, policy, rng, retry).await? {
                     attempt = attempt.saturating_add(1);
                     continue;
                 }
@@ -135,7 +135,7 @@ pub(super) async fn stream_pieces(
             }
             Err(error) => {
                 let wrapped = Error::Provider(error);
-                if plan_retry(&wrapped, attempt, policy, rng, retry)? {
+                if plan_retry(&wrapped, attempt, policy, rng, retry).await? {
                     attempt = attempt.saturating_add(1);
                     let confirmed = session.confirmed_offset().await?;
                     if confirmed < offset || confirmed > offset + length {

@@ -71,7 +71,7 @@ async fn delete_one(
                     return Ok(());
                 }
                 let wrapped = Error::Provider(error);
-                if plan_retry(&wrapped, attempt, policy, rng, retry)? {
+                if plan_retry(&wrapped, attempt, policy, rng, retry).await? {
                     attempt = attempt.saturating_add(1);
                     continue;
                 }

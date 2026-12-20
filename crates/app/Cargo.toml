@@ -45,6 +45,7 @@ sync = { path = "../sync" }
 vfs = { path = "../vfs" }
 
 [dev-dependencies]
+tokio = { version = "1.54.1", features = ["test-util"] }
 tracing-subscriber = { version = "0.3.23", features = ["fmt"] }
 credstore = { path = "../credstore", features = ["test-util"] }
 testkit = { path = "../testkit", features = ["test-util"] }
