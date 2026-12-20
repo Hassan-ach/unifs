@@ -100,6 +100,7 @@ fn detached_connect_account_is_flushed_before_the_client_closes() {
     let session = connect_daemon(&socket).expect("connect");
     let command =
         backend::submit_connect_account(session.core(), types::ProviderId::Local).expect("submit");
+    let request_id = command.request_id();
     assert!(
         runner::finish(command, true, "account connect").expect("detached finish").is_none(),
         "detached mode must not wait for a terminal event"
@@ -109,17 +110,17 @@ fn detached_connect_account_is_flushed_before_the_client_closes() {
     let session = connect_daemon(&socket).expect("reconnect");
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
-        let handle = backend::query_accounts(session.core()).expect("query accounts");
+        let handle = backend::query_operations(session.core()).expect("query operations");
         let result =
-            backend::wait_for_query_result(&handle, Duration::from_secs(5)).expect("accounts");
-        if let QueryResult::Accounts(list) = result {
-            if !list.accounts.is_empty() {
+            backend::wait_for_query_result(&handle, Duration::from_secs(5)).expect("operations");
+        if let QueryResult::Operations(list) = result {
+            if list.operations.iter().any(|operation| operation.request_id == request_id) {
                 break;
             }
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "the daemon never registered the detached account"
+            "the daemon never registered the detached operation"
         );
         std::thread::sleep(Duration::from_millis(20));
     }
