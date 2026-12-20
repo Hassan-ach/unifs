@@ -20,9 +20,8 @@ Fixed findings are removed from this folder once verified; their entries and ver
 | 4 | MEM-02 | HIGH | open | E2 | Inline thumbnails inside `VaultState`, duplicated per clone |
 | 5 | MEM-03 | HIGH | open | E2 | Compaction peak of 3-5 vault copies |
 | 6 | MEM-04 | HIGH | open | E2 | Rebuild retains every change record since the snapshot |
-| 7 | MEM-05 | HIGH | open | E2 | `vault_apply` journal never pruned; recovery loads all of it |
-| 8 | SEC-02 | HIGH | partial (deprioritized) | E2 | TCP WebSocket has an Origin check and a loopback default, but no authentication. Owner: out of scope until the browser client exists |
-| 9 | DATA-03 | MEDIUM | partial | E2 | `Absent` commit resolution no longer deletes parts; the failure is still reported for a record that may later win |
+| 7 | SEC-02 | HIGH | partial (deprioritized) | E2 | TCP WebSocket has an Origin check and a loopback default, but no authentication. Owner: out of scope until the browser client exists |
+| 8 | DATA-03 | MEDIUM | partial | E2 | `Absent` commit resolution no longer deletes parts; the failure is still reported for a record that may later win |
 
 ## Session log (branch `fix/audit-issues`)
 
@@ -50,5 +49,6 @@ Fixed entries keep their outcome summary here; the full entries live in the bran
 | DATA-06, IPC-06, IPC-11, IPC-13, MEM-06, KNOWN-01, DOC-01, DOC-08, DOC-09, DOC-10, DOC-13, DOC-14, DOC-16, DOC-20 | fixed after re-verification; removed from the inventory | re-checked against the current tree; the removed entries are in this branch's history |
 | DATA-03, SEC-02, SEC-03, MEM-12, DOC-04, DOC-12, DOC-15, DOC-17, DOC-18, DOC-24 | marked partial; the remaining part is named in each entry | same re-check |
 | DATA-04, DATA-07, DATA-09, DATA-10, DATA-11, IPC-07, IPC-08 | fixed in the tier-A release-blocker stack (stack #50) | `cargo test --workspace --all-targets --features testkit/test-util`, `cargo clippy --workspace --all-targets --features testkit/test-util -- -D warnings`, `cargo fmt --all --check` |
+| MEM-05 | fixed in the journal-retention-and-logging stack: applied journal rows of every kind are pruned to the newest 1000 after commands and after startup recovery, pending and failed rows are never pruned; an upload row is applied only when its work is finished or rolled back, and recovery resumes and finalizes a `VaultCommitted` upload; the daemon also writes a rotating JSON log, and the new `unifs-cli journal` and `unifs-cli logs` commands inspect the journal table and the log files | `cargo test -p db -p daemon --all-targets`, `cargo test -p ui-cli --all-targets`, `cargo test -p app --test core_bus restart_recovery`, `mdbook build docs` |
 
 With IPC-01 fixed and SEC-02 deprioritized by the owner (the browser client is not implemented yet), the next items by rank are the PERF/MEM cluster (`PERF-01`, `PERF-02`, `PERF-03`, `MEM-02`).

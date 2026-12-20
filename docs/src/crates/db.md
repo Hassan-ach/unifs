@@ -205,6 +205,12 @@ flowchart LR
 - `sync_state` and `set_sync_state` map the three keys `remote_revision`, `last_poll`, `envelope_revision` to and from `SyncState`. A missing key reads as `None`.
 - `record_command_completion` inserts into `command_results`; `command_completed` checks it. `app` uses this to reject a repeated mutation command after a restart.
 
+### Journal retention
+
+`prune_journal(retain)` deletes `applied` journal rows except the newest `retain`, ordered by `created_at DESC, operation_id DESC`, and returns how many rows it deleted. `pending` and `failed` rows are never touched: an unfinished operation and a recorded failure stay recoverable. `JOURNAL_RETAINED_ROWS` is 1000, and `app` calls the prune with it after commands and after startup recovery, so the table is bounded in normal use but can exceed 1000 applied rows between two prunes.
+
+`journal_entries_filtered(kind, state, limit)` returns matching rows newest first for the `journal` query ([operation journals](../concepts/operation-journals.md)); `journal_entries(kind)` returns every matching row in `created_at` order for recovery.
+
 ### Vault metadata
 
 `initialize_vault` writes vault id, device id, revision 0, storage config and an empty pending list, and refuses a second initialization or a different device. `initialize_vault_with_snapshot` does the same and then calls the rebuild path inside the same transaction, so a new vault is projected from its snapshot atomically.
@@ -272,6 +278,7 @@ Fixed constants:
 | `SCHEMA_VERSION` | `3` | Cloud schema version, mirrored in `user_version` and `meta.schema_version`. |
 | `LOCAL_SCHEMA_LABEL` | `"local-2"` | Flavor label for local databases; not a numeric version. |
 | `THUMBNAIL_MAX_BYTES` | `8192` | Imported from `types`; the inline thumbnail cap checked before any write. |
+| `JOURNAL_RETAINED_ROWS` | `1000` | Newest applied journal rows kept by `prune_journal`; pending and failed rows are never pruned. |
 
 `meta` keys: `schema_version`, `vault_id`, `bootstrap_vault_id`, `device_id`, `local_revision`, `storage_config`, `pending_ops`, `rotation`, `recovery_lookups`. `sync_state` keys: `remote_revision`, `last_poll`, `envelope_revision`.
 
@@ -285,6 +292,7 @@ flowchart LR
         SV["SCHEMA_VERSION = 3"]
         LL["LOCAL_SCHEMA_LABEL = local-2"]
         TB["THUMBNAIL_MAX_BYTES = 8192"]
+        JR["JOURNAL_RETAINED_ROWS = 1000"]
     end
     subgraph META["meta keys"]
         M["vault_id, device_id,<br/>local_revision, storage_config"]
@@ -295,6 +303,7 @@ flowchart LR
     SV --> DB["Database"]
     LL --> DB
     TB --> DB
+    JR --> DB
     M --> DB
     S --> DB
 ```

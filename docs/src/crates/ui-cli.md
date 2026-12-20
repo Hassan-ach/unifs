@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`ui-cli` is the command-line client for Unifs. It talks to a running `unifsd` daemon over IPC using the same bus protocol as the core, offering 30 subcommands for account management, vault operations, file transfers, search and settings.
+`ui-cli` is the command-line client for Unifs. It talks to a running `unifsd` daemon over IPC using the same bus protocol as the core, offering grouped subcommands for account management, vault operations, file transfers, search, settings, and journal and log inspection.
 
 It holds no domain logic. Every command submits a `protocol::Command` through `CoreHandle::submit`, waits on the per-request event stream, and prints the terminal event or the mapped error.
 
@@ -25,10 +25,10 @@ Dev-dependencies include [`app`](app.md), `provider-api`, `provider-local` and `
 | --- | --- | --- |
 | `main` | — | Entry point: parses clap args, handles completions, dispatches to `commands::run_cli`. |
 | `Cli` | — | Top-level clap parser with a global `--socket` (env `UNIFS_SOCKET`) and the optional subcommand. |
-| `Commands` | — | 30-subcommand enum: `SessionState`, `Accounts`, `Folder`, `File`, `Search`, `StorageStats`, `Operations`, `RecoveryStatus`, `Settings`, `ConnectAccount`, `DisconnectAccount`, `RemoveAccount`, `CreateVault`, `UnlockVault`, `ChangePassword`, `UnlockWithRecoveryKey`, `RegenerateRecoveryKeys`, `ConfirmRecoveryKeys`, `AcknowledgeRecoveryKeys`, `RotateVaultKey`, `SetEncryptionDefault`, `UploadFiles`, `DownloadFile`, `CreateFolder`, `Rename`, `Move`, `ResolvePath`, `Delete`, `CancelOperation`, `Completions`. |
+| `Commands` | — | Top-level clap enum: `Account`, `Vault`, `Recovery`, `Session`, `Folder`, `File`, `Node`, `Settings`, `Storage`, `Operation`, `Journal`, `Logs` and `Completions`; the groups nest their actions (for example `account list` or `file upload`). |
 | `run_cli` | — | Connects to the daemon and dispatches each subcommand to its handler in `crates/ui-cli/src/commands/`. |
 
-Each command handler lives in its own file under `crates/ui-cli/src/commands/`: `accounts.rs`, `acknowledge_recovery_keys.rs`, `cancel_operation.rs`, `change_password.rs`, `confirm_recovery_keys.rs`, `connect_account.rs`, `create_folder.rs`, `create_vault.rs`, `delete.rs`, `disconnect_account.rs`, `download_file.rs`, `file.rs`, `folder.rs`, `move_cmd.rs`, `operations.rs`, `recovery_status.rs`, `regenerate_recovery_keys.rs`, `remove_account.rs`, `rename.rs`, `resolve.rs`, `rotate_vault_key.rs`, `search.rs`, `session_state.rs`, `set_encryption_default.rs`, `settings.rs`, `storage_stats.rs`, `unlock_vault.rs`, `unlock_with_recovery_key.rs`, `upload_files.rs`.
+Each command handler lives in its own file under `crates/ui-cli/src/commands/`: `accounts.rs`, `acknowledge_recovery_keys.rs`, `cancel_operation.rs`, `change_password.rs`, `confirm_recovery_keys.rs`, `connect_account.rs`, `create_folder.rs`, `create_vault.rs`, `delete.rs`, `disconnect_account.rs`, `download_file.rs`, `file.rs`, `folder.rs`, `journal.rs`, `logs.rs`, `move_cmd.rs`, `operations.rs`, `recovery_status.rs`, `regenerate_recovery_keys.rs`, `remove_account.rs`, `rename.rs`, `resolve.rs`, `rotate_vault_key.rs`, `search.rs`, `session_state.rs`, `set_encryption_default.rs`, `settings.rs`, `storage_stats.rs`, `unlock_vault.rs`, `unlock_with_recovery_key.rs`, `upload_files.rs`.
 
 Shared backend helpers live in `crates/ui-cli/src/backend.rs` (command submission and query wrappers) and `crates/ui-cli/src/completions.rs` (shell completion generation). `backend.rs` defines the waits: 60 seconds for ordinary commands, 320 seconds for `ConnectAccount` and 300 seconds for `CreateVault`; `commands::require_unlocked_vault` checks session state with a 10-second limit before vault commands.
 
@@ -56,6 +56,13 @@ flowchart TB
 2. `commands::run_cli` starts a tokio runtime, connects to the daemon socket with `ipc::Client::connect`, takes its `CoreHandle`, and matches on the subcommand.
 3. Each handler submits a `CommandEnvelope` (a fresh `RequestId` per invocation) through `CoreHandle::submit`, receives a `CommandHandle`, polls `RequestEvent` values on its unbounded stream, and prints progress and the terminal `Completed`/`Failed`. Query handlers use `QueryHandle::try_receive` in a loop.
 4. Failures arrive as `ErrorDto` with a stable code and kind; the CLI prints them as `unifs: {error}` and exits 1.
+
+Two commands are read-only queries over `protocol::Query`:
+
+- `unifs-cli journal [--limit N] [--kind K] [--state S]` lists journal rows newest first, defaulting to 10 (allowed range 1-1000). `--kind` accepts `vault_apply`, `rebuild`, `upload`, `delete`, `migration`, `password_change`, `vault_key_rotation`, `recovery_set_replacement` or `master_account_move`; `--state` accepts `pending`, `applied` or `failed`. It requires an unlocked vault and prints `time  state  kind  short-id  payload-state  size` per row, where `payload-state` is the decoded storage journal state or `-`.
+- `unifs-cli logs [--limit N] [--level L] [--grep S]` lists daemon log lines newest first, defaulting to 50 (allowed range 1-1000). `--level` is a minimum (`trace`, `debug`, `info`, `warn`, `error`), and `--grep` keeps lines whose message, target or field values contain the text. It prints `time  LEVEL  target  message  key=value...`.
+
+The log files behind `logs` are described in [operation journals](../concepts/operation-journals.md).
 
 ## Configuration and features
 

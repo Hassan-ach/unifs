@@ -40,15 +40,6 @@ Prefix `MEM`. Retention, leaks, unbounded growth and peak usage. `Arc`/`Rc` refe
 
 ---
 
-### MEM-05 · HIGH · open · E2
-**The `vault_apply` journal is an append-only log of every applied operation, and recovery reads it whole**
-
-- **Where:** `crates/db/src/apply/mod.rs:52-65`, `crates/db/src/database/meta_store.rs:186-197`, `crates/app/src/recovery/mod.rs:38`, `crates/app/src/storage_adapters/db_ports.rs:122`, `crates/db/src/database/journal.rs:150-170`, `crates/db/rebuild.rs:146,188-205`
-- **Evidence:** every operation inserts a row (payload = encoded `JournaledOp` including the full `VaultOp` and thumbnails); applying only flips state. Nothing ever deletes applied `vault_apply` rows (rebuild deletes them and re-inserts every op since the snapshot as `Applied`). Every recovery read materializes the whole set into `Vec<JournalEntry>`. A 100k-op vault with thumbnails is easily hundreds of MiB in SQLite and in RAM during recovery.
-- **Fix:** delete `vault_apply` rows once their projection transaction commits (the journal is for crash recovery, not history), prune after compaction, page/filter recovery reads, and keep `auto_vacuum` on.
-
----
-
 ### MEM-08 · MEDIUM · open · E2
 **`AppliedLog.winners` is unbounded on pull-only clients, and cloned every poll**
 

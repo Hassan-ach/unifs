@@ -72,8 +72,10 @@ The payload codec is `app::journal_codec`: a CBOR enum variant name, then one st
 - An operation id and a request id are the same 16 bytes, mapped by `from_bytes` in both directions.
 - Only upload, delete and migration journals are persisted. A download journal is silently dropped on save and never listed.
 - A new operation appends a row in `pending`. An existing `pending` row is updated.
-- A terminal state (`Complete` or `RolledBack` for upload, `Done` or `RolledBack` for relocation, `Done` for delete) marks the row `applied`. An upload in `Complete` is deleted immediately after that; the other applied rows remain.
+- A terminal state (`Complete` or `RolledBack` for upload, `Done` or `RolledBack` for relocation, `Done` for delete) marks the row `applied`, so a row is applied only when its work is finished or rolled back. An upload in `Complete` is deleted immediately after that; the other applied rows remain.
+- `VaultCommitted` is not terminal. The row stays pending until `finish_upload` reaches `Complete` or the upload is rolled back, and recovery resumes and finalizes a row stranded there.
 - A row that is not `pending` is never modified again. A late save returns `Ok` and changes nothing.
+- Applied rows are pruned to the newest 1000; see [Retention](#retention).
 
 ```mermaid
 flowchart TD
@@ -87,6 +89,10 @@ flowchart TD
 ```
 
 The operation id is derived, not random, in `app`: the node id XOR the request id, with the first byte XORed by a tag (`1` upload, `2` download, `3` delete, `4` migration). Repeating the same command with the same request id therefore targets the same journal row.
+
+### Retention
+
+`Database::prune_journal` keeps only the newest `JOURNAL_RETAINED_ROWS` (1000) `applied` rows, ordered newest first by `created_at` then `operation_id` ([db](../crates/db.md)). `pending` and `failed` rows are never pruned: an unfinished operation and a recorded failure both stay recoverable. The prune runs after every command and again after startup recovery, so retention is a maintenance policy, not a hard cap - applied rows can exceed 1000 between two runs.
 
 ### The vault commit handshake
 
@@ -120,10 +126,10 @@ sequenceDiagram
 
 1. Delete reservations whose journal row is missing or not pending.
 2. Read all journal rows in `created_at` order.
-3. For an applied upload in `VaultCommitted` or `Complete`: roll forward — rebuild the part list from the journal, set the node to `Complete`, leave the journal applied.
+3. For an upload row in `VaultCommitted` or `Complete`, applied or pending: roll forward - rebuild the part list from the journal, set the node to `Complete`, release whatever reservations remain and finalize the row (a `Complete` upload row is deleted).
 4. For a pending `master_account_move` or `recovery_set_replacement`: release its reservations, mark it `failed`, and log a warning. The operation is abandoned, not completed: a Master move leaves the old account in place, and a recovery replacement keeps the previous copies.
 5. For a pending entry that cannot be decoded: release its reservations and mark it `failed`.
-6. For a pending upload in `VaultCommitInFlight`: look for the change record named in the journal. If it is the revision winner, apply it and finish. If it lost, delete that object and roll back. If it is absent, roll back.
+6. For a pending upload in `VaultCommitInFlight`: look for the change record named in the journal. If it is the revision winner, apply it and finish the upload, finalizing the row. If it lost, delete that object and roll back. If it is absent, roll back.
 7. For any other pending upload: roll back. Delete every part object that the projection does not reference, release the reservations, mark the journal applied, and delete the node if it is still `Pending`.
 8. For a pending delete: resume the delete from its saved state, then remove the node and finish.
 9. For a pending migration: if any destination object name is already referenced by the projection, the commit landed, so release reservations and mark it applied. Otherwise delete the copied objects and release.
@@ -172,6 +178,14 @@ flowchart LR
     MMS --> ABANDON
 ```
 
+### Daemon logs
+
+The daemon also writes a structured log next to the database: `data_dir/logs/unifsd.jsonl` under the daemon data directory (`--data-dir` or `UNIFS_DATA_DIR`), one JSON object per line with `timestamp`, `level`, `target`, `message` and a `fields` object. The `logs/` directory is created with mode 0700, and the plain text log still goes to stderr.
+
+Writing never blocks the runtime. The tracing layer formats each event and hands the line to a bounded channel (4096 lines) drained by one writer thread; when the channel is full the line is dropped instead of waiting on disk. The file rotates by size: at 16 MiB the current `unifsd.jsonl` becomes `unifsd.1.jsonl`, older files shift up, and seven files are kept in total (`unifsd.jsonl` plus `unifsd.1.jsonl` to `unifsd.6.jsonl`).
+
+The same files back the `logs` query and `unifs-cli logs` ([ui-cli](../crates/ui-cli.md)): the handler reads the newest files, caps the read at 4 MiB, skips partial or malformed lines, applies the minimum-level and substring filters and returns the newest lines first.
+
 ## Where it lives in the code
 
 | Area | Path |
@@ -183,6 +197,7 @@ flowchart LR
 | Recovery pass | `crates/app/src/recovery/` |
 | Vault commit handshake | `crates/app/src/commit.rs`, `crates/storage/src/upload/control.rs` |
 | Journal table and queries | `crates/db/src/database/journal.rs`, `crates/db/src/schema.rs` ([db](../crates/db.md)) |
+| Daemon log file, rotation and log query | `crates/daemon/src/logging.rs`, `crates/app/src/queries/logs.rs` ([daemon](../crates/daemon.md), [app](../crates/app.md)) |
 | Reservation clean-up | `crates/db/src/control.rs`, `crates/app/src/state/startup.rs` |
 | Key journal state machines | `crates/crypto/src/journal.rs` ([crypto](../crates/crypto.md)) |
 | Key journal persistence | `crates/app/src/state/keys.rs` |
@@ -220,6 +235,7 @@ flowchart TB
 - A journal changes state only through `apply`. Every illegal event is rejected, never ignored.
 - The journal is saved after every state change and after every confirmed piece. A saved `confirmed_offset` is the last offset the provider accepted.
 - A row that is `applied` or `failed` is immutable. Only `pending` rows are updated.
+- A row is applied only when its work is finished or rolled back; a `VaultCommitted` upload is resumed and finalized by recovery, never abandoned in that state.
 - The operation id is stable for one command, so a retry writes the same row instead of a second one.
 - A reservation can only exist for a pending journal row, and is released before the operation reaches a terminal save.
 - The vault commit record name is written before the record object is uploaded.
@@ -245,12 +261,12 @@ flowchart TD
 
 - **Recovery at startup is host-driven.** `recover_interrupted` is a public method on `UnifsApp` (`crates/app/src/builder/app.rs:30`); the daemon runs it at startup, while `ui-nsh` does not. After a crash the pending rows and orphan objects stay until a host runs the pass. Reservations are the exception: `CoreState::new` releases orphaned ones at startup.
 - **Downloads are not durable.** A download journal drives the in-memory state machine but is dropped by the store, so an interrupted download is retried from the beginning by the next command.
-- **Interrupted uploads are rolled back, not resumed.** The token and confirmed offset are persisted and `resume_part` exists, but recovery deletes the partial objects and the caller re-uploads the file. No production path calls `resume_part` or `remaining_upload_parts`.
+- **Interrupted uploads are rolled back, not resumed.** The token and confirmed offset are persisted and `resume_part` exists, but recovery deletes the partial objects and the caller re-uploads the file. No production path calls `resume_part` or `remaining_upload_parts`. A `VaultCommitted` upload is the exception: recovery finishes it from the journal parts.
 - **Rollback errors are swallowed.** The storage rollback uses `let _ =` for deletion, release and save; `app` logs failed cleanups with `tracing::warn!`. A `RolledBack` or applied journal therefore does not prove the provider objects are gone.
 - **The migration journal is written in bursts.** Copies are made first; `Reserved`, `Copied` and `Verified` are applied and saved together afterwards. A crash during copying is handled by probing destination object names, not by the journal state.
 - **`after_crash` and `resume` are unused by the app.** Every journal exposes them and tests pin them, but recovery matches the concrete states itself.
 - **A journal row is rewritten per piece.** Piece-level durability costs one SQLite update per confirmed piece, which is a lot of writes for a large file.
-- **Applied delete and migration rows accumulate.** Only a completed upload deletes its row.
+- **Applied rows wait for the next prune.** Retention deletes applied rows only when a command or startup recovery runs, so a daemon that stays idle between commands keeps them.
 - **Key journals wait for the user.** The startup pass abandons an interrupted Master move or recovery-set replacement but never resumes a rotation or password change; those need the matching resume method and the password.
 
 ```mermaid
@@ -266,7 +282,7 @@ flowchart LR
     end
     subgraph COST["costs"]
         C1["one SQLite update per piece"]
-        C2["applied delete and migration rows accumulate"]
+        C2["applied rows wait for the next prune"]
         C3["key journals wait for the user"]
     end
     subgraph HOST["host-driven"]
