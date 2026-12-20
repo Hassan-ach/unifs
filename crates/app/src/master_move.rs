@@ -15,6 +15,16 @@ fn object_name(name: &[u8]) -> Result<ObjectName, AppError> {
     ObjectName::from_bytes(name).map_err(AppError::Provider)
 }
 
+fn provably_identical(candidate: &ObjectInfo, source: &ObjectInfo) -> bool {
+    if candidate.size != source.size {
+        return false;
+    }
+    match (&candidate.checksum, &source.checksum) {
+        (Some(candidate_hash), Some(source_hash)) => candidate_hash == source_hash,
+        _ => false,
+    }
+}
+
 async fn copy_object(
     source: &VaultStore,
     target: &VaultStore,
@@ -24,10 +34,13 @@ async fn copy_object(
     let name = object_name(&object.name)?;
     let location = if recovery { &target.recovery_location } else { &target.vault_location };
     let existing = target.provider.find_by_name(location, &name).await?;
-    if existing.iter().any(|candidate| candidate.size == object.size) {
+    if existing.iter().any(|candidate| provably_identical(candidate, object)) {
         return Ok(());
     }
     let bytes = source.download(object).await?;
+    for candidate in &existing {
+        target.delete(candidate).await?;
+    }
     let uploaded = if recovery {
         target
             .upload_recovery_object(
