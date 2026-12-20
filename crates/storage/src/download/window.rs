@@ -89,6 +89,7 @@ pub(super) async fn fetch_stored_window(
     let expected = usize::try_from(length).map_err(|_| Error::InvalidLayout)?;
     let mut out = Vec::with_capacity(expected);
     for range in plan {
+        crate::error::check_cancel(request.cancel)?;
         let index = usize::try_from(range.part_index).map_err(|_| Error::InvalidLayout)?;
         let part = request.parts.get(index).ok_or(Error::InvalidLayout)?;
         let provider = providers.get(&part.account_id)?;
@@ -99,6 +100,7 @@ pub(super) async fn fetch_stored_window(
             &request.retry_policy,
             ports.rng,
             ports.retry,
+            request.cancel,
         )
         .await?;
         let mut read = 0u64;
@@ -109,6 +111,7 @@ pub(super) async fn fetch_stored_window(
                 &request.retry_policy,
                 ports.rng,
                 ports.retry,
+                request.cancel,
             )
             .await?
             else {

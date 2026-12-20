@@ -1,4 +1,4 @@
-use provider_api::{validate_chunk_size, ByteRange};
+use provider_api::{validate_chunk_size, ByteRange, CancelFlag};
 use support::{Clock, RetryPolicy, Rng};
 use types::{AppHash, ErrorKind, FileId, PartRecord, Timestamp};
 
@@ -26,6 +26,7 @@ pub struct DownloadRequest<'a> {
     pub range: Option<ByteRange>,
     pub chunk_size: u64,
     pub retry_policy: RetryPolicy,
+    pub cancel: &'a CancelFlag,
 }
 
 pub struct DownloadPorts<'a> {
@@ -169,6 +170,7 @@ pub async fn download_to(
     mut ports: DownloadPorts<'_>,
     providers: &crate::ports::Providers<'_>,
 ) -> Result<DownloadSummary, Error> {
+    crate::error::check_cancel(request.cancel)?;
     let stored_size = request
         .parts
         .iter()
@@ -197,17 +199,24 @@ pub async fn download_to(
     emit(ports.progress, request.operation_id, ProgressPhase::Planned, 0, stored_size);
 
     for part in request.parts {
+        crate::error::check_cancel(request.cancel)?;
         let provider = providers.get(&part.account_id)?;
-        let info =
-            match stat_with_retry(provider, part, &request.retry_policy, ports.rng, ports.retry)
-                .await
-            {
-                Ok(info) => info,
-                Err(error) if error.stable_kind() == ErrorKind::NotFound => {
-                    return flag_outcome(&mut journal, &ports, &request, FlagReason::ObjectMissing);
-                }
-                Err(error) => return Err(error),
-            };
+        let info = match stat_with_retry(
+            provider,
+            part,
+            &request.retry_policy,
+            ports.rng,
+            ports.retry,
+            request.cancel,
+        )
+        .await
+        {
+            Ok(info) => info,
+            Err(error) if error.stable_kind() == ErrorKind::NotFound => {
+                return flag_outcome(&mut journal, &ports, &request, FlagReason::ObjectMissing);
+            }
+            Err(error) => return Err(error),
+        };
         if let Err(error) = verify_part_metadata(part, &info) {
             let reason = flag_for(&error);
             return flag_outcome(&mut journal, &ports, &request, reason);
@@ -246,10 +255,18 @@ pub async fn download_to(
     let mut written = 0u64;
     let mut completed = 0u64;
     for part in request.parts {
+        crate::error::check_cancel(request.cancel)?;
         let provider = providers.get(&part.account_id)?;
-        let mut body =
-            open_with_retry(provider, part, None, &request.retry_policy, ports.rng, ports.retry)
-                .await?;
+        let mut body = open_with_retry(
+            provider,
+            part,
+            None,
+            &request.retry_policy,
+            ports.rng,
+            ports.retry,
+            request.cancel,
+        )
+        .await?;
         let mut hasher = ports.hasher.hasher();
         let mut part_completed = 0u64;
         loop {
@@ -259,6 +276,7 @@ pub async fn download_to(
                 &request.retry_policy,
                 ports.rng,
                 ports.retry,
+                request.cancel,
             )
             .await?
             else {

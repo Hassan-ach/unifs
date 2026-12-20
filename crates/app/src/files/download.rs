@@ -129,6 +129,7 @@ async fn run_download(
         range: None,
         chunk_size: prepared.chunk_size,
         retry_policy: RetryPolicy::from(&prepared.context.config),
+        cancel: &prepared.retry.cancel,
     };
     let storage =
         DbStoragePorts::new(prepared.context.db.clone(), Arc::clone(&prepared.context.clock));
@@ -156,6 +157,7 @@ async fn finish_download(
         Err(error) => {
             let mapped = match error {
                 storage::Error::SinkFailed => sink.take_failure().unwrap_or(AppError::FileWrite),
+                storage::Error::Cancelled => AppError::OperationCancelled,
                 other => AppError::Storage(other),
             };
             drop(sink);

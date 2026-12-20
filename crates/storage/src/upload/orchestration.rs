@@ -28,6 +28,7 @@ pub async fn upload(
         accounts: request.accounts,
         piece_size: request.piece_size,
         retry_policy: request.retry_policy,
+        cancel: request.cancel,
     };
     upload_stream(streaming, &mut source, ports, providers).await
 }
@@ -38,6 +39,7 @@ pub async fn upload_stream(
     ports: UploadPorts<'_>,
     providers: &Providers<'_>,
 ) -> Result<UploadOutcome, Error> {
+    crate::error::check_cancel(request.cancel)?;
     let stored_size = ports.crypto.stored_size(&request.profile)?;
     let encoder = ports.crypto.encoder(&request.profile, request.key, ports.rng)?;
     let read_size = usize::try_from(request.piece_size).unwrap_or(usize::MAX);
@@ -62,14 +64,21 @@ pub async fn upload_stream(
         }
         let mut committed = Vec::new();
         for part in &plan.parts {
+            crate::error::check_cancel(request.cancel)?;
             let provider = providers.get(&part.account_id)?;
             let capabilities = provider.capabilities()?;
-            let location =
-                ensure_data_location(provider, &request.retry_policy, ports.rng, ports.retry)
-                    .await?;
+            let location = ensure_data_location(
+                provider,
+                request.cancel,
+                &request.retry_policy,
+                ports.rng,
+                ports.retry,
+            )
+            .await?;
             let names = random_object_name(ports.rng)?;
             let mut attempt = 0u32;
             let mut session = loop {
+                crate::error::check_cancel(request.cancel)?;
                 match provider
                     .begin_upload(&location, &names.provider, part.byte_length, request.mime)
                     .await
@@ -115,6 +124,7 @@ pub async fn upload_stream(
                 &request.retry_policy,
                 ports.rng,
                 ports.retry,
+                request.cancel,
                 &mut journal,
                 ports.journal,
                 ports.progress,
@@ -129,6 +139,7 @@ pub async fn upload_stream(
             if offset != part.byte_length {
                 return Err(Error::UploadIncomplete { confirmed: offset, total: part.byte_length });
             }
+            crate::error::check_cancel(request.cancel)?;
             let info = session.finish().await?;
             let expected_md5 = part_md5.finish();
             verify_uploaded_part(part.byte_length, &expected_md5, &info)?;
@@ -219,6 +230,7 @@ pub async fn resume_part(
     policy: &RetryPolicy,
     rng: &mut dyn Rng,
     retry: &dyn RetryControl,
+    cancel: &provider_api::CancelFlag,
     journal: &mut UploadJournal,
     journal_store: &dyn JournalStore,
     progress: &dyn ProgressSink,
@@ -227,9 +239,11 @@ pub async fn resume_part(
     clock: &dyn Clock,
     hasher: &dyn HasherFactory,
 ) -> Result<FinishedPart, Error> {
+    crate::error::check_cancel(cancel)?;
     let capabilities = provider.capabilities()?;
     let mut attempt = 0u32;
     let mut session = loop {
+        crate::error::check_cancel(cancel)?;
         match provider.resume_upload(token).await {
             Ok(session) => break session,
             Err(error) => {
@@ -257,6 +271,7 @@ pub async fn resume_part(
         policy,
         rng,
         retry,
+        cancel,
         journal,
         journal_store,
         progress,
@@ -271,6 +286,7 @@ pub async fn resume_part(
     if offset != part.byte_length {
         return Err(Error::UploadIncomplete { confirmed: offset, total: part.byte_length });
     }
+    crate::error::check_cancel(cancel)?;
     let info = session.finish().await?;
     let expected_md5 = md5_hash(part_bytes);
     verify_uploaded_part(part.byte_length, &expected_md5, &info)?;

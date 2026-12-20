@@ -1,3 +1,4 @@
+use provider_api::CancelFlag;
 use support::ErrorKindOf;
 use types::ErrorKind;
 
@@ -43,6 +44,8 @@ pub enum Error {
     OffsetMismatch { expected: u64, actual: u64 },
     #[error("storage.transfer.incomplete")]
     UploadIncomplete { confirmed: u64, total: u64 },
+    #[error("storage.transfer.cancelled")]
+    Cancelled,
     #[error("storage.transfer.source")]
     SourceFailed,
     #[error("storage.transfer.sink")]
@@ -79,6 +82,7 @@ impl Error {
             Self::PieceRule => "storage.transfer.piece_rule",
             Self::OffsetMismatch { .. } => "storage.transfer.offset",
             Self::UploadIncomplete { .. } => "storage.transfer.incomplete",
+            Self::Cancelled => "storage.transfer.cancelled",
             Self::SourceFailed => "storage.transfer.source",
             Self::SinkFailed => "storage.transfer.sink",
             Self::Provider(error) => error.code(),
@@ -110,6 +114,7 @@ impl Error {
             | Self::MetadataMismatch
             | Self::DownloadShort { .. } => ErrorKind::Integrity,
             Self::JournalMissing => ErrorKind::NotFound,
+            Self::Cancelled => ErrorKind::UserActionRequired,
             Self::SourceFailed | Self::SinkFailed => ErrorKind::Transient,
             Self::Provider(error) => provider_api::error_kind_of(error),
             Self::Crypto(error) => error.stable_kind(),
@@ -124,6 +129,18 @@ impl Error {
             _ => None,
         }
     }
+
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        matches!(self, Self::Cancelled)
+    }
+}
+
+pub(crate) fn check_cancel(cancel: &CancelFlag) -> Result<(), Error> {
+    if cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
+    Ok(())
 }
 
 impl ErrorKindOf for Error {

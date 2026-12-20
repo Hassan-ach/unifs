@@ -184,6 +184,7 @@ async fn run_upload(
         accounts,
         piece_size: prepared.context.config.transport_piece_size(),
         retry_policy: RetryPolicy::from(&prepared.context.config),
+        cancel: &prepared.retry.cancel,
     };
     let storage =
         DbStoragePorts::new(prepared.context.db.clone(), Arc::clone(&prepared.context.clock));
@@ -214,6 +215,7 @@ async fn finish_upload(
                 storage::Error::SourceFailed => {
                     prepared.source.take_failure().unwrap_or(AppError::FileRead)
                 }
+                storage::Error::Cancelled => AppError::OperationCancelled,
                 other => AppError::Storage(other),
             };
             if let Err(cleanup) = commit_ops(state, vec![VaultOp::NodeDeleted { node_id }]).await {

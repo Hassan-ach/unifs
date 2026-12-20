@@ -27,12 +27,14 @@ pub(super) fn aligned_piece_size(piece_size: u32, alignment: u64) -> Result<u64,
 
 pub(super) async fn ensure_data_location(
     provider: &dyn StorageProvider,
+    cancel: &CancelFlag,
     policy: &RetryPolicy,
     rng: &mut dyn Rng,
     retry: &dyn RetryControl,
 ) -> Result<ProviderObjectId, Error> {
     let mut attempt = 0u32;
     loop {
+        crate::error::check_cancel(cancel)?;
         match provider.ensure_location(LocationKind::Data).await {
             Ok(location) => return Ok(location),
             Err(error) => {
@@ -58,6 +60,7 @@ pub(super) async fn stream_pieces(
     policy: &RetryPolicy,
     rng: &mut dyn Rng,
     retry: &dyn RetryControl,
+    cancel: &CancelFlag,
     journal: &mut UploadJournal,
     journal_store: &dyn JournalStore,
     progress: &dyn ProgressSink,
@@ -69,7 +72,6 @@ pub(super) async fn stream_pieces(
     mut object_hasher: Option<&mut dyn StoredHasher>,
 ) -> Result<u64, Error> {
     let aligned = aligned_piece_size(piece_size, alignment)?;
-    let cancel = CancelFlag::new();
     let mut offset = initial_offset;
     let mut attempt = 0u32;
     if offset > part.byte_length {
@@ -104,7 +106,8 @@ pub(super) async fn stream_pieces(
         piece_accepted(alignment, part.byte_length, offset, length)?;
         let buffer_end =
             buffer_start.saturating_add(u64::try_from(buffer.len()).unwrap_or(u64::MAX));
-        match session.send_piece(offset, piece, &cancel).await {
+        crate::error::check_cancel(cancel)?;
+        match session.send_piece(offset, piece, cancel).await {
             Ok(confirmed) => {
                 if confirmed != offset + length {
                     return Err(Error::OffsetMismatch {
@@ -134,6 +137,7 @@ pub(super) async fn stream_pieces(
                 attempt = 0;
             }
             Err(error) => {
+                crate::error::check_cancel(cancel)?;
                 let wrapped = Error::Provider(error);
                 if plan_retry(&wrapped, attempt, policy, rng, retry).await? {
                     attempt = attempt.saturating_add(1);
