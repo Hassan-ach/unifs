@@ -29,8 +29,6 @@ pub enum AppError {
     Types(#[from] types::Error),
     #[error("{0}")]
     Protocol(#[from] ProtocolError),
-    #[error("app.config.provider")]
-    MissingProvider,
     #[error("app.config.gdrive")]
     InvalidGDrive,
     #[error("app.config.gdrive_missing")]
@@ -53,8 +51,6 @@ pub enum AppError {
     VaultCorrupt,
     #[error("app.vault.too_large")]
     VaultTooLarge,
-    #[error("app.vault.create_failed")]
-    VaultCreateFailed,
     #[error("app.envelope.conflict")]
     EnvelopeConflict,
     #[error("app.recovery.invalid_key")]
@@ -63,8 +59,6 @@ pub enum AppError {
     RecoveryCopyMissing,
     #[error("app.recovery.copy_stale")]
     RecoveryCopyStale,
-    #[error("app.recovery.set_incomplete")]
-    RecoverySetIncomplete,
     #[error("app.account.none_connected")]
     NoAccount,
     #[error("app.account.master_missing")]
@@ -132,7 +126,6 @@ impl AppError {
             Self::Support(error) => error.code(),
             Self::Types(error) => error.error_code(),
             Self::Protocol(error) => error.code(),
-            Self::MissingProvider => "app.config.provider",
             Self::InvalidGDrive => "app.config.gdrive",
             Self::GdriveNotConfigured => "app.config.gdrive_missing",
             Self::PersistenceUnavailable => "app.database.unavailable",
@@ -144,12 +137,10 @@ impl AppError {
             Self::InvalidPassword => "app.vault.invalid_password",
             Self::VaultCorrupt => "app.vault.corrupt",
             Self::VaultTooLarge => "app.vault.too_large",
-            Self::VaultCreateFailed => "app.vault.create_failed",
             Self::EnvelopeConflict => "app.envelope.conflict",
             Self::RecoveryInvalidKey => "app.recovery.invalid_key",
             Self::RecoveryCopyMissing => "app.recovery.copy_missing",
             Self::RecoveryCopyStale => "app.recovery.copy_stale",
-            Self::RecoverySetIncomplete => "app.recovery.set_incomplete",
             Self::NoAccount => "app.account.none_connected",
             Self::MasterMissing => "app.account.master_missing",
             Self::AccountNotFound => "app.account.not_found",
@@ -192,15 +183,13 @@ impl AppError {
             Self::Support(error) => error.stable_kind(),
             Self::Types(error) => error.error_kind(),
             Self::Protocol(error) => error.kind(),
-            Self::MissingProvider
-            | Self::InvalidGDrive
+            Self::InvalidGDrive
             | Self::GdriveNotConfigured
             | Self::InvalidBus
             | Self::VaultLocked
             | Self::InvalidPassword
             | Self::RecoveryInvalidKey
             | Self::RecoveryCopyStale
-            | Self::RecoverySetIncomplete
             | Self::NoAccount
             | Self::CredentialMissing
             | Self::MasterMissing
@@ -210,10 +199,9 @@ impl AppError {
             | Self::QueryLimit
             | Self::BrowserOpen
             | Self::SyncStaleKey => ErrorKind::UserActionRequired,
-            Self::RuntimeStart
-            | Self::VaultCreateFailed
-            | Self::InvalidErrorCode
-            | Self::PersistenceUnavailable => ErrorKind::Bug,
+            Self::RuntimeStart | Self::InvalidErrorCode | Self::PersistenceUnavailable => {
+                ErrorKind::Bug
+            }
             Self::VaultExists
             | Self::EnvelopeConflict
             | Self::AccountExists

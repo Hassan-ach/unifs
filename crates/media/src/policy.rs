@@ -4,7 +4,6 @@ use types::THUMBNAIL_MAX_BYTES;
 
 use crate::error::Error;
 
-pub const MIN_THUMBNAIL_EDGE: u32 = 1;
 pub const MAX_THUMBNAIL_EDGE: u32 = 4096;
 pub const MIN_THUMBNAIL_BYTES: usize = 1024;
 pub const MAX_THUMBNAIL_BYTES: usize = THUMBNAIL_MAX_BYTES;

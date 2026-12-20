@@ -3,8 +3,7 @@
 use crypto::{
     Error, PasswordChangeEffect, PasswordChangeEvent, PasswordChangeJournal, PasswordChangeState,
     RecoveryCrashDecision, RecoveryReplacementEffect, RecoveryReplacementEvent,
-    RecoveryReplacementJournal, RecoveryReplacementState, RotationEffect, RotationEvent,
-    RotationJournal, RotationState,
+    RecoveryReplacementJournal, RecoveryReplacementState,
 };
 use types::LookupId;
 
@@ -68,97 +67,6 @@ fn password_change_resume_returns_the_next_action_for_each_state() {
     assert_eq!(journal.resume(), PasswordChangeEffect::FinishPasswordChange);
     journal.apply(PasswordChangeEvent::Finish).unwrap();
     assert_eq!(journal.resume(), PasswordChangeEffect::None);
-}
-
-#[test]
-fn rotation_walks_every_state_in_order() {
-    let (mut journal, effect) = RotationJournal::start();
-    assert_eq!(journal.state(), RotationState::Started);
-    assert_eq!(effect, RotationEffect::UploadDualKeyEnvelope);
-    let steps = [
-        (
-            RotationEvent::DualKeyUploaded,
-            RotationEffect::WriteNewSnapshot,
-            RotationState::DualKeyEnvelopeUploaded,
-        ),
-        (
-            RotationEvent::SnapshotWritten,
-            RotationEffect::DeleteOldKeyObjects,
-            RotationState::NewSnapshotWritten,
-        ),
-        (
-            RotationEvent::OldKeyObjectsRemoved,
-            RotationEffect::UploadSingleKeyEnvelope,
-            RotationState::OldKeyObjectsRemoved,
-        ),
-        (
-            RotationEvent::SingleKeyUploaded,
-            RotationEffect::ReplaceRecoverySet,
-            RotationState::SingleKeyEnvelopeUploaded,
-        ),
-        (
-            RotationEvent::RecoverySetReplaced,
-            RotationEffect::FinishRotation,
-            RotationState::RecoverySetReplaced,
-        ),
-        (RotationEvent::Finish, RotationEffect::None, RotationState::Done),
-    ];
-    for (event, expected_effect, expected_state) in steps {
-        assert_eq!(journal.apply(event).unwrap(), expected_effect);
-        assert_eq!(journal.state(), expected_state);
-    }
-}
-
-#[test]
-fn rotation_resume_returns_the_next_action_at_every_state() {
-    let (mut journal, _) = RotationJournal::start();
-    let expected = [
-        RotationEffect::UploadDualKeyEnvelope,
-        RotationEffect::WriteNewSnapshot,
-        RotationEffect::DeleteOldKeyObjects,
-        RotationEffect::UploadSingleKeyEnvelope,
-        RotationEffect::ReplaceRecoverySet,
-        RotationEffect::FinishRotation,
-        RotationEffect::None,
-    ];
-    let events = [
-        RotationEvent::DualKeyUploaded,
-        RotationEvent::SnapshotWritten,
-        RotationEvent::OldKeyObjectsRemoved,
-        RotationEvent::SingleKeyUploaded,
-        RotationEvent::RecoverySetReplaced,
-        RotationEvent::Finish,
-    ];
-    for (index, effect) in expected.iter().enumerate() {
-        assert_eq!(journal.resume(), *effect, "state index {index}");
-        if let Some(event) = events.get(index) {
-            journal.apply(*event).unwrap();
-        }
-    }
-}
-
-#[test]
-fn rotation_rejects_skipped_repeated_and_post_done_events() {
-    let (mut journal, _) = RotationJournal::start();
-    assert_eq!(
-        journal.apply(RotationEvent::SnapshotWritten).unwrap_err(),
-        Error::JournalInvalidTransition
-    );
-    journal.apply(RotationEvent::DualKeyUploaded).unwrap();
-    assert_eq!(
-        journal.apply(RotationEvent::DualKeyUploaded).unwrap_err(),
-        Error::JournalInvalidTransition
-    );
-    for event in [
-        RotationEvent::SnapshotWritten,
-        RotationEvent::OldKeyObjectsRemoved,
-        RotationEvent::SingleKeyUploaded,
-        RotationEvent::RecoverySetReplaced,
-        RotationEvent::Finish,
-    ] {
-        journal.apply(event).unwrap();
-    }
-    assert_eq!(journal.apply(RotationEvent::Finish).unwrap_err(), Error::JournalInvalidTransition);
 }
 
 #[test]

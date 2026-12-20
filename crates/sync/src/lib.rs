@@ -4,7 +4,6 @@ mod error;
 mod name;
 mod orphan;
 mod polling;
-mod projection;
 mod rebase;
 mod revision;
 mod rotation;
@@ -12,8 +11,8 @@ mod transfer;
 
 pub use commit::{prepare_change_record, CommitIntent};
 pub use envelope::{
-    envelope_candidate, resolve_envelope_race, select_envelope, verify_commit, CommitVerification,
-    EnvelopeCandidate, EnvelopeHead, EnvelopeLost, EnvelopeResolution,
+    envelope_candidate, select_envelope, verify_commit, CommitVerification, EnvelopeCandidate,
+    EnvelopeHead, EnvelopeLost, EnvelopeResolution,
 };
 pub use error::Error;
 pub use name::{next_free_name, suffixed_name};
@@ -22,7 +21,6 @@ pub use polling::{
     plan_poll, AppliedLog, PollAction, PollInput, PollPlan, PollState, RebuildReason,
     RotationObservation,
 };
-pub use projection::{apply_winner, rebuild_projection, ProjectionPort};
 pub use rebase::{rebase, RebaseConflict, RebaseConflictReason, RebasePlan};
 pub use revision::{
     change_record_candidate, resolve_revision_race, select_revision_winner, LostRecord,

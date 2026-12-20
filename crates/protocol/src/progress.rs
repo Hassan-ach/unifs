@@ -46,8 +46,4 @@ impl ProgressCoalescer {
         self.last_emitted_ms = Some(now.unix_ms);
         Some(progress)
     }
-
-    pub fn reset(&mut self) {
-        self.last_emitted_ms = None;
-    }
 }

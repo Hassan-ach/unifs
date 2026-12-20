@@ -79,7 +79,6 @@ fn builder_rejects_an_incomplete_drive_configuration() {
 #[test]
 fn application_error_codes_kinds_and_debug_stay_stable() {
     let errors = [
-        AppError::MissingProvider,
         AppError::InvalidGDrive,
         AppError::GdriveNotConfigured,
         AppError::InvalidBus,

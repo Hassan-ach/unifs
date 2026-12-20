@@ -103,62 +103,6 @@ pub enum RotationEffect {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RotationJournal {
-    state: RotationState,
-}
-
-impl RotationJournal {
-    #[must_use]
-    pub fn start() -> (Self, RotationEffect) {
-        (Self { state: RotationState::Started }, RotationEffect::UploadDualKeyEnvelope)
-    }
-
-    #[must_use]
-    pub fn state(&self) -> RotationState {
-        self.state
-    }
-
-    pub fn apply(&mut self, event: RotationEvent) -> Result<RotationEffect, Error> {
-        let (next, effect) = match (self.state, event) {
-            (RotationState::Started, RotationEvent::DualKeyUploaded) => {
-                (RotationState::DualKeyEnvelopeUploaded, RotationEffect::WriteNewSnapshot)
-            }
-            (RotationState::DualKeyEnvelopeUploaded, RotationEvent::SnapshotWritten) => {
-                (RotationState::NewSnapshotWritten, RotationEffect::DeleteOldKeyObjects)
-            }
-            (RotationState::NewSnapshotWritten, RotationEvent::OldKeyObjectsRemoved) => {
-                (RotationState::OldKeyObjectsRemoved, RotationEffect::UploadSingleKeyEnvelope)
-            }
-            (RotationState::OldKeyObjectsRemoved, RotationEvent::SingleKeyUploaded) => {
-                (RotationState::SingleKeyEnvelopeUploaded, RotationEffect::ReplaceRecoverySet)
-            }
-            (RotationState::SingleKeyEnvelopeUploaded, RotationEvent::RecoverySetReplaced) => {
-                (RotationState::RecoverySetReplaced, RotationEffect::FinishRotation)
-            }
-            (RotationState::RecoverySetReplaced, RotationEvent::Finish) => {
-                (RotationState::Done, RotationEffect::None)
-            }
-            _ => return Err(Error::JournalInvalidTransition),
-        };
-        self.state = next;
-        Ok(effect)
-    }
-
-    #[must_use]
-    pub fn resume(&self) -> RotationEffect {
-        match self.state {
-            RotationState::Started => RotationEffect::UploadDualKeyEnvelope,
-            RotationState::DualKeyEnvelopeUploaded => RotationEffect::WriteNewSnapshot,
-            RotationState::NewSnapshotWritten => RotationEffect::DeleteOldKeyObjects,
-            RotationState::OldKeyObjectsRemoved => RotationEffect::UploadSingleKeyEnvelope,
-            RotationState::SingleKeyEnvelopeUploaded => RotationEffect::ReplaceRecoverySet,
-            RotationState::RecoverySetReplaced => RotationEffect::FinishRotation,
-            RotationState::Done => RotationEffect::None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecoveryReplacementState {
     Generated,
     NewCopiesUploaded,
