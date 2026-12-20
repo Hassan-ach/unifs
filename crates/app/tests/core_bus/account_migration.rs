@@ -127,7 +127,7 @@ async fn removing_a_secondary_refuses_to_migrate_a_corrupted_part() {
 #[tokio::test]
 async fn removing_a_secondary_reports_insufficient_space_without_touching_it() {
     let path = common::temp_database_path();
-    let harness = common::build_harness_at(path.clone(), 1);
+    let harness = common::build_harness_at_quiet(path.clone());
     let (vault_id, ids) = three_account_setup(&harness, &path).await;
     let secondary_credentials =
         harness.credstore.load(&CredentialSlot::oauth_account(vault_id, ids[1])).unwrap().unwrap();
@@ -147,6 +147,14 @@ async fn removing_a_secondary_reports_insufficient_space_without_touching_it() {
         })
         .await;
     assert!(matches!(common::completed(&upload), CommandResult::UploadCompleted { .. }));
+    let placed_on_removed = db::Database::open(&path)
+        .unwrap()
+        .projection()
+        .unwrap()
+        .parts
+        .iter()
+        .any(|part| part.account_id == ids[1]);
+    assert!(placed_on_removed, "the scenario requires the uploaded part on the removed account");
     for (index, total) in [(0usize, 1u64), (2usize, 1u64)] {
         let credentials = harness
             .credstore
