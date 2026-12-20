@@ -16,6 +16,7 @@ use std::net::SocketAddr;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpStream, UnixStream};
 use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{client_async_with_config, tungstenite::Message, WebSocketStream};
 use types::RequestId;
@@ -45,6 +46,7 @@ impl Pending {
 
 pub struct Client {
     handle: CoreHandle,
+    task: JoinHandle<()>,
 }
 
 pub async fn open_websocket(
@@ -79,17 +81,25 @@ impl Client {
         self.handle
     }
 
+    pub async fn close(self) {
+        let Self { handle, task } = self;
+        drop(handle);
+        if let Err(error) = task.await {
+            tracing::warn!(%error, "ipc bridge task ended without a clean shutdown");
+        }
+    }
+
     async fn post_connect<S>(ws: WebSocketStream<S>) -> Result<Self, IpcdError>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         let (ws_tx, ws_rx) = ws.split();
-        let handle = start_bridge(ws_tx, ws_rx);
-        Ok(Self { handle })
+        let (handle, task) = start_bridge(ws_tx, ws_rx);
+        Ok(Self { handle, task })
     }
 }
 
-fn start_bridge<S>(ws_tx: WsSink<S>, ws_rx: WsReceiver<S>) -> CoreHandle
+fn start_bridge<S>(ws_tx: WsSink<S>, ws_rx: WsReceiver<S>) -> (CoreHandle, JoinHandle<()>)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -98,8 +108,8 @@ where
     let (mut global_tx, global_rx) = broadcast(EVENT_CAPACITY);
     global_tx.set_overflow(true);
     let handle = CoreHandle::new(command_tx, query_tx, global_rx);
-    tokio::spawn(run_bridge(ws_tx, ws_rx, command_rx, query_rx, global_tx));
-    handle
+    let task = tokio::spawn(run_bridge(ws_tx, ws_rx, command_rx, query_rx, global_tx));
+    (handle, task)
 }
 
 async fn run_bridge<S>(
@@ -247,5 +257,51 @@ fn deliver_query_reply(sender: QueryReplySender, reply: QueryReply) {
         QueryReply::Failed(error) => {
             let _ = sender.fail(error);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::io::duplex;
+    use tokio::runtime::{Builder, Runtime};
+    use tokio_tungstenite::tungstenite::protocol::Role;
+    use tokio_tungstenite::WebSocketStream;
+
+    use super::*;
+
+    const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+    const DUPLEX_CAPACITY: usize = 4096;
+
+    fn test_runtime() -> Runtime {
+        Builder::new_current_thread().enable_all().build().expect("tokio runtime")
+    }
+
+    #[test]
+    fn close_sends_a_websocket_close_frame_before_the_client_runtime_exits() {
+        let (client_io, server_io) = duplex(DUPLEX_CAPACITY);
+
+        let client_runtime = test_runtime();
+        client_runtime.block_on(async {
+            let client_ws = WebSocketStream::from_raw_socket(client_io, Role::Client, None).await;
+            let client = Client::post_connect(client_ws).await.expect("client bridge");
+            client.close().await;
+        });
+        drop(client_runtime);
+
+        let observer_runtime = test_runtime();
+        let received = observer_runtime.block_on(async {
+            let mut observer =
+                WebSocketStream::from_raw_socket(server_io, Role::Server, None).await;
+            tokio::time::timeout(CLOSE_TIMEOUT, observer.next())
+                .await
+                .expect("close frame received before the timeout")
+        });
+
+        assert!(
+            matches!(received, Some(Ok(Message::Close(_)))),
+            "expected a close frame, got {received:?}"
+        );
     }
 }

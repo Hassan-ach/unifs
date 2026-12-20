@@ -72,13 +72,18 @@ use unlock_with_recovery_key::handle as handle_unlock_with_recovery_key;
 use upload_files::handle as handle_upload_files;
 
 pub struct DaemonSession {
-    _runtime: tokio::runtime::Runtime,
-    core: CoreHandle,
+    runtime: tokio::runtime::Runtime,
+    client: Client,
 }
 
 impl DaemonSession {
     pub fn core(&self) -> &CoreHandle {
-        &self.core
+        self.client.handle()
+    }
+
+    pub fn close(self) {
+        let Self { runtime, client } = self;
+        runtime.block_on(client.close());
     }
 }
 
@@ -86,11 +91,12 @@ pub fn run_cli(cli: Cli) -> Result<(), String> {
     let socket = cli.daemon_socket();
     let session = connect_daemon(&socket)?;
 
-    if let Some(command) = cli.command {
-        run_subcommand(session.core(), command)?;
-    }
-
-    Ok(())
+    let result = match cli.command {
+        Some(command) => run_subcommand(session.core(), command),
+        None => Ok(()),
+    };
+    session.close();
+    result
 }
 
 pub(crate) fn connect_daemon(socket: &Path) -> Result<DaemonSession, String> {
@@ -98,11 +104,10 @@ pub(crate) fn connect_daemon(socket: &Path) -> Result<DaemonSession, String> {
         .enable_all()
         .build()
         .map_err(|e| format!("failed to start async runtime: {e}"))?;
-    let core = runtime
+    let client = runtime
         .block_on(Client::connect(socket))
-        .map(|client| client.into_handle())
         .map_err(|err| daemon_connect_error_message(socket, &err))?;
-    Ok(DaemonSession { _runtime: runtime, core })
+    Ok(DaemonSession { runtime, client })
 }
 
 pub(crate) fn daemon_connect_error_message(socket: &Path, err: &IpcdError) -> String {
