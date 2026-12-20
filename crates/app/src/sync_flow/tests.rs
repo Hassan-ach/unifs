@@ -208,6 +208,7 @@ async fn poll_once_applies_select_revision_winner_when_duplicate_names_exist() {
     let settings = CoreSettings {
         config,
         cache_dir: PathBuf::from(&root),
+        log_dir: PathBuf::from(&root),
         password_at_launch: false,
         config_warnings: Vec::new(),
     };

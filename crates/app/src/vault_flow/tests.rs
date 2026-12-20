@@ -213,6 +213,7 @@ fn a_target_fallback_rollback_keeps_the_source_absent() {
     let settings = CoreSettings {
         config,
         cache_dir: PathBuf::from(&root),
+        log_dir: PathBuf::from(&root),
         password_at_launch: false,
         config_warnings: Vec::new(),
     };

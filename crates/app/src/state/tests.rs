@@ -35,6 +35,7 @@ fn bare_state() -> CoreState {
         CoreSettings {
             config,
             cache_dir: std::path::PathBuf::new(),
+            log_dir: std::path::PathBuf::new(),
             password_at_launch: false,
             config_warnings: Vec::new(),
         },

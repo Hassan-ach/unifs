@@ -161,6 +161,98 @@ async fn journal_query_summarizes_and_filters_entries() {
     }
 }
 
+#[tokio::test]
+async fn logs_query_reads_newest_first_and_filters() {
+    let harness = common::build_harness();
+    std::fs::create_dir_all(&harness.log_dir).unwrap();
+    let line = |timestamp: &str, level: &str, message: &str, fields: &str| {
+        format!(
+            r#"{{"timestamp":"{timestamp}","level":"{level}","target":"unifsd::sync","message":"{message}","fields":{{{fields}}}}}"#
+        )
+    };
+    std::fs::write(
+        harness.log_dir.join("unifsd.1.jsonl"),
+        format!(
+            "{}\n{}\n",
+            line("2026-12-20T10:00:00Z", "INFO", "old info", r#""request_id":"old-req""#),
+            line("2026-12-20T10:00:01Z", "ERROR", "old error", r#""request_id":"old-req""#),
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        harness.log_dir.join("unifsd.jsonl"),
+        format!(
+            "{}\n{}\nnot json\n{{\"timestamp\":\"2026-12-20T10:00:04Z\",\"level\":\"WARN\"",
+            line("2026-12-20T10:00:02Z", "WARN", "new warn", r#""request_id":"new-req""#),
+            line(
+                "2026-12-20T10:00:03Z",
+                "DEBUG",
+                "new debug",
+                r#""request_id":"new-req","bytes":12"#
+            ),
+        ),
+    )
+    .unwrap();
+
+    match harness.query(Query::GetLogs { limit: None, level: None, contains: None }).await {
+        QueryReply::Ok(QueryResult::Logs(list)) => {
+            let messages: Vec<_> = list.lines.iter().map(|line| line.message.as_str()).collect();
+            assert_eq!(messages, vec!["new debug", "new warn", "old error", "old info"]);
+            assert_eq!(list.lines[0].level, protocol::LogLevel::Debug);
+            assert_eq!(list.lines[0].fields.get("bytes").map(String::as_str), Some("12"));
+            assert_eq!(list.lines[2].level, protocol::LogLevel::Error);
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+
+    match harness
+        .query(Query::GetLogs {
+            limit: None,
+            level: Some(protocol::LogLevel::Warn),
+            contains: None,
+        })
+        .await
+    {
+        QueryReply::Ok(QueryResult::Logs(list)) => {
+            let messages: Vec<_> = list.lines.iter().map(|line| line.message.as_str()).collect();
+            assert_eq!(messages, vec!["new warn", "old error"]);
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+
+    match harness
+        .query(Query::GetLogs { limit: None, level: None, contains: Some("old-req".to_owned()) })
+        .await
+    {
+        QueryReply::Ok(QueryResult::Logs(list)) => {
+            let messages: Vec<_> = list.lines.iter().map(|line| line.message.as_str()).collect();
+            assert_eq!(messages, vec!["old error", "old info"]);
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+
+    match harness.query(Query::GetLogs { limit: Some(2), level: None, contains: None }).await {
+        QueryReply::Ok(QueryResult::Logs(list)) => assert_eq!(list.lines.len(), 2),
+        other => panic!("unexpected reply {other:?}"),
+    }
+
+    for limit in [0, 1001] {
+        match harness
+            .query(Query::GetLogs { limit: Some(limit), level: None, contains: None })
+            .await
+        {
+            QueryReply::Failed(error) => assert_eq!(error.code.as_str(), "app.query.limit"),
+            other => panic!("unexpected reply {other:?}"),
+        }
+    }
+
+    let empty = common::build_harness();
+    match empty.query(Query::GetLogs { limit: None, level: None, contains: None }).await {
+        QueryReply::Ok(QueryResult::Logs(list)) => assert!(list.lines.is_empty()),
+        other => panic!("unexpected reply {other:?}"),
+    }
+}
+
 fn seeded_upload_payload(operation: RequestId, file_id: NodeId, now: Timestamp) -> Vec<u8> {
     let plan = storage::PlacementPlan {
         stored_size: 4,

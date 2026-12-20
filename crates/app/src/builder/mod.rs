@@ -48,6 +48,7 @@ pub struct UnifsAppBuilder {
     database_path: Option<PathBuf>,
     local_database: bool,
     cache_dir: PathBuf,
+    log_dir: PathBuf,
     password_at_launch: bool,
     config_warnings: Vec<String>,
     factory: Option<Arc<dyn ProviderFactory>>,
@@ -84,6 +85,7 @@ impl UnifsAppBuilder {
             database_path: None,
             local_database: false,
             cache_dir: std::env::temp_dir().join("unifs-cache"),
+            log_dir: std::env::temp_dir().join("unifs-logs"),
             password_at_launch: false,
             config_warnings: Vec::new(),
             factory: None,
@@ -117,6 +119,11 @@ impl UnifsAppBuilder {
 
     pub fn with_cache_dir(mut self, path: PathBuf) -> Self {
         self.cache_dir = path;
+        self
+    }
+
+    pub fn with_log_dir(mut self, path: PathBuf) -> Self {
+        self.log_dir = path;
         self
     }
 
@@ -241,12 +248,14 @@ impl UnifsAppBuilder {
                 self.config_warnings.clone(),
                 Arc::clone(&recovery_shared),
                 self.cache_dir.clone(),
+                self.log_dir.clone(),
                 Arc::clone(&files),
             ))
         });
         let settings = CoreSettings {
             config: self.config.clone(),
             cache_dir: self.cache_dir,
+            log_dir: self.log_dir,
             password_at_launch: self.password_at_launch,
             config_warnings: self.config_warnings,
         };

@@ -20,10 +20,12 @@ pub(crate) struct QueryContext {
     pub(crate) vault_id: Mutex<Option<types::VaultId>>,
     pub(crate) session_state: Mutex<SessionState>,
     pub(crate) cache_dir: std::path::PathBuf,
+    pub(crate) log_dir: std::path::PathBuf,
     pub(crate) files: Arc<dyn LocalFiles>,
 }
 
 impl QueryContext {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         db: Arc<Mutex<db::Database>>,
         operations: Arc<OperationRegistry>,
@@ -31,6 +33,7 @@ impl QueryContext {
         config_warnings: Vec<String>,
         recovery_present: Arc<AtomicU8>,
         cache_dir: std::path::PathBuf,
+        log_dir: std::path::PathBuf,
         files: Arc<dyn LocalFiles>,
     ) -> Self {
         Self {
@@ -43,6 +46,7 @@ impl QueryContext {
             vault_id: Mutex::new(None),
             session_state: Mutex::new(SessionState::NoVault),
             cache_dir,
+            log_dir,
             files,
         }
     }
@@ -89,6 +93,8 @@ pub(crate) trait QuerySource {
     fn session_state(&self) -> Result<SessionState, AppError>;
 
     fn thumbnail(&self, node_id: &NodeId) -> Result<Option<Vec<u8>>, AppError>;
+
+    fn log_dir(&self) -> &std::path::Path;
 }
 
 impl QuerySource for CoreState {
@@ -133,6 +139,10 @@ impl QuerySource for CoreState {
     fn thumbnail(&self, node_id: &NodeId) -> Result<Option<Vec<u8>>, AppError> {
         let reference = self.db.thumbnail_ref(*node_id)?;
         Ok(read_thumbnail(&self.settings.cache_dir, self.files.as_ref(), reference))
+    }
+
+    fn log_dir(&self) -> &std::path::Path {
+        &self.settings.log_dir
     }
 }
 
@@ -181,6 +191,10 @@ impl QuerySource for QueryContext {
     fn thumbnail(&self, node_id: &NodeId) -> Result<Option<Vec<u8>>, AppError> {
         let reference = self.with_db(|db| Ok(db.thumbnail_ref(*node_id)?))?;
         Ok(read_thumbnail(&self.cache_dir, self.files.as_ref(), reference))
+    }
+
+    fn log_dir(&self) -> &std::path::Path {
+        &self.log_dir
     }
 }
 
