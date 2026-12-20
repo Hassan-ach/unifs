@@ -278,6 +278,10 @@ impl UploadSession for WrapperSession {
         }
         self.inner.finish()
     }
+
+    fn abort(self: Box<Self>) -> ProviderFuture<'static, ()> {
+        self.inner.abort()
+    }
 }
 
 struct WrapperBody {
@@ -576,6 +580,10 @@ impl UploadSession for OpSession {
             return Box::pin(std::future::ready(Err(perturbed())));
         }
         self.inner.finish()
+    }
+
+    fn abort(self: Box<Self>) -> ProviderFuture<'static, ()> {
+        self.inner.abort()
     }
 }
 

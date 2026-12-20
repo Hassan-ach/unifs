@@ -159,6 +159,8 @@ pub trait UploadSession: Send {
     ) -> ProviderFuture<'a, u64>;
 
     fn finish(self: Box<Self>) -> ProviderFuture<'static, ObjectInfo>;
+
+    fn abort(self: Box<Self>) -> ProviderFuture<'static, ()>;
 }
 
 pub trait DownloadBody: Send {

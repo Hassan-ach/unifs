@@ -120,6 +120,10 @@ impl UploadSession for StubSession {
     fn finish(self: Box<Self>) -> ProviderFuture<'static, ObjectInfo> {
         Box::pin(async move { Ok(object_info()) })
     }
+
+    fn abort(self: Box<Self>) -> ProviderFuture<'static, ()> {
+        Box::pin(async move { Ok(()) })
+    }
 }
 
 struct StubBody {
@@ -331,6 +335,7 @@ fn trait_objects_support_all_non_cancelled_operations() {
 
     let resumed = block_on(provider.resume_upload(&validate_upload_token(&[2]).unwrap())).unwrap();
     assert_eq!(resumed.token().bytes(), &[2]);
+    block_on(resumed.abort()).unwrap();
 
     let mut body =
         block_on(provider.open_download(&object_id(), Some(ByteRange { start: 0, max_len: 2 })))
