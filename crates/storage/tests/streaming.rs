@@ -736,6 +736,17 @@ fn last_upload_record(journal: &MemoryJournal) -> storage::UploadJournal {
     }
 }
 
+fn unfinished_session(
+    journal: &storage::UploadJournal,
+) -> (types::AccountId, storage::UploadToken) {
+    journal
+        .parts
+        .iter()
+        .find(|part| part.provider_object_id.is_none())
+        .and_then(|part| part.token.clone().map(|token| (part.plan.account_id, token)))
+        .expect("unfinished part session")
+}
+
 fn assert_missing(provider: &dyn StorageProvider, object: &types::ProviderObjectId) {
     let error = block_on(provider.stat(object)).expect_err("object is gone");
     assert_eq!(error.code(), "provider.stat.not_found");
@@ -939,4 +950,103 @@ fn a_cancelled_operation_does_not_stop_cleanup_retries() {
     assert_eq!(saved.state, storage::UploadState::RolledBack);
     let object = saved.parts[0].provider_object_id.clone().expect("object");
     assert_missing(accounts[0].provider.as_ref(), &object);
+}
+
+fn two_account_fixture() -> (provider_local::MockFactory, Vec<common::Authorized>, [&'static str; 2])
+{
+    let factory = factory(1, QuotaState::Finite { total_bytes: 10_000_000, used_bytes: 0 });
+    let accounts = vec![common::authorize(&factory), common::authorize(&factory)];
+    let ids = ["00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002"];
+    (factory, accounts, ids)
+}
+
+#[test]
+fn rollback_aborts_the_in_flight_upload_session() {
+    let (_factory, accounts, ids) = two_account_fixture();
+    let providers = providers_for(&accounts, &ids);
+    let spaces = ids.iter().map(|id| known(id, 10)).collect();
+    let plaintext: Vec<u8> = (0..20u8).collect();
+    let mut source = FailingSource::new(&plaintext, 15);
+    let run = run_rollback(
+        &providers,
+        spaces,
+        &mut source,
+        20,
+        &CancelFlag::new(),
+        RecordingCommit::new(),
+    );
+    assert!(matches!(run.result, Err(Error::SourceFailed)));
+    let saved = last_upload_record(&run.journal);
+    assert_eq!(saved.state, storage::UploadState::RolledBack);
+    let (account, token) = unfinished_session(&saved);
+    let provider = providers.get(&account).expect("provider");
+    let error = block_on(provider.resume_upload(&token)).err().expect("session aborted");
+    assert_eq!(error.code(), "provider.upload.session_missing");
+}
+
+#[test]
+fn a_failed_session_abort_does_not_block_rollback() {
+    let (factory, accounts, ids) = two_account_fixture();
+    for account in &accounts {
+        factory
+            .arm_failure(&account.credentials, "resume_upload", "provider.transient", None)
+            .expect("arm resume");
+    }
+    let providers = providers_for(&accounts, &ids);
+    let spaces = ids.iter().map(|id| known(id, 10)).collect();
+    let plaintext: Vec<u8> = (0..20u8).collect();
+    let mut source = FailingSource::new(&plaintext, 15);
+    let run = run_rollback(
+        &providers,
+        spaces,
+        &mut source,
+        20,
+        &CancelFlag::new(),
+        RecordingCommit::new(),
+    );
+    assert!(matches!(run.result, Err(Error::SourceFailed)));
+    let saved = last_upload_record(&run.journal);
+    assert_eq!(saved.state, storage::UploadState::RolledBack);
+    assert!(run.reservations.rows().is_empty());
+    let completed =
+        saved.parts.iter().find(|part| part.provider_object_id.is_some()).expect("completed part");
+    let provider = providers.get(&completed.plan.account_id).expect("provider");
+    assert_missing(provider, completed.provider_object_id.as_ref().expect("object"));
+}
+
+#[test]
+fn rollback_aborts_the_session_even_when_part_deletion_fails() {
+    let (factory, accounts, ids) = two_account_fixture();
+    for account in &accounts {
+        factory
+            .arm_failure(&account.credentials, "delete_object", "provider.auth.expired", None)
+            .expect("arm delete");
+    }
+    let providers = providers_for(&accounts, &ids);
+    let spaces = ids.iter().map(|id| known(id, 10)).collect();
+    let plaintext: Vec<u8> = (0..20u8).collect();
+    let mut source = FailingSource::new(&plaintext, 15);
+    let run = run_rollback(
+        &providers,
+        spaces,
+        &mut source,
+        20,
+        &CancelFlag::new(),
+        RecordingCommit::new(),
+    );
+    assert!(matches!(run.result, Err(Error::SourceFailed)));
+    let saved = last_upload_record(&run.journal);
+    assert_ne!(saved.state, storage::UploadState::RolledBack);
+    assert!(!run.reservations.rows().is_empty());
+    let (account, token) = unfinished_session(&saved);
+    let provider = providers.get(&account).expect("provider");
+    let error = block_on(provider.resume_upload(&token)).err().expect("session aborted");
+    assert_eq!(error.code(), "provider.upload.session_missing");
+    let completed =
+        saved.parts.iter().find(|part| part.provider_object_id.is_some()).expect("completed part");
+    let completed_provider = providers.get(&completed.plan.account_id).expect("provider");
+    assert!(block_on(
+        completed_provider.stat(completed.provider_object_id.as_ref().expect("object"))
+    )
+    .is_ok());
 }
