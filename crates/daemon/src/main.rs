@@ -178,5 +178,7 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
+mod logging;
+
 #[cfg(test)]
 mod tests;
