@@ -251,35 +251,11 @@ async fn finish_upload(
         match crate::recovery::resolve_upload_commit(state, operation).await? {
             crate::recovery::UploadCommitOutcome::Committed => {}
             crate::recovery::UploadCommitOutcome::Absent => {
-                let referenced: Vec<_> = state
-                    .db
-                    .projection()?
-                    .parts
-                    .into_iter()
-                    .map(|part| part.provider_object_id)
-                    .collect();
-                for part in &outcome.parts {
-                    if referenced.contains(&part.provider_object_id) {
-                        continue;
-                    }
-                    match state.provider(part.account_id) {
-                        Ok(provider) => {
-                            if let Err(cleanup) =
-                                provider.delete_object(&part.provider_object_id).await
-                            {
-                                tracing::warn!(
-                                    code = cleanup.code(),
-                                    account_id = %part.account_id,
-                                    "orphan part cleanup failed after an absent commit"
-                                );
-                            }
-                        }
-                        Err(_) => tracing::warn!(
-                            account_id = %part.account_id,
-                            "orphan part cleanup skipped because the account is unavailable"
-                        ),
-                    }
-                }
+                tracing::warn!(
+                    code = %error.code(),
+                    parts = outcome.parts.len(),
+                    "upload parts kept for orphan collection after an absent commit"
+                );
                 let mut journal = crate::recovery::load_upload_journal(state, operation)?
                     .unwrap_or_else(|| outcome.journal.clone());
                 {

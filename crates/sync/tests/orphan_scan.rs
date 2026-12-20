@@ -78,11 +78,12 @@ fn an_unparsed_creation_time_is_deferred() {
 }
 
 #[test]
-fn an_invalid_provider_id_is_treated_as_unreferenced() {
+fn an_unparseable_provider_id_is_never_a_candidate() {
     let mut listed = vec![object("aaaa", 1_000, "id-a")];
     listed[0].provider_object_id = vec![0xff, 0xfe];
     let plan = plan_orphan_scan(&listed, &referenced(&["id-a"]), timestamp(10_000), 0);
-    assert_eq!(plan.candidates.len(), 1);
+    assert!(plan.candidates.is_empty());
+    assert!(plan.deferred.is_empty());
 }
 
 #[test]

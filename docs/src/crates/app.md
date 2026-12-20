@@ -390,7 +390,7 @@ Upload (`crates/app/src/files/upload.rs`) validates the parent folder and encryp
 4. Derives the per-file key from the File Key when the mode is `Encrypted`.
 5. Runs `storage::upload_stream` with adapters for the journal, reservations, hashing, the container transform, progress and retry.
 
-On success it commits `PartsSet`, `NodeUpdated(Complete)` and an optional `ThumbnailSet` through `commit_ops_for_upload`, resolves the commit if that fails, and finishes the upload journal. A storage or provider failure rolls back the upload and commits a `NodeDeleted` for the `Pending` node. When the final commit fails, `resolve_upload_commit` checks the cloud: a committed record is accepted; an absent one deletes unreferenced parts, aborts the journal and returns the error, leaving the `Pending` node in place.
+On success it commits `PartsSet`, `NodeUpdated(Complete)` and an optional `ThumbnailSet` through `commit_ops_for_upload`, resolves the commit if that fails, and finishes the upload journal. A storage or provider failure rolls back the upload and commits a `NodeDeleted` for the `Pending` node. When the final commit fails, `resolve_upload_commit` checks the cloud: a committed record is accepted; an absent one keeps the parts for the orphan scan, aborts the journal and returns the error, leaving the `Pending` node in place.
 
 Download (`crates/app/src/files/download.rs`) rejects folders and `Pending` or `Deleting` nodes, loads the part list and derives the per-file key from the File Key, writes to `<destination>.unifs-part` through `storage::download_to` with a chunk size of `min(transport.piece_size, 16 MiB)`, and renames the file only after the sink finishes. A flagged part records the reason, removes the temp file, marks the node `Flagged`, commits that change and returns `app.file.flagged`.
 
@@ -535,7 +535,7 @@ Callers:
 - `dispatch` turns a command error into `RequestEvent::Failed(error.to_dto(Some(request_id), vault_id))` and a query error into `QueryReply::Failed`. `to_dto` attaches the request id, the context vault id, a retry delay when the provider or storage error carries one, and a request context field.
 - Public `UnifsApp` methods return `Result<_, AppError>` and let the host decide. `recover_interrupted` propagates storage and database failures; an undecodable pending entry does not abort the run.
 - `OperationRegistry::finish` replaces a cancelled operation's terminal event with `app.operation.cancelled`, and replaces the terminal event with the failure of recording mutation completion when that write fails (typically `app.database.unavailable`).
-- Best-effort cleanups handle failures and continue: credential rollback restores the previous value, compaction logs its failure, and orphan part deletion records what it skipped.
+- Best-effort cleanups handle failures and continue: credential rollback restores the previous value, compaction logs its failure, and kept upload parts are logged for the orphan scan.
 - `ConfigWarning` is not an error. Configuration problems are reported as warnings and the defaults stay in place.
 
 ## Configuration and features
