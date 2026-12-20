@@ -4,7 +4,7 @@ Prefix `DATA`. Correctness, persisted state, corruption, loss and silent failure
 
 ---
 
-### DATA-03 · MEDIUM · open · E2
+### DATA-03 · MEDIUM · partial · E2
 **Commit resolution can delete parts of a change record that later wins**
 
 - **Where:** `crates/app/src/files/upload.rs:223-275`, `crates/app/src/recovery/upload.rs:30-73`
@@ -12,6 +12,7 @@ Prefix `DATA`. Correctness, persisted state, corruption, loss and silent failure
 - **Docs:** `docs/src/concepts/sync-protocol.md:263` and `docs/src/flows/upload.md:118` document the two halves separately; the interaction is not addressed.
 - **Verify:** test with a lagging listing (record absent on the first list, visible on the second) and assert the parts survive.
 - **Fix:** re-list with bounded backoff before deciding, or leave parts and journal in `VaultCommitInFlight` for `recover_interrupted` (which already resolves this state correctly), deleting only once a later listing proves the record lost or absent.
+- **Remaining (2026-12-20):** the parts are no longer deleted, so a later-winning record stays downloadable. The command still reports a failure for a record that may later win (BOOK-09), and the orphan collector must keep its safety window when it is wired.
 
 ---
 
@@ -22,16 +23,6 @@ Prefix `DATA`. Correctness, persisted state, corruption, loss and silent failure
 - **Evidence:** `state.db.apply_change_record(record, &ids, at)?` commits the projection, then `write_thumbnails(state, &assets)?` can fail (disk full, permissions), and only afterwards `session.state = next` runs. On failure the SQLite projection has advanced but `VaultState` has not. Every later `apply_record` for that revision is rejected by the DB (`record.revision.0 != current.0 + 1` → `db.schema.record_sequence`), so polling and committing stay broken until the process restarts or the vault is rebuilt.
 - **Verify:** unit test injecting a failing thumbnail writer; assert that applying the next revision still succeeds (or that state and DB stay consistent).
 - **Fix:** write thumbnails before the DB transaction, or make thumbnail failures non-fatal with a warning, so the in-memory state and the projection advance together.
-
----
-
-### DATA-06 · MEDIUM · open · E2
-**Rotation prunes old recovery copies before new ones are uploaded**
-
-- **Where:** `crates/app/src/vault_rotation/rotate.rs:262-286` (contrast `crates/app/src/vault_recovery/keys.rs:56-98`)
-- **Evidence:** `prune_stale_recovery` deletes the existing recovery copies, then new recovery keys are generated and uploaded. If the upload fails or the process dies in between, the vault has zero usable recovery copies and the newly generated keys were never persisted or shown to the user. `regenerate_recovery` does the opposite (upload first, delete at confirmation).
-- **Verify:** test that fails the upload after the prune and asserts the old copies still exist.
-- **Fix:** upload the new copies first, persist their lookups in the journal, then delete the old copies.
 
 ---
 

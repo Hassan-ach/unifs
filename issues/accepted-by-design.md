@@ -2,7 +2,7 @@
 
 Prefix `DESIGN` for accepted limitations (status `accepted`, not counted as issues), and `BOOK` for limitations documented only in the `docs/` book, where the disposition still needs a decision. The `DESIGN` entries were consolidated here from the former root `KNOWN_ISSUES.md`.
 
-> Paths marked with `†` were quoted from the former root `KNOWN_ISSUES.md` and have drifted after module splits (`crates/app/src/vault_create.rs` is now `vault_create/`). See DOC-08.
+> Paths marked with `†` were quoted from the former root `KNOWN_ISSUES.md` and have drifted after module splits (`crates/app/src/vault_create.rs` is now `vault_create/`).
 
 ---
 

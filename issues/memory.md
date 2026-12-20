@@ -49,15 +49,6 @@ Prefix `MEM`. Retention, leaks, unbounded growth and peak usage. `Arc`/`Rc` refe
 
 ---
 
-### MEM-06 · MEDIUM · open · E2
-**Every request event is buffered before anything is sent**
-
-- **Where:** `crates/ipc/src/connection/client.rs:270-301`
-- **Evidence:** full entry in IPC-06. A long transfer retains ~36k events per request in a `Vec` and defeats streaming progress.
-- **Fix:** forward events as they arrive, or flush on backpressure.
-
----
-
 ### MEM-08 · MEDIUM · open · E2
 **`AppliedLog.winners` is unbounded on pull-only clients, and cloned every poll**
 
@@ -95,13 +86,14 @@ Prefix `MEM`. Retention, leaks, unbounded growth and peak usage. `Arc`/`Rc` refe
 
 ---
 
-### MEM-12 · MEDIUM · open · E2 (dev-only)
+### MEM-12 · MEDIUM · partial · E2 (dev-only)
 **`provider-local` retains whole files and re-copies them in RAM**
 
 - **Where:** `crates/provider-local/src/state.rs:59,68,83,84,90`, `crates/provider-local/src/provider.rs:306`, `crates/provider-local/src/session.rs:117,137,190-197`
 - **Evidence:** `StoredObject.bytes` and `Account.objects` keep every object's contents for the process lifetime; upload-session buffers hold whole files and clone the entire buffer per piece (O(n²) copying); MD5 is computed over a clone and another clone is stored; `issued_page_tokens` grows forever.
 - **Fix:** keep object bytes only in the on-disk `ObjectStore`, append pieces to the staging file instead of buffering, cap/clear page tokens.
 - **Cross-ref:** PERF-13.
+- **Remaining (2026-12-20):** object bytes are cleared after staging promote when an on-disk store exists (`crates/provider-local/src/session.rs:207-211`). Whole-buffer clones (`session.rs:117,137,185,197`), in-memory mode retention and unbounded `issued_page_tokens` (`provider.rs:306`) remain.
 
 ---
 
