@@ -47,7 +47,7 @@ flowchart LR
 | `ConfigWarning` | [struct.ConfigWarning.html](../api/app/struct.ConfigWarning.html) | One rejected key or unreadable file, with path and stable code. |
 | `config_path`, `load_config`, `load_config_from`, `data_dir` | [fn.config_path.html](../api/app/fn.config_path.html), [fn.load_config.html](../api/app/fn.load_config.html), [fn.load_config_from.html](../api/app/fn.load_config_from.html), — | Locate the config file and data directory, then read and validate the configuration. |
 | `bootstrap_daemon`, `BootstrapResult` | — | Load configuration and build the daemon app; returns the app and the configuration warnings. |
-| `RecoveryReport` | [struct.RecoveryReport.html](../api/app/struct.RecoveryReport.html) | Counts of repairs performed by `UnifsApp::recover_interrupted`: released reservations, rolled-back uploads, resumed deletes and recovered relocations. |
+| `RecoveryReport` | [struct.RecoveryReport.html](../api/app/struct.RecoveryReport.html) | Counts of repairs performed by `UnifsApp::recover_interrupted`: released reservations, rolled-back uploads, resumed deletes, recovered relocations and journal entries whose recovery failed (`errors`). |
 | `encode_storage_journal`, `encode_key_journal_payload` | [fn.encode_storage_journal.html](../api/app/fn.encode_storage_journal.html), [fn.encode_key_journal_payload.html](../api/app/fn.encode_key_journal_payload.html) | Encode journal payloads; used by tests to inject or corrupt journal entries. |
 | `sleep_ms` | [fn.sleep_ms.html](../api/app/fn.sleep_ms.html) | Tokio sleep helper exported for composition roots; used for the local provider authorize delay. |
 

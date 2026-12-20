@@ -123,7 +123,9 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let bootstrap = bootstrap_daemon(&data_dir)?;
     let app = bootstrap.app;
     if let Some(report) = recover_interrupted(&app) {
-        if report != app::RecoveryReport::default() {
+        if report.errors > 0 {
+            tracing::warn!(?report, "interrupted-operation recovery finished with errors");
+        } else if report != app::RecoveryReport::default() {
             tracing::info!(?report, "recovered interrupted operations");
         }
     }

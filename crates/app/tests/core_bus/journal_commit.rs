@@ -237,7 +237,8 @@ async fn a_failed_rollback_cleanup_keeps_the_journal_pending() {
         .unwrap();
     let unlocked = restarted.submit_and_wait(unlock_command(common::PASSWORD)).await;
     assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
-    assert!(restarted.app.recover_interrupted().await.is_err());
+    let report = restarted.app.recover_interrupted().await.unwrap();
+    assert_eq!(report.errors, 1);
     let database = db::Database::open(&path).unwrap();
     let entry = database.journal_entry(request_id).unwrap().unwrap();
     assert_eq!(entry.state, db::JournalState::Pending);
@@ -287,7 +288,7 @@ async fn an_undecodable_journal_entry_fails_and_releases_its_reservation() {
         .all(|reservation| reservation.transaction_id != request_id));
 }
 #[tokio::test]
-async fn an_undecodable_applied_journal_fails_recovery() {
+async fn an_undecodable_applied_journal_is_reported_as_an_error() {
     let path = common::temp_database_path();
     let harness = common::build_harness_at(path.clone(), 0);
     harness.submit_and_wait(connect_command()).await;
@@ -303,8 +304,8 @@ async fn an_undecodable_applied_journal_fails_recovery() {
     }
     let restarted = harness.restart(path.clone(), 0);
     drop(harness);
-    let error = restarted.app.recover_interrupted().await.expect_err("recovery fails");
-    assert_eq!(error.code(), "storage.journal.store");
+    let report = restarted.app.recover_interrupted().await.unwrap();
+    assert_eq!(report.errors, 1);
     let database = db::Database::open(&path).unwrap();
     assert_eq!(
         database.journal_entry(request_id).unwrap().unwrap().state,
@@ -348,6 +349,7 @@ async fn a_commit_in_flight_without_its_record_rolls_back() {
         storage::UploadState::VaultCommitInFlight,
         Some("change-00000000000000000099-deadbeef"),
         now,
+        true,
     );
     let unlocked = restarted.submit_and_wait(unlock_command(common::PASSWORD)).await;
     assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
@@ -522,6 +524,7 @@ async fn a_commit_in_flight_with_its_record_rolls_forward() {
         storage::UploadState::VaultCommitInFlight,
         Some(&record_name),
         now,
+        true,
     );
     let unlocked = restarted.submit_and_wait(unlock_command(common::PASSWORD)).await;
     assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
@@ -569,4 +572,147 @@ async fn rotation_resumes_from_a_persisted_key_journal_after_restart() {
     let database = db::Database::open(&path).unwrap();
     let entry = database.journal_entry(request_id).unwrap().unwrap();
     assert_eq!(entry.state, db::JournalState::Applied);
+}
+
+async fn harness_with_pending_upload(
+    path: &std::path::Path,
+) -> (common::Harness, NodeId, types::PartRecord) {
+    let harness = common::build_harness_at_quiet(path.to_path_buf());
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.files.put("/in/complete.txt", b"a durable upload source");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/complete.txt")],
+            encryption: None,
+        })
+        .await;
+    let file = match common::completed(&upload) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let part = db::Database::open(path).unwrap().parts(file).unwrap()[0].clone();
+    let credentials = master_credentials(&harness, vault_id).await;
+    harness.files.put("/in/source.txt", b"abc");
+    harness
+        .factory
+        .arm_failure_after(
+            credentials.as_bytes(),
+            "begin_upload",
+            "provider.object_name.invalid",
+            None,
+            2,
+        )
+        .expect("arm the upload commit");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/source.txt")],
+            encryption: None,
+        })
+        .await;
+    assert_eq!(common::failed(&upload).code.as_str(), "provider.object_name.invalid");
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "revoke", "provider.transient", None)
+        .expect("disarm the staged failure");
+    let pending = db::Database::open(path)
+        .unwrap()
+        .children_of(root_id())
+        .unwrap()
+        .into_iter()
+        .find(|row| row.record.status == NodeStatus::Pending)
+        .expect("the pending upload node")
+        .record
+        .node_id;
+    (harness, pending, part)
+}
+
+fn remove_upload_journals(path: &std::path::Path) {
+    let mut database = db::Database::open(path).unwrap();
+    for entry in database.journal_entries(Some(db::JournalKind::Upload)).unwrap() {
+        database.remove_journal_entry(entry.operation_id).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_incomplete_applied_upload_journal_is_reported_as_an_error() {
+    let path = common::temp_database_path();
+    let (harness, pending, part) = harness_with_pending_upload(&path).await;
+    remove_upload_journals(&path);
+    let operation = storage::OperationId::from_bytes([61u8; 16]);
+    let request_id = RequestId::from_uuid(Uuid::from_bytes(*operation.as_bytes()));
+    let now = Timestamp { unix_ms: common::START_MS + 40 };
+    inject_upload_journal(
+        &path,
+        operation,
+        request_id,
+        pending,
+        &part,
+        storage::UploadState::VaultCommitted,
+        None,
+        now,
+        false,
+    );
+    {
+        let mut database = db::Database::open(&path).unwrap();
+        database.mark_journal_applied(request_id, now).unwrap();
+    }
+    let report = harness.app.recover_interrupted().await.unwrap();
+    assert_eq!(report.errors, 1);
+    let database = db::Database::open(&path).unwrap();
+    assert_eq!(database.node(pending).unwrap().unwrap().record.status, NodeStatus::Pending);
+    assert_eq!(
+        database.journal_entry(request_id).unwrap().unwrap().state,
+        db::JournalState::Applied
+    );
+}
+
+#[tokio::test]
+async fn a_failing_journal_does_not_stop_a_later_journal() {
+    let path = common::temp_database_path();
+    let (harness, pending, part) = harness_with_pending_upload(&path).await;
+    remove_upload_journals(&path);
+    let failing = storage::OperationId::from_bytes([62u8; 16]);
+    let failing_id = RequestId::from_uuid(Uuid::from_bytes(*failing.as_bytes()));
+    let failing_now = Timestamp { unix_ms: common::START_MS + 41 };
+    inject_upload_journal(
+        &path,
+        failing,
+        failing_id,
+        pending,
+        &part,
+        storage::UploadState::VaultCommitted,
+        None,
+        failing_now,
+        false,
+    );
+    let recoverable = storage::OperationId::from_bytes([63u8; 16]);
+    let recoverable_id = RequestId::from_uuid(Uuid::from_bytes(*recoverable.as_bytes()));
+    let recoverable_now = Timestamp { unix_ms: common::START_MS + 42 };
+    inject_upload_journal(
+        &path,
+        recoverable,
+        recoverable_id,
+        pending,
+        &part,
+        storage::UploadState::VaultCommitted,
+        None,
+        recoverable_now,
+        true,
+    );
+    {
+        let mut database = db::Database::open(&path).unwrap();
+        database.mark_journal_applied(failing_id, failing_now).unwrap();
+        database.mark_journal_applied(recoverable_id, recoverable_now).unwrap();
+    }
+    let report = harness.app.recover_interrupted().await.unwrap();
+    assert_eq!(report.errors, 1);
+    let database = db::Database::open(&path).unwrap();
+    assert_eq!(database.node(pending).unwrap().unwrap().record.status, NodeStatus::Complete);
 }

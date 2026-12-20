@@ -27,6 +27,7 @@ pub struct RecoveryReport {
     pub uploads_rolled_back: u64,
     pub deletes_resumed: u64,
     pub relocations_recovered: u64,
+    pub errors: u64,
 }
 
 fn operation_from_request(request: types::RequestId) -> OperationId {
@@ -45,102 +46,114 @@ pub(crate) async fn recover_interrupted(state: &mut CoreState) -> Result<Recover
     };
     let entries = state.db.journal_entries(None)?;
     for entry in entries {
-        if entry.state == db::JournalState::Applied && entry.kind == db::JournalKind::Upload {
-            let storage::JournalRecord::Upload(journal) = journal_codec::decode(&entry.payload)?
-            else {
-                return Err(AppError::Storage(storage::Error::JournalStore));
-            };
-            if matches!(
-                journal.state,
-                storage::UploadState::VaultCommitted | storage::UploadState::Complete
-            ) {
-                roll_forward_upload(state, &journal).await?;
-            } else if journal.state == storage::UploadState::RolledBack {
-                sweep_rolled_back_upload(state, &journal).await?;
-            }
-            continue;
-        }
-        if entry.state == db::JournalState::Pending
-            && matches!(
-                entry.kind,
-                db::JournalKind::MasterAccountMove | db::JournalKind::RecoverySetReplacement
-            )
-        {
-            match entry.kind {
-                db::JournalKind::MasterAccountMove => tracing::warn!(
-                    request_id = ?entry.operation_id,
-                    "abandoning an interrupted master-account move"
-                ),
-                _ => tracing::warn!(
-                    request_id = ?entry.operation_id,
-                    "abandoning an unfinished recovery-set replacement; the previous recovery copies stay valid"
-                ),
-            }
-            state.db.release_transaction(entry.operation_id)?;
-            state.db.mark_journal_failed(entry.operation_id, entry.updated_at)?;
-            continue;
-        }
-        if entry.state != db::JournalState::Pending {
-            continue;
-        }
-        if !matches!(
-            entry.kind,
-            db::JournalKind::Upload | db::JournalKind::Delete | db::JournalKind::Migration
-        ) {
-            continue;
-        }
-        let record = match journal_codec::decode(&entry.payload) {
-            Ok(record) => record,
-            Err(error) => {
-                tracing::warn!(code = %error.code(), "journal entry could not be decoded");
-                state.db.release_transaction(entry.operation_id)?;
-                state.db.mark_journal_failed(entry.operation_id, entry.updated_at)?;
-                continue;
-            }
-        };
-        match &record {
-            storage::JournalRecord::Upload(journal)
-                if journal.state == storage::UploadState::VaultCommitInFlight =>
-            {
-                match resolve_upload_commit(state, operation_from_request(entry.operation_id))
-                    .await?
-                {
-                    UploadCommitOutcome::Committed => {
-                        let mut finished = journal.clone();
-                        let at = state.clock.now()?;
-                        {
-                            let storage =
-                                DbStoragePorts::new(state.db.clone(), Arc::clone(&state.clock));
-                            storage::finish_upload(&mut finished, &storage, &storage, at)?;
-                        }
-                    }
-                    UploadCommitOutcome::Absent => {
-                        rollback_upload(state, operation_from_request(entry.operation_id), &record)
-                            .await?;
-                        report.uploads_rolled_back = report.uploads_rolled_back.saturating_add(1);
-                    }
-                }
-            }
-            storage::JournalRecord::Upload(journal)
-                if !matches!(
-                    journal.state,
-                    storage::UploadState::VaultCommitted | storage::UploadState::Complete
-                ) =>
-            {
-                rollback_upload(state, operation_from_request(entry.operation_id), &record).await?;
-                report.uploads_rolled_back = report.uploads_rolled_back.saturating_add(1);
-            }
-            storage::JournalRecord::Delete(_) => {
-                resume_delete(state, operation_from_request(entry.operation_id)).await?;
-                report.deletes_resumed = report.deletes_resumed.saturating_add(1);
-            }
-            storage::JournalRecord::Relocation(_journal) => {
-                recover_relocation(state, operation_from_request(entry.operation_id), &record)
-                    .await?;
-                report.relocations_recovered = report.relocations_recovered.saturating_add(1);
-            }
-            _ => {}
+        if let Err(error) = recover_entry(state, &entry, &mut report).await {
+            tracing::warn!(
+                request_id = ?entry.operation_id,
+                code = %error.code(),
+                "journal entry could not be recovered"
+            );
+            report.errors = report.errors.saturating_add(1);
         }
     }
     Ok(report)
+}
+
+async fn recover_entry(
+    state: &mut CoreState,
+    entry: &db::JournalEntry,
+    report: &mut RecoveryReport,
+) -> Result<(), AppError> {
+    if entry.state == db::JournalState::Applied && entry.kind == db::JournalKind::Upload {
+        let storage::JournalRecord::Upload(journal) = journal_codec::decode(&entry.payload)? else {
+            return Err(AppError::Storage(storage::Error::JournalStore));
+        };
+        if matches!(
+            journal.state,
+            storage::UploadState::VaultCommitted | storage::UploadState::Complete
+        ) {
+            roll_forward_upload(state, &journal).await?;
+        } else if journal.state == storage::UploadState::RolledBack {
+            sweep_rolled_back_upload(state, &journal).await?;
+        }
+        return Ok(());
+    }
+    if entry.state == db::JournalState::Pending
+        && matches!(
+            entry.kind,
+            db::JournalKind::MasterAccountMove | db::JournalKind::RecoverySetReplacement
+        )
+    {
+        match entry.kind {
+            db::JournalKind::MasterAccountMove => tracing::warn!(
+                request_id = ?entry.operation_id,
+                "abandoning an interrupted master-account move"
+            ),
+            _ => tracing::warn!(
+                request_id = ?entry.operation_id,
+                "abandoning an unfinished recovery-set replacement; the previous recovery copies stay valid"
+            ),
+        }
+        state.db.release_transaction(entry.operation_id)?;
+        state.db.mark_journal_failed(entry.operation_id, entry.updated_at)?;
+        return Ok(());
+    }
+    if entry.state != db::JournalState::Pending {
+        return Ok(());
+    }
+    if !matches!(
+        entry.kind,
+        db::JournalKind::Upload | db::JournalKind::Delete | db::JournalKind::Migration
+    ) {
+        return Ok(());
+    }
+    let record = match journal_codec::decode(&entry.payload) {
+        Ok(record) => record,
+        Err(error) => {
+            tracing::warn!(code = %error.code(), "journal entry could not be decoded");
+            state.db.release_transaction(entry.operation_id)?;
+            state.db.mark_journal_failed(entry.operation_id, entry.updated_at)?;
+            return Ok(());
+        }
+    };
+    match &record {
+        storage::JournalRecord::Upload(journal)
+            if journal.state == storage::UploadState::VaultCommitInFlight =>
+        {
+            match resolve_upload_commit(state, operation_from_request(entry.operation_id)).await? {
+                UploadCommitOutcome::Committed => {
+                    let mut finished = journal.clone();
+                    let at = state.clock.now()?;
+                    {
+                        let storage =
+                            DbStoragePorts::new(state.db.clone(), Arc::clone(&state.clock));
+                        storage::finish_upload(&mut finished, &storage, &storage, at)?;
+                    }
+                }
+                UploadCommitOutcome::Absent => {
+                    rollback_upload(state, operation_from_request(entry.operation_id), &record)
+                        .await?;
+                    report.uploads_rolled_back = report.uploads_rolled_back.saturating_add(1);
+                }
+            }
+        }
+        storage::JournalRecord::Upload(journal)
+            if !matches!(
+                journal.state,
+                storage::UploadState::VaultCommitted | storage::UploadState::Complete
+            ) =>
+        {
+            rollback_upload(state, operation_from_request(entry.operation_id), &record).await?;
+            report.uploads_rolled_back = report.uploads_rolled_back.saturating_add(1);
+        }
+        storage::JournalRecord::Delete(_) => {
+            resume_delete(state, operation_from_request(entry.operation_id)).await?;
+            report.deletes_resumed = report.deletes_resumed.saturating_add(1);
+        }
+        storage::JournalRecord::Relocation(_journal) => {
+            recover_relocation(state, operation_from_request(entry.operation_id), &record).await?;
+            report.relocations_recovered = report.relocations_recovered.saturating_add(1);
+        }
+        _ => {}
+    }
+    Ok(())
 }

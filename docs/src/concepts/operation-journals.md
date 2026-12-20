@@ -128,7 +128,7 @@ sequenceDiagram
 8. For a pending delete: resume the delete from its saved state, then remove the node and finish.
 9. For a pending migration: if any destination object name is already referenced by the projection, the commit landed, so release reservations and mark it applied. Otherwise delete the copied objects and release.
 
-The sequence is idempotent: a second pass finds no pending work and returns zero counts. A `RecoveryReport` reports how many reservations, uploads, deletes and relocations were handled.
+The sequence is idempotent: a second pass finds no pending work and returns zero counts. A `RecoveryReport` reports how many reservations, uploads, deletes and relocations were handled, and how many journal entries failed (`errors`). A failing entry is logged with its error code and does not stop the remaining entries.
 
 ```mermaid
 flowchart TD
