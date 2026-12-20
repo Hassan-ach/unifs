@@ -137,3 +137,57 @@ fn cancel(core: &CoreHandle, request_id: RequestId) {
         Err(error) => eprintln!("unifs: could not cancel {request_id}: {error}"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use types::RequestId;
+    use uuid::Uuid;
+
+    use super::{InterruptAction, PressPolicy};
+
+    fn request_id() -> RequestId {
+        RequestId::from_uuid(Uuid::new_v4())
+    }
+
+    #[test]
+    fn pressing_without_an_active_command_exits() {
+        let mut policy = PressPolicy::default();
+        assert_eq!(policy.press(), InterruptAction::Exit);
+    }
+
+    #[test]
+    fn the_first_press_cancels_the_active_command() {
+        let mut policy = PressPolicy::default();
+        let active = request_id();
+        policy.begin(active);
+        assert_eq!(policy.press(), InterruptAction::Cancel(active));
+    }
+
+    #[test]
+    fn the_second_press_exits() {
+        let mut policy = PressPolicy::default();
+        let active = request_id();
+        policy.begin(active);
+        assert_eq!(policy.press(), InterruptAction::Cancel(active));
+        assert_eq!(policy.press(), InterruptAction::Exit);
+    }
+
+    #[test]
+    fn a_new_command_resets_the_press_counter() {
+        let mut policy = PressPolicy::default();
+        let first = request_id();
+        policy.begin(first);
+        assert_eq!(policy.press(), InterruptAction::Cancel(first));
+        let second = request_id();
+        policy.begin(second);
+        assert_eq!(policy.press(), InterruptAction::Cancel(second));
+    }
+
+    #[test]
+    fn dropping_the_guard_restores_the_exit_policy() {
+        let mut policy = PressPolicy::default();
+        policy.begin(request_id());
+        policy.clear();
+        assert_eq!(policy.press(), InterruptAction::Exit);
+    }
+}
