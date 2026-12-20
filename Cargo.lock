@@ -4194,6 +4194,7 @@ dependencies = [
  "support",
  "testkit",
  "thiserror 2.0.21",
+ "tracing",
  "types",
 ]
 
