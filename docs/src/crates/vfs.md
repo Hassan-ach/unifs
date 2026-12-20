@@ -145,10 +145,10 @@ flowchart LR
 | Node lookup | `vfs.node.not_found` | `NotFound` |
 | Node conflict | `vfs.node.exists`, `vfs.name.duplicate` | `Conflict` |
 | Invalid node | `vfs.node.invalid` | `Integrity` |
-| Root | `vfs.node.root_protected` | `Bug` |
-| Parent | `vfs.parent.not_folder` | `Bug` |
-| Move | `vfs.move.into_self`, `vfs.move.into_descendant` | `Bug` |
-| Name | `vfs.name.invalid` | `Integrity` |
+| Root | `vfs.node.root_protected` | `UserActionRequired` |
+| Parent | `vfs.parent.not_folder` | `UserActionRequired` |
+| Move | `vfs.move.into_self`, `vfs.move.into_descendant` | `UserActionRequired` |
+| Name | `vfs.name.invalid` | `UserActionRequired` |
 | Timestamp | `vfs.timestamp.invalid`, `vfs.timestamp.before_creation` | `Integrity` |
 
 Production callers do not branch on variants. `app` wraps the error as `AppError::Vfs`, forwards `code()` and `kind()` into `ErrorDto`, and `ui-nsh` shows the kind hint plus the code. Tests pin each code to its kind with `crates/vfs/tests/fixtures/error_kinds.txt`. See [Error model](../concepts/error-model.md).
@@ -157,12 +157,12 @@ Production callers do not branch on variants. `app` wraps the error as `AppError
 flowchart TD
     E["vfs::Error: Copy, code + kind"] --> B["build errors"]
     E --> N["node / conflict errors"]
-    E --> M["root / parent / move errors"]
-    E --> T["name / timestamp errors"]
+    E --> M["root / parent / move / name errors"]
+    E --> T["timestamp errors"]
     B --> I["Integrity"]
     T --> I
     N --> K["NotFound or Conflict"]
-    M --> G["Bug"]
+    M --> G["UserActionRequired"]
     I --> UI["app wraps as AppError::Vfs; ui-nsh shows kind hint + code"]
     K --> UI
     G --> UI
