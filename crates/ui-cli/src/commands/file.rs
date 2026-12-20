@@ -1,13 +1,13 @@
 use crate::backend;
 use crate::commands::require_unlocked_vault;
-use crate::commands::resolve::{resolve_file, root_node_id};
+use crate::commands::resolve::resolve_file_path;
 use protocol::CoreHandle;
 use protocol::QueryResult;
 use std::time::Duration;
 
 pub fn handle(core: &CoreHandle, name: &str) -> Result<(), String> {
     require_unlocked_vault(core)?;
-    let file_id = resolve_file(core, root_node_id(), name)?;
+    let file_id = resolve_file_path(core, name)?;
     let handle = backend::query_file(core, file_id).map_err(|e| e.to_string())?;
     let result = backend::wait_for_query_result(&handle, Duration::from_secs(10)).map_err(|failure| {
         failure.describe(

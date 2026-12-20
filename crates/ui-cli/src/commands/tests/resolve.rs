@@ -1,0 +1,78 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
+use protocol::{CommandResult, CoreHandle, RequestEvent};
+use types::NodeId;
+use uuid::Uuid;
+
+use crate::backend;
+use crate::commands::resolve::{resolve_file_path, resolve_folder_path};
+
+use super::harness::{
+    build_daemon_core, connect_and_unlock, next_test_dir, wait_for_command_terminal, TestCore,
+};
+
+fn create_folder(core: &CoreHandle, parent_id: NodeId, name: &str) -> NodeId {
+    let handle = backend::submit_create_folder(core, parent_id, name.to_owned())
+        .expect("create folder submit");
+    let event =
+        wait_for_command_terminal(&handle, Duration::from_secs(5)).expect("create folder event");
+    match event {
+        RequestEvent::Completed(CommandResult::FolderCreated { folder }) => folder.node_id,
+        other => panic!("create folder failed: {other:?}"),
+    }
+}
+
+fn upload_file(core: &CoreHandle, parent_id: NodeId, path: &std::path::Path) -> NodeId {
+    let handle = backend::submit_upload_files(core, parent_id, vec![path.to_path_buf()])
+        .expect("upload submit");
+    let event = wait_for_command_terminal(&handle, Duration::from_secs(10)).expect("upload event");
+    match event {
+        RequestEvent::Completed(CommandResult::UploadCompleted { files }) => {
+            files.first().map(|file| file.node_id).expect("uploaded file")
+        }
+        other => panic!("upload failed: {other:?}"),
+    }
+}
+
+fn docs_tree() -> (TestCore, NodeId, PathBuf) {
+    let data_dir = next_test_dir();
+    let core = build_daemon_core(data_dir.clone());
+    connect_and_unlock(&core, "test-password-123");
+    let root_id = NodeId::from_uuid(Uuid::nil());
+    let docs_id = create_folder(&core.core, root_id, "Docs");
+    (core, docs_id, data_dir)
+}
+
+#[test]
+fn resolves_file_and_folder_paths_inside_subfolders() {
+    let (core, docs_id, data_dir) = docs_tree();
+    let sub_id = create_folder(&core.core, docs_id, "Sub");
+    let deep_id = create_folder(&core.core, sub_id, "Deep");
+
+    let local_file = data_dir.join("nested.txt");
+    std::fs::write(&local_file, b"nested").expect("write nested file");
+    let file_id = upload_file(&core.core, docs_id, &local_file);
+
+    assert_eq!(resolve_file_path(&core.core, "Docs/nested.txt").expect("file path"), file_id);
+    assert_eq!(resolve_folder_path(&core.core, "Docs/Sub").expect("folder path"), sub_id);
+    assert_eq!(resolve_folder_path(&core.core, "Docs/Sub/Deep").expect("deep path"), deep_id);
+}
+
+#[test]
+fn reports_a_missing_leaf_with_the_existing_wording() {
+    let (core, ..) = docs_tree();
+
+    let error = resolve_file_path(&core.core, "Docs/missing.txt").expect_err("missing leaf");
+    assert_eq!(error, "file 'missing.txt' does not exist");
+}
+
+#[test]
+fn rejects_malformed_paths() {
+    let (core, ..) = docs_tree();
+
+    for path in ["", "/Docs", "Docs/", "Docs//Sub", "Docs/./Sub", "Docs/../Sub"] {
+        let error = resolve_folder_path(&core.core, path).expect_err("malformed path");
+        assert_eq!(error, format!("invalid path '{path}'"));
+    }
+}

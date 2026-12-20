@@ -10,5 +10,6 @@ mod query_errors;
 mod recovery;
 mod remove_account;
 mod rename;
+mod resolve;
 mod session_state;
 mod settings;

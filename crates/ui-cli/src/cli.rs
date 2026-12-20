@@ -145,13 +145,13 @@ pub(crate) enum SessionAction {
 #[derive(clap::Subcommand, Debug)]
 pub(crate) enum FolderAction {
     List {
-        #[arg(help = "Folder name (defaults to listing the root folder)")]
+        #[arg(help = "Folder name or path (e.g. Docs/Sub; defaults to listing the root folder)")]
         name: Option<String>,
     },
     Create {
         #[arg(help = "Folder name")]
         name: String,
-        #[arg(help = "Parent folder name (defaults to root)")]
+        #[arg(help = "Parent folder path (e.g. Docs/Sub; defaults to root)")]
         parent: Option<String>,
     },
 }
@@ -159,17 +159,17 @@ pub(crate) enum FolderAction {
 #[derive(clap::Subcommand, Debug)]
 pub(crate) enum FileAction {
     Info {
-        #[arg(help = "File name")]
+        #[arg(help = "File name or path (e.g. Docs/notes.txt)")]
         name: String,
     },
     Upload {
         #[arg(help = "Comma-separated local file paths")]
         paths: Vec<String>,
-        #[arg(long, help = "Parent folder name (defaults to root)")]
+        #[arg(long, help = "Parent folder path (e.g. Docs/Sub; defaults to root)")]
         parent: Option<String>,
     },
     Download {
-        #[arg(help = "File name")]
+        #[arg(help = "File name or path (e.g. Docs/notes.txt)")]
         name: String,
         #[arg(help = "Destination path")]
         destination: String,
@@ -179,19 +179,19 @@ pub(crate) enum FileAction {
 #[derive(clap::Subcommand, Debug)]
 pub(crate) enum NodeAction {
     Rename {
-        #[arg(help = "Node name")]
+        #[arg(help = "Node name or path (e.g. Docs/notes.txt)")]
         name: String,
         #[arg(help = "New name")]
         new_name: String,
     },
     Move {
-        #[arg(help = "Node name")]
+        #[arg(help = "Node name or path (e.g. Docs/notes.txt)")]
         name: String,
-        #[arg(help = "New parent folder name")]
+        #[arg(help = "New parent folder path (e.g. Docs/Sub)")]
         new_parent: String,
     },
     Delete {
-        #[arg(help = "Node name")]
+        #[arg(help = "Node name or path (e.g. Docs/notes.txt)")]
         name: String,
     },
     Resolve {

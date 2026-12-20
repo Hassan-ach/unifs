@@ -1,6 +1,6 @@
 use crate::backend;
 use crate::commands::require_unlocked_vault;
-use crate::commands::resolve::{resolve_folder, root_node_id};
+use crate::commands::resolve::{resolve_folder_path, root_node_id};
 use protocol::CommandResult;
 use protocol::CoreHandle;
 use protocol::RequestEvent;
@@ -20,7 +20,7 @@ fn kind_label(kind: types::NodeKind) -> &'static str {
 pub fn handle(core: &CoreHandle, parent: Option<&str>, paths: &[String]) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let parent_id = match parent {
-        Some(parent) => resolve_folder(core, root_node_id(), parent)?,
+        Some(parent) => resolve_folder_path(core, parent)?,
         None => root_node_id(),
     };
     let paths = paths.iter().map(|path| local_path(path)).collect::<Result<Vec<_>, _>>()?;

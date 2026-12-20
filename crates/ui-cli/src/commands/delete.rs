@@ -1,6 +1,6 @@
 use crate::backend;
 use crate::commands::require_unlocked_vault;
-use crate::commands::resolve::{resolve_node, root_node_id};
+use crate::commands::resolve::resolve_node_path;
 use protocol::CommandResult;
 use protocol::CoreHandle;
 use protocol::RequestEvent;
@@ -8,7 +8,7 @@ use std::time::Duration;
 
 pub fn handle(core: &CoreHandle, name: &str) -> Result<(), String> {
     require_unlocked_vault(core)?;
-    let node_id = resolve_node(core, root_node_id(), name)?;
+    let node_id = resolve_node_path(core, name)?;
     let handle = backend::submit_delete(core, node_id).map_err(|e| e.to_string())?;
     let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
         return Err(
