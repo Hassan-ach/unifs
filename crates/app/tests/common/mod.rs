@@ -42,6 +42,10 @@ impl MemoryFiles {
         self.failed_writes.lock().expect("writes").insert(PathBuf::from(path));
     }
 
+    fn write_fails(&self, path: &Path) -> bool {
+        self.failed_writes.lock().expect("writes").iter().any(|failed| path.starts_with(failed))
+    }
+
     pub fn block_reads(&self) -> ReadGate {
         let gate = Arc::new((Mutex::new(false), Condvar::new()));
         *self.reads_blocked.lock().expect("gate") = Some(Arc::clone(&gate));
@@ -120,6 +124,9 @@ impl LocalFiles for MemoryFiles {
     }
 
     fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), AppError> {
+        if self.write_fails(path) {
+            return Err(AppError::FileWrite);
+        }
         self.files
             .lock()
             .map_err(|_| AppError::FileWrite)?
@@ -138,7 +145,7 @@ impl LocalFiles for MemoryFiles {
     }
 
     fn open_write(&self, path: &Path) -> Result<Box<dyn WriteHandle>, AppError> {
-        if self.failed_writes.lock().map_err(|_| AppError::FileWrite)?.contains(path) {
+        if self.write_fails(path) {
             return Err(AppError::FileWrite);
         }
         Ok(Box::new(MemoryWrite {

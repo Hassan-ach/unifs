@@ -160,8 +160,12 @@ pub(crate) fn apply_record(
         }
     }
     removed.retain(|reference| !assets.iter().any(|asset| &asset.thumb_ref == reference));
-    write_thumbnails(state, &assets)?;
-    remove_thumbnails(state, &removed)?;
+    if let Err(error) = write_thumbnails(state, &assets) {
+        tracing::warn!(code = error.code(), "thumbnail cache write failed");
+    }
+    if let Err(error) = remove_thumbnails(state, &removed) {
+        tracing::warn!(code = error.code(), "thumbnail cache removal failed");
+    }
     if let Some(session) = state.session.as_mut() {
         session.state = next;
     }
