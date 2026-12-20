@@ -247,6 +247,99 @@ async fn removing_the_master_moves_the_vault_and_roles_to_the_next_account() {
     );
 }
 #[tokio::test]
+async fn removing_the_master_recopies_a_corrupted_same_size_vault_object() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 1);
+    let (vault_id, ids) = three_account_setup(&harness, &path).await;
+    let master_credentials =
+        harness.credstore.load(&CredentialSlot::oauth_account(vault_id, ids[0])).unwrap().unwrap();
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    let target_id = accounts
+        .iter()
+        .filter(|account| account.account_id != ids[0])
+        .filter(|account| account.status == types::AccountStatus::Active)
+        .map(|account| account.account_id)
+        .min()
+        .expect("a master move target");
+    let target_credentials = harness
+        .credstore
+        .load(&CredentialSlot::oauth_account(vault_id, target_id))
+        .unwrap()
+        .unwrap();
+    let master_provider = harness.factory.restore(master_credentials.as_bytes()).unwrap();
+    let target_provider = harness.factory.restore(target_credentials.as_bytes()).unwrap();
+    let master_vault = master_provider.ensure_location(LocationKind::Vault).await.unwrap();
+    let target_vault = target_provider.ensure_location(LocationKind::Vault).await.unwrap();
+    let page = master_provider
+        .list_page(
+            &master_vault,
+            &provider_api::PageRequest { page_size: 1000, page_token: None },
+            &CancelFlag::new(),
+        )
+        .await
+        .unwrap();
+    let source = page
+        .items
+        .into_iter()
+        .filter(|object| object.size > 0 && object.checksum.is_some())
+        .min_by_key(|object| object.name.clone())
+        .expect("a non-empty vault object");
+    let source_bytes = object_bytes(&*master_provider, &source).await;
+    let name = provider_api::ObjectName::from_bytes(&source.name).unwrap();
+    for stored in target_provider.find_by_name(&target_vault, &name).await.unwrap() {
+        let id = types::ProviderObjectId::parse_bytes(&stored.provider_object_id).unwrap();
+        target_provider.delete_object(&id).await.unwrap();
+    }
+    let corrupted: Vec<u8> = source_bytes.iter().map(|byte| byte ^ 0xff).collect();
+    sync::upload_object(
+        &*target_provider,
+        &target_vault,
+        &name,
+        &corrupted,
+        &provider_api::MimeType::from_bytes(b"application/octet-stream").unwrap(),
+        &CancelFlag::new(),
+    )
+    .await
+    .unwrap();
+    let placed = target_provider.find_by_name(&target_vault, &name).await.unwrap();
+    assert_eq!(placed.len(), 1);
+    assert_eq!(object_bytes(&*target_provider, &placed[0]).await, corrupted);
+
+    let removed = harness.submit_and_wait(Command::RemoveAccount { account_id: ids[0] }).await;
+    assert!(matches!(common::completed(&removed), CommandResult::AccountRemoved { .. }));
+
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    let master =
+        accounts.iter().find(|account| account.role == types::AccountRole::Master).unwrap();
+    assert_eq!(master.account_id, target_id);
+    let repaired = target_provider.find_by_name(&target_vault, &name).await.unwrap();
+    assert_eq!(repaired.len(), 1);
+    assert_eq!(object_bytes(&*target_provider, &repaired[0]).await, source_bytes);
+}
+
+async fn object_bytes(
+    provider: &dyn provider_api::StorageProvider,
+    object: &provider_api::ObjectInfo,
+) -> Vec<u8> {
+    let id = types::ProviderObjectId::parse_bytes(&object.provider_object_id).unwrap();
+    let mut body = provider.open_download(&id, None).await.unwrap();
+    let mut bytes = Vec::new();
+    loop {
+        let chunk = body.read_chunk(8 * 1024 * 1024, &CancelFlag::new()).await.unwrap();
+        if chunk.is_empty() {
+            return bytes;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+}
+
+#[tokio::test]
 async fn removing_the_only_master_reports_master_move_unavailable() {
     let harness = common::build_harness();
     harness.submit_and_wait(connect_command()).await;
