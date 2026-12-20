@@ -159,6 +159,7 @@ fn build_state(
     let settings = CoreSettings {
         config,
         cache_dir: root.to_path_buf(),
+        log_dir: root.to_path_buf(),
         password_at_launch: false,
         config_warnings: Vec::new(),
     };

@@ -2,13 +2,15 @@
 
 mod common;
 
+use std::collections::BTreeMap;
+
 use common::{decoded, round_trip};
 use protocol::{
     AccountList, AccountSummary, AccountUsage, CommandKind, FileDetail, FlagReason, FolderListing,
-    JournalEntrySummary, JournalKind, JournalList, JournalState, MediaSummary, NodeSummary,
-    OperationKind, OperationList, OperationState, OperationSummary, Progress, ProgressUnit, Query,
-    QueryResult, RecoveryStatusReport, ResolvedPath, SearchResults, SessionState,
-    SessionStateReport, SettingsSnapshot, StorageStatsReport, Thumbnail,
+    JournalEntrySummary, JournalKind, JournalList, JournalState, LogLevel, LogLine, LogList,
+    MediaSummary, NodeSummary, OperationKind, OperationList, OperationState, OperationSummary,
+    Progress, ProgressUnit, Query, QueryResult, RecoveryStatusReport, ResolvedPath, SearchResults,
+    SessionState, SessionStateReport, SettingsSnapshot, StorageStatsReport, Thumbnail,
 };
 use types::{
     AccountId, AccountRole, AccountStatus, AppHash, EncryptionMode, KeyVersion, NodeId, NodeKind,
@@ -100,6 +102,12 @@ fn query_samples() -> Vec<Query> {
             state: Some(JournalState::Pending),
         },
         Query::ListJournal { limit: None, kind: None, state: None },
+        Query::GetLogs {
+            limit: Some(50),
+            level: Some(LogLevel::Warn),
+            contains: Some("recovery".to_owned()),
+        },
+        Query::GetLogs { limit: None, level: None, contains: None },
     ]
 }
 
@@ -155,7 +163,27 @@ fn result_samples() -> Vec<QueryResult> {
                 payload_bytes: 4096,
             }],
         }),
+        QueryResult::Logs(LogList {
+            lines: vec![LogLine {
+                timestamp: "2026-12-20T10:00:00.000000Z".to_owned(),
+                level: LogLevel::Warn,
+                target: "unifsd::recovery".to_owned(),
+                message: "upload recovery finished".to_owned(),
+                fields: BTreeMap::from([("request_id".to_owned(), "abc".to_owned())]),
+            }],
+        }),
     ]
+}
+
+#[test]
+fn log_levels_order_from_trace_to_error() {
+    assert!(LogLevel::Trace < LogLevel::Debug);
+    assert!(LogLevel::Debug < LogLevel::Info);
+    assert!(LogLevel::Info < LogLevel::Warn);
+    assert!(LogLevel::Warn < LogLevel::Error);
+    assert_eq!(LogLevel::parse("WARN"), Some(LogLevel::Warn));
+    assert_eq!(LogLevel::parse("error"), Some(LogLevel::Error));
+    assert_eq!(LogLevel::parse("verbose"), None);
 }
 
 #[test]

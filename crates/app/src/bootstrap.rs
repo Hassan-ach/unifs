@@ -73,6 +73,7 @@ pub fn bootstrap_daemon(data_dir: &Path) -> Result<BootstrapResult, Box<dyn std:
 
     let database_path = data_dir.join("unifs.sqlite");
     let cache_dir = data_dir.join("cache");
+    let log_dir = data_dir.join("logs");
 
     let mut builder = UnifsAppBuilder::daemon()
         .with_config(loaded.config)
@@ -80,7 +81,8 @@ pub fn bootstrap_daemon(data_dir: &Path) -> Result<BootstrapResult, Box<dyn std:
             loaded.warnings.iter().map(ConfigWarning::sanitized_message).collect(),
         )
         .with_database_path(Some(database_path))
-        .with_cache_dir(cache_dir);
+        .with_cache_dir(cache_dir)
+        .with_log_dir(log_dir);
 
     if let Some(gdrive_config) = loaded.gdrive {
         builder = builder.with_gdrive(gdrive_config);

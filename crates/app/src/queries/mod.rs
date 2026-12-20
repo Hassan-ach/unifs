@@ -18,6 +18,7 @@ use vfs::Error;
 
 use uuid::Uuid;
 
+mod logs;
 mod source;
 
 pub(crate) use source::{QueryContext, QuerySource};
@@ -89,6 +90,9 @@ pub(crate) fn execute<S: QuerySource>(source: &S, query: &Query) -> Result<Query
         Query::GetThumbnail { node_id } => thumbnail(source, *node_id),
         Query::ListOperationsDetailed => operations_detailed(source),
         Query::ListJournal { limit, kind, state } => list_journal(source, *limit, *kind, *state),
+        Query::GetLogs { limit, level, contains } => {
+            logs::get_logs(source, *limit, *level, contains.as_deref())
+        }
     }
 }
 

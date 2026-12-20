@@ -209,6 +209,7 @@ pub struct Harness {
     pub files: Arc<MemoryFiles>,
     pub browser: Arc<RecordingBrowser>,
     pub password_at_launch: bool,
+    pub log_dir: PathBuf,
 }
 
 pub fn test_config() -> AppConfig {
@@ -446,6 +447,7 @@ fn assemble_harness(
     command_capacity: usize,
     config: AppConfig,
 ) -> Harness {
+    let log_dir = std::env::temp_dir().join(format!("unifs-logs-{}", Uuid::new_v4()));
     let mut builder = UnifsAppBuilder::in_memory()
         .with_config(config)
         .with_database_path(path)
@@ -455,6 +457,7 @@ fn assemble_harness(
         .with_credstore(credstore.clone())
         .with_files(files.clone())
         .with_browser(browser.clone())
+        .with_log_dir(log_dir.clone())
         .with_password_at_launch(password_at_launch)
         .with_bus_capacity(command_capacity, 128, 512);
     if let Some(decoder) = decoder {
@@ -462,7 +465,7 @@ fn assemble_harness(
     }
     let app = builder.build().expect("app");
     let handle = app.handle();
-    Harness { app, handle, clock, factory, credstore, files, browser, password_at_launch }
+    Harness { app, handle, clock, factory, credstore, files, browser, password_at_launch, log_dir }
 }
 
 impl Harness {
