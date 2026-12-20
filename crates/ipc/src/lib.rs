@@ -1,5 +1,8 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
+#[cfg(not(target_arch = "wasm32"))]
+mod accept;
+
 pub mod connection;
 pub mod error;
 pub mod framing;

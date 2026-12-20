@@ -11,6 +11,7 @@ use tokio_tungstenite::tungstenite::handshake::server::{
 };
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
+use crate::accept::{classify_accept_error, AcceptAction, ACCEPT_BACKOFF};
 use crate::connection::{serve_connection, websocket_config, ConnectionGuard};
 use crate::error::IpcdError;
 
@@ -53,7 +54,25 @@ impl TcpServer {
         let allowed_origins = self.allowed_origins;
 
         loop {
-            let (stream, peer) = self.listener.accept().await?;
+            let (stream, peer) = match self.listener.accept().await {
+                Ok(accepted) => accepted,
+                Err(error) => match classify_accept_error(&error) {
+                    AcceptAction::Retry => continue,
+                    AcceptAction::BackOff => {
+                        tracing::warn!(error = %error, "accept failed, backing off before retrying");
+                        tokio::time::sleep(ACCEPT_BACKOFF).await;
+                        continue;
+                    }
+                    AcceptAction::Fatal => {
+                        tracing::error!(
+                            addr = %self.addr,
+                            error = %error,
+                            "tcp websocket accept failed"
+                        );
+                        return Err(error.into());
+                    }
+                },
+            };
             let handle = handle.clone();
             let active_connections = Arc::clone(&active_connections);
             let allowed_origins = Arc::clone(&allowed_origins);
