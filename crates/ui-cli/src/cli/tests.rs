@@ -1,5 +1,6 @@
 use super::*;
 use clap::Parser;
+use protocol::{JournalKind, JournalState};
 
 #[test]
 fn default_socket_path() {
@@ -244,4 +245,36 @@ fn settings_storage_operation_and_completions_parse() {
         completions.command,
         Some(Commands::Completions { shell }) if shell == "bash"
     ));
+}
+
+#[test]
+fn journal_subcommand_parses_defaults_and_filters() {
+    let default = Cli::try_parse_from(["unifs-cli", "journal"]).expect("journal defaults");
+    assert!(matches!(
+        default.command,
+        Some(Commands::Journal { limit: 10, kind: None, state: None })
+    ));
+
+    let filtered = Cli::try_parse_from([
+        "unifs-cli",
+        "journal",
+        "--limit",
+        "5",
+        "--kind",
+        "upload",
+        "--state",
+        "pending",
+    ])
+    .expect("journal filters");
+    assert!(matches!(
+        filtered.command,
+        Some(Commands::Journal {
+            limit: 5,
+            kind: Some(JournalKind::Upload),
+            state: Some(JournalState::Pending)
+        })
+    ));
+
+    assert!(Cli::try_parse_from(["unifs-cli", "journal", "--kind", "bogus"]).is_err());
+    assert!(Cli::try_parse_from(["unifs-cli", "journal", "--state", "bogus"]).is_err());
 }
