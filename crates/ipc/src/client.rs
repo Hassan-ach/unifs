@@ -123,10 +123,15 @@ async fn run_bridge<S>(
 {
     let pending = Arc::new(Mutex::new(Pending::new()));
     let next_correlation = AtomicU64::new(1);
+    let mut commands_open = true;
+    let mut queries_open = true;
 
     loop {
+        if !commands_open && !queries_open {
+            break;
+        }
         tokio::select! {
-            command = command_rx.recv() => {
+            command = command_rx.recv(), if commands_open => {
                 match command {
                     Ok(request) => {
                         if handle_outbound_command(
@@ -141,10 +146,10 @@ async fn run_bridge<S>(
                             break;
                         }
                     }
-                    Err(_) => break,
+                    Err(_) => commands_open = false,
                 }
             }
-            query = query_rx.recv() => {
+            query = query_rx.recv(), if queries_open => {
                 match query {
                     Ok(envelope) => {
                         if handle_outbound_query(
@@ -159,7 +164,7 @@ async fn run_bridge<S>(
                             break;
                         }
                     }
-                    Err(_) => break,
+                    Err(_) => queries_open = false,
                 }
             }
             inbound = ws_rx.next() => {

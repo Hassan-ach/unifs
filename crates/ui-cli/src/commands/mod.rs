@@ -34,6 +34,7 @@ mod remove_account;
 mod rename;
 mod resolve;
 mod rotate_vault_key;
+mod runner;
 mod search;
 mod session_state;
 mod set_encryption_default;
@@ -168,17 +169,21 @@ fn run_subcommand(core: &CoreHandle, command: Commands) -> Result<(), String> {
         },
         Commands::File { action } => match action {
             FileAction::Info { name } => handle_file(core, &name),
-            FileAction::Upload { parent, paths } => {
-                handle_upload_files(core, parent.as_deref(), &paths)
+            FileAction::Upload { parent, paths, detach } => {
+                handle_upload_files(core, parent.as_deref(), &paths, detach)
             }
-            FileAction::Download { name, destination, force } => {
-                handle_download_file(core, &name, &destination, force)
+            FileAction::Download { name, destination, force, detach } => {
+                handle_download_file(core, &name, &destination, force, detach)
             }
         },
         Commands::Node { action } => match action {
-            NodeAction::Rename { name, new_name } => handle_rename(core, &name, &new_name),
-            NodeAction::Move { name, new_parent } => handle_move(core, &name, &new_parent),
-            NodeAction::Delete { name } => handle_delete(core, &name),
+            NodeAction::Rename { name, new_name, detach } => {
+                handle_rename(core, &name, &new_name, detach)
+            }
+            NodeAction::Move { name, new_parent, detach } => {
+                handle_move(core, &name, &new_parent, detach)
+            }
+            NodeAction::Delete { name, detach } => handle_delete(core, &name, detach),
             NodeAction::Resolve { path } => handle_resolve_path(core, path),
             NodeAction::Search { text, limit } => handle_search(core, &text, limit),
         },

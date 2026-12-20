@@ -13,5 +13,6 @@ mod recovery;
 mod remove_account;
 mod rename;
 mod resolve;
+mod runner;
 mod session_state;
 mod settings;

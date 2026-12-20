@@ -1,23 +1,27 @@
 use crate::backend;
 use crate::commands::require_unlocked_vault;
 use crate::commands::resolve::resolve_file_path;
+use crate::commands::runner;
 use protocol::CommandResult;
 use protocol::CoreHandle;
 use protocol::RequestEvent;
 use std::path::{Path, PathBuf};
 
-pub fn handle(core: &CoreHandle, name: &str, destination: &str, force: bool) -> Result<(), String> {
+pub fn handle(
+    core: &CoreHandle,
+    name: &str,
+    destination: &str,
+    force: bool,
+    detach: bool,
+) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let file_id = resolve_file_path(core, name)?;
     let dest = resolve_destination(destination, last_segment(name))?;
     ensure_destination_available(&dest, force)?;
     let handle =
         backend::submit_download_file(core, file_id, dest.clone()).map_err(|e| e.to_string())?;
-    let Some(event) = backend::wait_for_command_terminal_until_done(&handle) else {
-        return Err(
-            "file download did not finish: the daemon connection was lost. Make sure the vault is unlocked (run 'unifs-cli session state' to check)."
-                .to_owned(),
-        );
+    let Some(event) = runner::finish(handle, detach, "download")? else {
+        return Ok(());
     };
     print_command_result(event, name, &dest)?;
     Ok(())

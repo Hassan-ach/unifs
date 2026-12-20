@@ -4910,6 +4910,7 @@ name = "ui-cli"
 version = "0.1.0"
 dependencies = [
  "app",
+ "async-channel",
  "clap",
  "clap_complete",
  "ipc",

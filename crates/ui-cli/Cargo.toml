@@ -24,6 +24,7 @@ time = { version = "0.3.44", features = ["formatting", "macros"] }
 uuid = "1.29.3"
 
 [dev-dependencies]
+async-channel = "2.5.0"
 app = { path = "../app" }
 provider-api = { path = "../provider-api" }
 provider-local = { path = "../provider-local" }

@@ -1,6 +1,7 @@
 use crate::backend;
 use crate::commands::require_unlocked_vault;
 use crate::commands::resolve::{resolve_folder_path, root_node_id};
+use crate::commands::runner;
 use protocol::CommandResult;
 use protocol::CoreHandle;
 use protocol::RequestEvent;
@@ -25,7 +26,12 @@ fn kind_label(kind: types::NodeKind) -> &'static str {
     }
 }
 
-pub fn handle(core: &CoreHandle, parent: Option<&str>, paths: &[String]) -> Result<(), String> {
+pub fn handle(
+    core: &CoreHandle,
+    parent: Option<&str>,
+    paths: &[String],
+    detach: bool,
+) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let parent_id = match parent {
         Some(parent) => resolve_folder_path(core, parent)?,
@@ -33,11 +39,8 @@ pub fn handle(core: &CoreHandle, parent: Option<&str>, paths: &[String]) -> Resu
     };
     let paths = paths.iter().map(|path| local_path(path)).collect::<Result<Vec<_>, _>>()?;
     let handle = backend::submit_upload_files(core, parent_id, paths).map_err(|e| e.to_string())?;
-    let Some(event) = backend::wait_for_command_terminal_until_done(&handle) else {
-        return Err(
-            "file upload did not finish: the daemon connection was lost. Make sure the vault is unlocked (run 'unifs-cli session state' to check)."
-                .to_owned(),
-        );
+    let Some(event) = runner::finish(handle, detach, "upload")? else {
+        return Ok(());
     };
     print_command_result(event)?;
     Ok(())

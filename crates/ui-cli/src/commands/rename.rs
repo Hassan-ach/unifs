@@ -1,21 +1,23 @@
 use crate::backend;
 use crate::commands::require_unlocked_vault;
 use crate::commands::resolve::resolve_node_path;
+use crate::commands::runner;
 use protocol::CommandResult;
 use protocol::CoreHandle;
 use protocol::RequestEvent;
-use std::time::Duration;
 
-pub fn handle(core: &CoreHandle, old_name: &str, new_name: &str) -> Result<(), String> {
+pub fn handle(
+    core: &CoreHandle,
+    old_name: &str,
+    new_name: &str,
+    detach: bool,
+) -> Result<(), String> {
     require_unlocked_vault(core)?;
     let node_id = resolve_node_path(core, old_name)?;
     let handle =
         backend::submit_rename(core, node_id, new_name.to_owned()).map_err(|e| e.to_string())?;
-    let Some(event) = backend::wait_for_command_terminal(&handle, Duration::from_secs(10)) else {
-        return Err(
-            "rename timed out. Make sure the vault is unlocked (run 'unifs-cli session state' to check)."
-                .to_owned(),
-        );
+    let Some(event) = runner::finish(handle, detach, "rename")? else {
+        return Ok(());
     };
     print_command_result(event, old_name, new_name)?;
     Ok(())
