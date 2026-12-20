@@ -182,6 +182,7 @@ fn run_subcommand_exercises_account_vault_recovery_and_node_commands() {
             action: FileAction::Upload {
                 parent: None,
                 paths: vec![upload_src.to_string_lossy().into_owned()],
+                detach: false,
             },
         },
     )
@@ -200,6 +201,7 @@ fn run_subcommand_exercises_account_vault_recovery_and_node_commands() {
                 name: "hello.txt".to_owned(),
                 destination: download_dst.to_string_lossy().into_owned(),
                 force: false,
+                detach: false,
             },
         },
     )
@@ -224,6 +226,7 @@ fn run_subcommand_exercises_account_vault_recovery_and_node_commands() {
             action: NodeAction::Rename {
                 name: "hello.txt".to_owned(),
                 new_name: "renamed.txt".to_owned(),
+                detach: false,
             },
         },
     )
@@ -234,6 +237,7 @@ fn run_subcommand_exercises_account_vault_recovery_and_node_commands() {
             action: NodeAction::Move {
                 name: "renamed.txt".to_owned(),
                 new_parent: "docs".to_owned(),
+                detach: false,
             },
         },
     )
@@ -245,7 +249,7 @@ fn run_subcommand_exercises_account_vault_recovery_and_node_commands() {
 
     run_subcommand(
         &core.core,
-        Commands::Node { action: NodeAction::Delete { name: "docs".to_owned() } },
+        Commands::Node { action: NodeAction::Delete { name: "docs".to_owned(), detach: false } },
     )
     .expect("delete docs");
 

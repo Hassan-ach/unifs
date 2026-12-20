@@ -198,6 +198,8 @@ pub(crate) enum FileAction {
         paths: Vec<String>,
         #[arg(long, help = "Parent folder path (e.g. Docs/Sub; defaults to root)")]
         parent: Option<String>,
+        #[arg(short, long, help = "Return immediately after submission and print the request id")]
+        detach: bool,
     },
     Download {
         #[arg(help = "File name or path (e.g. Docs/notes.txt)")]
@@ -206,6 +208,8 @@ pub(crate) enum FileAction {
         destination: String,
         #[arg(long, help = "Overwrite the destination if it already exists")]
         force: bool,
+        #[arg(short, long, help = "Return immediately after submission and print the request id")]
+        detach: bool,
     },
 }
 
@@ -216,16 +220,22 @@ pub(crate) enum NodeAction {
         name: String,
         #[arg(help = "New name")]
         new_name: String,
+        #[arg(short, long, help = "Return immediately after submission and print the request id")]
+        detach: bool,
     },
     Move {
         #[arg(help = "Node name or path (e.g. Docs/notes.txt)")]
         name: String,
         #[arg(help = "New parent folder path (e.g. Docs/Sub)")]
         new_parent: String,
+        #[arg(short, long, help = "Return immediately after submission and print the request id")]
+        detach: bool,
     },
     Delete {
         #[arg(help = "Node name or path (e.g. Docs/notes.txt)")]
         name: String,
+        #[arg(short, long, help = "Return immediately after submission and print the request id")]
+        detach: bool,
     },
     Resolve {
         #[arg(help = "Path segments, e.g. Photos notes.txt")]

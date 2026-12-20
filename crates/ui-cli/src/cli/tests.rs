@@ -150,7 +150,7 @@ fn folder_file_and_node_subcommands_parse() {
     assert!(matches!(
         upload.command,
         Some(Commands::File {
-            action: FileAction::Upload { paths, parent: Some(parent) }
+            action: FileAction::Upload { paths, parent: Some(parent), detach: false }
         }) if paths == vec!["a.txt", "b.txt"] && parent == "Photos"
     ));
 
@@ -159,7 +159,7 @@ fn folder_file_and_node_subcommands_parse() {
     assert!(matches!(
         download.command,
         Some(Commands::File {
-            action: FileAction::Download { name, destination, force: false }
+            action: FileAction::Download { name, destination, force: false, detach: false }
         }) if name == "a.txt" && destination == "/tmp/a.txt"
     ));
 
@@ -175,21 +175,21 @@ fn folder_file_and_node_subcommands_parse() {
         Cli::try_parse_from(["unifs-cli", "node", "rename", "a.txt", "b.txt"]).expect("rename");
     assert!(matches!(
         rename.command,
-        Some(Commands::Node { action: NodeAction::Rename { name, new_name } })
+        Some(Commands::Node { action: NodeAction::Rename { name, new_name, .. } })
             if name == "a.txt" && new_name == "b.txt"
     ));
 
     let mv = Cli::try_parse_from(["unifs-cli", "node", "move", "b.txt", "Photos"]).expect("move");
     assert!(matches!(
         mv.command,
-        Some(Commands::Node { action: NodeAction::Move { name, new_parent } })
+        Some(Commands::Node { action: NodeAction::Move { name, new_parent, .. } })
             if name == "b.txt" && new_parent == "Photos"
     ));
 
     let del = Cli::try_parse_from(["unifs-cli", "node", "delete", "b.txt"]).expect("delete");
     assert!(matches!(
         del.command,
-        Some(Commands::Node { action: NodeAction::Delete { name } }) if name == "b.txt"
+        Some(Commands::Node { action: NodeAction::Delete { name, .. } }) if name == "b.txt"
     ));
 
     let resolve = Cli::try_parse_from(["unifs-cli", "node", "resolve", "Photos", "notes.txt"])
@@ -208,6 +208,42 @@ fn folder_file_and_node_subcommands_parse() {
             action: NodeAction::Search { text, limit: Some(5) }
         }) if text == "notes"
     ));
+}
+
+fn detach_of(argv: &[&str]) -> bool {
+    let cli = Cli::try_parse_from(argv).expect("parse detach case");
+    match cli.command {
+        Some(Commands::File { action: FileAction::Upload { detach, .. } })
+        | Some(Commands::File { action: FileAction::Download { detach, .. } })
+        | Some(Commands::Node { action: NodeAction::Rename { detach, .. } })
+        | Some(Commands::Node { action: NodeAction::Move { detach, .. } })
+        | Some(Commands::Node { action: NodeAction::Delete { detach, .. } }) => detach,
+        _ => false,
+    }
+}
+
+#[test]
+fn detach_flags_parse_for_long_running_actions() {
+    let cases: [&[&str]; 5] = [
+        &["file", "upload", "a.txt"],
+        &["file", "download", "a.txt", "/tmp/a.txt"],
+        &["node", "rename", "a.txt", "b.txt"],
+        &["node", "move", "a.txt", "Photos"],
+        &["node", "delete", "a.txt"],
+    ];
+    for case in cases {
+        let mut default = vec!["unifs-cli"];
+        default.extend_from_slice(case);
+        assert!(!detach_of(&default), "detach must default to false for {case:?}");
+
+        let mut short = default.clone();
+        short.push("-d");
+        assert!(detach_of(&short), "-d must set detach for {case:?}");
+
+        let mut long = default;
+        long.push("--detach");
+        assert!(detach_of(&long), "--detach must set detach for {case:?}");
+    }
 }
 
 #[test]
