@@ -25,6 +25,7 @@ mod download_file;
 mod file;
 mod folder;
 mod journal;
+mod logs;
 mod move_cmd;
 mod operations;
 mod recovery_status;
@@ -56,6 +57,7 @@ use download_file::handle as handle_download_file;
 use file::handle as handle_file;
 use folder::handle as handle_folder;
 use journal::handle as handle_journal;
+use logs::handle as handle_logs;
 use move_cmd::handle as handle_move;
 use operations::handle as handle_operations;
 use recovery_status::handle as handle_recovery_status;
@@ -194,6 +196,7 @@ fn run_subcommand(core: &CoreHandle, command: Commands) -> Result<(), String> {
             }
         },
         Commands::Journal { limit, kind, state } => handle_journal(core, limit, kind, state),
+        Commands::Logs { limit, level, grep } => handle_logs(core, limit, level, grep),
         Commands::Completions { .. } => unreachable!("completions handled in main"),
     }
 }

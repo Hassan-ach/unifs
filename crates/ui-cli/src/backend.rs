@@ -3,7 +3,8 @@ use std::time::Duration;
 
 use protocol::{
     Command, CommandEnvelope, CommandHandle, CoreHandle, ErrorDto, JournalKind, JournalState,
-    ProtocolError, Query, QueryHandle, QueryReply, QueryResult, RequestEvent, SecretString,
+    LogLevel, ProtocolError, Query, QueryHandle, QueryReply, QueryResult, RequestEvent,
+    SecretString,
 };
 
 pub const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
@@ -235,6 +236,15 @@ pub fn query_journal(
     state: Option<JournalState>,
 ) -> Result<QueryHandle, ProtocolError> {
     core.query(Query::ListJournal { limit: Some(limit), kind, state })
+}
+
+pub fn query_logs(
+    core: &CoreHandle,
+    limit: u32,
+    level: Option<LogLevel>,
+    contains: Option<String>,
+) -> Result<QueryHandle, ProtocolError> {
+    core.query(Query::GetLogs { limit: Some(limit), level, contains })
 }
 
 pub fn query_file(core: &CoreHandle, file_id: NodeId) -> Result<QueryHandle, ProtocolError> {
