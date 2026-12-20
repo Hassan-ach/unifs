@@ -41,6 +41,7 @@ fn encrypted_upload_and_range_download_authenticate_covering_segments() {
             range: None,
             chunk_size: 4,
             retry_policy: policy(),
+            cancel: &CancelFlag::new(),
         },
         DownloadPorts {
             journal: &journal,
@@ -68,6 +69,7 @@ fn encrypted_upload_and_range_download_authenticate_covering_segments() {
             range: Some(ByteRange { start: 2, max_len: 3 }),
             chunk_size: 4,
             retry_policy: policy(),
+            cancel: &CancelFlag::new(),
         },
         DownloadPorts {
             journal: &journal,
@@ -125,6 +127,7 @@ fn an_encrypted_range_download_fetches_only_covering_bytes() {
             range: Some(ByteRange { start: 9, max_len: 5 }),
             chunk_size: 4,
             retry_policy: policy(),
+            cancel: &CancelFlag::new(),
         },
         DownloadPorts {
             journal: &journal,
@@ -200,6 +203,7 @@ fn a_ranged_download_uses_the_header_segment_size_over_the_profile() {
             range: Some(ByteRange { start: 9, max_len: 5 }),
             chunk_size: 4,
             retry_policy: policy(),
+            cancel: &CancelFlag::new(),
         },
         DownloadPorts {
             journal: &journal,

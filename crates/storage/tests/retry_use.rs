@@ -133,3 +133,23 @@ fn exhausted_retries_do_not_call_the_control() {
         .expect("plan"));
     assert!(control.delays().is_empty());
 }
+
+struct CancellingRetry;
+
+impl storage::RetryControl for CancellingRetry {
+    fn before_retry(&self, _delay_ms: u64) -> storage::RetryFuture<'_> {
+        Box::pin(async { Err(Error::Cancelled) })
+    }
+}
+
+#[test]
+fn a_cancelling_retry_control_surfaces_cancelled_instead_of_the_provider_error() {
+    let policy = policy();
+    let mut rng = TestRng::new(7);
+    let control = CancellingRetry;
+    let transient = provider(provider_api::Error::transient());
+    let result = block_on(plan_retry(&transient, 0, &policy, &mut rng, &control));
+    let error = result.expect_err("cancelled");
+    assert!(error.is_cancelled());
+    assert_eq!(error, Error::Cancelled);
+}

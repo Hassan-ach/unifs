@@ -66,6 +66,7 @@ fn failed_commit_rolls_back_objects_and_reservations() {
             accounts: vec![known("00000000-0000-0000-0000-000000000001", 100)],
             piece_size: 4,
             retry_policy: policy(),
+            cancel: &CancelFlag::new(),
         },
         UploadPorts {
             journal: &journal,
@@ -132,6 +133,7 @@ fn delete_is_idempotent_and_removes_remote_objects() {
             file_id: file,
             parts: parts.clone(),
             retry_policy: policy(),
+            cancel: &CancelFlag::new(),
         },
         DeletePorts {
             journal: &journal,
@@ -153,6 +155,7 @@ fn delete_is_idempotent_and_removes_remote_objects() {
             file_id: file,
             parts,
             retry_policy: policy(),
+            cancel: &CancelFlag::new(),
         },
         DeletePorts {
             journal: &journal,
@@ -213,6 +216,7 @@ fn resume_delete_rolls_forward_from_a_persisted_state() {
     let outcome = block_on(resume_delete(
         operation,
         policy(),
+        &CancelFlag::new(),
         DeletePorts {
             journal: &store,
             clock: &clock,
@@ -290,6 +294,7 @@ fn resume_from_the_confirmed_offset_finishes_the_object() {
         &policy(),
         &mut rng,
         &retry,
+        &cancel,
         &mut journal,
         &journal_store,
         &progress,
@@ -304,4 +309,66 @@ fn resume_from_the_confirmed_offset_finishes_the_object() {
     let object_id = ProviderObjectId::parse_bytes(&finished.info.provider_object_id).expect("id");
     let info = block_on(account.provider.stat(&object_id)).expect("stat");
     assert_eq!(info.size, 6);
+}
+
+#[test]
+fn a_pre_cancelled_delete_keeps_the_parts_and_the_journal_untouched() {
+    let factory = factory(1, QuotaState::Finite { total_bytes: 10_000_000, used_bytes: 0 });
+    let account = common::authorize(&factory);
+    let id = account_id("00000000-0000-0000-0000-000000000001");
+    let providers = providers(vec![(account.provider.as_ref(), id)]);
+    let file = file_id("10000000-0000-0000-0000-000000000001");
+    let uploaded = run_upload(
+        &providers,
+        file,
+        OperationId::from_bytes([1u8; 16]),
+        plain_profile(file, 11),
+        None,
+        b"hello world",
+        vec![known("00000000-0000-0000-0000-000000000001", 100)],
+        4,
+        RecordingCommit::new(),
+    )
+    .expect("upload");
+    let parts: Vec<DeletePartLocation> = uploaded
+        .outcome
+        .parts
+        .iter()
+        .map(|part| DeletePartLocation {
+            account_id: part.account_id,
+            provider_object_id: part.provider_object_id.clone(),
+        })
+        .collect();
+    let object = uploaded.outcome.parts[0].provider_object_id.clone();
+    let journal = MemoryJournal::new();
+    let clock = TestClock::new(1_700_000_010_000);
+    let mut rng = TestRng::new(21);
+    let commit = RecordingCommit::new();
+    let progress = RecordingProgress::new();
+    let retry = RecordingRetry::new();
+    let cancel = CancelFlag::new();
+    cancel.set();
+    let result = block_on(delete_objects(
+        DeleteRequest {
+            operation_id: OperationId::from_bytes([13u8; 16]),
+            file_id: file,
+            parts,
+            retry_policy: policy(),
+            cancel: &cancel,
+        },
+        DeletePorts {
+            journal: &journal,
+            clock: &clock,
+            rng: &mut rng,
+            commit: &commit,
+            progress: &progress,
+            retry: &retry,
+        },
+        &providers,
+    ));
+    assert_eq!(result.expect_err("cancelled"), Error::Cancelled);
+    assert!(journal.records().is_empty());
+    assert!(commit.changes().is_empty());
+    let info = block_on(account.provider.stat(&object)).expect("part survives");
+    assert_eq!(info.size, 11);
 }

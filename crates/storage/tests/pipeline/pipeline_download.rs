@@ -38,6 +38,7 @@ fn download_flags_an_application_hash_mismatch() {
             range: None,
             chunk_size: 4,
             retry_policy: policy(),
+            cancel: &CancelFlag::new(),
         },
         DownloadPorts {
             journal: &journal,
@@ -95,6 +96,7 @@ fn download_flags_a_missing_object_before_streaming() {
             range: None,
             chunk_size: 4,
             retry_policy: policy(),
+            cancel: &CancelFlag::new(),
         },
         DownloadPorts {
             journal: &journal,
