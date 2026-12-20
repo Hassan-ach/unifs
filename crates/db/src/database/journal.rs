@@ -91,6 +91,23 @@ impl Database {
         Ok(())
     }
 
+    pub fn prune_journal(&self, retain: usize) -> Result<usize, Error> {
+        let conn = self.lock()?;
+        let retain = i64::try_from(retain).unwrap_or(i64::MAX);
+        let deleted = conn.execute(
+            "DELETE FROM journal
+             WHERE state = ?1
+               AND operation_id NOT IN (
+                   SELECT operation_id FROM journal
+                   WHERE state = ?1
+                   ORDER BY created_at DESC, operation_id DESC
+                   LIMIT ?2
+               )",
+            rusqlite::params![JournalState::Applied.as_str(), retain],
+        )?;
+        Ok(deleted)
+    }
+
     pub fn apply(
         &mut self,
         revision: VaultRevision,

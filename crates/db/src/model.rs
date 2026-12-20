@@ -7,6 +7,8 @@ use types::{
 
 use crate::error::Error;
 
+pub const JOURNAL_RETAINED_ROWS: usize = 1000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum JournalKind {
     VaultApply,
