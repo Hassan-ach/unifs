@@ -204,7 +204,13 @@ impl Script {
                 self.use_parent(parent);
                 self.folders.push(id);
                 self.empty_folders.push(id);
-                VaultOp::NodeCreated { record: folder(Some(parent), id, "suite-folder") }
+                VaultOp::NodeCreated {
+                    record: folder(
+                        Some(parent),
+                        id,
+                        &format!("suite-folder-{}", self.name_counter),
+                    ),
+                }
             }),
             19 => self.take_folder(choice).map(|parent| {
                 let id = NodeId::from_uuid(Uuid::from_u128(self.next_file.into()));
@@ -212,7 +218,12 @@ impl Script {
                 self.use_parent(parent);
                 self.files.push(id);
                 VaultOp::NodeCreated {
-                    record: file(parent, id, "suite-file.bin", NodeStatus::Pending),
+                    record: file(
+                        parent,
+                        id,
+                        &format!("suite-file-{}.bin", self.name_counter),
+                        NodeStatus::Pending,
+                    ),
                 }
             }),
             20 => {

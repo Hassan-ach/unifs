@@ -95,6 +95,9 @@ impl VaultState {
                         if parent.kind != NodeKind::Folder {
                             return Err(Error::parent_not_folder());
                         }
+                        if self.sibling_name_exists(Some(parent_id), &record.name, record.node_id) {
+                            return Err(Error::name_exists());
+                        }
                     }
                     None => return Err(Error::root()),
                 }
@@ -103,12 +106,18 @@ impl VaultState {
                 Ok(())
             }
             VaultOp::NodeUpdated { node_id, patch } => {
-                let node = self.nodes.get_mut(node_id).ok_or_else(Error::node_missing)?;
-                if patch.encryption_mode.is_some_and(|mode| mode != node.encryption_mode)
-                    || patch.key_version.is_some_and(|version| version != node.key_version)
+                let existing = self.nodes.get(node_id).ok_or_else(Error::node_missing)?;
+                if patch.encryption_mode.is_some_and(|mode| mode != existing.encryption_mode)
+                    || patch.key_version.is_some_and(|version| version != existing.key_version)
                 {
                     return Err(Error::node_identity());
                 }
+                if let Some(name) = &patch.name {
+                    if self.sibling_name_exists(existing.parent_id, name, *node_id) {
+                        return Err(Error::name_exists());
+                    }
+                }
+                let node = self.nodes.get_mut(node_id).ok_or_else(Error::node_missing)?;
                 if let Some(name) = &patch.name {
                     node.name = name.clone();
                 }
@@ -143,9 +152,7 @@ impl VaultState {
                 Ok(())
             }
             VaultOp::NodeMoved { node_id, new_parent_id } => {
-                if !self.nodes.contains_key(node_id) {
-                    return Err(Error::node_missing());
-                }
+                let node = self.nodes.get(node_id).ok_or_else(Error::node_missing)?;
                 if *node_id == self.root {
                     return Err(Error::root());
                 }
@@ -164,6 +171,9 @@ impl VaultState {
                     let ancestor =
                         self.nodes.get(&ancestor_id).ok_or_else(Error::parent_missing)?;
                     current = ancestor.parent_id;
+                }
+                if self.sibling_name_exists(Some(*new_parent_id), &node.name, *node_id) {
+                    return Err(Error::name_exists());
                 }
                 let node = self.nodes.get_mut(node_id).ok_or_else(Error::node_missing)?;
                 node.parent_id = Some(*new_parent_id);
@@ -256,6 +266,14 @@ impl VaultState {
                 Ok(())
             }
         }
+    }
+
+    fn sibling_name_exists(&self, parent_id: Option<NodeId>, name: &str, node_id: NodeId) -> bool {
+        self.nodes.values().any(|candidate| {
+            candidate.node_id != node_id
+                && candidate.parent_id == parent_id
+                && candidate.name == name
+        })
     }
 
     fn finish_record(

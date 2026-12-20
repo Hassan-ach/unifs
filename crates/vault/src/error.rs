@@ -35,6 +35,7 @@ const CATALOG: &[(&str, ErrorKind)] = &[
     ("vault.replay.node_exists", ErrorKind::Integrity),
     ("vault.replay.node_missing", ErrorKind::Integrity),
     ("vault.replay.node_identity", ErrorKind::Integrity),
+    ("vault.replay.name_exists", ErrorKind::Integrity),
     ("vault.replay.parent_missing", ErrorKind::Integrity),
     ("vault.replay.parent_not_folder", ErrorKind::Integrity),
     ("vault.replay.root", ErrorKind::Integrity),
@@ -193,6 +194,10 @@ impl Error {
 
     pub(crate) fn node_identity() -> Self {
         Self::integrity("vault.replay.node_identity")
+    }
+
+    pub(crate) fn name_exists() -> Self {
+        Self::integrity("vault.replay.name_exists")
     }
 
     pub(crate) fn root() -> Self {
