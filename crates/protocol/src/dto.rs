@@ -3,7 +3,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use types::{
     AccountId, AccountRole, AccountStatus, AppHash, EncryptionMode, KeyVersion, NodeId, NodeKind,
-    NodeStatus, ProviderHash, ProviderId, RequestId,
+    NodeStatus, ProviderHash, ProviderId, RequestId, Timestamp,
 };
 
 use crate::command::CommandKind;
@@ -219,6 +219,44 @@ pub struct OperationList {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OperationListDetailed {
     pub operations: Vec<OperationSummaryDetailed>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JournalKind {
+    VaultApply,
+    Rebuild,
+    Upload,
+    Delete,
+    Migration,
+    PasswordChange,
+    VaultKeyRotation,
+    RecoverySetReplacement,
+    MasterAccountMove,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JournalState {
+    Pending,
+    Applied,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JournalEntrySummary {
+    pub operation_id: RequestId,
+    pub kind: JournalKind,
+    pub state: JournalState,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub payload_state: Option<String>,
+    pub payload_bytes: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JournalList {
+    pub entries: Vec<JournalEntrySummary>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -2,7 +2,7 @@
 
 mod fixtures;
 
-use db::{Database, JournalKind, JournalState, JOURNAL_RETAINED_ROWS};
+use db::{Database, JournalEntry, JournalKind, JournalState, JOURNAL_RETAINED_ROWS};
 use types::{AccountRole, AccountStatus, ErrorKind, Timestamp, VaultOp, VaultRevision};
 
 use fixtures::{
@@ -115,6 +115,38 @@ fn journal_entries_are_filtered_and_ordered() {
     assert!(uploads.iter().all(|entry| entry.kind == JournalKind::Upload));
     assert_eq!(uploads[0].payload, b"b");
     assert_eq!(uploads[1].payload, b"c");
+}
+
+#[test]
+fn journal_entries_filtered_by_kind_state_and_limit_newest_first() {
+    let mut database = Database::open_in_memory().unwrap();
+    database.append_journal(request(1), JournalKind::Upload, b"a", T0).unwrap();
+    database.append_journal(request(2), JournalKind::Delete, b"bb", T1).unwrap();
+    database.append_journal(request(3), JournalKind::Upload, b"ccc", T1).unwrap();
+    database.append_journal(request(4), JournalKind::Upload, b"dddd", T2).unwrap();
+    database.mark_journal_applied(request(4), T2).unwrap();
+    database.mark_journal_failed(request(2), T1).unwrap();
+
+    let all = database.journal_entries_filtered(None, None, 10).unwrap();
+    assert_eq!(operation_ids(&all), vec![request(4), request(3), request(2), request(1)]);
+
+    let uploads = database.journal_entries_filtered(Some(JournalKind::Upload), None, 10).unwrap();
+    assert_eq!(operation_ids(&uploads), vec![request(4), request(3), request(1)]);
+
+    let applied = database.journal_entries_filtered(None, Some(JournalState::Applied), 10).unwrap();
+    assert_eq!(operation_ids(&applied), vec![request(4)]);
+
+    let limited = database
+        .journal_entries_filtered(Some(JournalKind::Upload), Some(JournalState::Pending), 2)
+        .unwrap();
+    assert_eq!(operation_ids(&limited), vec![request(3), request(1)]);
+    assert_eq!(limited[0].payload, b"ccc");
+
+    assert!(database.journal_entries_filtered(None, None, 0).unwrap().is_empty());
+}
+
+fn operation_ids(entries: &[JournalEntry]) -> Vec<types::RequestId> {
+    entries.iter().map(|entry| entry.operation_id).collect()
 }
 
 #[test]

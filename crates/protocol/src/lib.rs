@@ -20,10 +20,11 @@ pub use command::{
     classify_submission, Command, CommandEnvelope, CommandKind, IdempotencyKey, ReplayState,
 };
 pub use dto::{
-    AccountSummary, AccountUsage, FileDetail, FlagReason, MediaSummary, NodeSummary, OperationKind,
-    OperationList, OperationListDetailed, OperationState, OperationSummary,
-    OperationSummaryDetailed, Progress, ProgressUnit, RecoveryStatusReport, SessionState,
-    SessionStateReport, SettingsSnapshot, StorageStatsReport, SyncState,
+    AccountSummary, AccountUsage, FileDetail, FlagReason, JournalEntrySummary, JournalKind,
+    JournalList, JournalState, MediaSummary, NodeSummary, OperationKind, OperationList,
+    OperationListDetailed, OperationState, OperationSummary, OperationSummaryDetailed, Progress,
+    ProgressUnit, RecoveryStatusReport, SessionState, SessionStateReport, SettingsSnapshot,
+    StorageStatsReport, SyncState,
 };
 pub use error::{ContextToken, ErrorCode, ErrorContext, ErrorDto, ProtocolError};
 pub use event::{

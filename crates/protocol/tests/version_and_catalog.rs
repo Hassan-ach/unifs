@@ -65,8 +65,8 @@ fn message_catalog_covers_each_message_family() {
         MESSAGE_CATALOG.iter().filter(|name| name.starts_with("command_result.")).count(),
         19
     );
-    assert_eq!(MESSAGE_CATALOG.iter().filter(|name| name.starts_with("query.")).count(), 12);
-    assert_eq!(MESSAGE_CATALOG.iter().filter(|name| name.starts_with("query_result.")).count(), 12);
+    assert_eq!(MESSAGE_CATALOG.iter().filter(|name| name.starts_with("query.")).count(), 13);
+    assert_eq!(MESSAGE_CATALOG.iter().filter(|name| name.starts_with("query_result.")).count(), 13);
     assert_eq!(MESSAGE_CATALOG.iter().filter(|name| name.starts_with("request_event.")).count(), 4);
     assert_eq!(MESSAGE_CATALOG.iter().filter(|name| name.starts_with("global_event.")).count(), 7);
 }

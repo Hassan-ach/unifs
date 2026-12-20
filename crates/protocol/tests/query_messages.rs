@@ -5,13 +5,14 @@ mod common;
 use common::{decoded, round_trip};
 use protocol::{
     AccountList, AccountSummary, AccountUsage, CommandKind, FileDetail, FlagReason, FolderListing,
-    MediaSummary, NodeSummary, OperationKind, OperationList, OperationState, OperationSummary,
-    Progress, ProgressUnit, Query, QueryResult, RecoveryStatusReport, ResolvedPath, SearchResults,
-    SessionState, SessionStateReport, SettingsSnapshot, StorageStatsReport, Thumbnail,
+    JournalEntrySummary, JournalKind, JournalList, JournalState, MediaSummary, NodeSummary,
+    OperationKind, OperationList, OperationState, OperationSummary, Progress, ProgressUnit, Query,
+    QueryResult, RecoveryStatusReport, ResolvedPath, SearchResults, SessionState,
+    SessionStateReport, SettingsSnapshot, StorageStatsReport, Thumbnail,
 };
 use types::{
     AccountId, AccountRole, AccountStatus, AppHash, EncryptionMode, KeyVersion, NodeId, NodeKind,
-    NodeStatus, ProviderChecksumAlg, ProviderHash, ProviderId, RequestId,
+    NodeStatus, ProviderChecksumAlg, ProviderHash, ProviderId, RequestId, Timestamp,
 };
 
 fn node_id() -> NodeId {
@@ -93,6 +94,12 @@ fn query_samples() -> Vec<Query> {
         Query::GetOperations,
         Query::GetSessionState,
         Query::GetThumbnail { node_id: node_id() },
+        Query::ListJournal {
+            limit: Some(5),
+            kind: Some(JournalKind::Upload),
+            state: Some(JournalState::Pending),
+        },
+        Query::ListJournal { limit: None, kind: None, state: None },
     ]
 }
 
@@ -137,6 +144,17 @@ fn result_samples() -> Vec<QueryResult> {
         }),
         QueryResult::SessionState(SessionStateReport { state: SessionState::Unlocked }),
         QueryResult::Thumbnail(Thumbnail { node_id: node_id(), image: Some(vec![0xFF, 0xD8]) }),
+        QueryResult::Journal(JournalList {
+            entries: vec![JournalEntrySummary {
+                operation_id: request_id(),
+                kind: JournalKind::Upload,
+                state: JournalState::Applied,
+                created_at: Timestamp { unix_ms: 1_700_000_000_000 },
+                updated_at: Timestamp { unix_ms: 1_700_000_001_000 },
+                payload_state: Some("vault_committed".to_owned()),
+                payload_bytes: 4096,
+            }],
+        }),
     ]
 }
 

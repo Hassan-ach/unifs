@@ -99,6 +99,89 @@ async fn password_at_launch_keeps_the_key_blob_out_of_the_credential_store() {
 }
 
 #[tokio::test]
+async fn journal_query_summarizes_and_filters_entries() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    let upload = RequestId::from_uuid(Uuid::from_u128(1));
+    let delete = RequestId::from_uuid(Uuid::from_u128(2));
+    let apply = RequestId::from_uuid(Uuid::from_u128(3));
+    let at = |unix_ms| Timestamp { unix_ms };
+    let payload = seeded_upload_payload(upload, root_id(), at(1_000));
+    {
+        let mut database = db::Database::open(&path).unwrap();
+        database.append_journal(upload, db::JournalKind::Upload, &payload, at(1_000)).unwrap();
+        database
+            .append_journal(delete, db::JournalKind::Delete, b"not a journal", at(2_000))
+            .unwrap();
+        database.append_journal(apply, db::JournalKind::VaultApply, b"opaque", at(3_000)).unwrap();
+        database.mark_journal_applied(apply, at(3_000)).unwrap();
+    }
+
+    match harness.query(Query::ListJournal { limit: None, kind: None, state: None }).await {
+        QueryReply::Ok(QueryResult::Journal(list)) => {
+            let ids: Vec<_> = list.entries.iter().map(|entry| entry.operation_id).collect();
+            assert_eq!(ids, vec![apply, delete, upload]);
+            let newest = &list.entries[0];
+            assert_eq!(newest.kind, protocol::JournalKind::VaultApply);
+            assert_eq!(newest.state, protocol::JournalState::Applied);
+            assert_eq!(newest.created_at, at(3_000));
+            assert_eq!(newest.updated_at, at(3_000));
+            assert_eq!(newest.payload_state, None);
+            assert_eq!(newest.payload_bytes, 6);
+            assert_eq!(list.entries[1].payload_state, None);
+            let upload_entry = &list.entries[2];
+            assert_eq!(upload_entry.kind, protocol::JournalKind::Upload);
+            assert_eq!(upload_entry.state, protocol::JournalState::Pending);
+            assert_eq!(upload_entry.created_at, at(1_000));
+            assert_eq!(upload_entry.updated_at, at(1_000));
+            assert_eq!(upload_entry.payload_state.as_deref(), Some("uploading"));
+            assert_eq!(upload_entry.payload_bytes, u32::try_from(payload.len()).unwrap());
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+
+    match harness
+        .query(Query::ListJournal {
+            limit: Some(1),
+            kind: Some(protocol::JournalKind::Upload),
+            state: Some(protocol::JournalState::Pending),
+        })
+        .await
+    {
+        QueryReply::Ok(QueryResult::Journal(list)) => {
+            assert_eq!(list.entries.len(), 1);
+            assert_eq!(list.entries[0].operation_id, upload);
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+
+    match harness.query(Query::ListJournal { limit: Some(0), kind: None, state: None }).await {
+        QueryReply::Failed(error) => assert_eq!(error.code.as_str(), "app.query.limit"),
+        other => panic!("unexpected reply {other:?}"),
+    }
+}
+
+fn seeded_upload_payload(operation: RequestId, file_id: NodeId, now: Timestamp) -> Vec<u8> {
+    let plan = storage::PlacementPlan {
+        stored_size: 4,
+        parts: vec![storage::PartPlan {
+            part_index: types::PartIndex(0),
+            byte_offset: 0,
+            byte_length: 4,
+            account_id: types::AccountId::from_uuid(Uuid::from_u128(9)),
+        }],
+    };
+    let mut journal = storage::UploadJournal::start(
+        storage::OperationId::from_bytes(operation.wire_bytes()),
+        file_id,
+        &plan,
+        now,
+    );
+    journal.state = storage::UploadState::Uploading;
+    app::encode_storage_journal(&storage::JournalRecord::Upload(journal)).unwrap()
+}
+
+#[tokio::test]
 async fn query_context_syncs_after_unlock() {
     let path = common::temp_database_path();
     let harness = common::build_harness_at(path.clone(), 0);

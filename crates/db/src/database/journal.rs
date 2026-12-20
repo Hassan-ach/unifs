@@ -193,4 +193,39 @@ impl Database {
         };
         raw.into_iter().map(journal_from_raw).collect()
     }
+
+    pub fn journal_entries_filtered(
+        &self,
+        kind: Option<JournalKind>,
+        state: Option<JournalState>,
+        limit: u32,
+    ) -> Result<Vec<JournalEntry>, Error> {
+        let conn = self.lock()?;
+        let mut sql = String::from(
+            "SELECT operation_id, kind, state, payload, created_at, updated_at FROM journal",
+        );
+        let mut filters = Vec::new();
+        let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+        if let Some(kind) = kind {
+            filters.push("kind = ?");
+            params.push(Box::new(kind.as_str()));
+        }
+        if let Some(state) = state {
+            filters.push("state = ?");
+            params.push(Box::new(state.as_str()));
+        }
+        if !filters.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&filters.join(" AND "));
+        }
+        sql.push_str(" ORDER BY created_at DESC, operation_id DESC LIMIT ?");
+        params.push(Box::new(i64::from(limit)));
+        let mut statement = conn.prepare(&sql)?;
+        let rows = statement.query_map(
+            rusqlite::params_from_iter(params.iter().map(|param| param.as_ref())),
+            journal_raw,
+        )?;
+        let raw = rows.collect::<Result<Vec<_>, _>>()?;
+        raw.into_iter().map(journal_from_raw).collect()
+    }
 }

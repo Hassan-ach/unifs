@@ -4,14 +4,16 @@ use crate::ops::OperationRegistry;
 use std::sync::{Arc, Mutex};
 
 use protocol::{
-    AccountList, AccountSummary, AccountUsage, FileDetail, FolderListing, MediaSummary,
-    NodeSummary, OperationList, OperationListDetailed, Query, QueryResult, RecoveryStatusReport,
-    ResolvedPath, SearchResults, SessionStateReport, SettingsSnapshot, StorageStatsReport,
-    Thumbnail,
+    AccountList, AccountSummary, AccountUsage, FileDetail, FolderListing, JournalEntrySummary,
+    JournalKind, JournalList, JournalState, MediaSummary, NodeSummary, OperationList,
+    OperationListDetailed, Query, QueryResult, RecoveryStatusReport, ResolvedPath, SearchResults,
+    SessionStateReport, SettingsSnapshot, StorageStatsReport, Thumbnail,
 };
 use types::{AccountRecord, EncryptionMode, NodeId, NodeKind, StorageConfig};
 
 use crate::error::AppError;
+use crate::journal_codec;
+use storage::JournalRecord;
 use vfs::Error;
 
 use uuid::Uuid;
@@ -86,6 +88,7 @@ pub(crate) fn execute<S: QuerySource>(source: &S, query: &Query) -> Result<Query
         }
         Query::GetThumbnail { node_id } => thumbnail(source, *node_id),
         Query::ListOperationsDetailed => operations_detailed(source),
+        Query::ListJournal { limit, kind, state } => list_journal(source, *limit, *kind, *state),
     }
 }
 
@@ -249,6 +252,101 @@ fn settings<S: QuerySource>(source: &S) -> Result<QueryResult, AppError> {
 fn operations_detailed<S: QuerySource>(source: &S) -> Result<QueryResult, AppError> {
     let operations = source.operations_detailed();
     Ok(QueryResult::OperationsDetailed(OperationListDetailed { operations }))
+}
+
+fn list_journal<S: QuerySource>(
+    source: &S,
+    limit: Option<u32>,
+    kind: Option<JournalKind>,
+    state: Option<JournalState>,
+) -> Result<QueryResult, AppError> {
+    let limit = limit.unwrap_or(10);
+    if limit == 0 || limit > 1000 {
+        return Err(AppError::QueryLimit);
+    }
+    let entries = source.with_db(|db| {
+        Ok(db.journal_entries_filtered(
+            kind.map(db_journal_kind),
+            state.map(db_journal_state),
+            limit,
+        )?)
+    })?;
+    Ok(QueryResult::Journal(JournalList {
+        entries: entries.into_iter().map(journal_summary).collect(),
+    }))
+}
+
+fn journal_summary(entry: db::JournalEntry) -> JournalEntrySummary {
+    JournalEntrySummary {
+        operation_id: entry.operation_id,
+        kind: protocol_journal_kind(entry.kind),
+        state: protocol_journal_state(entry.state),
+        created_at: entry.created_at,
+        updated_at: entry.updated_at,
+        payload_state: payload_state(entry.kind, &entry.payload),
+        payload_bytes: u32::try_from(entry.payload.len()).unwrap_or(u32::MAX),
+    }
+}
+
+fn payload_state(kind: db::JournalKind, payload: &[u8]) -> Option<String> {
+    if !matches!(
+        kind,
+        db::JournalKind::Upload | db::JournalKind::Delete | db::JournalKind::Migration
+    ) {
+        return None;
+    }
+    let record = journal_codec::decode(payload).ok()?;
+    let state = match record {
+        JournalRecord::Upload(journal) => journal.state.token(),
+        JournalRecord::Download(journal) => journal.state.token(),
+        JournalRecord::Delete(journal) => journal.state.token(),
+        JournalRecord::Relocation(journal) => journal.state.token(),
+    };
+    Some(state.to_owned())
+}
+
+fn db_journal_kind(kind: JournalKind) -> db::JournalKind {
+    match kind {
+        JournalKind::VaultApply => db::JournalKind::VaultApply,
+        JournalKind::Rebuild => db::JournalKind::Rebuild,
+        JournalKind::Upload => db::JournalKind::Upload,
+        JournalKind::Delete => db::JournalKind::Delete,
+        JournalKind::Migration => db::JournalKind::Migration,
+        JournalKind::PasswordChange => db::JournalKind::PasswordChange,
+        JournalKind::VaultKeyRotation => db::JournalKind::VaultKeyRotation,
+        JournalKind::RecoverySetReplacement => db::JournalKind::RecoverySetReplacement,
+        JournalKind::MasterAccountMove => db::JournalKind::MasterAccountMove,
+    }
+}
+
+fn protocol_journal_kind(kind: db::JournalKind) -> JournalKind {
+    match kind {
+        db::JournalKind::VaultApply => JournalKind::VaultApply,
+        db::JournalKind::Rebuild => JournalKind::Rebuild,
+        db::JournalKind::Upload => JournalKind::Upload,
+        db::JournalKind::Delete => JournalKind::Delete,
+        db::JournalKind::Migration => JournalKind::Migration,
+        db::JournalKind::PasswordChange => JournalKind::PasswordChange,
+        db::JournalKind::VaultKeyRotation => JournalKind::VaultKeyRotation,
+        db::JournalKind::RecoverySetReplacement => JournalKind::RecoverySetReplacement,
+        db::JournalKind::MasterAccountMove => JournalKind::MasterAccountMove,
+    }
+}
+
+fn db_journal_state(state: JournalState) -> db::JournalState {
+    match state {
+        JournalState::Pending => db::JournalState::Pending,
+        JournalState::Applied => db::JournalState::Applied,
+        JournalState::Failed => db::JournalState::Failed,
+    }
+}
+
+fn protocol_journal_state(state: db::JournalState) -> JournalState {
+    match state {
+        db::JournalState::Pending => JournalState::Pending,
+        db::JournalState::Applied => JournalState::Applied,
+        db::JournalState::Failed => JournalState::Failed,
+    }
 }
 
 #[cfg(test)]
