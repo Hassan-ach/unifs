@@ -7,6 +7,7 @@ use tokio::net::UnixListener;
 use tokio::sync::Mutex;
 use tokio_tungstenite::accept_async_with_config;
 
+use crate::accept::{classify_accept_error, AcceptAction, ACCEPT_BACKOFF};
 use crate::connection::{serve_connection, websocket_config, ConnectionGuard};
 use crate::error::IpcdError;
 
@@ -60,7 +61,25 @@ impl Server {
         let handle = self.handle;
 
         loop {
-            let (stream, _) = self.listener.accept().await?;
+            let (stream, _) = match self.listener.accept().await {
+                Ok(accepted) => accepted,
+                Err(error) => match classify_accept_error(&error) {
+                    AcceptAction::Retry => continue,
+                    AcceptAction::BackOff => {
+                        tracing::warn!(error = %error, "accept failed, backing off before retrying");
+                        tokio::time::sleep(ACCEPT_BACKOFF).await;
+                        continue;
+                    }
+                    AcceptAction::Fatal => {
+                        tracing::error!(
+                            socket = %socket_path.display(),
+                            error = %error,
+                            "unix ipc accept failed"
+                        );
+                        return Err(error.into());
+                    }
+                },
+            };
             let handle = handle.clone();
             let active_connections = Arc::clone(&active_connections);
             let max_connections = self.max_connections;

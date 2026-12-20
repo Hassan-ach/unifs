@@ -119,6 +119,21 @@ fn args_parse_socket_and_data_dir() {
     assert_eq!(args.data_dir.as_deref(), Some(std::path::Path::new("/tmp/unifs-data")));
 }
 
+#[test]
+fn listener_exit_describes_a_stopped_listener() {
+    assert_eq!(
+        describe_listener_exit(Some(Ok(("unix ipc", Ok(()))))),
+        "unix ipc listener stopped unexpectedly"
+    );
+}
+
+#[test]
+fn listener_exit_describes_a_failed_listener() {
+    let message =
+        describe_listener_exit(Some(Ok(("tcp websocket", Err(IpcdError::ChannelClosed)))));
+    assert_eq!(message, "tcp websocket listener failed: channel closed");
+}
+
 #[tokio::test]
 async fn run_binds_and_starts_the_server() {
     let socket = std::env::temp_dir().join(format!("unifs-run-{}.sock", uuid::Uuid::new_v4()));

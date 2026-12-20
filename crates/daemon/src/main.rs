@@ -6,7 +6,7 @@ use std::str::FromStr;
 
 use app::{bootstrap_daemon, data_dir};
 use ipc::socket::{remove_socket_if_owned, socket_identity};
-use ipc::{default_socket_path, Server, TcpServer};
+use ipc::{default_socket_path, IpcdError, Server, TcpServer};
 
 #[derive(Parser, Debug)]
 #[command(name = "unifsd", about = "Unifs local daemon")]
@@ -102,6 +102,17 @@ fn acquire_instance_lock(data_dir: &Path) -> Result<File, Box<dyn std::error::Er
     }
 }
 
+type ListenerRun = (&'static str, Result<(), IpcdError>);
+
+fn describe_listener_exit(joined: Option<Result<ListenerRun, tokio::task::JoinError>>) -> String {
+    match joined {
+        Some(Ok((name, Ok(())))) => format!("{name} listener stopped unexpectedly"),
+        Some(Ok((name, Err(error)))) => format!("{name} listener failed: {error}"),
+        Some(Err(error)) => format!("listener task failed: {error}"),
+        None => "all listeners stopped".to_owned(),
+    }
+}
+
 async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
 
@@ -128,42 +139,41 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         "unifsd listening"
     );
 
-    let server_handle = tokio::spawn(async move {
-        let _ = server.run().await;
-    });
+    let mut listeners = tokio::task::JoinSet::new();
+    listeners.spawn(async move { ("unix ipc", server.run().await) });
 
-    let mut tcp_handle = None;
     if let Some(listen_addr) = args.ws_listen {
         let addr = SocketAddr::from_str(&listen_addr)
             .map_err(|e| format!("invalid ws-listen address {listen_addr}: {e}"))?;
         validate_ws_listen(addr, args.ws_allow_remote)?;
         let tcp_server = TcpServer::bind(handle, addr, 64, args.ws_allow_origin).await?;
         let tcp_addr = tcp_server.addr();
-        let tcp_server_handle = tokio::spawn(async move {
-            let _ = tcp_server.run().await;
-        });
-        tcp_handle = Some((tcp_addr, tcp_server_handle));
+        listeners.spawn(async move { ("tcp websocket", tcp_server.run().await) });
         tracing::info!(addr = %tcp_addr, "unifsd websocket listening");
     }
 
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {},
-        _ = terminate.recv() => {},
+    let listener_failure = tokio::select! {
+        _ = tokio::signal::ctrl_c() => None,
+        _ = terminate.recv() => None,
+        joined = listeners.join_next() => Some(describe_listener_exit(joined)),
+    };
+
+    match &listener_failure {
+        Some(message) => tracing::error!(error = %message, "listener stopped, shutting down"),
+        None => tracing::info!("shutdown signal received, stopping servers"),
     }
 
-    tracing::info!("shutdown signal received, stopping servers");
-    server_handle.abort();
-    let _ = server_handle.await;
-    if let Some((_addr, handle)) = tcp_handle {
-        handle.abort();
-        let _ = handle.await;
-    }
+    listeners.shutdown().await;
+
     if let Err(error) = remove_socket_if_owned(&socket_path, identity) {
         tracing::warn!(error = %error, "could not remove the socket file");
     }
 
-    Ok(())
+    match listener_failure {
+        Some(message) => Err(message.into()),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
