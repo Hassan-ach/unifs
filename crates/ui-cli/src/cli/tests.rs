@@ -158,8 +158,16 @@ fn folder_file_and_node_subcommands_parse() {
     assert!(matches!(
         download.command,
         Some(Commands::File {
-            action: FileAction::Download { name, destination }
+            action: FileAction::Download { name, destination, force: false }
         }) if name == "a.txt" && destination == "/tmp/a.txt"
+    ));
+
+    let forced_download =
+        Cli::try_parse_from(["unifs-cli", "file", "download", "a.txt", "/tmp/a.txt", "--force"])
+            .expect("forced download");
+    assert!(matches!(
+        forced_download.command,
+        Some(Commands::File { action: FileAction::Download { force: true, .. } })
     ));
 
     let rename =

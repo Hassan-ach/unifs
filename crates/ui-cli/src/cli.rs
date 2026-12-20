@@ -173,6 +173,8 @@ pub(crate) enum FileAction {
         name: String,
         #[arg(help = "Destination path")]
         destination: String,
+        #[arg(long, help = "Overwrite the destination if it already exists")]
+        force: bool,
     },
 }
 
