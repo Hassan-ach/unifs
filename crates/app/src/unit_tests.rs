@@ -9,7 +9,8 @@ fn storage_flag_reasons_map_to_the_protocol_catalog() {
         (StorageFlagReason::MetadataMismatch, ProtocolFlagReason::ProviderModified),
         (StorageFlagReason::ProviderSizeMismatch, ProtocolFlagReason::ProviderSizeMismatch),
         (StorageFlagReason::ChecksumMismatch, ProtocolFlagReason::ProviderChecksumMismatch),
-        (StorageFlagReason::AppHashMismatch, ProtocolFlagReason::ProviderChecksumMismatch),
+        (StorageFlagReason::AppHashMismatch, ProtocolFlagReason::AppChecksumMismatch),
+        (StorageFlagReason::ObjectMissing, ProtocolFlagReason::ProviderObjectMissing),
         (StorageFlagReason::DownloadShort, ProtocolFlagReason::ProviderSizeMismatch),
         (StorageFlagReason::DecodeFailed, ProtocolFlagReason::AuthenticationFailed),
     ];

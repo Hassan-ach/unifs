@@ -107,6 +107,7 @@ fn every_flag_reason_is_representable() {
         FlagReason::ProviderSizeMismatch,
         FlagReason::ProviderModified,
         FlagReason::ProviderObjectMissing,
+        FlagReason::AppChecksumMismatch,
         FlagReason::AuthenticationFailed,
     ] {
         let event = GlobalEvent::FileFlagged(FileFlagged { file_id: node_id(), reason });

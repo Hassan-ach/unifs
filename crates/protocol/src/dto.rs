@@ -73,6 +73,7 @@ pub enum FlagReason {
     ProviderSizeMismatch,
     ProviderModified,
     ProviderObjectMissing,
+    AppChecksumMismatch,
     AuthenticationFailed,
 }
 

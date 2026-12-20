@@ -1,6 +1,6 @@
 use provider_api::{validate_chunk_size, ByteRange};
 use support::{Clock, RetryPolicy, Rng};
-use types::{AppHash, FileId, PartRecord, Timestamp};
+use types::{AppHash, ErrorKind, FileId, PartRecord, Timestamp};
 
 use crate::error::Error;
 use crate::event::{
@@ -199,7 +199,15 @@ pub async fn download_to(
     for part in request.parts {
         let provider = providers.get(&part.account_id)?;
         let info =
-            stat_with_retry(provider, part, &request.retry_policy, ports.rng, ports.retry).await?;
+            match stat_with_retry(provider, part, &request.retry_policy, ports.rng, ports.retry)
+                .await
+            {
+                Ok(info) => info,
+                Err(error) if error.stable_kind() == ErrorKind::NotFound => {
+                    return flag_outcome(&mut journal, &ports, &request, FlagReason::ObjectMissing);
+                }
+                Err(error) => return Err(error),
+            };
         if let Err(error) = verify_part_metadata(part, &info) {
             let reason = flag_for(&error);
             return flag_outcome(&mut journal, &ports, &request, reason);

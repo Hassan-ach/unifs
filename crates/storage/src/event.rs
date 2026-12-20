@@ -37,6 +37,7 @@ pub enum FlagReason {
     ProviderSizeMismatch,
     ChecksumMismatch,
     AppHashMismatch,
+    ObjectMissing,
     DownloadShort,
     DecodeFailed,
 }

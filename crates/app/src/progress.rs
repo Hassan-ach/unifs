@@ -92,7 +92,8 @@ pub(crate) fn flag_reason(reason: storage::FlagReason) -> protocol::FlagReason {
         storage::FlagReason::MetadataMismatch => protocol::FlagReason::ProviderModified,
         storage::FlagReason::ProviderSizeMismatch => protocol::FlagReason::ProviderSizeMismatch,
         storage::FlagReason::ChecksumMismatch => protocol::FlagReason::ProviderChecksumMismatch,
-        storage::FlagReason::AppHashMismatch => protocol::FlagReason::ProviderChecksumMismatch,
+        storage::FlagReason::AppHashMismatch => protocol::FlagReason::AppChecksumMismatch,
+        storage::FlagReason::ObjectMissing => protocol::FlagReason::ProviderObjectMissing,
         storage::FlagReason::DownloadShort => protocol::FlagReason::ProviderSizeMismatch,
         storage::FlagReason::DecodeFailed => protocol::FlagReason::AuthenticationFailed,
     }

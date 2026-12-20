@@ -10,7 +10,8 @@ use crate::reservation::{release_plan, ReservationStore};
 pub fn flag_reason_for_error(error: &Error) -> FlagReason {
     match error {
         Error::ProviderSizeMismatch { .. } => FlagReason::ProviderSizeMismatch,
-        Error::ChecksumMismatch | Error::MetadataMismatch => FlagReason::MetadataMismatch,
+        Error::ChecksumMismatch => FlagReason::ChecksumMismatch,
+        Error::MetadataMismatch => FlagReason::MetadataMismatch,
         Error::AppHashMismatch => FlagReason::AppHashMismatch,
         Error::DownloadShort { .. } => FlagReason::DownloadShort,
         Error::Crypto(_) => FlagReason::DecodeFailed,
