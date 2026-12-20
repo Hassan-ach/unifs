@@ -21,7 +21,7 @@ pub(crate) use download::download_file;
 pub(crate) use mutations::{create_folder, delete, move_node, rename, set_encryption_default};
 pub(crate) use upload::upload_files;
 
-fn providers(state: &CoreState) -> Result<Vec<AccountProvider>, AppError> {
+pub(crate) fn providers(state: &CoreState) -> Result<Vec<AccountProvider>, AppError> {
     let mut providers = Vec::new();
     for (account_id, runtime) in &state.accounts {
         if runtime.record.status != types::AccountStatus::Active {
