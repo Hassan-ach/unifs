@@ -417,6 +417,68 @@ async fn restart_recovery_sweeps_a_rolled_back_upload_node() {
     );
 }
 
+async fn pending_node_with_uploaded_part(
+    path: &std::path::Path,
+) -> (common::Harness, NodeId, types::PartRecord) {
+    let harness = harness_with_blocked_rollback(path).await;
+    harness.files.put("/in/committed.txt", b"a durable upload source");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/committed.txt")],
+            encryption: None,
+        })
+        .await;
+    let file = match common::completed(&upload) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let part = db::Database::open(path).unwrap().parts(file).unwrap()[0].clone();
+    (harness, pending_upload_node(path), part)
+}
+
+#[tokio::test]
+async fn restart_recovery_rolls_forward_a_pending_vault_committed_upload() {
+    let path = common::temp_database_path();
+    let (harness, pending, part) = pending_node_with_uploaded_part(&path).await;
+    {
+        let mut database = db::Database::open(&path).unwrap();
+        for entry in database.journal_entries(Some(db::JournalKind::Upload)).unwrap() {
+            database.remove_journal_entry(entry.operation_id).unwrap();
+        }
+    }
+    let operation = storage::OperationId::from_bytes([71u8; 16]);
+    let request_id = RequestId::from_uuid(Uuid::from_bytes(*operation.as_bytes()));
+    let now = Timestamp { unix_ms: common::START_MS + 50 };
+    inject_upload_journal(
+        &path,
+        operation,
+        request_id,
+        pending,
+        &part,
+        storage::UploadState::VaultCommitted,
+        None,
+        now,
+        true,
+    );
+    let report = harness.app.recover_interrupted().await.unwrap();
+    assert_eq!(report.errors, 0);
+    let database = db::Database::open(&path).unwrap();
+    assert_eq!(
+        database.node(pending).unwrap().expect("the upload node").record.status,
+        NodeStatus::Complete,
+        "a vault-committed upload completes its pending node"
+    );
+    assert!(
+        database.journal_entry(request_id).unwrap().is_none(),
+        "a finished upload journal is removed"
+    );
+    assert!(
+        database.reservations().unwrap().is_empty(),
+        "a finished upload journal releases its reservations"
+    );
+}
+
 #[tokio::test]
 async fn restart_recovery_keeps_a_node_behind_a_complete_upload_journal() {
     let path = common::temp_database_path();
