@@ -162,8 +162,8 @@ fn run_subcommand(core: &CoreHandle, command: Commands) -> Result<(), String> {
             FileAction::Upload { parent, paths } => {
                 handle_upload_files(core, parent.as_deref(), &paths)
             }
-            FileAction::Download { name, destination } => {
-                handle_download_file(core, &name, &destination)
+            FileAction::Download { name, destination, force } => {
+                handle_download_file(core, &name, &destination, force)
             }
         },
         Commands::Node { action } => match action {

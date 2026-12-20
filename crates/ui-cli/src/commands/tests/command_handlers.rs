@@ -199,6 +199,7 @@ fn run_subcommand_exercises_account_vault_recovery_and_node_commands() {
             action: FileAction::Download {
                 name: "hello.txt".to_owned(),
                 destination: download_dst.to_string_lossy().into_owned(),
+                force: false,
             },
         },
     )
