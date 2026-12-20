@@ -91,7 +91,7 @@ A provider account has three folders under one root:
 
 `vault_flow::create` runs these steps:
 
-1. `prepare_create_context` refuses when a session exists or the database already stores a vault id, with `app.vault.exists`. It requires at least one pending or connected account, otherwise `app.account.none_connected`.
+1. `prepare_create_context` refuses when a session exists or the database already stores a vault id, with `app.vault.exists`. It requires at least one pending or connected account, otherwise `app.account.none_connected`. An empty password is refused with `app.vault.password_required` before the flow starts.
 2. The Master account is the first account in `pending_order` that is still pending. If none, it is the first pending account, then the first connected account. The second entry in the ordered account list becomes `Backup` unless it is the Master; the rest become `Secondary`.
 3. Both the Vault and Recovery locations must be empty, otherwise `app.vault.exists`.
 4. `RebindSession` prepares the pending accounts and moves their credentials from the bootstrap vault namespace to the new vault id.
@@ -153,7 +153,7 @@ flowchart TD
 5. Five new recovery keys are generated, journaled with the previous lookups, and their copies are uploaded.
 6. The vault is rebuilt from cloud objects, older envelopes are deleted, and the new recovery keys are returned once.
 
-The command requires a new password. It does not open the vault without replacing the password.
+The command requires a new password. It does not open the vault without replacing the password. An empty new password is refused with `app.vault.password_required`.
 
 ```mermaid
 flowchart TD
@@ -169,7 +169,7 @@ flowchart TD
 
 ### Password change
 
-1. The command requires an unlocked session.
+1. The command requires an unlocked session and a non-empty new password (`app.vault.password_required` otherwise). The current password may be empty: it is verified as given, and an empty one is simply wrong for a vault that has a real password.
 2. The newest envelope is opened with the current password. A failed authentication returns `app.vault.invalid_password` before any write.
 3. A password-change journal records `started`.
 4. Up to three attempts are made. Each attempt re-reads the newest envelope, seals the same key lists under the new password at the next envelope revision, and publishes it under the expected object name.

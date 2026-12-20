@@ -99,6 +99,7 @@ sequenceDiagram
 | Failure | Core result | User sees |
 | --- | --- | --- |
 | Empty key or new password | No request sent | Inline message `Recovery key and new password are required` |
+| A client submits the command with an empty new password | `app.vault.password_required` | The kind hint with the code; no copy is read and no envelope is written |
 | Key text has a bad length, symbol, version or checksum | `app.recovery.invalid_key` | "That recovery key is not valid." in the error banner |
 | No copy object for the lookup id | `app.recovery.copy_missing` | "A recovery key copy is missing." |
 | Copies exist but none opens | `app.recovery.invalid_key` | Same message |

@@ -116,6 +116,7 @@ sequenceDiagram
 | The core cannot be built | the builder error code, for example `app.database.unavailable` | `unifsd` prints the error to stderr and exits with status 1 |
 | Boot queries fail | the query's error code, for example `protocol.bus.query.closed` | The "Cannot read vault status" stage with the message and a **Try again** button |
 | Create is submitted with an empty password or a different confirmation | none | The command is not sent; the form shows `Passwords do not match` or `Password cannot be empty` |
+| A client submits Create with an empty password | `app.vault.password_required` | The core refuses before any work; the client shows the kind hint `Check your input and try again` with the code |
 | A session or stored vault id already exists | `app.vault.exists` | "A vault already exists on this device. Unlock it to continue." |
 | No pending and no connected account | `app.account.none_connected` | "Connect Google Drive in Accounts before creating a vault." |
 | The Master bootstrap credential is missing | `app.account.credential_missing` | "This account needs to be signed in again." |

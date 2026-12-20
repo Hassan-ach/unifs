@@ -102,6 +102,7 @@ sequenceDiagram
 | Failure | Where it stops | Result and durable state | What the user sees |
 | --- | --- | --- | --- |
 | Vault is locked | `session_state` at the start of `change_password_start` | `app.vault.locked`; nothing written | Error notice: `Unlock the vault to continue.` |
+| New password is empty | `require_new_password` before `change_password_start` | `app.vault.password_required`; nothing written | The kind hint with the code |
 | Current password is wrong | `open_envelope` before the journal write | `app.vault.invalid_password`; no `password_change` row | Error notice: `That password is not correct.` |
 | Another device replaces the newest envelope | retry loop, or the final generation check in `change_password_finish` | `app.envelope.conflict` after three attempts, or at the finish check when the session revision or key version moved; the new upload is deleted and the old envelope may still exist | Error notice: `Another change conflicted with this action.` |
 | A concurrent change makes the newest envelope unreadable with the current password | re-open inside the loop | `app.vault.invalid_password`; the `started` journal row remains pending | The password error. Resume needs the password that opens the newest envelope. |
