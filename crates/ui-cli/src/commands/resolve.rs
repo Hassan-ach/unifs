@@ -42,7 +42,10 @@ pub(crate) fn resolve_folder(
 ) -> Result<NodeId, String> {
     match find_node_by_name(core, parent_id, name, Some(NodeKind::Folder))? {
         Some(id) => Ok(id),
-        None => Err(format!("folder '{name}' does not exist")),
+        None => match find_node_by_name(core, parent_id, name, None)? {
+            Some(_) => Err(format!("'{name}' is a file, not a folder")),
+            None => Err(format!("folder '{name}' does not exist")),
+        },
     }
 }
 
@@ -53,7 +56,10 @@ pub(crate) fn resolve_file(
 ) -> Result<NodeId, String> {
     match find_node_by_name(core, parent_id, name, Some(NodeKind::File))? {
         Some(id) => Ok(id),
-        None => Err(format!("file '{name}' does not exist")),
+        None => match find_node_by_name(core, parent_id, name, None)? {
+            Some(_) => Err(format!("'{name}' is a folder, not a file")),
+            None => Err(format!("file '{name}' does not exist")),
+        },
     }
 }
 
