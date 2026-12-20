@@ -38,5 +38,16 @@ Fixed entries keep their outcome summary here; the full entries live in the bran
 | DATA-25 | fixed | `upload_files` validates every path before uploading; `cargo test -p app --test core_bus an_upload_with_a_missing_path_uploads_nothing` |
 | DATA-24 | fixed | startup recovery abandons pending recovery-set journals and the CLI can confirm or regenerate them; `cargo test -p app --test core_bus startup_recovery_clears_an_unfinished_recovery_set` and `cargo test -p ui-cli` |
 | CQ-15 | fixed | the CLI now exposes unlock-with-recovery-key, regenerate/confirm/acknowledge-recovery-keys and rotate-vault-key, and prints recovery keys from create/rotate/regenerate/unlock; `cargo test -p ui-cli`; daemon run of the whole flow |
+| IPC-09 | fixed: single-instance daemon lock; the live socket is never stolen and only the owned socket is removed | `cargo test -p ipc -p daemon --all-targets` |
+| IPC-17 | fixed: interrupted recovery is a no-op while the vault is locked | `cargo test -p app --all-targets --features testkit/test-util` |
+| IPC-18 | fixed: wire version validated on receipt | `cargo test -p ipc --all-targets` |
+| IPC-20 | fixed: the CLI closes the WebSocket before exit | `cargo test -p ui-cli --all-targets` |
+| CQ-09 | fixed: vfs user-input errors are `UserActionRequired` | `cargo test -p vfs --all-targets` |
+| CQ-10 | fixed: recovery confirm is idempotent like acknowledge | `cargo test -p app --all-targets --features testkit/test-util` |
+| CQ-11 | fixed: the gdrive hint points at the daemon config, not a nonexistent CLI feature | `cargo test -p ui-cli --all-targets` |
+| CQ-13 | fixed: directory and missing upload paths are rejected with clear CLI messages | `cargo test -p app -p ui-cli --all-targets --features testkit/test-util` |
+| CQ-14 | fixed: download refuses to overwrite without `--force` | `cargo test -p app -p ui-cli --all-targets --features testkit/test-util` |
+| DATA-12 | fixed: the terminal event reflects the real outcome and delete receives the cancel flag | `cargo test -p app --all-targets --features testkit/test-util` |
+| DATA-26 | fixed: storage statistics sum the stored part bytes | `cargo test -p app --all-targets --features testkit/test-util` |
 
 With IPC-01 fixed and SEC-02 deprioritized by the owner (the browser client is not implemented yet), the next items by rank are the PERF/MEM cluster (`PERF-01`, `PERF-02`, `PERF-03`, `MEM-02`).

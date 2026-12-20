@@ -83,15 +83,6 @@ Prefix `DATA`. Correctness, persisted state, corruption, loss and silent failure
 
 ---
 
-### DATA-12 · MEDIUM · open · E2
-**Cancelling a `Delete` does not stop it, and the outcome reported later is wrong**
-
-- **Where:** `crates/app/src/commands.rs:92`, `crates/app/src/files/mutations.rs:134`, `crates/app/src/ops.rs:155-193,204-218`, `crates/app/src/dispatch.rs:132-157`
-- **Evidence:** the delete command never receives the operation's `CancelFlag`; it creates `CancelRetry { cancel: CancelFlag::new() }`. `CancelOperation` sets the registry entry to `Cancelled` but the deletion continues. When it finishes, `OperationRegistry::finish` sees the `Cancelled` state and rewrites the terminal event to `Failed(OperationCancelled)` even though the file was deleted. Meanwhile `CancelOperation` already returned `OperationCancelled { target_request_id }` to the cancelling client.
-- **Fix:** pass the operation's cancel flag into `files::delete` and the storage retry, and have `finish` report the real terminal event.
-
----
-
 ### DATA-13 · LOW · open · E2
 **GDrive permanent-403 delete is reported as "not found", leaking the object**
 
@@ -144,13 +135,3 @@ Prefix `DATA`. Correctness, persisted state, corruption, loss and silent failure
 - **Where:** `crates/ui-cli/src/commands/upload_files.rs:55-58`, `crates/ui-cli/src/commands/download_file.rs:52-55`, `crates/ui-cli/src/commands/create_vault.rs:48-51`
 - **Evidence:** the `_ => eprintln!("unexpected command event")` arm falls through to `Ok(())`, so the process exits 0 without the operation being confirmed.
 - **Fix:** return an error for unexpected events or results.
-
----
-
-### DATA-26 · LOW · open · E2
-**Storage statistics never reflect uploaded data during a session**
-
-- **Where:** `crates/app/src/queries/mod.rs:205-240` (reads `record.used_capacity_bytes`), account records refreshed only on connect
-- **Evidence:** after uploading several MB the daemon still reports `used_capacity_bytes: 0` for every account (also `reserved_bytes: 0` after completion). The value comes from the DB account record captured at connect time, not from the provider or the vault, so it stays stale until the account is reconnected.
-- **Verify:** daemon test that uploads a file and asserts the storage-stats used bytes grow.
-- **Fix:** refresh account capacity from the provider after commits (or compute stored bytes from parts) and surface the freshness.

@@ -44,17 +44,6 @@ Prefix `IPC`. Lock scope, async runtime, protocol, transport and database concur
 
 ---
 
-### IPC-09 · MEDIUM · open · E2
-**Socket bind unlinks a live listener, and no single-instance lock exists**
-
-- **Where:** `crates/ipc/src/socket.rs:10-22`, `crates/daemon/src/main.rs` (bind and shutdown)
-- **Evidence:** `bind_listener` removes any existing socket path unconditionally, and the daemon removes the socket on shutdown. Two daemon instances can therefore unlink each other's live socket (the second steals the path; the first's exit deletes the second's), while both processes keep running against the same SQLite data dir and cloud vault (double sync, double uploads, keyring races).
-- **Verify:** start two daemons and observe the second unlinking the first's socket.
-- **Fix:** attempt a connect first and refuse to start if a daemon answers; take an advisory lock (`flock`) on a lock file in the data dir; only unlink a socket you own.
-- **Confirmed by:** two independent reviewers (core quality, daemon/desktop quality).
-
----
-
 ### IPC-10 · MEDIUM · open · E2
 **Blocking filesystem I/O and CPU-heavy media decode on the async runtime**
 
@@ -111,26 +100,6 @@ Prefix `IPC`. Lock scope, async runtime, protocol, transport and database concur
 
 ---
 
-### IPC-17 · LOW · open · E1
-**A fresh daemon start logs an ERROR because interrupted-operation recovery requires a vault**
-
-- **Where:** `crates/daemon/src/main.rs:68-72`, `crates/app/src/recovery/mod.rs:32-33`
-- **Evidence:** `recover_interrupted` begins with `state.session_state()?`, and the daemon calls it unconditionally, so the first start in a new data directory logs `ERROR unifsd: interrupted-operation recovery failed error=app.vault.locked` even though nothing is wrong.
-- **Verify:** start the daemon against an empty data dir and assert no ERROR is logged.
-- **Fix:** treat "no vault" / locked as a no-op (return an empty report), or only call recovery when a session exists.
-
----
-
-### IPC-18 · LOW · open · E1
-**The wire `version` field is not validated**
-
-- **Where:** `crates/ipc/src/framing.rs`, `crates/protocol/src/wire.rs:9-20`
-- **Evidence:** a message with `"version": 99` is accepted and answered (`Ping` gets `Pong`). `WIRE_VERSION` exists but is never compared on the inbound path, so an incompatible client is not rejected and its fields are interpreted as version 1.
-- **Verify:** connection test that a mismatched version gets an error instead of a reply.
-- **Fix:** reject envelopes whose version differs from `WIRE_VERSION` with a protocol error.
-
----
-
 ### IPC-19 · LOW · open · E1
 **Oversized frames are closed without the protocol error message**
 
@@ -139,13 +108,6 @@ Prefix `IPC`. Lock scope, async runtime, protocol, transport and database concur
 - **Fix:** lower the app-level threshold or handle the tungstenite capacity error to send an error before closing.
 
 ---
-
-### IPC-20 · LOW · open · E1
-**The CLI drops its IPC connection without a close handshake**
-
-- **Where:** `crates/ui-cli/src/commands/mod.rs` (session dropped at exit), `crates/ipc/src/connection/client.rs`
-- **Evidence:** every CLI invocation leaves a daemon log line `WARN ipc::connection::client: websocket read error ... Connection reset without closing handshake`, because the process exits without sending a Close frame. It is harmless but makes the daemon log noisy and hides real connection errors.
-- **Fix:** close the WebSocket (or the client handle) before exiting.
 
 ### KNOWN-07 · LOW · known · E2
 **`ConnectionGuard::drop` spins up to 50 times under lock contention**

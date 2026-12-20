@@ -52,8 +52,8 @@ Counts are unique remaining findings in the seven category files (a finding cros
 | Severity | Open | Partial |
 |---|---|---|
 | CRITICAL | 0 | 0 |
-| HIGH | 10 | 1 |
-| MEDIUM | 37 | 0 |
-| LOW | 52 | 0 |
+| HIGH | 10 | 0 |
+| MEDIUM | 36 | 0 |
+| LOW | 42 | 0 |
 
-No CRITICAL finding remains and no partial is left: `IPC-01` (lock scope) was completed and removed. Recommended order: the memory/perf cluster (`PERF-01`, `PERF-02`, `PERF-03`, `MEM-02`), then the documentation pass (`DOC-*`). `SEC-02` is deprioritized by the owner until the browser client ships. The entries added after the 2026-12-17 end-to-end daemon run (`DATA-26`, `IPC-17..20`, `CQ-09..14`) are marked `E1` when the daemon reproduction is described. `DATA-23`, `DATA-24`, `DATA-25`, `IPC-16` and `CQ-15` were fixed in the same session; the outcomes are in `PRIORITY.md`.
+No CRITICAL finding remains and no partial is left: `IPC-01` (lock scope) was completed and removed. Recommended order: the memory/perf cluster (`PERF-01`, `PERF-02`, `PERF-03`, `MEM-02`), then the documentation pass (`DOC-*`). `SEC-02` is deprioritized by the owner until the browser client ships. The entries added after the 2026-12-17 end-to-end daemon run were fixed by the local-provider stack, as were `DATA-23`, `DATA-24`, `DATA-25`, `IPC-16` and `CQ-15`; the outcomes are in `PRIORITY.md`.
