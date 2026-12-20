@@ -1,9 +1,11 @@
 use clap::Parser;
+use std::fs::File;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use app::{bootstrap_daemon, data_dir};
+use ipc::socket::{remove_socket_if_owned, socket_identity};
 use ipc::{default_socket_path, Server, TcpServer};
 
 #[derive(Parser, Debug)]
@@ -70,12 +72,31 @@ fn recover_interrupted(app: &app::UnifsApp) -> Option<app::RecoveryReport> {
     })
 }
 
+fn acquire_instance_lock(data_dir: &Path) -> Result<File, Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(data_dir)?;
+    let lock_path = data_dir.join("unifsd.lock");
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            Err(format!("another unifsd is already running for {}", data_dir.display()).into())
+        }
+        Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
 async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
 
     let socket = args.socket.unwrap_or_else(default_socket_path);
     let data_dir = args.data_dir.unwrap_or_else(data_dir);
 
+    let _instance_lock = acquire_instance_lock(&data_dir)?;
     let bootstrap = bootstrap_daemon(&data_dir)?;
     let app = bootstrap.app;
     if let Some(report) = recover_interrupted(&app) {
@@ -85,14 +106,15 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     }
     let handle = app.handle();
 
+    let socket_path = socket.clone();
+    let server = Server::bind(handle.clone(), socket, 64)?;
+    let identity = socket_identity(&socket_path)?;
+
     tracing::info!(
-        socket = %socket.display(),
+        socket = %socket_path.display(),
         data_dir = %data_dir.display(),
         "unifsd listening"
     );
-
-    let socket_path = socket.clone();
-    let server = Server::bind(handle.clone(), socket, 64)?;
 
     let server_handle = tokio::spawn(async move {
         let _ = server.run().await;
@@ -125,7 +147,9 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         handle.abort();
         let _ = handle.await;
     }
-    let _ = std::fs::remove_file(&socket_path);
+    if let Err(error) = remove_socket_if_owned(&socket_path, identity) {
+        tracing::warn!(error = %error, "could not remove the socket file");
+    }
 
     Ok(())
 }

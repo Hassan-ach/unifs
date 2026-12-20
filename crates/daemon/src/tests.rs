@@ -11,6 +11,21 @@ fn init_logging_runs_without_panicking() {
     init_logging();
 }
 
+#[test]
+fn instance_lock_refuses_a_second_holder() {
+    let tmp = std::env::temp_dir().join(format!("unifs-lock-test-{}", uuid::Uuid::new_v4()));
+    let first = acquire_instance_lock(&tmp).expect("first lock");
+    assert!(tmp.join("unifsd.lock").exists());
+    let error = acquire_instance_lock(&tmp).expect_err("second lock must be refused");
+    assert!(
+        error.to_string().contains("another unifsd is already running"),
+        "unexpected error: {error}"
+    );
+    drop(first);
+    acquire_instance_lock(&tmp).expect("lock succeeds after the first holder is dropped");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 #[tokio::test]
 async fn bootstrap_daemon_creates_a_unifs_app() {
     let tmp = std::env::temp_dir().join(format!("unifs-daemon-test-{}", uuid::Uuid::new_v4()));
@@ -100,13 +115,21 @@ fn args_parse_socket_and_data_dir() {
 
 #[tokio::test]
 async fn run_binds_and_starts_the_server() {
-    let path = std::env::temp_dir().join(format!("unifs-run-{}.sock", uuid::Uuid::new_v4()));
-    let args = Args::parse_from(["unifsd", "--socket", path.to_str().unwrap()]);
+    let socket = std::env::temp_dir().join(format!("unifs-run-{}.sock", uuid::Uuid::new_v4()));
+    let data = std::env::temp_dir().join(format!("unifs-run-data-{}", uuid::Uuid::new_v4()));
+    let args = Args::parse_from([
+        "unifsd",
+        "--socket",
+        socket.to_str().unwrap(),
+        "--data-dir",
+        data.to_str().unwrap(),
+    ]);
     let handle = tokio::spawn(async move {
         let _ = run(args).await;
     });
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     handle.abort();
     let _ = handle.await;
-    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&socket);
+    let _ = std::fs::remove_dir_all(&data);
 }
