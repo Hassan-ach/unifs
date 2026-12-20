@@ -41,11 +41,16 @@ pub fn finish_upload(
     if journal.state == UploadState::VaultCommitInFlight {
         journal.apply(UploadEvent::VaultCommitted, now)?;
         save(store, journal)?;
-        release_plan(reservations, &journal.operation_id)?;
-        journal.apply(UploadEvent::Finish, now)?;
-        save(store, journal)?;
     }
-    Ok(())
+    match journal.state {
+        UploadState::VaultCommitted => {
+            release_plan(reservations, &journal.operation_id)?;
+            journal.apply(UploadEvent::Finish, now)?;
+            save(store, journal)
+        }
+        UploadState::Complete => save(store, journal),
+        _ => Ok(()),
+    }
 }
 
 pub fn abort_upload(

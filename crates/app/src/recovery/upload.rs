@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crypto::{ContainerHeader, KeyPurpose};
 use storage::OperationId;
 use types::{NodeStatus, VaultOp};
@@ -6,6 +8,7 @@ use crate::commit::{apply_record, commit_ops, decode_limits, load_store, update_
 use crate::error::AppError;
 use crate::journal_codec;
 use crate::state::CoreState;
+use crate::storage_adapters::DbStoragePorts;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UploadCommitOutcome {
@@ -151,6 +154,18 @@ pub(super) async fn sweep_rolled_back_upload(
 }
 
 pub(super) async fn roll_forward_upload(
+    state: &mut CoreState,
+    journal: &storage::UploadJournal,
+) -> Result<(), AppError> {
+    complete_upload_node(state, journal).await?;
+    let storage = DbStoragePorts::new(state.db.clone(), Arc::clone(&state.clock));
+    let at = state.clock.now()?;
+    let mut finished = journal.clone();
+    storage::finish_upload(&mut finished, &storage, &storage, at)?;
+    Ok(())
+}
+
+async fn complete_upload_node(
     state: &mut CoreState,
     journal: &storage::UploadJournal,
 ) -> Result<(), AppError> {

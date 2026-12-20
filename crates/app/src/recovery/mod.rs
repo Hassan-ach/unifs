@@ -137,6 +137,14 @@ async fn recover_entry(
             }
         }
         storage::JournalRecord::Upload(journal)
+            if matches!(
+                journal.state,
+                storage::UploadState::VaultCommitted | storage::UploadState::Complete
+            ) =>
+        {
+            roll_forward_upload(state, journal).await?;
+        }
+        storage::JournalRecord::Upload(journal)
             if !matches!(
                 journal.state,
                 storage::UploadState::VaultCommitted | storage::UploadState::Complete

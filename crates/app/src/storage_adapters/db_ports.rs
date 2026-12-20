@@ -30,6 +30,13 @@ fn storage_kind(kind: JournalKind) -> bool {
     matches!(kind, JournalKind::Upload | JournalKind::Delete | JournalKind::Migration)
 }
 
+fn is_complete_upload(record: &JournalRecord) -> bool {
+    matches!(
+        record,
+        JournalRecord::Upload(journal) if journal.state == storage::UploadState::Complete
+    )
+}
+
 pub(crate) struct DbStoragePorts {
     db: Database,
     clock: Arc<dyn Clock>,
@@ -51,8 +58,8 @@ impl JournalStore for DbStoragePorts {
         let payload = journal_codec::encode(record).map_err(|_| storage::Error::JournalStore)?;
         let terminal = journal_codec::journal_is_terminal(record);
         let mut db = self.db.clone();
-        match db.journal_entry(operation) {
-            Ok(Some(entry)) => {
+        match db.journal_entry(operation).map_err(|_| storage::Error::JournalStore)? {
+            Some(entry) => {
                 if entry.state == JournalState::Pending {
                     let at =
                         if now.unix_ms < entry.updated_at.unix_ms { entry.updated_at } else { now };
@@ -61,32 +68,20 @@ impl JournalStore for DbStoragePorts {
                     if terminal {
                         db.mark_journal_applied(operation, at)
                             .map_err(|_| storage::Error::JournalStore)?;
-                        if matches!(
-                            record,
-                            JournalRecord::Upload(journal)
-                                if journal.state == storage::UploadState::Complete
-                        ) {
-                            let _ = db.remove_journal_entry(operation);
-                        }
                     }
                 }
             }
-            Ok(None) => {
+            None => {
                 db.append_journal(operation, kind, &payload, now)
                     .map_err(|_| storage::Error::JournalStore)?;
                 if terminal {
                     db.mark_journal_applied(operation, now)
                         .map_err(|_| storage::Error::JournalStore)?;
-                    if matches!(
-                        record,
-                        JournalRecord::Upload(journal)
-                            if journal.state == storage::UploadState::Complete
-                    ) {
-                        let _ = db.remove_journal_entry(operation);
-                    }
                 }
             }
-            Err(_) => return Err(storage::Error::JournalStore),
+        }
+        if terminal && is_complete_upload(record) {
+            db.remove_journal_entry(operation).map_err(|_| storage::Error::JournalStore)?;
         }
         Ok(())
     }
