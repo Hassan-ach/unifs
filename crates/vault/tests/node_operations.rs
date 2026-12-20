@@ -51,6 +51,30 @@ fn duplicate_node_create_is_rejected() {
 }
 
 #[test]
+fn creating_a_sibling_with_an_existing_name_is_rejected() {
+    let id = NodeId::from_uuid(Uuid::from_u128(511));
+    let error = apply(
+        base_state(),
+        vec![VaultOp::NodeCreated { record: new_folder(id, root_id(), "docs") }],
+    )
+    .unwrap_err();
+    assert_eq!(error.code(), "vault.replay.name_exists");
+    assert_eq!(error.stable_kind(), ErrorKind::Integrity);
+}
+
+#[test]
+fn the_same_name_under_a_different_parent_is_allowed() {
+    let id = NodeId::from_uuid(Uuid::from_u128(512));
+    let state = apply(
+        base_state(),
+        vec![VaultOp::NodeCreated { record: new_folder(id, folder_id(), "docs") }],
+    )
+    .unwrap();
+    assert_eq!(state.nodes().get(&id).unwrap().parent_id, Some(folder_id()));
+    assert_eq!(state.nodes().get(&id).unwrap().name, "docs");
+}
+
+#[test]
 fn creating_a_node_under_a_missing_parent_is_rejected() {
     let missing = NodeId::from_uuid(Uuid::from_u128(501));
     let id = NodeId::from_uuid(Uuid::from_u128(502));
@@ -115,6 +139,19 @@ fn node_updated_applies_every_patch_field() {
     assert_eq!(node.app_hash, None);
     assert_eq!(node.media_metadata.as_ref().unwrap().width_pixels, Some(10));
     assert_eq!(node.inline_thumbnail.as_deref(), Some([9, 9].as_slice()));
+}
+
+#[test]
+fn renaming_to_a_sibling_name_is_rejected() {
+    let error = apply(
+        base_state(),
+        vec![VaultOp::NodeUpdated {
+            node_id: file_id(),
+            patch: NodeRecordPatch { name: Some("docs".into()), ..Default::default() },
+        }],
+    )
+    .unwrap_err();
+    assert_eq!(error.code(), "vault.replay.name_exists");
 }
 
 #[test]
@@ -245,6 +282,30 @@ fn node_moved_changes_the_parent() {
     )
     .unwrap();
     assert_eq!(state.nodes().get(&file_id()).unwrap().parent_id, Some(folder_id()));
+}
+
+#[test]
+fn moving_a_node_into_a_folder_with_an_existing_name_is_rejected() {
+    let blocker = NodeId::from_uuid(Uuid::from_u128(513));
+    let error = apply(
+        base_state(),
+        vec![
+            VaultOp::NodeCreated { record: new_folder(blocker, root_id(), "gone.txt") },
+            VaultOp::NodeMoved { node_id: deleting_file_id(), new_parent_id: root_id() },
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(error.code(), "vault.replay.name_exists");
+}
+
+#[test]
+fn moving_a_node_to_its_current_parent_is_allowed() {
+    let state = apply(
+        base_state(),
+        vec![VaultOp::NodeMoved { node_id: file_id(), new_parent_id: root_id() }],
+    )
+    .unwrap();
+    assert_eq!(state.nodes().get(&file_id()).unwrap().parent_id, Some(root_id()));
 }
 
 #[test]

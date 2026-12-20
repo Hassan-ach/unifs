@@ -22,6 +22,7 @@ vault.replay.account_in_use	Integrity
 vault.replay.node_exists	Integrity
 vault.replay.node_missing	Integrity
 vault.replay.node_identity	Integrity
+vault.replay.name_exists	Integrity
 vault.replay.parent_missing	Integrity
 vault.replay.parent_not_folder	Integrity
 vault.replay.root	Integrity
