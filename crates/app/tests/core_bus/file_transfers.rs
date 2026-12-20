@@ -140,6 +140,31 @@ async fn thumbnail_query_returns_the_cached_jpeg_for_an_image() {
     }
 }
 #[tokio::test]
+async fn a_thumbnail_cache_write_failure_keeps_the_vault_usable() {
+    let harness = common::build_harness_with_config(common::thumbnail_upload_config());
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    harness.files.fail_write(&common::cache_path("thumbs"));
+    harness.files.put("/in/pixel.png", include_bytes!("../fixtures/pixel.png"));
+    let events = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/pixel.png")],
+            encryption: None,
+        })
+        .await;
+    let uploaded = match common::completed(&events) {
+        CommandResult::UploadCompleted { files } => files.clone(),
+        other => panic!("unexpected result {other:?}"),
+    };
+    let thumbnail = common::cache_path(&format!("thumbs/{}.thumb", uploaded[0].node_id));
+    assert!(harness.files.get(&thumbnail).is_none(), "the thumbnail write must fail");
+    let events = harness
+        .submit_and_wait(Command::CreateFolder { parent_id: root_id(), name: "After".to_owned() })
+        .await;
+    assert!(matches!(common::completed(&events), CommandResult::FolderCreated { .. }));
+}
+#[tokio::test]
 async fn thumbnail_query_rejects_a_folder() {
     let harness = ready_harness().await;
     let events = harness
