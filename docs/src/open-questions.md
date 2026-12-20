@@ -27,7 +27,6 @@ The code shows the decision; it does not show the reason. Answer in one or two s
 ## Inconsistencies
 
 - `crates/vault/src/compaction.rs:114-131` ignores record names at or below the base snapshot in its gap check, while `:155-161` schedules all of them for deletion. Is such input expected, or a caller error?
-- `crates/db/src/database/mod.rs:10-11` labels the local flavor `local-2` while `LOCAL_USER_VERSION` equals `SCHEMA_VERSION` (4). Does `local-2` track a separate revision or only a flavor?
 - `crates/protocol/src/error.rs:248` classifies `QueryReplyClosed` as `Transient`; every other "closed" variant is `Bug`.
 - `crates/app/src/error.rs:38,138` defines `app.database.unavailable`; `ui-nsh` maps it to an exact sentence. Engine codes still use the kind hint plus the code.
 - `accounts.provider_references` is CBOR and validated, but every writer stores an empty map (`crates/app/src/accounts/connect.rs:189,218`, `crates/app/src/vault_rebind/common.rs:30`). Is it reserved for provider folder or file ids?
@@ -40,7 +39,7 @@ The code shows the decision; it does not show the reason. Answer in one or two s
 
 ## Unconfirmed behavior
 
-- Is the query context meant to stay stale after a non-mutating command? `crates/app/src/dispatch.rs:192,223` refreshes it only after mutations, while unlock commands are excluded from that class (`crates/app/src/ops.rs:278-287`). `QueryContext::session_state` can therefore still report `Locked` after a successful unlock (`crates/app/src/queries/source.rs:163-165`). The same gap applies to an inline `CancelOperation` and to replayed commands, so a query can briefly miss a flag set by a cancellation.
+- `QueryContext` is now refreshed after every worker command (`crates/app/src/dispatch.rs:221-224`), so unlock no longer leaves it stale. The early-return and replay paths (pre-start cancel, inline `CancelOperation`, replayed commands) still skip the refresh; should they sync too?
 - Does the desktop host run `recover_interrupted`? `ui-nsh` never calls it, so on a desktop-only host abandoned storage journals and Master-move or recovery rows persist until `unifsd` starts.
 - In the locked-repair reconnect path, `crates/app/src/accounts/connect.rs` sets `runtime.record.status = Active` on the existing runtime and then reinserts a `record` whose fields were not updated. Which status is meant to be durable?
 - The Master move has no in-process resume; startup recovery abandons a pending move and marks its journal failed (`crates/app/src/master_move.rs`, `crates/app/src/recovery/mod.rs`). Is abandoning after the role swap always safe?
