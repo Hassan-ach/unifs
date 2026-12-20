@@ -46,6 +46,7 @@ pub(crate) fn build_core_local_for_test(data_dir: PathBuf) -> Result<UnifsApp, a
     std::fs::create_dir_all(&data_dir).map_err(|_| app::AppError::PersistenceUnavailable)?;
     let database = data_dir.join("unifs.sqlite");
     let cache = data_dir.join("cache");
+    let log_dir = data_dir.join("logs");
     let root = data_dir.join(LOCAL_ROOT_NAME);
     let factory = build_dev_factory_with_reporter(
         Arc::new(SystemClock) as Arc<dyn Clock>,
@@ -62,6 +63,7 @@ pub(crate) fn build_core_local_for_test(data_dir: PathBuf) -> Result<UnifsApp, a
         .with_config(loaded.config)
         .with_database_path(Some(database))
         .with_cache_dir(cache)
+        .with_log_dir(log_dir)
         .with_local_database(true)
         .with_provider_factory(Arc::new(factory) as Arc<dyn ProviderFactory>)
         .build()

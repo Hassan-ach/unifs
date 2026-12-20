@@ -7,6 +7,7 @@ mod disconnect_account;
 mod file;
 mod folder;
 mod journal;
+mod logs;
 mod query_errors;
 mod recovery;
 mod remove_account;
