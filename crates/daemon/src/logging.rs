@@ -4,6 +4,10 @@ use std::path::{Path, PathBuf};
 
 use tracing_appender::non_blocking::{NonBlocking, NonBlockingBuilder, WorkerGuard};
 
+mod filter;
+
+pub use filter::workspace_only;
+
 pub const MAX_LOG_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_LOG_FILES: usize = 7;
 pub const LOG_CHANNEL_CAPACITY: usize = 4096;

@@ -1,8 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 use std::io::Write;
+use std::sync::{Arc, Mutex};
 
+use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::fmt::writer::MakeWriter;
+use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
 use super::*;
 
@@ -86,4 +89,134 @@ fn a_line_larger_than_the_limit_is_written_whole() {
     assert_eq!(std::fs::read_to_string(log_path(&dir, 0)).expect("current file"), long);
     assert_eq!(std::fs::read_to_string(log_path(&dir, 1)).expect("older file"), "small\n");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+const APP_TARGET: &str = "app::files::upload";
+const STORAGE_TARGET: &str = "storage::upload";
+const EXTERNAL_TARGETS: [&str; 4] =
+    ["hyper_util::client", "keyring", "tungstenite::protocol", "reqwest::connect"];
+const ALL_LEVELS: [Level; 5] = [Level::TRACE, Level::DEBUG, Level::INFO, Level::WARN, Level::ERROR];
+
+type Recorded = Vec<(String, Level)>;
+
+#[derive(Clone, Default)]
+struct Recorder {
+    recorded: Arc<Mutex<Recorded>>,
+}
+
+impl Recorder {
+    fn events(&self) -> Recorded {
+        self.recorded.lock().expect("recorder lock").clone()
+    }
+}
+
+impl<S: Subscriber> Layer<S> for Recorder {
+    fn on_event(&self, event: &Event<'_>, _context: Context<'_, S>) {
+        let metadata = event.metadata();
+        self.recorded
+            .lock()
+            .expect("recorder lock")
+            .push((metadata.target().to_owned(), *metadata.level()));
+    }
+}
+
+fn capture(rust_log: Option<&str>, emit: impl FnOnce()) -> (Recorded, Recorded) {
+    let stderr = Recorder::default();
+    let file = Recorder::default();
+    let subscriber = tracing_subscriber::registry()
+        .with(workspace_only(rust_log))
+        .with(stderr.clone())
+        .with(file.clone());
+    tracing::subscriber::with_default(subscriber, emit);
+    (stderr.events(), file.events())
+}
+
+macro_rules! emit_target {
+    ($target:literal) => {
+        tracing::trace!(target: $target, "filter test event");
+        tracing::debug!(target: $target, "filter test event");
+        tracing::info!(target: $target, "filter test event");
+        tracing::warn!(target: $target, "filter test event");
+        tracing::error!(target: $target, "filter test event");
+    };
+}
+
+fn emit_all() {
+    emit_target!("app::files::upload");
+    emit_target!("storage::upload");
+    emit_target!("hyper_util::client");
+    emit_target!("keyring");
+    emit_target!("tungstenite::protocol");
+    emit_target!("reqwest::connect");
+}
+
+fn levels(events: &Recorded, target: &str) -> Vec<Level> {
+    events.iter().filter(|(recorded, _)| recorded == target).map(|(_, level)| *level).collect()
+}
+
+fn assert_workspace_levels(events: &Recorded, expected: &[Level]) {
+    assert_eq!(levels(events, APP_TARGET), expected);
+    assert_eq!(levels(events, STORAGE_TARGET), expected);
+}
+
+fn assert_external_suppressed(events: &Recorded) {
+    for target in EXTERNAL_TARGETS {
+        assert!(levels(events, target).is_empty(), "{target} must be suppressed");
+    }
+}
+
+#[test]
+fn unset_rust_log_keeps_workspace_info_and_above_on_both_layers() {
+    let (stderr, file) = capture(None, emit_all);
+    assert_eq!(stderr, file);
+    assert_workspace_levels(&stderr, &[Level::INFO, Level::WARN, Level::ERROR]);
+    assert_external_suppressed(&stderr);
+}
+
+#[test]
+fn a_bare_debug_level_keeps_workspace_debug_and_above_without_trace() {
+    let (stderr, file) = capture(Some("debug"), emit_all);
+    assert_eq!(stderr, file);
+    assert_workspace_levels(&stderr, &[Level::DEBUG, Level::INFO, Level::WARN, Level::ERROR]);
+    assert_external_suppressed(&stderr);
+}
+
+#[test]
+fn a_bare_trace_level_keeps_every_workspace_level() {
+    let (stderr, file) = capture(Some("trace"), emit_all);
+    assert_eq!(stderr, file);
+    assert_workspace_levels(&stderr, &ALL_LEVELS);
+    assert_external_suppressed(&stderr);
+}
+
+#[test]
+fn a_crate_directive_overrides_only_that_crate() {
+    let (stderr, file) = capture(Some("app=warn"), emit_all);
+    assert_eq!(stderr, file);
+    assert_eq!(levels(&stderr, APP_TARGET), [Level::WARN, Level::ERROR]);
+    assert_eq!(levels(&stderr, STORAGE_TARGET), [Level::INFO, Level::WARN, Level::ERROR]);
+    assert_external_suppressed(&stderr);
+}
+
+#[test]
+fn external_directives_do_not_reenable_dependency_logs() {
+    let (stderr, file) = capture(Some("hyper_util=debug,keyring=error"), emit_all);
+    assert_eq!(stderr, file);
+    assert_workspace_levels(&stderr, &[Level::INFO, Level::WARN, Level::ERROR]);
+    assert_external_suppressed(&stderr);
+}
+
+#[test]
+fn an_unparseable_rust_log_falls_back_to_the_workspace_default() {
+    let (stderr, file) = capture(Some("nonsense,hyper_util"), emit_all);
+    assert_eq!(stderr, file);
+    assert_workspace_levels(&stderr, &[Level::INFO, Level::WARN, Level::ERROR]);
+    assert_external_suppressed(&stderr);
+}
+
+#[test]
+fn off_disables_everything_on_both_layers() {
+    let (stderr, file) = capture(Some("off"), emit_all);
+    assert_eq!(stderr, file);
+    assert!(stderr.is_empty(), "RUST_LOG=off must disable all events: {stderr:?}");
 }
