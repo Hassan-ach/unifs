@@ -84,6 +84,7 @@ pub struct UploadPorts<'a> {
     pub commit: &'a dyn CommitSink,
     pub progress: &'a dyn ProgressSink,
     pub retry: &'a dyn RetryControl,
+    pub cleanup_retry: &'a dyn RetryControl,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

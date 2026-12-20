@@ -18,7 +18,7 @@ use crate::progress::BusProgress;
 use crate::queries;
 use crate::state::{CoreState, TransferContext};
 use crate::storage_adapters::{
-    account_spaces, committed_part, CancelRetry, CapturedCommit, DbStoragePorts,
+    account_spaces, committed_part, CancelRetry, CapturedCommit, CleanupRetry, DbStoragePorts,
 };
 
 const OCTET_STREAM: &str = "application/octet-stream";
@@ -188,6 +188,7 @@ async fn run_upload(
     };
     let storage =
         DbStoragePorts::new(prepared.context.db.clone(), Arc::clone(&prepared.context.clock));
+    let cleanup_retry = CleanupRetry;
     let ports = UploadPorts {
         journal: &storage,
         reservations: &storage,
@@ -198,6 +199,7 @@ async fn run_upload(
         commit: &prepared.commit,
         progress: &prepared.progress,
         retry: &prepared.retry,
+        cleanup_retry: &cleanup_retry,
     };
     storage::upload_stream(request, &mut prepared.source, ports, &provider_port).await
 }

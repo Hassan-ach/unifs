@@ -76,6 +76,7 @@ fn upload_stream_result(
             commit: &RecordingCommit::new(),
             progress: &progress,
             retry: &retry,
+            cleanup_retry: &retry,
         },
         &providers,
     ))
@@ -195,6 +196,7 @@ fn run_buffered(
             commit: &RecordingCommit::new(),
             progress: &progress,
             retry: &retry,
+            cleanup_retry: &retry,
         },
         &providers,
     ))
@@ -246,6 +248,7 @@ fn run_streamed(
             commit: &RecordingCommit::new(),
             progress: &progress,
             retry: &retry,
+            cleanup_retry: &retry,
         },
         &providers,
     ))
@@ -519,6 +522,7 @@ fn try_streamed(
             commit: &commit,
             progress: &progress,
             retry: &retry,
+            cleanup_retry: &retry,
         },
         &providers,
     ));

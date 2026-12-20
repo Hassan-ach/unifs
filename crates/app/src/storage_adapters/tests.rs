@@ -76,6 +76,14 @@ async fn cancel_retry_stops_after_a_cancel() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn cleanup_retry_waits_the_full_delay_without_a_cancel_check() {
+    let retry = CleanupRetry;
+    let started = tokio::time::Instant::now();
+    retry.before_retry(2_500).await.expect("waits for the delay");
+    assert!(started.elapsed() >= Duration::from_millis(2_500));
+}
+
+#[tokio::test(start_paused = true)]
 async fn cancel_retry_cancels_during_the_wait() {
     let flag = provider_api::CancelFlag::new();
     let retry = CancelRetry { cancel: flag.clone() };

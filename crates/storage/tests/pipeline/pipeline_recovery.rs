@@ -78,6 +78,7 @@ fn failed_commit_rolls_back_objects_and_reservations() {
             commit: &commit,
             progress: &progress,
             retry: &retry,
+            cleanup_retry: &retry,
         },
         &providers,
     ));
