@@ -13,7 +13,7 @@ mod upload;
 
 use delete::resume_delete;
 use relocation::recover_relocation;
-use upload::{roll_forward_upload, rollback_upload};
+use upload::{roll_forward_upload, rollback_upload, sweep_rolled_back_upload};
 
 pub(crate) use upload::{load_upload_journal, resolve_upload_commit, UploadCommitOutcome};
 
@@ -47,6 +47,8 @@ pub(crate) async fn recover_interrupted(state: &mut CoreState) -> Result<Recover
                 storage::UploadState::VaultCommitted | storage::UploadState::Complete
             ) {
                 roll_forward_upload(state, &journal).await?;
+            } else if journal.state == storage::UploadState::RolledBack {
+                sweep_rolled_back_upload(state, &journal).await?;
             }
             continue;
         }

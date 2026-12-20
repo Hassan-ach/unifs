@@ -419,6 +419,17 @@ async fn an_absent_upload_commit_keeps_the_parts_for_orphan_collection() {
         .iter()
         .all(|reservation| reservation.transaction_id != transaction));
     drop(database);
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "revoke", "provider.transient", None)
+        .expect("disarm the staged failure");
+    harness.app.recover_interrupted().await.unwrap();
+    let database = db::Database::open(&path).unwrap();
+    assert!(
+        database.children_of(root_id()).unwrap().is_empty(),
+        "the pending upload node must be removed once the commit is absent"
+    );
+    drop(database);
     let provider = harness.factory.restore(credentials.as_bytes()).unwrap();
     let data = provider.ensure_location(LocationKind::Data).await.unwrap();
     let mut kept = 0;
