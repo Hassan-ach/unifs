@@ -141,34 +141,34 @@ pub async fn upload_stream(
             }
             crate::error::check_cancel(request.cancel)?;
             let info = session.finish().await?;
-            let expected_md5 = part_md5.finish();
-            verify_uploaded_part(part.byte_length, &expected_md5, &info)?;
             let provider_object_id = ProviderObjectId::parse_bytes(&info.provider_object_id)
                 .map_err(|_| Error::InvalidLayout)?;
+            let expected_md5 = part_md5.finish();
             let part_hash = part_hasher.finish();
+            journal.apply(
+                UploadEvent::PartFinished {
+                    part_index: part.part_index.0,
+                    provider_object_id: provider_object_id.clone(),
+                    provider_hash: info.checksum.clone(),
+                    provider_modified_at: info.modified_at.clone(),
+                    app_hash: part_hash.clone(),
+                },
+                now(ports.clock)?,
+            )?;
+            save(ports.journal, &journal)?;
+            verify_uploaded_part(part.byte_length, &expected_md5, &info)?;
             let committed_part = CommittedPart {
                 part_index: part.part_index,
                 byte_offset: part.byte_offset,
                 byte_length: part.byte_length,
                 account_id: part.account_id,
-                provider_object_id: provider_object_id.clone(),
+                provider_object_id,
                 cloud_object_name: names.cloud,
                 provider_hash: info.checksum.clone(),
-                app_hash: part_hash.clone(),
+                app_hash: part_hash,
                 provider_modified_at: info.modified_at.clone(),
                 status: types::PartStatus::Verified,
             };
-            journal.apply(
-                UploadEvent::PartFinished {
-                    part_index: part.part_index.0,
-                    provider_object_id,
-                    provider_hash: info.checksum,
-                    provider_modified_at: info.modified_at,
-                    app_hash: part_hash,
-                },
-                now(ports.clock)?,
-            )?;
-            save(ports.journal, &journal)?;
             committed.push(committed_part);
         }
         feed.drain()?;
