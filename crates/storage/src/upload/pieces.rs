@@ -6,7 +6,7 @@ use support::{Clock, RetryPolicy, Rng};
 use crate::error::Error;
 use crate::event::{ProgressPhase, ProgressSink, RetryControl};
 use crate::ids::OperationId;
-use crate::journal::{JournalStore, UploadEvent, UploadJournal};
+use crate::journal::{JournalStore, UploadEvent, UploadJournal, UploadPartJournal};
 use crate::placement::PartPlan;
 use crate::ports::{plan_retry, Providers};
 use crate::reservation::release_plan;
@@ -195,12 +195,48 @@ async fn delete_part_object(
     }
 }
 
+fn warn_session_abort(code: &str, part: &UploadPartJournal) {
+    tracing::warn!(
+        code,
+        part_index = part.plan.part_index.0,
+        account = %part.plan.account_id,
+        "upload session abort failed; continuing with part cleanup"
+    );
+}
+
+async fn abort_unfinished_sessions(journal: &UploadJournal, providers: &Providers<'_>) {
+    for part in &journal.parts {
+        if part.provider_object_id.is_some() {
+            continue;
+        }
+        let Some(token) = part.token.as_ref() else {
+            continue;
+        };
+        let provider = match providers.get(&part.plan.account_id) {
+            Ok(provider) => provider,
+            Err(error) => {
+                warn_session_abort(error.code(), part);
+                continue;
+            }
+        };
+        match provider.resume_upload(token).await {
+            Ok(session) => {
+                if let Err(error) = session.abort().await {
+                    warn_session_abort(error.code(), part);
+                }
+            }
+            Err(error) => warn_session_abort(error.code(), part),
+        }
+    }
+}
+
 pub(super) async fn rollback_upload(
     journal: &mut UploadJournal,
     ports: &mut UploadPorts<'_>,
     providers: &Providers<'_>,
     policy: &RetryPolicy,
 ) -> Result<(), Error> {
+    abort_unfinished_sessions(journal, providers).await;
     let mut first_failure: Option<Error> = None;
     for part in &journal.parts {
         let Some(object_id) = &part.provider_object_id else {
