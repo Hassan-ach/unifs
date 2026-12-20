@@ -458,42 +458,23 @@ fn assemble_harness(
     Harness { app, handle, clock, factory, credstore, files, browser, password_at_launch }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_harness_with_parts(
-    path: Option<PathBuf>,
-    retries: u32,
-    password_at_launch: bool,
-    clock: Arc<ManualClock>,
-    factory: Arc<MockFactory>,
-    credstore: Arc<MemoryCredStore>,
-    files: Arc<MemoryFiles>,
-    browser: Arc<RecordingBrowser>,
-) -> Harness {
-    assemble_harness(
-        path,
-        password_at_launch,
-        clock,
-        factory,
-        credstore,
-        files,
-        browser,
-        None,
-        128,
-        test_config_with_retries(retries),
-    )
-}
-
 impl Harness {
     pub fn restart(&self, path: PathBuf, retries: u32) -> Harness {
-        build_harness_with_parts(
+        self.restart_with_config(path, test_config_with_retries(retries))
+    }
+
+    pub fn restart_with_config(&self, path: PathBuf, config: AppConfig) -> Harness {
+        assemble_harness(
             Some(path),
-            retries,
             self.password_at_launch,
             Arc::clone(&self.clock),
             Arc::clone(&self.factory),
             Arc::clone(&self.credstore),
             Arc::clone(&self.files),
             Arc::clone(&self.browser),
+            None,
+            128,
+            config,
         )
     }
 

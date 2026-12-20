@@ -109,7 +109,8 @@ async fn cancelling_a_queued_operation_stops_it_before_it_runs() {
 #[tokio::test]
 async fn interrupted_delete_resumes_after_database_restart() {
     let path = common::temp_database_path();
-    let harness = common::build_harness_at(path.clone(), 0);
+    let config = poll_config(3_600_000, 0);
+    let harness = common::build_harness_at_with_config(path.clone(), config);
     harness.submit_and_wait(connect_command()).await;
     let created = harness.submit_and_wait(create_command()).await;
     let vault_id = match common::completed(&created) {
@@ -143,7 +144,7 @@ async fn interrupted_delete_resumes_after_database_restart() {
         .unwrap();
     let failed = harness.submit_and_wait(Command::Delete { node_id: file }).await;
     assert_eq!(common::failed(&failed).kind, types::ErrorKind::Transient);
-    let restarted = harness.restart(path.clone(), 0);
+    let restarted = harness.restart_with_config(path.clone(), poll_config(3_600_000, 0));
     drop(harness);
     let unlocked = restarted.submit_and_wait(unlock_command(common::PASSWORD)).await;
     assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
@@ -157,6 +158,79 @@ async fn interrupted_delete_resumes_after_database_restart() {
     let database = db::Database::open(&path).unwrap();
     let journals = database.journal_entries(Some(db::JournalKind::Delete)).unwrap();
     assert!(journals.iter().all(|entry| entry.state == db::JournalState::Applied));
+}
+
+fn poll_config(poll_interval_ms: u64, retries: u32) -> support::AppConfig {
+    build_config([
+        ("sync.poll_interval", ConfigValue::U64(poll_interval_ms)),
+        ("transport.max_retries", ConfigValue::U32(retries)),
+        ("transport.piece_size", ConfigValue::U32(1)),
+        ("placement.headroom", ConfigValue::U64(0)),
+        ("argon2.memory_kib", ConfigValue::U32(19_456)),
+        ("argon2.iterations", ConfigValue::U32(2)),
+        ("argon2.parallelism", ConfigValue::U32(1)),
+    ])
+    .expect("config")
+}
+
+#[tokio::test]
+async fn failed_delete_is_retried_by_periodic_maintenance() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at_with_config(path.clone(), poll_config(1_000, 0));
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.files.put("/in/retry.txt", b"retry the delete");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/retry.txt")],
+            encryption: None,
+        })
+        .await;
+    let file = match common::completed(&upload) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let credentials = master_credentials(&harness, vault_id).await;
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "delete_object", "provider.transient", None)
+        .expect("arm the delete failure");
+    let failed = harness.submit_and_wait(Command::Delete { node_id: file }).await;
+    assert_eq!(common::failed(&failed).kind, types::ErrorKind::Transient);
+    {
+        let database = db::Database::open(&path).unwrap();
+        let row = database.node(file).unwrap().expect("a failed delete keeps the node");
+        assert_eq!(row.record.status, NodeStatus::Deleting);
+    }
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "delete_object", "provider.transient", None)
+        .expect("arm the retry failure");
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    {
+        let database = db::Database::open(&path).unwrap();
+        let row = database.node(file).unwrap().expect("a failed retry keeps the node");
+        assert_eq!(row.record.status, NodeStatus::Deleting);
+        let journals = database.journal_entries(Some(db::JournalKind::Delete)).unwrap();
+        assert!(journals.iter().any(|entry| entry.state == db::JournalState::Pending));
+    }
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let removed = {
+            let database = db::Database::open(&path).unwrap();
+            database.node(file).unwrap().is_none()
+        };
+        if removed {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "maintenance must retry the delete");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
 }
 #[tokio::test]
 async fn interrupted_upload_journal_rolls_back_after_database_restart() {

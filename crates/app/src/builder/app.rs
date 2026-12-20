@@ -33,6 +33,7 @@ impl UnifsApp {
             crate::recovery::recover_interrupted(&mut state).await
         };
         crate::maintenance::run(&self.state).await;
+        crate::maintenance::run_deletes(&self.state).await;
         report
     }
 
