@@ -673,6 +673,70 @@ async fn an_incomplete_applied_upload_journal_is_reported_as_an_error() {
     );
 }
 
+async fn rotation_harness(path: PathBuf) -> (common::Harness, types::VaultId) {
+    let harness = common::build_harness_at_quiet(path);
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    (harness, vault_id)
+}
+
+async fn arm_failed_rotation(harness: &common::Harness, vault_id: types::VaultId) {
+    let credentials = master_credentials(harness, vault_id).await;
+    harness
+        .factory
+        .arm_failure_after(credentials.as_bytes(), "begin_upload", "provider.transient", None, 2)
+        .expect("arm the snapshot upload");
+    let failed = harness
+        .submit_and_wait(Command::RotateVaultKey { password: SecretString::new(common::PASSWORD) })
+        .await;
+    assert!(matches!(common::terminal(&failed), protocol::RequestEvent::Failed(_)));
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "revoke", "provider.transient", None)
+        .expect("disarm the staged failure");
+}
+
+#[tokio::test]
+async fn a_retried_rotation_resumes_the_pending_journal() {
+    let (harness, vault_id) = rotation_harness(common::temp_database_path()).await;
+    arm_failed_rotation(&harness, vault_id).await;
+
+    let retried = harness
+        .submit_and_wait(Command::RotateVaultKey { password: SecretString::new(common::PASSWORD) })
+        .await;
+    match common::completed(&retried) {
+        CommandResult::VaultKeyRotated { key_version, .. } => assert_eq!(key_version.0, 2),
+        other => panic!("unexpected result {other:?}"),
+    }
+    assert_eq!(newest_envelope_versions(&harness, vault_id).await, vec![2]);
+}
+
+#[tokio::test]
+async fn a_retried_rotation_repairs_an_open_rotation_without_a_journal() {
+    let path = common::temp_database_path();
+    let (harness, vault_id) = rotation_harness(path.clone()).await;
+    arm_failed_rotation(&harness, vault_id).await;
+    let mut database = db::Database::open(&path).unwrap();
+    for entry in database.journal_entries(Some(db::JournalKind::VaultKeyRotation)).unwrap() {
+        database.remove_journal_entry(entry.operation_id).unwrap();
+    }
+    drop(database);
+
+    let retried = harness
+        .submit_and_wait(Command::RotateVaultKey { password: SecretString::new(common::PASSWORD) })
+        .await;
+    match common::completed(&retried) {
+        CommandResult::VaultKeyRotated { key_version, .. } => assert_eq!(key_version.0, 3),
+        other => panic!("unexpected result {other:?}"),
+    }
+    assert_eq!(newest_envelope_versions(&harness, vault_id).await, vec![3]);
+}
+
 #[tokio::test]
 async fn a_failing_journal_does_not_stop_a_later_journal() {
     let path = common::temp_database_path();

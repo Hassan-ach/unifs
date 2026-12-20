@@ -352,24 +352,54 @@ pub(crate) fn rotate_abort(state: &mut CoreState) {
     crate::vault_rotation::rotation_abort(state);
 }
 
-pub(crate) async fn rotate_resume(
+pub(crate) struct RotationResume {
+    pub(crate) request_id: types::RequestId,
+    pub(crate) persisted: String,
+    pub(crate) lookups: Vec<String>,
+}
+
+pub(crate) fn rotation_resume(
     state: &mut CoreState,
     request_id: types::RequestId,
+) -> Result<Option<RotationResume>, AppError> {
+    if let Some((journal_id, persisted, lookups)) =
+        state.pending_key_journal(db::JournalKind::VaultKeyRotation)?
+    {
+        return Ok(Some(RotationResume { request_id: journal_id, persisted, lookups }));
+    }
+    let started_by_self = state.session.as_ref().is_some_and(|session| {
+        session.state.open_rotation() == Some(types::RotationScope::VaultKey)
+            && session.state.pending_ops().values().any(|pending| {
+                pending.kind == types::PendingVaultOpKind::VaultKeyRotation
+                    && pending.started_by_device == state.device_id
+            })
+    });
+    if !started_by_self {
+        return Ok(None);
+    }
+    state.persist_key_journal(request_id, db::JournalKind::VaultKeyRotation, "started", &[])?;
+    Ok(Some(RotationResume { request_id, persisted: "started".to_owned(), lookups: Vec::new() }))
+}
+
+pub(crate) fn rotation_resume_needs_unlock(state: &CoreState, resume: &RotationResume) -> bool {
+    state.session.is_none()
+        || crate::vault_rotation::rotation_step(Some(resume.persisted.as_str())) > 3
+}
+
+pub(crate) async fn rotate_resume(
+    state: &mut CoreState,
+    resume: RotationResume,
     password: &[u8],
 ) -> Result<CommandResult, AppError> {
-    let (_, persisted, lookups) = state
-        .pending_key_journal(db::JournalKind::VaultKeyRotation)?
-        .ok_or(AppError::OperationNotFound)?;
-    if state.session.is_none() || crate::vault_rotation::rotation_step(Some(persisted.as_str())) > 3
-    {
+    if rotation_resume_needs_unlock(state, &resume) {
         unlock(state, password).await?;
     }
     crate::vault_rotation::rotate_inner(
         state,
-        request_id,
+        resume.request_id,
         password,
-        Some(persisted.as_str()),
-        &lookups,
+        Some(resume.persisted.as_str()),
+        &resume.lookups,
     )
     .await
 }
