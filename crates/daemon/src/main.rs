@@ -72,8 +72,20 @@ fn recover_interrupted(app: &app::UnifsApp) -> Option<app::RecoveryReport> {
     })
 }
 
+fn create_lock_dir(data_dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(data_dir)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(data_dir)
+    }
+}
+
 fn acquire_instance_lock(data_dir: &Path) -> Result<File, Box<dyn std::error::Error>> {
-    std::fs::create_dir_all(data_dir)?;
+    create_lock_dir(data_dir)?;
     let lock_path = data_dir.join("unifsd.lock");
     let lock = std::fs::OpenOptions::new()
         .read(true)

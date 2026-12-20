@@ -16,6 +16,12 @@ fn instance_lock_refuses_a_second_holder() {
     let tmp = std::env::temp_dir().join(format!("unifs-lock-test-{}", uuid::Uuid::new_v4()));
     let first = acquire_instance_lock(&tmp).expect("first lock");
     assert!(tmp.join("unifsd.lock").exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&tmp).expect("data dir").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+    }
     let error = acquire_instance_lock(&tmp).expect_err("second lock must be refused");
     assert!(
         error.to_string().contains("another unifsd is already running"),
