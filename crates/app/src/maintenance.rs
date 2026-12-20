@@ -4,6 +4,18 @@ use tokio::sync::Mutex;
 
 use crate::state::CoreState;
 
+pub(crate) async fn prune(state: &Arc<Mutex<CoreState>>) {
+    let result = {
+        let guard = state.lock().await;
+        guard.db.prune_journal(db::JOURNAL_RETAINED_ROWS)
+    };
+    match result {
+        Ok(0) => {}
+        Ok(deleted) => tracing::debug!(deleted, "journal pruned"),
+        Err(error) => tracing::warn!(code = %error.code(), "journal prune failed"),
+    }
+}
+
 async fn backup_pass(state: &Arc<Mutex<CoreState>>) {
     let plan = {
         let mut guard = state.lock().await;
@@ -92,6 +104,7 @@ pub(crate) async fn run_backup(state: &Arc<Mutex<CoreState>>) {
 }
 
 pub(crate) async fn run(state: &Arc<Mutex<CoreState>>) {
+    prune(state).await;
     loop {
         let (backup_due, compaction_due) = {
             let mut guard = state.lock().await;

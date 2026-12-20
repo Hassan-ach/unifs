@@ -34,6 +34,7 @@ impl UnifsApp {
         };
         crate::maintenance::run(&self.state).await;
         crate::maintenance::run_deletes(&self.state).await;
+        crate::maintenance::prune(&self.state).await;
         report
     }
 
