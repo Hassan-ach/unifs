@@ -36,20 +36,17 @@ fn validate_ws_listen(addr: SocketAddr, allow_remote: bool) -> Result<(), String
 
 fn file_log_layer<S>(
     dir: &Path,
-) -> std::io::Result<(impl tracing_subscriber::Layer<S>, logging::WorkerGuard)>
+) -> std::io::Result<(impl tracing_subscriber::Layer<S>, tracing_appender::non_blocking::WorkerGuard)>
 where
     S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
 {
     create_private_dir(dir)?;
     let (writer, guard) = logging::non_blocking(dir)?;
-    let layer = tracing_subscriber::fmt::layer()
-        .event_format(logging::JsonEventFormatter)
-        .with_writer(writer)
-        .with_ansi(false);
+    let layer = tracing_subscriber::fmt::layer().json().with_writer(writer).with_ansi(false);
     Ok((layer, guard))
 }
 
-fn init_logging(data_dir: &Path) -> std::io::Result<logging::WorkerGuard> {
+fn init_logging(data_dir: &Path) -> std::io::Result<tracing_appender::non_blocking::WorkerGuard> {
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
 
