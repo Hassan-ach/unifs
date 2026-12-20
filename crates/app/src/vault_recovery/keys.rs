@@ -1,6 +1,6 @@
 use crypto::{
-    derive_recovery_lookup, open_envelope, seal_recovery_copy, RecoveryKey,
-    RecoveryReplacementEvent, RecoveryReplacementJournal,
+    derive_recovery_lookup, seal_recovery_copy, RecoveryKey, RecoveryReplacementEvent,
+    RecoveryReplacementJournal,
 };
 use protocol::{CommandResult, RecoveryKeySet, SecretString};
 use types::RequestId;
@@ -26,7 +26,7 @@ pub(crate) async fn regenerate_recovery(
     let envelopes = store.envelopes().await?;
     let selected = sync::select_envelope(&envelopes).ok_or(AppError::VaultNotFound)?;
     let bytes = store.download(&selected.object).await?;
-    let opened = match open_envelope(password, &bytes, &argon2_limits(state)) {
+    let opened = match selected.name.open(password, &bytes, &argon2_limits(state)) {
         Ok(opened) => opened,
         Err(crypto::Error::Aead) => return Err(AppError::InvalidPassword),
         Err(error) => return Err(AppError::Crypto(error)),

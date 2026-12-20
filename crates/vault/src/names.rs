@@ -58,6 +58,19 @@ impl EnvelopeObjectName {
         let revision = parse_revision(digits)?;
         Ok(Self { revision: EnvelopeRevision(revision) })
     }
+
+    pub fn open(
+        &self,
+        password: &[u8],
+        object: &[u8],
+        limits: &crypto::Argon2Limits,
+    ) -> Result<crypto::OpenedEnvelope, crypto::Error> {
+        let opened = crypto::open_envelope(password, object, limits)?;
+        if opened.revision() != self.revision {
+            return Err(crypto::Error::EnvelopeShape);
+        }
+        Ok(opened)
+    }
 }
 
 impl SnapshotObjectName {

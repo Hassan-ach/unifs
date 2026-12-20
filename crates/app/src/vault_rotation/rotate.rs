@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crypto::{
-    derive_recovery_lookup, open_envelope, seal_envelope, seal_recovery_copy, EnvelopeKeys,
-    KeyPurpose, RecoveryKey, SecretKey, VersionedKey,
+    derive_recovery_lookup, seal_envelope, seal_recovery_copy, EnvelopeKeys, KeyPurpose,
+    RecoveryKey, SecretKey, VersionedKey,
 };
 use protocol::{CommandResult, RecoveryKeySet, SecretString};
 use support::Clock;
@@ -106,7 +106,7 @@ pub(crate) async fn rotation_discover(
     let envelopes = search.store.envelopes().await?;
     let selected = sync::select_envelope(&envelopes).ok_or(AppError::VaultNotFound)?;
     let bytes = search.store.download(&selected.object).await?;
-    let opened = match open_envelope(password, &bytes, &search.limits) {
+    let opened = match selected.name.open(password, &bytes, &search.limits) {
         Ok(opened) => opened,
         Err(crypto::Error::Aead) => return Err(AppError::InvalidPassword),
         Err(error) => return Err(AppError::Crypto(error)),

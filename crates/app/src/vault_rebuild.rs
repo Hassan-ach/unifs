@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 
-use crypto::{open_envelope, ContainerHeader, EnvelopeKeys, KeyPurpose};
+use crypto::{ContainerHeader, EnvelopeKeys, KeyPurpose};
 use protocol::{CommandResult, GlobalEvent, RecoveryKeySet, SyncStateChanged, UnlockMethod};
 use types::{AccountId, AccountRecord, EnvelopeRevision, SnapshotPayload, VaultId, VaultRevision};
 
 use crate::commit::{decode_limits, now};
+use crate::envelope_guard::record_envelope_revision;
 use crate::error::AppError;
 use crate::objects::VaultStore;
 use crate::state::{CoreState, VaultSession};
@@ -69,7 +70,7 @@ pub(crate) async fn discover_envelope(
         }
         for selected in envelopes {
             let bytes = store.download(&selected.object).await?;
-            match open_envelope(password, &bytes, &limits) {
+            match selected.name.open(password, &bytes, &limits) {
                 Ok(opened) => {
                     let revision = opened.revision();
                     return Ok(DiscoveredEnvelope {
@@ -247,7 +248,7 @@ pub(crate) async fn prepare_rebuild(
     let mut sync = state.db.sync_state()?;
     sync.remote_revision = Some(last_revision);
     sync.last_poll = Some(at);
-    sync.envelope_revision = Some(envelope_revision);
+    record_envelope_revision(&mut sync, envelope_revision);
     let outcome =
         state.db.rebuild_with_sync_state(snapshot, &records, state.device_id, at, Some(&sync))?;
     for asset in &outcome.thumbnails {

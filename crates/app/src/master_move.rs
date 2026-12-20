@@ -6,6 +6,7 @@ use tokio::sync::Mutex;
 use types::{AccountId, AccountRecordPatch, AccountRole, RequestId, VaultOp};
 
 use crate::commit::{commit_ops, load_store, now};
+use crate::envelope_guard::record_envelope_revision;
 use crate::error::AppError;
 use crate::objects::VaultStore;
 use crate::state::{CoreState, KeyJournal};
@@ -217,11 +218,13 @@ async fn finish_move(
     let result = crate::accounts::finish_removal(state, start.account_id).await?;
     state.finish_key_journal(start.request_id, db::JournalKind::MasterAccountMove, "done", &[])?;
     let at = now(state)?;
-    state.db.set_sync_state(&db::SyncState {
-        remote_revision: state.session.as_ref().map(|session| session.state.revision()),
-        last_poll: Some(at),
-        envelope_revision: state.session.as_ref().map(|session| session.envelope_revision),
-    })?;
+    let mut sync = state.db.sync_state()?;
+    sync.remote_revision = state.session.as_ref().map(|session| session.state.revision());
+    sync.last_poll = Some(at);
+    if let Some(session) = &state.session {
+        record_envelope_revision(&mut sync, session.envelope_revision);
+    }
+    state.db.set_sync_state(&sync)?;
     Ok(result)
 }
 
