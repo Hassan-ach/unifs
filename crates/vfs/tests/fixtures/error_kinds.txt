@@ -9,11 +9,11 @@ vfs.tree.duplicate_sibling_name	Integrity
 vfs.node.not_found	NotFound
 vfs.node.exists	Conflict
 vfs.node.invalid	Integrity
-vfs.node.root_protected	Bug
-vfs.parent.not_folder	Bug
-vfs.move.into_self	Bug
-vfs.move.into_descendant	Bug
-vfs.name.invalid	Integrity
+vfs.node.root_protected	UserActionRequired
+vfs.parent.not_folder	UserActionRequired
+vfs.move.into_self	UserActionRequired
+vfs.move.into_descendant	UserActionRequired
+vfs.name.invalid	UserActionRequired
 vfs.name.duplicate	Conflict
 vfs.timestamp.invalid	Integrity
 vfs.timestamp.before_creation	Integrity

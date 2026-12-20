@@ -85,7 +85,6 @@ impl Error {
             | Self::Cycle
             | Self::DuplicateSiblingName
             | Self::InvalidNode
-            | Self::InvalidName
             | Self::InvalidTimestamp
             | Self::TimestampBeforeCreation => ErrorKind::Integrity,
             Self::NodeNotFound => ErrorKind::NotFound,
@@ -93,7 +92,8 @@ impl Error {
             Self::RootProtected
             | Self::ParentNotFolder
             | Self::MoveIntoSelf
-            | Self::MoveIntoDescendant => ErrorKind::Bug,
+            | Self::MoveIntoDescendant
+            | Self::InvalidName => ErrorKind::UserActionRequired,
         }
     }
 }
