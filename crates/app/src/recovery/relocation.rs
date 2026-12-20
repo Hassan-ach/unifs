@@ -3,6 +3,20 @@ use storage::OperationId;
 use crate::error::AppError;
 use crate::state::CoreState;
 
+pub(crate) fn relocation_committed(
+    state: &CoreState,
+    operation_id: OperationId,
+    journal: &storage::RelocationJournal,
+) -> Result<bool, AppError> {
+    let referenced =
+        state.db.projection()?.parts.iter().map(|part| part.cloud_object_name).collect::<Vec<_>>();
+    Ok(journal.segments.iter().enumerate().any(|(index, _)| {
+        crate::migration::object_name(operation_id, u32::try_from(index).unwrap_or(u32::MAX))
+            .map(|name| referenced.contains(&name))
+            .unwrap_or(false)
+    }))
+}
+
 pub(super) async fn recover_relocation(
     state: &mut CoreState,
     operation_id: OperationId,
@@ -11,13 +25,7 @@ pub(super) async fn recover_relocation(
     let storage::JournalRecord::Relocation(journal) = record else {
         return Ok(());
     };
-    let referenced =
-        state.db.projection()?.parts.iter().map(|part| part.cloud_object_name).collect::<Vec<_>>();
-    let committed = journal.segments.iter().enumerate().any(|(index, _)| {
-        crate::migration::object_name(operation_id, u32::try_from(index).unwrap_or(u32::MAX))
-            .map(|name| referenced.contains(&name))
-            .unwrap_or(false)
-    });
+    let committed = relocation_committed(state, operation_id, journal)?;
     if !committed
         && matches!(
             journal.state,

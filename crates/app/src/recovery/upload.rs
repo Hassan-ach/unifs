@@ -37,6 +37,13 @@ pub(crate) async fn resolve_upload_commit(
     let Some(record_name) = journal.vault_commit_record.as_deref() else {
         return Ok(UploadCommitOutcome::Absent);
     };
+    resolve_commit_record(state, record_name).await
+}
+
+pub(crate) async fn resolve_commit_record(
+    state: &mut CoreState,
+    record_name: &str,
+) -> Result<UploadCommitOutcome, AppError> {
     let store = load_store(state).await?;
     let candidates = store.change_records().await?;
     let Some(candidate) =

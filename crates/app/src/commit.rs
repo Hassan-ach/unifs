@@ -238,7 +238,7 @@ pub(crate) async fn commit_ops(
     state: &mut CoreState,
     operations: Vec<VaultOp>,
 ) -> Result<VaultRevision, AppError> {
-    commit_ops_inner(state, operations, None).await
+    commit_ops_inner(state, operations, None, None).await
 }
 
 pub(crate) async fn commit_ops_for_upload(
@@ -246,13 +246,22 @@ pub(crate) async fn commit_ops_for_upload(
     operations: Vec<VaultOp>,
     operation: storage::OperationId,
 ) -> Result<VaultRevision, AppError> {
-    commit_ops_inner(state, operations, Some(operation)).await
+    commit_ops_inner(state, operations, Some(operation), None).await
+}
+
+pub(crate) async fn commit_ops_tracked(
+    state: &mut CoreState,
+    operations: Vec<VaultOp>,
+    intended: &mut Option<vault::ChangeRecordName>,
+) -> Result<VaultRevision, AppError> {
+    commit_ops_inner(state, operations, None, Some(intended)).await
 }
 
 async fn commit_ops_inner(
     state: &mut CoreState,
     operations: Vec<VaultOp>,
     upload: Option<storage::OperationId>,
+    mut intended: Option<&mut Option<vault::ChangeRecordName>>,
 ) -> Result<VaultRevision, AppError> {
     if state.sync_paused {
         return Err(AppError::SyncPaused);
@@ -295,6 +304,9 @@ async fn commit_ops_inner(
         check_vault_object_size(state, &bytes)?;
         if let Some(operation) = upload {
             mark_vault_commit_in_flight(state, operation, &intent.name.to_string())?;
+        }
+        if let Some(observed) = intended.as_mut() {
+            **observed = Some(intent.name);
         }
         let mut uploaded = store.upload_vault_object(&intent.name.to_string(), &bytes).await?;
         let envelopes = store.envelopes().await?;
