@@ -90,7 +90,6 @@ pub fn bootstrap_daemon(data_dir: &Path) -> Result<BootstrapResult, Box<dyn std:
     {
         use provider_api::ProviderFactory;
         use std::sync::Arc;
-        use support::Clock;
 
         let root = data_dir.join(LOCAL_ROOT_NAME);
         let factory = build_dev_factory_with_reporter(
