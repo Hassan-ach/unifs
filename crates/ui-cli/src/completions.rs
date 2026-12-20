@@ -1,6 +1,7 @@
 use clap::CommandFactory;
 use clap_complete::{generate as clap_generate, Shell};
-use std::io;
+
+use crate::output;
 
 pub fn generate(shell: &str) {
     let shell = match shell {
@@ -12,5 +13,7 @@ pub fn generate(shell: &str) {
             std::process::exit(1);
         }
     };
-    clap_generate(shell, &mut crate::Cli::command(), "unifs-cli", &mut io::stdout());
+    let mut script = Vec::new();
+    clap_generate(shell, &mut crate::Cli::command(), "unifs-cli", &mut script);
+    output::write_stdout_bytes(&script);
 }
