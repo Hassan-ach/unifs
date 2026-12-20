@@ -67,6 +67,17 @@ impl RetryControl for CancelRetry {
     }
 }
 
+pub(crate) struct CleanupRetry;
+
+impl RetryControl for CleanupRetry {
+    fn before_retry(&self, delay_ms: u64) -> RetryFuture<'_> {
+        Box::pin(async move {
+            crate::sleep::sleep_ms(delay_ms).await;
+            Ok(())
+        })
+    }
+}
+
 fn capacity(quota: provider_api::QuotaState) -> AccountCapacity {
     match quota {
         provider_api::QuotaState::Finite { total_bytes, used_bytes } => {

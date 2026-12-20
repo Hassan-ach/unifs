@@ -76,6 +76,7 @@ fn upload_stream_result(
             commit: &RecordingCommit::new(),
             progress: &progress,
             retry: &retry,
+            cleanup_retry: &retry,
         },
         &providers,
     ))
@@ -195,6 +196,7 @@ fn run_buffered(
             commit: &RecordingCommit::new(),
             progress: &progress,
             retry: &retry,
+            cleanup_retry: &retry,
         },
         &providers,
     ))
@@ -246,6 +248,7 @@ fn run_streamed(
             commit: &RecordingCommit::new(),
             progress: &progress,
             retry: &retry,
+            cleanup_retry: &retry,
         },
         &providers,
     ))
@@ -519,6 +522,7 @@ fn try_streamed(
             commit: &commit,
             progress: &progress,
             retry: &retry,
+            cleanup_retry: &retry,
         },
         &providers,
     ));
@@ -675,4 +679,264 @@ fn a_mid_download_cancel_stops_before_the_next_chunk() {
         }
         other => panic!("unexpected record: {other:?}"),
     }
+}
+
+struct FailingSource {
+    bytes: Vec<u8>,
+    position: usize,
+    fail_at: usize,
+    cancel: Option<CancelFlag>,
+}
+
+impl FailingSource {
+    fn new(bytes: &[u8], fail_at: usize) -> Self {
+        Self { bytes: bytes.to_vec(), position: 0, fail_at, cancel: None }
+    }
+
+    fn cancelling(bytes: &[u8], fail_at: usize, cancel: CancelFlag) -> Self {
+        Self { cancel: Some(cancel), ..Self::new(bytes, fail_at) }
+    }
+}
+
+impl PlaintextSource for FailingSource {
+    fn read(&mut self, out: &mut [u8]) -> Result<usize, Error> {
+        if self.position >= self.fail_at {
+            if let Some(cancel) = &self.cancel {
+                cancel.set();
+            }
+            return Err(Error::SourceFailed);
+        }
+        let remaining = self.bytes.len().saturating_sub(self.position);
+        let length = remaining.min(out.len());
+        let end = self.position + length;
+        out.get_mut(..length)
+            .ok_or(Error::InvalidLayout)?
+            .copy_from_slice(self.bytes.get(self.position..end).ok_or(Error::InvalidLayout)?);
+        self.position = end;
+        Ok(length)
+    }
+}
+
+fn providers_for<'a>(accounts: &'a [common::Authorized], ids: &[&str]) -> storage::Providers<'a> {
+    storage::Providers::new(
+        accounts
+            .iter()
+            .zip(ids)
+            .map(|(account, id)| {
+                (account_id(id), account.provider.as_ref() as &dyn StorageProvider)
+            })
+            .collect(),
+    )
+}
+
+fn last_upload_record(journal: &MemoryJournal) -> storage::UploadJournal {
+    match journal.records().pop() {
+        Some(storage::JournalRecord::Upload(saved)) => saved,
+        other => panic!("unexpected record: {other:?}"),
+    }
+}
+
+fn assert_missing(provider: &dyn StorageProvider, object: &types::ProviderObjectId) {
+    let error = block_on(provider.stat(object)).expect_err("object is gone");
+    assert_eq!(error.code(), "provider.stat.not_found");
+}
+
+struct RollbackRun {
+    result: Result<UploadOutcome, Error>,
+    journal: MemoryJournal,
+    reservations: MemoryReservations,
+    cleanup: RecordingRetry,
+}
+
+fn run_rollback(
+    providers: &storage::Providers<'_>,
+    spaces: Vec<AccountSpace>,
+    source: &mut dyn PlaintextSource,
+    plaintext_size: u64,
+    cancel: &CancelFlag,
+    commit: RecordingCommit,
+) -> RollbackRun {
+    let journal = MemoryJournal::new();
+    let reservations = MemoryReservations::new();
+    let progress = RecordingProgress::new();
+    let clock = TestClock::new(1_700_000_000_000);
+    let mut rng = TestRng::new(11);
+    let retry = RecordingRetry::new();
+    let cleanup = RecordingRetry::new();
+    let hasher = Blake3HasherFactory;
+    let crypto = ContainerTransform;
+    let mime = octet_stream_mime().expect("mime");
+    let file = file_id("10000000-0000-0000-0000-000000000009");
+    let result = block_on(upload_stream(
+        StreamingUploadRequest {
+            operation_id: OperationId::from_bytes([21u8; 16]),
+            file_id: file,
+            profile: profile(file, EncryptionMode::Plain, plaintext_size),
+            key: None,
+            mime: &mime,
+            accounts: spaces,
+            piece_size: 8,
+            retry_policy: policy(),
+            cancel,
+        },
+        source,
+        UploadPorts {
+            journal: &journal,
+            reservations: &reservations,
+            clock: &clock,
+            rng: &mut rng,
+            hasher: &hasher,
+            crypto: &crypto,
+            commit: &commit,
+            progress: &progress,
+            retry: &retry,
+            cleanup_retry: &cleanup,
+        },
+        providers,
+    ));
+    RollbackRun { result, journal, reservations, cleanup }
+}
+
+#[test]
+fn rollback_deletes_every_completed_part() {
+    let factory = factory(1, QuotaState::Finite { total_bytes: 10_000_000, used_bytes: 0 });
+    let accounts =
+        vec![common::authorize(&factory), common::authorize(&factory), common::authorize(&factory)];
+    let ids = [
+        "00000000-0000-0000-0000-000000000001",
+        "00000000-0000-0000-0000-000000000002",
+        "00000000-0000-0000-0000-000000000003",
+    ];
+    let providers = providers_for(&accounts, &ids);
+    let spaces = ids.iter().map(|id| known(id, 20)).collect();
+    let plaintext: Vec<u8> = (0..50u8).collect();
+    let mut source = FailingSource::new(&plaintext, 40);
+    let run = run_rollback(
+        &providers,
+        spaces,
+        &mut source,
+        50,
+        &CancelFlag::new(),
+        RecordingCommit::new(),
+    );
+    assert!(matches!(run.result, Err(Error::SourceFailed)));
+    let saved = last_upload_record(&run.journal);
+    assert_eq!(saved.state, storage::UploadState::RolledBack);
+    let completed: Vec<_> =
+        saved.parts.iter().filter(|part| part.provider_object_id.is_some()).collect();
+    assert_eq!(completed.len(), 2);
+    for part in completed {
+        let provider = providers.get(&part.plan.account_id).expect("provider");
+        assert_missing(provider, part.provider_object_id.as_ref().expect("object"));
+    }
+    assert!(run.reservations.rows().is_empty());
+}
+
+#[test]
+fn a_transient_delete_failure_is_retried_by_the_cleanup_retry_control() {
+    let factory = factory(1, QuotaState::Finite { total_bytes: 10_000_000, used_bytes: 0 });
+    let account = common::authorize(&factory);
+    let id = "00000000-0000-0000-0000-000000000001";
+    factory
+        .arm_failure(&account.credentials, "delete_object", "provider.transient", None)
+        .expect("arm delete");
+    let accounts = [account];
+    let providers = providers_for(&accounts, &[id]);
+    let mut source = ChunkedSource::new(b"abcdef", 8);
+    let run = run_rollback(
+        &providers,
+        vec![known(id, 100)],
+        &mut source,
+        6,
+        &CancelFlag::new(),
+        RecordingCommit::failing(),
+    );
+    assert!(matches!(run.result, Err(Error::CommitFailed)));
+    assert!(!run.cleanup.delays().is_empty());
+    let saved = last_upload_record(&run.journal);
+    assert_eq!(saved.state, storage::UploadState::RolledBack);
+    let object = saved.parts[0].provider_object_id.clone().expect("object");
+    assert_missing(accounts[0].provider.as_ref(), &object);
+}
+
+#[test]
+fn a_not_found_delete_counts_as_success_and_rolls_back_the_journal() {
+    let factory = factory(1, QuotaState::Finite { total_bytes: 10_000_000, used_bytes: 0 });
+    let account = common::authorize(&factory);
+    let id = "00000000-0000-0000-0000-000000000001";
+    factory
+        .arm_failure(&account.credentials, "delete_object", "provider.delete.not_found", None)
+        .expect("arm delete");
+    let accounts = [account];
+    let providers = providers_for(&accounts, &[id]);
+    let mut source = ChunkedSource::new(b"abcdef", 8);
+    let run = run_rollback(
+        &providers,
+        vec![known(id, 100)],
+        &mut source,
+        6,
+        &CancelFlag::new(),
+        RecordingCommit::failing(),
+    );
+    assert!(matches!(run.result, Err(Error::CommitFailed)));
+    assert!(run.cleanup.delays().is_empty());
+    let saved = last_upload_record(&run.journal);
+    assert_eq!(saved.state, storage::UploadState::RolledBack);
+    assert!(run.reservations.rows().is_empty());
+}
+
+#[test]
+fn a_persistent_delete_failure_keeps_the_journal_and_reservations() {
+    let factory = factory(1, QuotaState::Finite { total_bytes: 10_000_000, used_bytes: 0 });
+    let account = common::authorize(&factory);
+    let id = "00000000-0000-0000-0000-000000000001";
+    factory
+        .arm_failure(&account.credentials, "delete_object", "provider.auth.expired", None)
+        .expect("arm delete");
+    let accounts = [account];
+    let providers = providers_for(&accounts, &[id]);
+    let mut source = ChunkedSource::new(b"abcdef", 8);
+    let run = run_rollback(
+        &providers,
+        vec![known(id, 100)],
+        &mut source,
+        6,
+        &CancelFlag::new(),
+        RecordingCommit::failing(),
+    );
+    assert!(matches!(run.result, Err(Error::CommitFailed)));
+    let saved = last_upload_record(&run.journal);
+    assert_ne!(saved.state, storage::UploadState::RolledBack);
+    assert!(!run.reservations.rows().is_empty());
+    let object = saved.parts[0].provider_object_id.clone().expect("object");
+    assert!(block_on(accounts[0].provider.stat(&object)).is_ok());
+}
+
+#[test]
+fn a_cancelled_operation_does_not_stop_cleanup_retries() {
+    let factory = factory(1, QuotaState::Finite { total_bytes: 10_000_000, used_bytes: 0 });
+    let account = common::authorize(&factory);
+    let id = "00000000-0000-0000-0000-000000000001";
+    factory
+        .arm_failure(&account.credentials, "delete_object", "provider.transient", None)
+        .expect("arm delete");
+    let accounts = [account];
+    let providers = providers_for(&accounts, &[id]);
+    let cancel = CancelFlag::new();
+    let mut source = FailingSource::cancelling(b"abcdef", 6, cancel.clone());
+    let run = run_rollback(
+        &providers,
+        vec![known(id, 100)],
+        &mut source,
+        6,
+        &cancel,
+        RecordingCommit::new(),
+    );
+    assert!(cancel.is_cancelled());
+    assert!(matches!(run.result, Err(Error::SourceFailed)));
+    assert!(!run.cleanup.delays().is_empty());
+    let saved = last_upload_record(&run.journal);
+    assert_eq!(saved.state, storage::UploadState::RolledBack);
+    let object = saved.parts[0].provider_object_id.clone().expect("object");
+    assert_missing(accounts[0].provider.as_ref(), &object);
 }

@@ -107,6 +107,7 @@ fn run_upload(
             commit: &commit,
             progress: &progress,
             retry: &retry,
+            cleanup_retry: &retry,
         },
         providers,
     ))?;

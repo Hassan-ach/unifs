@@ -36,7 +36,7 @@ pub async fn upload(
 pub async fn upload_stream(
     request: StreamingUploadRequest<'_>,
     source: &mut dyn PlaintextSource,
-    ports: UploadPorts<'_>,
+    mut ports: UploadPorts<'_>,
     providers: &Providers<'_>,
 ) -> Result<UploadOutcome, Error> {
     crate::error::check_cancel(request.cancel)?;
@@ -212,7 +212,15 @@ pub async fn upload_stream(
                     | UploadState::Uploading
                     | UploadState::PartsVerified
             ) {
-                rollback_upload(&mut journal, &ports, providers).await?;
+                if let Err(rollback_error) =
+                    rollback_upload(&mut journal, &mut ports, providers, &request.retry_policy)
+                        .await
+                {
+                    tracing::warn!(
+                        code = rollback_error.code(),
+                        "upload rollback cleanup failed; the journal remains recoverable"
+                    );
+                }
             }
             Err(error)
         }

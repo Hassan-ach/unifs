@@ -169,21 +169,59 @@ pub(super) async fn stream_pieces(
     Ok(offset)
 }
 
-pub(super) async fn rollback_upload(
-    journal: &mut UploadJournal,
-    ports: &UploadPorts<'_>,
-    providers: &Providers<'_>,
+async fn delete_part_object(
+    provider: &dyn StorageProvider,
+    object_id: &ProviderObjectId,
+    policy: &RetryPolicy,
+    rng: &mut dyn Rng,
+    retry: &dyn RetryControl,
 ) -> Result<(), Error> {
-    for part in &journal.parts {
-        if let Some(object_id) = &part.provider_object_id {
-            if let Ok(provider) = providers.get(&part.plan.account_id) {
-                let _ = provider.delete_object(object_id).await;
+    let mut attempt = 0u32;
+    loop {
+        match provider.delete_object(object_id).await {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                if error.code() == "provider.delete.not_found" {
+                    return Ok(());
+                }
+                let wrapped = Error::Provider(error);
+                if plan_retry(&wrapped, attempt, policy, rng, retry).await? {
+                    attempt = attempt.saturating_add(1);
+                    continue;
+                }
+                return Err(wrapped);
             }
         }
     }
-    let _ = release_plan(ports.reservations, &journal.operation_id);
+}
+
+pub(super) async fn rollback_upload(
+    journal: &mut UploadJournal,
+    ports: &mut UploadPorts<'_>,
+    providers: &Providers<'_>,
+    policy: &RetryPolicy,
+) -> Result<(), Error> {
+    let mut first_failure: Option<Error> = None;
+    for part in &journal.parts {
+        let Some(object_id) = &part.provider_object_id else {
+            continue;
+        };
+        let deleted = match providers.get(&part.plan.account_id) {
+            Ok(provider) => {
+                delete_part_object(provider, object_id, policy, ports.rng, ports.cleanup_retry)
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = deleted {
+            first_failure.get_or_insert(error);
+        }
+    }
+    if let Some(error) = first_failure {
+        return Err(error);
+    }
+    release_plan(ports.reservations, &journal.operation_id)?;
     let at = now(ports.clock)?;
-    let _ = journal.apply(UploadEvent::Rollback, at);
-    let _ = save(ports.journal, journal);
-    Ok(())
+    journal.apply(UploadEvent::Rollback, at)?;
+    save(ports.journal, journal)
 }
