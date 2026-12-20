@@ -47,6 +47,8 @@ pub enum AppError {
     VaultLocked,
     #[error("app.vault.invalid_password")]
     InvalidPassword,
+    #[error("app.vault.password_required")]
+    PasswordRequired,
     #[error("app.vault.corrupt")]
     VaultCorrupt,
     #[error("app.vault.too_large")]
@@ -135,6 +137,7 @@ impl AppError {
             Self::VaultNotFound => "app.vault.not_found",
             Self::VaultLocked => "app.vault.locked",
             Self::InvalidPassword => "app.vault.invalid_password",
+            Self::PasswordRequired => "app.vault.password_required",
             Self::VaultCorrupt => "app.vault.corrupt",
             Self::VaultTooLarge => "app.vault.too_large",
             Self::EnvelopeConflict => "app.envelope.conflict",
@@ -188,6 +191,7 @@ impl AppError {
             | Self::InvalidBus
             | Self::VaultLocked
             | Self::InvalidPassword
+            | Self::PasswordRequired
             | Self::RecoveryInvalidKey
             | Self::RecoveryCopyStale
             | Self::NoAccount

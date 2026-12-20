@@ -46,6 +46,7 @@ pub(crate) async fn execute(
             accounts::remove_account(state, request_id, *account_id, cancel.clone()).await
         }
         Command::CreateVault { password, encryption_default } => {
+            require_new_password(password)?;
             let mut guard = state.lock().await;
             vault_flow::create(&mut guard, password.expose_secret().as_bytes(), *encryption_default)
                 .await
@@ -69,6 +70,7 @@ pub(crate) async fn execute(
             vault_flow::unlock_finish(&mut guard, start, download).await
         }
         Command::UnlockWithRecoveryKey { recovery_key, new_password } => {
+            require_new_password(new_password)?;
             let search = {
                 let mut guard = state.lock().await;
                 vault_flow::unlock_with_recovery_prepare(&mut guard, recovery_key.expose_secret())
@@ -92,6 +94,7 @@ pub(crate) async fn execute(
             vault_flow::unlock_with_recovery_finish(&mut guard, start, download).await
         }
         Command::ChangePassword { current_password, new_password } => {
+            require_new_password(new_password)?;
             let start = {
                 let mut guard = state.lock().await;
                 vault_flow::change_password_start(
@@ -198,4 +201,11 @@ pub(crate) async fn execute(
             Ok(CommandResult::OperationLabeled { request_id: *request_id })
         }
     }
+}
+
+fn require_new_password(password: &protocol::SecretString) -> Result<(), AppError> {
+    if password.is_empty() {
+        return Err(AppError::PasswordRequired);
+    }
+    Ok(())
 }

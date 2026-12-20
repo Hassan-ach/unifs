@@ -117,6 +117,20 @@ async fn a_second_vault_creation_is_rejected() {
     assert_eq!(error.kind, types::ErrorKind::Conflict);
 }
 #[tokio::test]
+async fn creating_a_vault_with_an_empty_password_is_rejected() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    let events = harness
+        .submit_and_wait(Command::CreateVault {
+            password: SecretString::new(""),
+            encryption_default: EncryptionMode::Plain,
+        })
+        .await;
+    let error = common::failed(&events);
+    assert_eq!(error.code.as_str(), "app.vault.password_required");
+    assert_eq!(error.kind, types::ErrorKind::UserActionRequired);
+}
+#[tokio::test]
 async fn unlock_accepts_the_password_and_rejects_a_wrong_one() {
     let harness = common::build_harness();
     harness.submit_and_wait(connect_command()).await;
@@ -317,6 +331,21 @@ async fn password_change_replaces_the_envelope_wrap_only() {
     assert!(matches!(common::completed(&new), CommandResult::VaultUnlocked { .. }));
 }
 #[tokio::test]
+async fn changing_to_an_empty_password_is_rejected() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let events = harness
+        .submit_and_wait(Command::ChangePassword {
+            current_password: SecretString::new(common::PASSWORD),
+            new_password: SecretString::new(""),
+        })
+        .await;
+    let error = common::failed(&events);
+    assert_eq!(error.code.as_str(), "app.vault.password_required");
+    assert_eq!(error.kind, types::ErrorKind::UserActionRequired);
+}
+#[tokio::test]
 async fn recovery_keys_are_returned_once_and_open_the_vault() {
     let harness = common::build_harness();
     harness.submit_and_wait(connect_command()).await;
@@ -356,6 +385,29 @@ async fn recovery_keys_are_returned_once_and_open_the_vault() {
         }
         other => panic!("unexpected reply {other:?}"),
     }
+}
+#[tokio::test]
+async fn recovery_unlock_with_an_empty_new_password_is_rejected() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let key = match common::completed(&created) {
+        CommandResult::VaultCreated { recovery_keys, .. } => {
+            recovery_keys.as_ref().expect("the initial recovery set").keys()[0]
+                .expose_secret()
+                .to_owned()
+        }
+        other => panic!("unexpected result {other:?}"),
+    };
+    let events = harness
+        .submit_and_wait(Command::UnlockWithRecoveryKey {
+            recovery_key: SecretString::new(key),
+            new_password: SecretString::new(""),
+        })
+        .await;
+    let error = common::failed(&events);
+    assert_eq!(error.code.as_str(), "app.vault.password_required");
+    assert_eq!(error.kind, types::ErrorKind::UserActionRequired);
 }
 #[tokio::test]
 async fn vault_key_rotation_advances_the_key_and_envelope_versions() {
