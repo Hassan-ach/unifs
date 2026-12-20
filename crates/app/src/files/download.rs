@@ -63,9 +63,9 @@ fn prepare_download(
     }
     let parts = state.db.parts(file_id)?;
     let keys = state.load_keys()?;
-    let root = keys.file_keys().first().ok_or(AppError::Crypto(crypto::Error::KeyVersion))?;
+    let root = keys.key_for_version(crypto::KeyPurpose::File, row.record.key_version)?;
     let derived = if row.record.encryption_mode == EncryptionMode::Encrypted {
-        Some(crypto::derive_file_key(root.key(), &file_id, row.record.key_version)?)
+        Some(crypto::derive_file_key(root, &file_id, row.record.key_version)?)
     } else {
         None
     };

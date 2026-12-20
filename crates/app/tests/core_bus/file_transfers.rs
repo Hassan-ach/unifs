@@ -510,6 +510,58 @@ async fn polling_applies_a_remote_change_record_and_broadcasts_sync_state() {
 }
 
 #[tokio::test]
+async fn a_download_with_a_missing_file_key_version_fails_clearly() {
+    let harness = common::build_harness();
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.files.put("/in/secret.bin", b"secret payload");
+    let events = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/secret.bin")],
+            encryption: Some(EncryptionMode::Encrypted),
+        })
+        .await;
+    let uploaded = match common::completed(&events) {
+        CommandResult::UploadCompleted { files } => files.clone(),
+        other => panic!("unexpected result {other:?}"),
+    };
+    let slot = CredentialSlot::vault_keys(vault_id);
+    let blob = harness.credstore.load(&slot).expect("keys load").expect("keys present");
+    let keys = decode_keys_blob(blob.as_bytes()).expect("keys decode");
+    let vault_keys = keys
+        .vault_keys()
+        .iter()
+        .map(|entry| crypto::VersionedKey::new(entry.version(), entry.key().duplicate()))
+        .collect();
+    let file_keys = keys
+        .file_keys()
+        .iter()
+        .map(|entry| {
+            crypto::VersionedKey::new(KeyVersion(entry.version().0 + 1), entry.key().duplicate())
+        })
+        .collect();
+    let replaced = crypto::EnvelopeKeys::new(vault_keys, file_keys).expect("replaced keys");
+    let encoded = crypto::encode_keys_blob(&replaced).expect("keys encode");
+    harness
+        .credstore
+        .store(&slot, &credstore::SecretBytes::new(encoded.expose().to_vec()))
+        .expect("keys store");
+    let events = harness
+        .submit_and_wait(Command::DownloadFile {
+            file_id: uploaded[0].node_id,
+            destination: PathBuf::from("/out/secret.bin"),
+        })
+        .await;
+    let error = common::failed(&events);
+    assert_eq!(error.code.as_str(), "crypto.integrity.key_version");
+}
+
+#[tokio::test]
 async fn an_upload_with_a_missing_path_uploads_nothing() {
     let harness = ready_harness().await;
     harness.files.put("/in/present.txt", b"present");

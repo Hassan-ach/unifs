@@ -15,7 +15,7 @@ mod retry;
 mod window;
 
 use retry::{next_chunk_with_retry, open_with_retry, stat_with_retry};
-use window::download_window;
+use window::{download_window, fetch_header_prefix};
 
 pub struct DownloadRequest<'a> {
     pub operation_id: OperationId,
@@ -176,15 +176,13 @@ pub async fn download_to(
         .ok_or(Error::InvalidLayout)?;
     validate_part_records(request.parts, stored_size)?;
     validate_chunk_size(request.chunk_size)?;
-    let window = match request.range {
+    let range = match request.range {
         Some(range) => {
             let end = range.start.checked_add(range.max_len).ok_or(Error::InvalidLayout)?;
             if range.max_len == 0 || end > request.profile.plaintext_size {
                 return Err(Error::InvalidLayout);
             }
-            let (stored_start, stored_length) =
-                ports.crypto.stored_range(&request.profile, range.start, range.max_len)?;
-            Some((range.start, range.max_len, stored_start, stored_length))
+            Some((range.start, range.max_len))
         }
         None => None,
     };
@@ -210,7 +208,10 @@ pub async fn download_to(
 
     journal.apply(DownloadEvent::PartsChecked, now(ports.clock)?)?;
     save(ports.journal, &journal)?;
-    if let Some(window) = window {
+    if let Some((start, length)) = range {
+        let header_prefix = fetch_header_prefix(&request, &mut ports, providers).await?;
+        let (stored_start, stored_length) =
+            ports.crypto.stored_range(&request.profile, &header_prefix, start, length)?;
         return download_window(
             &request,
             &mut ports,
@@ -218,7 +219,8 @@ pub async fn download_to(
             sink,
             &mut journal,
             stored_size,
-            window,
+            (start, length, stored_start, stored_length),
+            &header_prefix,
         )
         .await;
     }
