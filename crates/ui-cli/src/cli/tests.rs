@@ -1,6 +1,6 @@
 use super::*;
 use clap::Parser;
-use protocol::{JournalKind, JournalState};
+use protocol::{JournalKind, JournalState, LogLevel};
 
 #[test]
 fn default_socket_path() {
@@ -277,4 +277,32 @@ fn journal_subcommand_parses_defaults_and_filters() {
 
     assert!(Cli::try_parse_from(["unifs-cli", "journal", "--kind", "bogus"]).is_err());
     assert!(Cli::try_parse_from(["unifs-cli", "journal", "--state", "bogus"]).is_err());
+}
+
+#[test]
+fn logs_subcommand_parses_defaults_and_filters() {
+    let default = Cli::try_parse_from(["unifs-cli", "logs"]).expect("logs defaults");
+    assert!(matches!(default.command, Some(Commands::Logs { limit: 50, level: None, grep: None })));
+
+    let filtered = Cli::try_parse_from([
+        "unifs-cli",
+        "logs",
+        "--limit",
+        "20",
+        "--level",
+        "warn",
+        "--grep",
+        "recovery",
+    ])
+    .expect("logs filters");
+    assert!(matches!(
+        filtered.command,
+        Some(Commands::Logs {
+            limit: 20,
+            level: Some(LogLevel::Warn),
+            grep: Some(grep)
+        }) if grep == "recovery"
+    ));
+
+    assert!(Cli::try_parse_from(["unifs-cli", "logs", "--level", "bogus"]).is_err());
 }

@@ -1,5 +1,5 @@
 use clap::Parser;
-use protocol::{JournalKind, JournalState};
+use protocol::{JournalKind, JournalState, LogLevel};
 
 pub(crate) fn default_socket() -> std::path::PathBuf {
     ipc::default_socket_path()
@@ -89,6 +89,19 @@ pub(crate) enum Commands {
             help = "Filter by journal state: pending, applied, failed"
         )]
         state: Option<JournalState>,
+    },
+    #[command(about = "Inspect daemon logs")]
+    Logs {
+        #[arg(long, default_value_t = 50, help = "Maximum number of log lines to list")]
+        limit: u32,
+        #[arg(
+            long,
+            value_parser = parse_log_level,
+            help = "Minimum level to show: trace, debug, info, warn, error"
+        )]
+        level: Option<LogLevel>,
+        #[arg(long, help = "Only show lines containing this text")]
+        grep: Option<String>,
     },
     #[command(about = "Generate shell completion scripts")]
     Completions {
@@ -271,6 +284,10 @@ fn parse_journal_state(value: &str) -> Result<JournalState, String> {
         "failed" => Ok(JournalState::Failed),
         other => Err(format!("unknown journal state '{other}'")),
     }
+}
+
+fn parse_log_level(value: &str) -> Result<LogLevel, String> {
+    LogLevel::parse(value).ok_or_else(|| format!("unknown log level '{value}'"))
 }
 
 #[cfg(test)]
