@@ -47,13 +47,13 @@ Most entries are `E2`. `E3` entries are not confirmed by running code yet. No be
 
 ## Summary
 
-Counts are unique remaining findings in the seven category files (a finding cross-referenced from two files is counted once). Known issues and accepted-by-design entries are listed separately and not counted.
+Counts are unique remaining findings in the seven category files (a finding cross-referenced from two files is counted once, at its higher severity). Known issues and accepted-by-design entries are listed separately and not counted. Counts are as of 2026-12-20, after the verification pass.
 
 | Severity | Open | Partial |
 |---|---|---|
 | CRITICAL | 0 | 0 |
-| HIGH | 10 | 0 |
-| MEDIUM | 36 | 0 |
-| LOW | 42 | 0 |
+| HIGH | 7 | 1 |
+| MEDIUM | 23 | 4 |
+| LOW | 33 | 5 |
 
-No CRITICAL finding remains and no partial is left: `IPC-01` (lock scope) was completed and removed. Recommended order: the memory/perf cluster (`PERF-01`, `PERF-02`, `PERF-03`, `MEM-02`), then the documentation pass (`DOC-*`). `SEC-02` is deprioritized by the owner until the browser client ships. The entries added after the 2026-12-17 end-to-end daemon run were fixed by the local-provider stack, as were `DATA-23`, `DATA-24`, `DATA-25`, `IPC-16` and `CQ-15`; the outcomes are in `PRIORITY.md`.
+No CRITICAL finding remains. Ten entries are partial; each names its remaining part. Recommended order: the memory/perf cluster (`PERF-01`, `PERF-02`, `PERF-03`, `MEM-02`), then the documentation pass (`DOC-*`). `SEC-02` is deprioritized by the owner until the browser client ships.

@@ -13,16 +13,6 @@ Prefix `IPC`. Lock scope, async runtime, protocol, transport and database concur
 
 ---
 
-### IPC-06 · MEDIUM · open · E2
-**IPC server buffers a command's entire event stream until the terminal event**
-
-- **Where:** `crates/ipc/src/connection/client.rs:270-301` (`collect_request_events`), called from `dispatch` at `:225-228`, sent by `run` at `:111-123`; unbounded per-request channel at `crates/protocol/src/bus.rs:193`
-- **Evidence:** the loop pushes every `CoreToUi::RequestEvent` into `outbound: Vec` and returns only at the terminal event; `run` writes the responses afterwards. Progress is coalesced to 10/s, so an hour-long transfer retains ~36k entries and delivers no incremental output (the UI only sees live progress via the separate `GlobalEvent` path). This contradicts the streaming model described in `docs/src/concepts/ui-bus.md`.
-- **Fix:** forward each event to the WebSocket as it arrives, keeping only the terminal bookkeeping; bound the channel with an explicit overflow policy.
-- **Confirmed by:** three independent reviewers (core quality, memory, undocumented-bug hunt).
-
----
-
 ### IPC-07 · MEDIUM · open · E2
 **Daemon keeps running with no IPC endpoint when a server task dies**
 
@@ -54,30 +44,12 @@ Prefix `IPC`. Lock scope, async runtime, protocol, transport and database concur
 
 ---
 
-### IPC-11 · MEDIUM · open · E2
-**Wire protocol version is written but never validated**
-
-- **Where:** `crates/protocol/src/wire.rs:9-21`, `crates/ipc/src/framing.rs`
-- **Evidence:** `WireEnvelope.version` is a plain `u32`; neither client nor server compares it with `WIRE_VERSION`. A mismatched peer is accepted and then fails with confusing serde errors or silently misinterprets enum variants.
-- **Fix:** validate `version == WIRE_VERSION` on receipt and reply with an explicit version error.
-
----
-
 ### IPC-12 · LOW · open · E2
 **Client pending maps are cleared only by replies, so UI timeouts leak senders**
 
 - **Where:** `crates/ipc/src/client.rs:34-43,184,202`
 - **Evidence:** query/command senders are inserted on submit and removed only on reply, terminal event or connection close. The UI abandons handles on timeout (`crates/ui-nsh/src/services/protocol_ui/ipc.rs:9,19-21,26-38`) but the bridge-side entry stays; repeated timeouts accumulate senders and their channels.
 - **Fix:** remove the entry on timeout/cancel via a cancellation handle keyed by correlation id.
-
----
-
-### IPC-13 · LOW · open · E2
-**Detached event-poller task per connection**
-
-- **Where:** `crates/ipc/src/connection/client.rs:41-59,308-317`
-- **Evidence:** `serve_connection` discards the poller `JoinHandle`. After a client disconnects the poller stays blocked in `event_receiver.next()` until the next global event arrives (then `try_send` fails and it exits). With no events it lives forever, holding command/query senders so `dispatch` never observes channel closure.
-- **Fix:** keep the handle and abort it when the connection future completes, or select on a shutdown token.
 
 ---
 

@@ -76,16 +76,6 @@ Prefix `CQ`. Contracts, lint gaps, dead code and maintainability.
 
 ---
 
-### KNOWN-01 · MEDIUM · known · E2
-**Implementation functions remain far above a reviewable size**
-
-- **Where:** `crates/app/src/vault_rotation/rotate.rs:34` (`rotate_inner` ~275 lines), `crates/app/src/vault_recovery/unlock.rs:16` (`prepare_recovery_unlock` 86), `crates/app/src/vault_recovery/password.rs:11` (`change_password` 80), `crates/app/src/vault_rebuild.rs:136` (`prepare_rebuild` 79)
-- **Evidence:** the file-size and command-facade cleanup did not split these phase implementations.
-- **Verify:** `cargo clippy` does not flag them; the check is review-time line counts.
-- **Fix:** extract phases into named steps with tests per step; no behavior change needed.
-
----
-
 ### KNOWN-02 · LOW · known · E2
 **Mock state writes on any mutable borrow and blocks other threads during I/O**
 
