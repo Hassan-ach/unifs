@@ -391,7 +391,13 @@ async fn search_stats_and_operations_reflect_committed_work() {
     match harness.query(Query::GetStorageStats).await {
         QueryReply::Ok(QueryResult::StorageStats(stats)) => {
             assert!(stats.total_capacity_bytes > 0);
+            assert!(stats.used_capacity_bytes > 0);
+            assert_eq!(
+                stats.available_bytes,
+                stats.total_capacity_bytes - stats.used_capacity_bytes
+            );
             assert_eq!(stats.accounts.len(), 1);
+            assert!(stats.accounts[0].used_capacity_bytes > 0);
             assert_eq!(stats.accounts[0].reserved_bytes, 0);
         }
         other => panic!("unexpected reply {other:?}"),
