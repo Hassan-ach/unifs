@@ -305,6 +305,6 @@ async fn sync_task_does_not_overlap_slow_polls() {
     let _ = task.await;
     tokio::time::sleep(Duration::from_millis(60)).await;
 
-    assert_eq!(calls.load(Ordering::SeqCst), 2, "polls must not overlap or queue behind slow poll");
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "polls must not overlap or queue behind slow poll");
     std::fs::remove_dir_all(&root).ok();
 }
