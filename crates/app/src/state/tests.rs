@@ -1,8 +1,11 @@
+use std::collections::HashMap;
 use std::sync::atomic::AtomicU8;
 
 use credstore::{CredStoreOperation, MemoryCredStore};
 use support::{build_config, Clock};
 use testkit::{build_fixed_rng, build_manual_clock};
+use types::{AccountRole, AccountStatus, ProviderId};
+use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::ops::OperationRegistry;
@@ -48,6 +51,49 @@ fn bare_state() -> CoreState {
         Arc::new(AtomicU8::new(0)),
     )
     .expect("state")
+}
+
+fn non_master_account(account_id: AccountId) -> AccountRuntime {
+    AccountRuntime {
+        record: AccountRecord {
+            account_id,
+            provider: ProviderId::Gdrive,
+            display_identifier: format!("{account_id}@example.test"),
+            status: AccountStatus::Active,
+            role: AccountRole::Secondary,
+            total_capacity_bytes: None,
+            used_capacity_bytes: None,
+            provider_references: HashMap::new(),
+        },
+        provider: None,
+        locations: LocationIds::default(),
+    }
+}
+
+#[test]
+fn a_vault_without_a_master_does_not_fall_back_to_an_arbitrary_account() {
+    let mut state = bare_state();
+    state.vault_id =
+        Some(VaultId::parse_str("44444444-4444-4444-8444-444444444444").expect("vault"));
+    let first = AccountId::from_uuid(Uuid::from_u128(11));
+    let second = AccountId::from_uuid(Uuid::from_u128(12));
+    state.accounts.insert(first, non_master_account(first));
+    state.accounts.insert(second, non_master_account(second));
+
+    let error = state.master_account_id().expect_err("no master account");
+
+    assert!(matches!(error, AppError::MasterMissing));
+}
+
+#[test]
+fn a_pre_vault_state_keeps_the_bootstrap_fallback() {
+    let mut state = bare_state();
+    let account = AccountId::from_uuid(Uuid::from_u128(21));
+    state.accounts.insert(account, non_master_account(account));
+
+    let master = state.master_account_id().expect("bootstrap fallback");
+
+    assert_eq!(master, account);
 }
 
 #[tokio::test]

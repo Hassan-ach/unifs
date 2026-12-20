@@ -144,6 +144,9 @@ impl CoreState {
                 return Ok(account.account_id);
             }
         }
+        if self.vault_id.is_some() {
+            return Err(AppError::MasterMissing);
+        }
         self.pending
             .keys()
             .next()
