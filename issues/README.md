@@ -52,7 +52,7 @@ Counts are unique remaining findings in the seven category files (a finding cros
 | Severity | Open | Partial |
 |---|---|---|
 | CRITICAL | 0 | 0 |
-| HIGH | 7 | 1 |
+| HIGH | 6 | 1 |
 | MEDIUM | 16 | 4 |
 | LOW | 33 | 5 |
 
