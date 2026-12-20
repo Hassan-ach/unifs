@@ -290,4 +290,28 @@ impl UploadSession for GDriveUploadSession {
             }
         })
     }
+
+    fn abort(self: Box<Self>) -> ProviderFuture<'static, ()> {
+        Box::pin(async move {
+            let session = *self;
+            if session.completion.is_some() {
+                return Ok(());
+            }
+            let uri = session.token.session_uri();
+            let response =
+                session.auth.execute(|token| session.http.delete(uri).bearer_auth(token)).await?;
+            let status = response.status().as_u16();
+            let retry_after = retry_after_from(&response);
+            let body = read_text(response).await?;
+            match status {
+                200..=299 | 404 | 410 => Ok(()),
+                _ => Err(map_drive_error_with_retry(
+                    status,
+                    retry_after,
+                    &body,
+                    DriveOperation::Session,
+                )),
+            }
+        })
+    }
 }

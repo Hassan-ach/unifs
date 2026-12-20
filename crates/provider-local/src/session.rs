@@ -154,9 +154,30 @@ impl UploadSession for MockUploadSession {
     fn finish(self: Box<Self>) -> ProviderFuture<'static, ObjectInfo> {
         ready(self.finish_impl())
     }
+
+    fn abort(self: Box<Self>) -> ProviderFuture<'static, ()> {
+        ready(self.abort_impl())
+    }
 }
 
 impl MockUploadSession {
+    fn abort_impl(self) -> Result<(), Error> {
+        let mut state = self.factory.lock()?;
+        let store = state.store.clone();
+        let account = state.account_mut(self.account).ok_or_else(Error::internal)?;
+        if let Some(index) = account
+            .sessions
+            .iter()
+            .position(|session| session.token.as_slice() == self.token.bytes())
+        {
+            account.sessions.remove(index);
+        }
+        match store.as_ref() {
+            Some(store) => store.remove_staging(self.token.bytes()),
+            None => Ok(()),
+        }
+    }
+
     fn finish_impl(self) -> Result<ObjectInfo, Error> {
         let mut state = self.factory.lock()?;
         let store = state.store.clone();

@@ -299,6 +299,10 @@ impl UploadSession for ObservingSession {
     fn finish(self: Box<Self>) -> ProviderFuture<'static, ObjectInfo> {
         self.inner.finish()
     }
+
+    fn abort(self: Box<Self>) -> ProviderFuture<'static, ()> {
+        self.inner.abort()
+    }
 }
 
 struct BadOffsetSession {
@@ -325,6 +329,10 @@ impl UploadSession for BadOffsetSession {
 
     fn finish(self: Box<Self>) -> ProviderFuture<'static, ObjectInfo> {
         self.inner.finish()
+    }
+
+    fn abort(self: Box<Self>) -> ProviderFuture<'static, ()> {
+        self.inner.abort()
     }
 }
 
