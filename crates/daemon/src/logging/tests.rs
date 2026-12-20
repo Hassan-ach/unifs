@@ -59,3 +59,31 @@ fn the_guard_flushes_queued_lines_when_dropped() {
     assert!(contents.contains("flushed"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn rotation_happens_between_lines_not_inside_one() {
+    let dir = temp_dir("line-boundary");
+    let mut writer = LineBufferedWriter::new(SizeRotatingWriter::new(&dir, 10, 3).expect("writer"));
+    writer.write_all(b"first\n").expect("write");
+    writer.write_all(b"sec").expect("write");
+    writer.flush().expect("flush");
+    assert_eq!(std::fs::read_to_string(log_path(&dir, 0)).expect("current file"), "first\n");
+    writer.write_all(b"ond\n").expect("write");
+    writer.flush().expect("flush");
+    assert_eq!(std::fs::read_to_string(log_path(&dir, 0)).expect("current file"), "second\n");
+    assert_eq!(std::fs::read_to_string(log_path(&dir, 1)).expect("older file"), "first\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_line_larger_than_the_limit_is_written_whole() {
+    let dir = temp_dir("oversized");
+    let mut writer = LineBufferedWriter::new(SizeRotatingWriter::new(&dir, 10, 3).expect("writer"));
+    writer.write_all(b"small\n").expect("write");
+    let long = format!("{}\n", "x".repeat(32));
+    writer.write_all(long.as_bytes()).expect("write");
+    writer.flush().expect("flush");
+    assert_eq!(std::fs::read_to_string(log_path(&dir, 0)).expect("current file"), long);
+    assert_eq!(std::fs::read_to_string(log_path(&dir, 1)).expect("older file"), "small\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}

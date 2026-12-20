@@ -97,8 +97,35 @@ fn remove_if_exists(path: &Path) -> io::Result<()> {
     }
 }
 
+struct LineBufferedWriter<W> {
+    inner: W,
+    buffer: Vec<u8>,
+}
+
+impl<W: Write> LineBufferedWriter<W> {
+    fn new(inner: W) -> Self {
+        Self { inner, buffer: Vec::new() }
+    }
+}
+
+impl<W: Write> Write for LineBufferedWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.buffer.extend_from_slice(buf);
+        while let Some(position) = self.buffer.iter().position(|byte| *byte == b'\n') {
+            let line: Vec<u8> = self.buffer.drain(..=position).collect();
+            self.inner.write_all(&line)?;
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 pub fn non_blocking(dir: impl Into<PathBuf>) -> io::Result<(NonBlocking, WorkerGuard)> {
     let writer = SizeRotatingWriter::new(dir, MAX_LOG_BYTES, MAX_LOG_FILES)?;
+    let writer = LineBufferedWriter::new(writer);
     Ok(NonBlockingBuilder::default()
         .buffered_lines_limit(LOG_CHANNEL_CAPACITY)
         .thread_name("unifsd-log")
