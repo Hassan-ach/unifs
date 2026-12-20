@@ -69,7 +69,10 @@ async fn cancel_retry_stops_after_a_cancel() {
     retry.before_retry(1_000).await.expect("waits for the delay");
     assert!(started.elapsed() >= Duration::from_millis(1_000));
     flag.set();
-    assert!(retry.before_retry(1_000).await.is_err());
+    let error = retry.before_retry(1_000).await.expect_err("cancelled");
+    assert!(error.is_cancelled());
+    assert_eq!(error.code(), "storage.transfer.cancelled");
+    assert_eq!(error.stable_kind(), types::ErrorKind::UserActionRequired);
 }
 
 #[tokio::test(start_paused = true)]
@@ -81,7 +84,8 @@ async fn cancel_retry_cancels_during_the_wait() {
     tokio::time::advance(Duration::from_millis(100)).await;
     flag.set();
     let result = wait.await.expect("join");
-    assert!(result.is_err());
+    let error = result.expect_err("cancelled");
+    assert!(error.is_cancelled());
     assert!(started.elapsed() >= Duration::from_millis(100));
     assert!(
         started.elapsed() < Duration::from_secs(1),

@@ -54,7 +54,7 @@ impl RetryControl for CancelRetry {
             let mut remaining = delay_ms;
             loop {
                 if self.cancel.is_cancelled() {
-                    return Err(storage::Error::Provider(provider_api::Error::cancelled()));
+                    return Err(storage::Error::Cancelled);
                 }
                 if remaining == 0 {
                     return Ok(());

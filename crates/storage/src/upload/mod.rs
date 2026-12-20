@@ -1,4 +1,4 @@
-use provider_api::{MimeType, ObjectInfo};
+use provider_api::{CancelFlag, MimeType, ObjectInfo};
 use support::{Clock, RetryPolicy, Rng};
 use types::{AppHash, FileId, ProviderHash, Timestamp};
 
@@ -31,6 +31,7 @@ pub struct UploadRequest<'a> {
     pub accounts: Vec<AccountSpace>,
     pub piece_size: u32,
     pub retry_policy: RetryPolicy,
+    pub cancel: &'a CancelFlag,
 }
 
 pub struct StreamingUploadRequest<'a> {
@@ -42,6 +43,7 @@ pub struct StreamingUploadRequest<'a> {
     pub accounts: Vec<AccountSpace>,
     pub piece_size: u32,
     pub retry_policy: RetryPolicy,
+    pub cancel: &'a CancelFlag,
 }
 
 pub trait PlaintextSource {

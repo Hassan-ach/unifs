@@ -7,7 +7,7 @@ use common::{
     RecordingCommit, RecordingFlags, RecordingProgress, RecordingRetry, TestClock, TestRng,
 };
 
-use provider_api::{QuotaState, StorageProvider};
+use provider_api::{CancelFlag, QuotaState, StorageProvider};
 use storage::{
     download_to, octet_stream_mime, upload, upload_stream, AccountSpace, Blake3HasherFactory,
     ContainerTransform, DownloadPorts, DownloadRequest, EncryptionMode, Error, ObjectProfile,
@@ -63,6 +63,7 @@ fn upload_stream_result(
             accounts: fixture.spaces.clone(),
             piece_size,
             retry_policy: policy(),
+            cancel: &CancelFlag::new(),
         },
         source,
         UploadPorts {
@@ -182,6 +183,7 @@ fn run_buffered(
             accounts: fixture.spaces.clone(),
             piece_size,
             retry_policy: policy(),
+            cancel: &CancelFlag::new(),
         },
         UploadPorts {
             journal: &journal,
@@ -231,6 +233,7 @@ fn run_streamed(
             accounts: fixture.spaces.clone(),
             piece_size,
             retry_policy: policy(),
+            cancel: &CancelFlag::new(),
         },
         source,
         UploadPorts {
@@ -363,6 +366,7 @@ fn a_streamed_download_writes_the_plaintext_in_bounded_chunks() {
             range: None,
             chunk_size: 16,
             retry_policy: policy(),
+            cancel: &CancelFlag::new(),
         },
         &mut sink,
         DownloadPorts {
@@ -424,6 +428,7 @@ fn a_failing_sink_stops_the_download_instead_of_flagging_the_file() {
             range: None,
             chunk_size: 16,
             retry_policy: policy(),
+            cancel: &CancelFlag::new(),
         },
         &mut sink,
         DownloadPorts {
@@ -440,4 +445,234 @@ fn a_failing_sink_stops_the_download_instead_of_flagging_the_file() {
     ));
     assert_eq!(result.unwrap_err(), Error::SinkFailed);
     assert!(flags.flags.lock().expect("flags").is_empty());
+}
+
+struct CancellingSource {
+    inner: ChunkedSource,
+    cancel: CancelFlag,
+}
+
+impl PlaintextSource for CancellingSource {
+    fn read(&mut self, out: &mut [u8]) -> Result<usize, Error> {
+        let read = self.inner.read(out)?;
+        self.cancel.set();
+        Ok(read)
+    }
+}
+
+struct CancellingSink {
+    inner: CountingSink,
+    cancel: CancelFlag,
+}
+
+impl PlaintextSink for CancellingSink {
+    fn write(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.inner.write(bytes)?;
+        self.cancel.set();
+        Ok(())
+    }
+}
+
+const PLAINTEXT_SIZE: u64 = 37;
+
+fn try_streamed(
+    fixture: &Fixture,
+    file: FileId,
+    operation: OperationId,
+    source: &mut dyn PlaintextSource,
+    cancel: &CancelFlag,
+) -> (Result<UploadOutcome, Error>, MemoryJournal, MemoryReservations, RecordingCommit) {
+    let journal = MemoryJournal::new();
+    let reservations = MemoryReservations::new();
+    let progress = RecordingProgress::new();
+    let clock = TestClock::new(1_700_000_000_000);
+    let mut rng = TestRng::new(11);
+    let retry = RecordingRetry::new();
+    let hasher = Blake3HasherFactory;
+    let crypto = ContainerTransform;
+    let mime = octet_stream_mime().expect("mime");
+    let providers = storage::Providers::new(vec![(
+        fixture.account_id,
+        fixture.provider.as_ref() as &dyn StorageProvider,
+    )]);
+    let commit = RecordingCommit::new();
+    let outcome = block_on(upload_stream(
+        StreamingUploadRequest {
+            operation_id: operation,
+            file_id: file,
+            profile: profile(file, EncryptionMode::Plain, PLAINTEXT_SIZE),
+            key: None,
+            mime: &mime,
+            accounts: fixture.spaces.clone(),
+            piece_size: 8,
+            retry_policy: policy(),
+            cancel,
+        },
+        source,
+        UploadPorts {
+            journal: &journal,
+            reservations: &reservations,
+            clock: &clock,
+            rng: &mut rng,
+            hasher: &hasher,
+            crypto: &crypto,
+            commit: &commit,
+            progress: &progress,
+            retry: &retry,
+        },
+        &providers,
+    ));
+    (outcome, journal, reservations, commit)
+}
+
+fn try_download(
+    fixture: &Fixture,
+    file: FileId,
+    operation: OperationId,
+    parts: &[PartRecord],
+    sink: &mut dyn PlaintextSink,
+    cancel: &CancelFlag,
+) -> (Result<storage::DownloadSummary, Error>, MemoryJournal, RecordingFlags) {
+    let journal = MemoryJournal::new();
+    let clock = TestClock::new(1_700_000_003_000);
+    let mut rng = TestRng::new(12);
+    let hasher = Blake3HasherFactory;
+    let crypto = ContainerTransform;
+    let progress = RecordingProgress::new();
+    let flags = RecordingFlags::new();
+    let retry = RecordingRetry::new();
+    let providers = storage::Providers::new(vec![(
+        fixture.account_id,
+        fixture.provider.as_ref() as &dyn StorageProvider,
+    )]);
+    let result = block_on(download_to(
+        DownloadRequest {
+            operation_id: operation,
+            file_id: file,
+            profile: profile(file, EncryptionMode::Plain, PLAINTEXT_SIZE),
+            key: None,
+            parts,
+            range: None,
+            chunk_size: 8,
+            retry_policy: policy(),
+            cancel,
+        },
+        sink,
+        DownloadPorts {
+            journal: &journal,
+            clock: &clock,
+            rng: &mut rng,
+            hasher: &hasher,
+            crypto: &crypto,
+            progress: &progress,
+            flags: &flags,
+            retry: &retry,
+        },
+        &providers,
+    ));
+    (result, journal, flags)
+}
+
+fn uploaded_parts(
+    fixture: &Fixture,
+    file: FileId,
+    operation: OperationId,
+    plaintext: &[u8],
+) -> Vec<PartRecord> {
+    let uploaded = run_streamed(
+        fixture,
+        file,
+        operation,
+        profile(file, EncryptionMode::Plain, plaintext.len() as u64),
+        None,
+        &mut ChunkedSource::new(plaintext, 8),
+        8,
+    );
+    part_records(file, &uploaded.parts)
+}
+
+#[test]
+fn a_pre_cancelled_upload_returns_cancelled_without_touching_the_journal() {
+    let plaintext: Vec<u8> = (0..37u8).collect();
+    let file = file_id("10000000-0000-0000-0000-000000000001");
+    let fixture = fixture(6);
+    let cancel = CancelFlag::new();
+    cancel.set();
+    let mut source = ChunkedSource::new(&plaintext, 8);
+    let (result, journal, reservations, commit) =
+        try_streamed(&fixture, file, OperationId::from_bytes([6u8; 16]), &mut source, &cancel);
+    assert_eq!(result.expect_err("cancelled"), Error::Cancelled);
+    assert!(journal.records().is_empty());
+    assert!(reservations.rows().is_empty());
+    assert!(commit.changes().is_empty());
+}
+
+#[test]
+fn a_mid_upload_cancel_stops_at_the_next_piece_boundary() {
+    let plaintext: Vec<u8> = (0..37u8).collect();
+    let file = file_id("10000000-0000-0000-0000-000000000001");
+    let fixture = fixture(7);
+    let cancel = CancelFlag::new();
+    let mut source =
+        CancellingSource { inner: ChunkedSource::new(&plaintext, 8), cancel: cancel.clone() };
+    let (result, journal, _, commit) =
+        try_streamed(&fixture, file, OperationId::from_bytes([7u8; 16]), &mut source, &cancel);
+    assert_eq!(result.expect_err("cancelled"), Error::Cancelled);
+    assert!(commit.changes().is_empty());
+    match journal.records().first().expect("journal") {
+        storage::JournalRecord::Upload(saved) => {
+            assert_ne!(saved.state, storage::UploadState::Complete);
+            assert!(saved.parts.iter().all(|part| part.provider_object_id.is_none()));
+        }
+        other => panic!("unexpected record: {other:?}"),
+    }
+}
+
+#[test]
+fn a_pre_cancelled_download_returns_cancelled_before_opening_a_part() {
+    let plaintext: Vec<u8> = (0..37u8).collect();
+    let file = file_id("10000000-0000-0000-0000-000000000002");
+    let fixture = fixture(8);
+    let parts = uploaded_parts(&fixture, file, OperationId::from_bytes([8u8; 16]), &plaintext);
+    let cancel = CancelFlag::new();
+    cancel.set();
+    let mut sink = CountingSink::new(None);
+    let (result, journal, _) = try_download(
+        &fixture,
+        file,
+        OperationId::from_bytes([9u8; 16]),
+        &parts,
+        &mut sink,
+        &cancel,
+    );
+    assert_eq!(result.expect_err("cancelled"), Error::Cancelled);
+    assert!(journal.records().is_empty());
+    assert!(sink.bytes.is_empty());
+}
+
+#[test]
+fn a_mid_download_cancel_stops_before_the_next_chunk() {
+    let plaintext: Vec<u8> = (0..37u8).collect();
+    let file = file_id("10000000-0000-0000-0000-000000000002");
+    let fixture = fixture(1);
+    let parts = uploaded_parts(&fixture, file, OperationId::from_bytes([10u8; 16]), &plaintext);
+    let cancel = CancelFlag::new();
+    let mut sink = CancellingSink { inner: CountingSink::new(None), cancel: cancel.clone() };
+    let (result, journal, _) = try_download(
+        &fixture,
+        file,
+        OperationId::from_bytes([11u8; 16]),
+        &parts,
+        &mut sink,
+        &cancel,
+    );
+    assert_eq!(result.expect_err("cancelled"), Error::Cancelled);
+    assert!(!sink.inner.bytes.is_empty());
+    assert!(sink.inner.bytes.len() < plaintext.len());
+    match journal.records().first().expect("journal") {
+        storage::JournalRecord::Download(saved) => {
+            assert_ne!(saved.state, storage::DownloadState::Done);
+        }
+        other => panic!("unexpected record: {other:?}"),
+    }
 }

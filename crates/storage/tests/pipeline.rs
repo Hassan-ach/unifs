@@ -95,6 +95,7 @@ fn run_upload(
             accounts,
             piece_size,
             retry_policy,
+            cancel: &CancelFlag::new(),
         },
         UploadPorts {
             journal: &journal,

@@ -1,3 +1,4 @@
+use provider_api::CancelFlag;
 use support::{Clock, RetryPolicy, Rng};
 use types::{FileId, Timestamp};
 
@@ -9,11 +10,12 @@ use crate::journal::{
 };
 use crate::ports::{plan_retry, CommitSink, Providers, StorageChange};
 
-pub struct DeleteRequest {
+pub struct DeleteRequest<'a> {
     pub operation_id: OperationId,
     pub file_id: FileId,
     pub parts: Vec<DeletePartLocation>,
     pub retry_policy: RetryPolicy,
+    pub cancel: &'a CancelFlag,
 }
 
 pub struct DeletePorts<'a> {
@@ -61,9 +63,11 @@ async fn delete_one(
     policy: &RetryPolicy,
     rng: &mut dyn Rng,
     retry: &dyn RetryControl,
+    cancel: &CancelFlag,
 ) -> Result<(), Error> {
     let mut attempt = 0u32;
     loop {
+        crate::error::check_cancel(cancel)?;
         match provider.delete_object(provider_object_id).await {
             Ok(()) => return Ok(()),
             Err(error) => {
@@ -85,8 +89,9 @@ async fn drive_delete(
     journal: &mut DeleteJournal,
     ports: &mut DeletePorts<'_>,
     providers: &Providers<'_>,
-    request: &DeleteRequest,
+    request: &DeleteRequest<'_>,
 ) -> Result<DeleteOutcome, Error> {
+    crate::error::check_cancel(request.cancel)?;
     save(ports.journal, journal)?;
     emit(ports.progress, request.operation_id, ProgressPhase::Planned, 0, 0);
     if journal.state == DeleteState::Planned {
@@ -100,6 +105,7 @@ async fn drive_delete(
     }
     if matches!(journal.state, DeleteState::MarkedDeleting) {
         for part in &journal.parts {
+            crate::error::check_cancel(request.cancel)?;
             let provider = providers.get(&part.account_id)?;
             delete_one(
                 provider,
@@ -107,6 +113,7 @@ async fn drive_delete(
                 &request.retry_policy,
                 ports.rng,
                 ports.retry,
+                request.cancel,
             )
             .await?;
         }
@@ -142,7 +149,7 @@ pub fn finish_delete(
 }
 
 pub async fn delete_objects(
-    request: DeleteRequest,
+    request: DeleteRequest<'_>,
     mut ports: DeletePorts<'_>,
     providers: &Providers<'_>,
 ) -> Result<DeleteOutcome, Error> {
@@ -158,6 +165,7 @@ pub async fn delete_objects(
 pub async fn resume_delete(
     operation_id: OperationId,
     retry_policy: RetryPolicy,
+    cancel: &CancelFlag,
     mut ports: DeletePorts<'_>,
     providers: &Providers<'_>,
 ) -> Result<DeleteOutcome, Error> {
@@ -170,6 +178,7 @@ pub async fn resume_delete(
         file_id: journal.file_id,
         parts: journal.parts.clone(),
         retry_policy,
+        cancel,
     };
     drive_delete(&mut journal, &mut ports, providers, &request).await
 }

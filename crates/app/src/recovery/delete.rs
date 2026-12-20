@@ -54,7 +54,8 @@ pub(crate) async fn run(retry: &mut DeleteRetry) -> Result<storage::DeleteOutcom
         retry.providers.iter().map(|(id, provider)| (*id, provider.as_ref())).collect();
     let providers = Providers::new(provider_refs);
     let commit = CapturedCommit::default();
-    let retry_control = CancelRetry { cancel: CancelFlag::new() };
+    let cancel = CancelFlag::new();
+    let retry_control = CancelRetry { cancel: cancel.clone() };
     let ports = storage::DeletePorts {
         journal: &retry.storage,
         clock: retry.clock.as_ref(),
@@ -63,7 +64,8 @@ pub(crate) async fn run(retry: &mut DeleteRetry) -> Result<storage::DeleteOutcom
         progress: &NoProgress,
         retry: &retry_control,
     };
-    Ok(storage::resume_delete(retry.operation_id, retry.retry_policy, ports, &providers).await?)
+    Ok(storage::resume_delete(retry.operation_id, retry.retry_policy, &cancel, ports, &providers)
+        .await?)
 }
 
 pub(crate) async fn finish(

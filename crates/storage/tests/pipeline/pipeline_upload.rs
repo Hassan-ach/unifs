@@ -98,6 +98,7 @@ fn download_round_trips_plain_and_range_reads() {
             range: None,
             chunk_size: 4,
             retry_policy: policy(),
+            cancel: &CancelFlag::new(),
         },
         DownloadPorts {
             journal: &journal,
@@ -126,6 +127,7 @@ fn download_round_trips_plain_and_range_reads() {
             range: Some(ByteRange { start: 2, max_len: 3 }),
             chunk_size: 4,
             retry_policy: policy(),
+            cancel: &CancelFlag::new(),
         },
         DownloadPorts {
             journal: &journal,
@@ -184,6 +186,7 @@ fn download_flags_metadata_mismatch_without_deleting() {
             range: None,
             chunk_size: 4,
             retry_policy: policy(),
+            cancel: &CancelFlag::new(),
         },
         DownloadPorts {
             journal: &journal,

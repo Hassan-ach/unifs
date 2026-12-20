@@ -138,6 +138,7 @@ pub(crate) async fn delete(
             file_id: *id,
             parts: locations,
             retry_policy: RetryPolicy::from(&state.config),
+            cancel,
         };
         let delete_result = {
             let storage = DbStoragePorts::new(state.db.clone(), Arc::clone(&state.clock));
@@ -151,7 +152,10 @@ pub(crate) async fn delete(
             };
             delete_objects(request, ports, &provider_port).await
         };
-        let outcome = delete_result?;
+        let outcome = delete_result.map_err(|error| match error {
+            storage::Error::Cancelled => AppError::OperationCancelled,
+            other => AppError::Storage(other),
+        })?;
         finished_journals.push(outcome.journal);
     }
     let remove: Vec<VaultOp> =
