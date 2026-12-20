@@ -33,8 +33,30 @@ async fn recovery_helpers_handle_empty_and_absent_state() {
         "app.operation.not_found"
     );
 }
-#[tokio::test]
-async fn an_unconfirmed_recovery_replacement_rolls_back_its_new_copies() {
+async fn recovery_copy_present(
+    harness: &common::Harness,
+    vault_id: types::VaultId,
+    lookup: &str,
+) -> bool {
+    let accounts = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    let credentials = harness
+        .credstore
+        .load(&CredentialSlot::oauth_account(vault_id, accounts[0].account_id))
+        .expect("credential load")
+        .expect("oauth credentials");
+    let provider = harness.factory.restore(credentials.as_bytes()).expect("provider restore");
+    let recovery =
+        provider.ensure_location(LocationKind::Recovery).await.expect("recovery location");
+    let name = ObjectName::from_bytes(lookup.as_bytes()).expect("object name");
+    !provider.find_by_name(&recovery, &name).await.expect("find recovery copy").is_empty()
+}
+
+async fn recovery_replacement_fixture(
+    state: &str,
+) -> (common::Harness, std::path::PathBuf, types::VaultId, String, RequestId) {
     let path = common::temp_database_path();
     let harness = common::build_harness_at(path.clone(), 0);
     harness.submit_and_wait(connect_command()).await;
@@ -48,7 +70,7 @@ async fn an_unconfirmed_recovery_replacement_rolls_back_its_new_copies() {
     let recovery = crypto::RecoveryKey::parse(keys.keys()[0].expose_secret()).unwrap();
     let lookup = crypto::derive_recovery_lookup(&recovery).unwrap().to_lower_hex();
     let request_id = RequestId::from_uuid(Uuid::new_v4());
-    let payload = app::encode_key_journal_payload("user_confirmed", &[lookup]).unwrap();
+    let payload = app::encode_key_journal_payload(state, std::slice::from_ref(&lookup)).unwrap();
     let now = Timestamp { unix_ms: common::START_MS + 40 };
     {
         let mut database = db::Database::open(&path).unwrap();
@@ -56,11 +78,31 @@ async fn an_unconfirmed_recovery_replacement_rolls_back_its_new_copies() {
             .append_journal(request_id, db::JournalKind::RecoverySetReplacement, &payload, now)
             .unwrap();
     }
+    (harness, path, vault_id, lookup, request_id)
+}
+
+#[tokio::test]
+async fn an_unconfirmed_recovery_replacement_rolls_back_its_new_copies() {
+    let (harness, path, vault_id, lookup, request_id) =
+        recovery_replacement_fixture("new_copies_uploaded").await;
     harness.app.rollback_recovery_replacement().await.unwrap();
     let database = db::Database::open(&path).unwrap();
     let entry = database.journal_entry(request_id).unwrap().unwrap();
     assert_eq!(entry.state, db::JournalState::Failed);
-    let _ = vault_id;
+    assert!(!recovery_copy_present(&harness, vault_id, &lookup).await);
+}
+
+#[tokio::test]
+async fn a_confirmed_recovery_replacement_cannot_be_rolled_back() {
+    let (harness, path, vault_id, lookup, request_id) =
+        recovery_replacement_fixture("user_confirmed").await;
+    let error = harness.app.rollback_recovery_replacement().await.unwrap_err();
+    assert_eq!(error.code(), "app.operation.in_progress");
+    assert_eq!(error.kind(), types::ErrorKind::Conflict);
+    let database = db::Database::open(&path).unwrap();
+    let entry = database.journal_entry(request_id).unwrap().unwrap();
+    assert_eq!(entry.state, db::JournalState::Pending);
+    assert!(recovery_copy_present(&harness, vault_id, &lookup).await);
 }
 #[tokio::test]
 async fn the_command_queue_backpressures_to_the_bus() {

@@ -235,6 +235,60 @@ async fn a_failed_recovery_upload_keeps_the_old_set_usable() {
     assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
 }
 #[tokio::test]
+async fn a_failed_recovery_unlock_upload_leaves_the_journal_for_rollback() {
+    use credstore::CredentialSlot;
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    let connected = harness.submit_and_wait(connect_command()).await;
+    let account_id = match common::completed(&connected) {
+        CommandResult::AccountConnected { account } => account.account_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let created = harness.submit_and_wait(create_command()).await;
+    let (vault_id, old_key) = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, recovery_keys, .. } => (
+            *vault_id,
+            recovery_keys.as_ref().expect("the initial set").keys()[0].expose_secret().to_owned(),
+        ),
+        other => panic!("unexpected result {other:?}"),
+    };
+    let slot = CredentialSlot::oauth_account(vault_id, account_id);
+    let credentials = harness.credstore.load(&slot).unwrap().unwrap();
+    harness
+        .factory
+        .arm_failure_after(credentials.as_bytes(), "begin_upload", "provider.transient", None, 1)
+        .unwrap();
+    let request_id = harness.request_id();
+    let failed = harness
+        .submit_and_wait_with_id(
+            request_id,
+            Command::UnlockWithRecoveryKey {
+                recovery_key: SecretString::new(old_key.clone()),
+                new_password: SecretString::new(common::NEW_PASSWORD),
+            },
+        )
+        .await;
+    assert_eq!(common::failed(&failed).code.as_str(), "provider.transient");
+
+    let database = db::Database::open(&path).unwrap();
+    let entry = database.journal_entry(request_id).unwrap().expect("the journal row exists");
+    assert_eq!(entry.kind, db::JournalKind::RecoverySetReplacement);
+    assert_eq!(entry.state, db::JournalState::Pending);
+
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "revoke", "provider.transient", None)
+        .expect("disarm the staged failure");
+    let unlocked = harness
+        .submit_and_wait(Command::UnlockWithRecoveryKey {
+            recovery_key: SecretString::new(old_key),
+            new_password: SecretString::new(common::NEW_PASSWORD),
+        })
+        .await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+}
+
+#[tokio::test]
 async fn confirming_recovery_keys_without_a_pending_set_fails() {
     let harness = common::build_harness();
     harness.submit_and_wait(connect_command()).await;
