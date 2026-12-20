@@ -42,7 +42,9 @@ impl Database {
 
     fn configure(conn: &mut Connection) -> Result<(), Error> {
         conn.pragma_update(None, "foreign_keys", 1)?;
+        conn.pragma_update(None, "busy_timeout", 5000)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
         Ok(())
     }
 

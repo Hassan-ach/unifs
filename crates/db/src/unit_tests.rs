@@ -231,6 +231,57 @@ fn foreign_keys_are_enabled() {
     assert_eq!(enabled, 1);
 }
 
+fn assert_connection_pragmas(database: &Database) {
+    let conn = database.connection();
+    let busy_timeout: i64 =
+        conn.pragma_query_value(None, "busy_timeout", |row| row.get(0)).unwrap();
+    let synchronous: i64 = conn.pragma_query_value(None, "synchronous", |row| row.get(0)).unwrap();
+    assert_eq!(busy_timeout, 5000);
+    assert_eq!(synchronous, 1);
+}
+
+#[test]
+fn every_opened_database_sets_a_busy_timeout_and_normal_synchronous() {
+    let cloud_path = temp_path("pragmas");
+    let cloud = Database::open(&cloud_path).unwrap();
+    assert_connection_pragmas(&cloud);
+    drop(cloud);
+    remove_database(&cloud_path);
+
+    assert_connection_pragmas(&Database::open_in_memory().unwrap());
+
+    let local_path = temp_path("pragmas-local");
+    let local = Database::open_local(&local_path).unwrap();
+    assert_connection_pragmas(&local);
+    drop(local);
+    remove_database(&local_path);
+
+    assert_connection_pragmas(&Database::open_in_memory_local().unwrap());
+}
+
+#[test]
+fn a_second_writer_waits_for_the_first_instead_of_failing() {
+    let path = temp_path("busy-timeout");
+    let holder = Database::open(&path).unwrap();
+    let contender = Database::open(&path).unwrap();
+
+    let guard = holder.connection();
+    guard.execute_batch("BEGIN IMMEDIATE").unwrap();
+    guard.execute("INSERT INTO meta (key, value) VALUES ('busy_probe_holder', '1')", []).unwrap();
+
+    let writer = std::thread::spawn(move || {
+        let conn = contender.connection();
+        conn.execute("INSERT INTO meta (key, value) VALUES ('busy_probe_contender', '1')", [])
+    });
+
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    guard.execute_batch("COMMIT").unwrap();
+    drop(guard);
+
+    writer.join().unwrap().unwrap();
+    remove_database(&path);
+}
+
 #[test]
 fn file_database_open_is_idempotent() {
     let path = temp_path("idempotent");
