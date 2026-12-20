@@ -327,6 +327,33 @@ fn inject_terminal_upload_journal(
     database.mark_journal_applied(request_id, at).unwrap();
 }
 
+fn inject_applied_rolled_back_upload(
+    path: &std::path::Path,
+    operation: storage::OperationId,
+    file_id: NodeId,
+    part: &types::PartRecord,
+    at: Timestamp,
+) {
+    let request_id = RequestId::from_uuid(Uuid::from_bytes(*operation.as_bytes()));
+    let plan = storage::PlacementPlan {
+        stored_size: part.byte_length,
+        parts: vec![storage::PartPlan {
+            part_index: part.part_index,
+            byte_offset: part.byte_offset,
+            byte_length: part.byte_length,
+            account_id: part.account_id,
+        }],
+    };
+    let mut journal = storage::UploadJournal::start(operation, file_id, &plan, at);
+    journal.state = storage::UploadState::RolledBack;
+    journal.parts[0].provider_object_id = Some(part.provider_object_id.clone());
+    journal.parts[0].confirmed_offset = part.byte_length;
+    let payload = app::encode_storage_journal(&storage::JournalRecord::Upload(journal)).unwrap();
+    let mut database = db::Database::open(path).unwrap();
+    database.append_journal(request_id, db::JournalKind::Upload, &payload, at).unwrap();
+    database.mark_journal_applied(request_id, at).unwrap();
+}
+
 async fn harness_with_blocked_rollback(path: &std::path::Path) -> common::Harness {
     let harness = common::build_harness_at_quiet(path.to_path_buf());
     harness.submit_and_wait(connect_command()).await;
@@ -511,6 +538,127 @@ async fn restart_recovery_keeps_a_node_behind_a_complete_upload_journal() {
         database.node(kept).unwrap().is_some(),
         "a complete upload journal rolls the node forward instead of sweeping it"
     );
+}
+
+#[tokio::test]
+async fn restart_recovery_deletes_leftover_parts_of_a_rolled_back_upload() {
+    let path = common::temp_database_path();
+    let harness = harness_with_blocked_rollback(&path).await;
+    harness.files.put("/in/leaked.txt", b"a leaked upload part");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/leaked.txt")],
+            encryption: None,
+        })
+        .await;
+    let file = match common::completed(&upload) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let part = db::Database::open(&path).unwrap().parts(file).unwrap()[0].clone();
+    let vault_id = db::Database::open(&path).unwrap().vault_id().unwrap().expect("vault id");
+    let credentials = master_credentials(&harness, vault_id).await;
+    harness
+        .factory
+        .arm_failure(credentials.as_bytes(), "delete_object", "provider.delete.not_found", None)
+        .expect("arm the delete failure");
+    let deleted = harness.submit_and_wait(Command::Delete { node_id: file }).await;
+    assert!(matches!(common::completed(&deleted), CommandResult::Deleted { .. }));
+    {
+        let provider = harness.factory.restore(credentials.as_bytes()).unwrap();
+        provider
+            .stat(&part.provider_object_id)
+            .await
+            .expect("a not-found delete leaves the object behind");
+    }
+    let pending = pending_upload_node(&path);
+    inject_applied_rolled_back_upload(
+        &path,
+        storage::OperationId::from_bytes([53u8; 16]),
+        pending,
+        &part,
+        Timestamp { unix_ms: common::START_MS + 32 },
+    );
+    let restarted = harness.restart(path.clone(), 0);
+    drop(harness);
+    let unlocked = restarted.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+    let report = restarted.app.recover_interrupted().await.unwrap();
+    assert_eq!(report.errors, 0);
+    let database = db::Database::open(&path).unwrap();
+    assert!(
+        database.node(pending).unwrap().is_none(),
+        "a pending node behind a rolled-back upload journal is swept"
+    );
+    drop(database);
+    let provider = restarted.factory.restore(credentials.as_bytes()).unwrap();
+    let error = provider
+        .stat(&part.provider_object_id)
+        .await
+        .expect_err("the leftover part object is deleted");
+    assert_eq!(error.code(), "provider.stat.not_found");
+}
+
+#[tokio::test]
+async fn a_not_found_part_delete_counts_as_a_successful_upload_rollback() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 1);
+    harness.submit_and_wait(connect_command()).await;
+    let created = harness.submit_and_wait(create_command()).await;
+    let vault_id = match common::completed(&created) {
+        CommandResult::VaultCreated { vault_id, .. } => *vault_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    harness.files.put("/in/source.txt", b"a durable upload source");
+    let upload = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/source.txt")],
+            encryption: None,
+        })
+        .await;
+    let file = match common::completed(&upload) {
+        CommandResult::UploadCompleted { files } => files[0].node_id,
+        other => panic!("unexpected result {other:?}"),
+    };
+    let mut part = db::Database::open(&path).unwrap().parts(file).unwrap()[0].clone();
+    part.provider_object_id = types::ProviderObjectId::parse_bytes(b"orphan-part").unwrap();
+    let restarted = harness.restart(path.clone(), 1);
+    drop(harness);
+    let operation = storage::OperationId::from_bytes([33u8; 16]);
+    let request_id = RequestId::from_uuid(Uuid::from_bytes(*operation.as_bytes()));
+    let credentials = restarted
+        .credstore
+        .load(&CredentialSlot::oauth_account(vault_id, part.account_id))
+        .unwrap()
+        .unwrap();
+    restarted
+        .factory
+        .arm_failure(credentials.as_bytes(), "delete_object", "provider.delete.not_found", None)
+        .unwrap();
+    inject_upload_journal(
+        &path,
+        operation,
+        request_id,
+        NodeId::from_uuid(Uuid::new_v4()),
+        &part,
+        storage::UploadState::Uploading,
+        None,
+        Timestamp { unix_ms: common::START_MS + 12 },
+        true,
+    );
+    let unlocked = restarted.submit_and_wait(unlock_command(common::PASSWORD)).await;
+    assert!(matches!(common::completed(&unlocked), CommandResult::VaultUnlocked { .. }));
+    let report = restarted.app.recover_interrupted().await.unwrap();
+    assert_eq!(report.errors, 0);
+    assert_eq!(report.uploads_rolled_back, 1);
+    let database = db::Database::open(&path).unwrap();
+    assert_eq!(
+        database.journal_entry(request_id).unwrap().unwrap().state,
+        db::JournalState::Applied
+    );
+    assert!(database.reservations().unwrap().is_empty());
 }
 
 #[tokio::test]
