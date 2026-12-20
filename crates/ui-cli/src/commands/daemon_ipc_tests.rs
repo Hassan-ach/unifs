@@ -75,3 +75,56 @@ fn connect_account_over_ipc_with_runtime_held() {
     let _ = std::fs::remove_file(&socket);
     drop(server_task);
 }
+
+#[test]
+fn detached_connect_account_is_flushed_before_the_client_closes() {
+    let data_dir = next_data_dir();
+    let app = harness::build_core_local_for_test(data_dir).expect("build app");
+    let socket = next_socket();
+    let socket_for_bind = socket.clone();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let server_task = std::thread::spawn(move || {
+        let app = app;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        runtime.block_on(async move {
+            let server = ipc::Server::bind(app.handle(), socket_for_bind, 8).expect("bind");
+            ready_tx.send(()).expect("ready signal");
+            let _ = server.run().await;
+        })
+    });
+    ready_rx.recv().expect("server ready");
+
+    let session = connect_daemon(&socket).expect("connect");
+    let command =
+        backend::submit_connect_account(session.core(), types::ProviderId::Local).expect("submit");
+    assert!(
+        runner::finish(command, true, "account connect").expect("detached finish").is_none(),
+        "detached mode must not wait for a terminal event"
+    );
+    session.close();
+
+    let session = connect_daemon(&socket).expect("reconnect");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let handle = backend::query_accounts(session.core()).expect("query accounts");
+        let result =
+            backend::wait_for_query_result(&handle, Duration::from_secs(5)).expect("accounts");
+        if let QueryResult::Accounts(list) = result {
+            if !list.accounts.is_empty() {
+                break;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the daemon never registered the detached account"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    session.close();
+
+    let _ = std::fs::remove_file(&socket);
+    drop(server_task);
+}
