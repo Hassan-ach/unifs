@@ -184,7 +184,7 @@ pub(crate) async fn execute(
         }
         Command::Delete { node_id } => {
             let mut guard = state.lock().await;
-            files::delete(&mut guard, request_id, *node_id).await
+            files::delete(&mut guard, request_id, *node_id, cancel).await
         }
         Command::SetEncryptionDefault { mode } => {
             let mut guard = state.lock().await;

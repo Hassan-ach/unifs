@@ -155,14 +155,7 @@ impl OperationRegistry {
     pub(crate) fn finish(&self, request_id: RequestId, event: RequestEvent) -> RequestEvent {
         if let Ok(mut inner) = self.inner.lock() {
             if let Some(entry) = inner.entries.get_mut(&request_id) {
-                let canonical = if entry.state == OperationState::Cancelled {
-                    RequestEvent::Failed(
-                        AppError::OperationCancelled.to_dto(Some(request_id), None),
-                    )
-                } else {
-                    event
-                };
-                entry.state = match &canonical {
+                entry.state = match &event {
                     RequestEvent::Completed(_) => OperationState::Completed,
                     RequestEvent::Failed(error)
                         if error.kind == types::ErrorKind::UserActionRequired
@@ -175,14 +168,14 @@ impl OperationRegistry {
                 };
                 let canonical = if is_mutation(entry.kind) {
                     match self.record_completion(request_id) {
-                        Ok(()) => canonical,
+                        Ok(()) => event,
                         Err(error) => {
                             entry.state = OperationState::Failed;
                             RequestEvent::Failed(error.to_dto(Some(request_id), None))
                         }
                     }
                 } else {
-                    canonical
+                    event
                 };
                 entry.terminal = Some(canonical.clone());
                 entry.sender.send_replace(Some(canonical.clone()));
@@ -213,7 +206,6 @@ impl OperationRegistry {
             return Err(AppError::OperationFinished);
         }
         entry.cancel.set();
-        entry.state = OperationState::Cancelled;
         Ok(())
     }
 

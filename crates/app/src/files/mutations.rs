@@ -84,6 +84,7 @@ pub(crate) async fn delete(
     state: &mut CoreState,
     request_id: types::RequestId,
     node_id: NodeId,
+    cancel: &CancelFlag,
 ) -> Result<CommandResult, AppError> {
     state.session_state()?;
     let current = tree(state)?;
@@ -131,7 +132,7 @@ pub(crate) async fn delete(
             .collect();
         let commit = CapturedCommit::default();
         let progress = storage::NoProgress;
-        let retry = CancelRetry { cancel: CancelFlag::new() };
+        let retry = CancelRetry { cancel: cancel.clone() };
         let request = DeleteRequest {
             operation_id: crate::ids::operation_id(request_id, *id, 3),
             file_id: *id,
