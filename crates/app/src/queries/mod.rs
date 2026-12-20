@@ -241,6 +241,7 @@ fn settings<S: QuerySource>(source: &S) -> Result<QueryResult, AppError> {
     Ok(QueryResult::Settings(SettingsSnapshot {
         encryption_default: config.encryption_default,
         password_at_launch: source.password_at_launch(),
+        warnings: source.config_warnings().to_vec(),
     }))
 }
 

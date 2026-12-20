@@ -49,6 +49,7 @@ pub struct UnifsAppBuilder {
     local_database: bool,
     cache_dir: PathBuf,
     password_at_launch: bool,
+    config_warnings: Vec<String>,
     factory: Option<Arc<dyn ProviderFactory>>,
     gdrive: Option<GDriveConfig>,
     credstore: Option<Arc<dyn credstore::CredStore>>,
@@ -84,6 +85,7 @@ impl UnifsAppBuilder {
             local_database: false,
             cache_dir: std::env::temp_dir().join("unifs-cache"),
             password_at_launch: false,
+            config_warnings: Vec::new(),
             factory: None,
             gdrive: None,
             credstore: None,
@@ -120,6 +122,11 @@ impl UnifsAppBuilder {
 
     pub fn with_password_at_launch(mut self, enabled: bool) -> Self {
         self.password_at_launch = enabled;
+        self
+    }
+
+    pub fn with_config_warnings(mut self, warnings: Vec<String>) -> Self {
+        self.config_warnings = warnings;
         self
     }
 
@@ -231,6 +238,7 @@ impl UnifsAppBuilder {
                 db,
                 Arc::clone(&operations),
                 self.password_at_launch,
+                self.config_warnings.clone(),
                 Arc::clone(&recovery_shared),
                 self.cache_dir.clone(),
                 Arc::clone(&files),
@@ -240,6 +248,7 @@ impl UnifsAppBuilder {
             config: self.config.clone(),
             cache_dir: self.cache_dir,
             password_at_launch: self.password_at_launch,
+            config_warnings: self.config_warnings,
         };
         let state = CoreState::new(
             settings,

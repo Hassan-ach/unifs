@@ -1,7 +1,7 @@
 use nsh_core::prelude::*;
 
 use crate::state::AppState;
-use crate::ui::{error_notice, ok_notice, workspace_page};
+use crate::ui::{error_notice, ok_notice, theme, workspace_page};
 
 mod actions;
 mod context;
@@ -23,6 +23,7 @@ pub fn settings(props: SettingsProps) -> impl IntoElement {
     let loaded_context = context.clone();
     let recovery_context = context.clone();
     let keys_context = context.clone();
+    let warnings_context = context.clone();
     workspace_page(
         "Settings",
         "Vault password, encryption, and recovery.",
@@ -32,6 +33,20 @@ pub fn settings(props: SettingsProps) -> impl IntoElement {
             .child(error_notice(context.load_error))
             .child(error_notice(context.action_error))
             .child(ok_notice(context.action_ok))
+            .child(when(move || !warnings_context.warnings.get().is_empty(), {
+                let context = warnings_context.clone();
+                move || {
+                    view().flex_col().gap_1().child(each(
+                        move || context.warnings.get(),
+                        |warning: &String| warning.clone(),
+                        move |warning, _index| {
+                            text(warning.get())
+                                .text_xs()
+                                .text_color(move || theme().muted_foreground)
+                        },
+                    ))
+                }
+            }))
             .child(when(
                 move || !loaded_context.loaded.get(),
                 || {

@@ -116,6 +116,8 @@ pub struct RecoveryStatusReport {
 pub struct SettingsSnapshot {
     pub encryption_default: EncryptionMode,
     pub password_at_launch: bool,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

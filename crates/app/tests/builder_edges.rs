@@ -158,3 +158,30 @@ fn builder_accepts_database_without_a_provider() {
         builder_without_a_provider().build().expect("cloud database without a provider launches");
     app.shutdown();
 }
+
+#[tokio::test]
+async fn get_settings_reports_configuration_warnings_before_a_vault_exists() {
+    let path = std::env::temp_dir().join(format!("unifs-warning-{}.toml", Uuid::new_v4()));
+    std::fs::write(&path, "[sync]\npoll_interval = 0\n").expect("write config");
+    let warnings = app::load_config_from(&path)
+        .warnings
+        .iter()
+        .map(app::ConfigWarning::sanitized_message)
+        .collect();
+    let mut app = builder_without_a_provider()
+        .with_database_path(Some(common::temp_database_path()))
+        .with_config_warnings(warnings)
+        .build()
+        .expect("app");
+    let query = app.handle().query(protocol::Query::GetSettings).expect("query");
+    match query.reply_receiver().recv().await.expect("reply") {
+        protocol::QueryReply::Ok(protocol::QueryResult::Settings(settings)) => {
+            assert_eq!(
+                settings.warnings,
+                vec!["sync.poll_interval: support.config.out_of_range".to_owned()]
+            );
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+    app.shutdown();
+}

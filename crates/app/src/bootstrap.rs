@@ -76,6 +76,9 @@ pub fn bootstrap_daemon(data_dir: &Path) -> Result<BootstrapResult, Box<dyn std:
 
     let mut builder = UnifsAppBuilder::daemon()
         .with_config(loaded.config)
+        .with_config_warnings(
+            loaded.warnings.iter().map(ConfigWarning::sanitized_message).collect(),
+        )
         .with_database_path(Some(database_path))
         .with_cache_dir(cache_dir);
 

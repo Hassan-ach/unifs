@@ -13,6 +13,7 @@ impl SettingsContext {
     pub fn reload(&self) -> Rc<dyn Fn()> {
         let state = self.state.clone();
         let encryption = self.encryption;
+        let warnings = self.warnings;
         let copies_present = self.copies_present;
         let copies_total = self.copies_total;
         let recovery_loaded = self.recovery_loaded;
@@ -36,6 +37,7 @@ impl SettingsContext {
                 match settings_result {
                     Ok(settings) => {
                         encryption.set(settings.encryption_default);
+                        warnings.set(settings.warnings);
                         load_error.set(None);
                         loaded.set(true);
                     }

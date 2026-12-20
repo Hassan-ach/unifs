@@ -7,6 +7,7 @@ use crate::state::AppState;
 pub struct SettingsContext {
     pub state: AppState,
     pub encryption: Signal<EncryptionMode>,
+    pub warnings: Signal<Vec<String>>,
     pub copies_present: Signal<u8>,
     pub copies_total: Signal<u8>,
     pub recovery_loaded: Signal<bool>,
@@ -28,6 +29,7 @@ impl SettingsContext {
         Self {
             state,
             encryption: signal(EncryptionMode::Encrypted),
+            warnings: signal(Vec::new()),
             copies_present: signal(0u8),
             copies_total: signal(0u8),
             recovery_loaded: signal(false),

@@ -210,8 +210,12 @@ fn a_target_fallback_rollback_keeps_the_source_absent() {
         ("argon2.parallelism", ConfigValue::U32(1)),
     ])
     .expect("config");
-    let settings =
-        CoreSettings { config, cache_dir: PathBuf::from(&root), password_at_launch: false };
+    let settings = CoreSettings {
+        config,
+        cache_dir: PathBuf::from(&root),
+        password_at_launch: false,
+        config_warnings: Vec::new(),
+    };
     let clock = Arc::new(build_manual_clock(1_700_000_000_000).expect("clock")) as Arc<dyn Clock>;
     let provider = StaticListing {
         vault: ProviderObjectId::parse_bytes(b"vault").expect("vault"),
