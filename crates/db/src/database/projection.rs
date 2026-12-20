@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use types::{AccountId, AccountRecord, NodeId, PartRecord};
 
 use crate::error::Error;
@@ -39,6 +41,11 @@ impl Database {
     pub fn parts(&self, file_id: NodeId) -> Result<Vec<PartRecord>, Error> {
         let conn = self.lock()?;
         crate::records::load_parts(&conn, file_id)
+    }
+
+    pub fn stored_bytes_by_account(&self) -> Result<BTreeMap<AccountId, u64>, Error> {
+        let conn = self.lock()?;
+        crate::records::stored_bytes_by_account(&conn)
     }
 
     pub fn thumbnail_ref(&self, node_id: NodeId) -> Result<Option<String>, Error> {
