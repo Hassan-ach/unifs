@@ -205,6 +205,7 @@ fn list_accounts<S: QuerySource>(source: &S) -> Result<QueryResult, AppError> {
 fn storage_stats<S: QuerySource>(source: &S) -> Result<QueryResult, AppError> {
     let records = source.with_db(|db| Ok(db.accounts()?))?;
     let reservations = source.with_db(|db| Ok(db.reservations()?))?;
+    let stored = source.with_db(|db| Ok(db.stored_bytes_by_account()?))?;
     let mut total_capacity_bytes = 0u64;
     let mut used_capacity_bytes = 0u64;
     let mut accounts = Vec::with_capacity(records.len());
@@ -213,7 +214,7 @@ fn storage_stats<S: QuerySource>(source: &S) -> Result<QueryResult, AppError> {
             .iter()
             .filter(|reservation| reservation.account_id == record.account_id)
             .fold(0u64, |sum, reservation| sum.saturating_add(reservation.reserved_bytes));
-        let used = record.used_capacity_bytes.unwrap_or(0);
+        let used = stored.get(&record.account_id).copied().unwrap_or(0);
         total_capacity_bytes = record
             .total_capacity_bytes
             .map(|total| total_capacity_bytes.saturating_add(total))

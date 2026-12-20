@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use rusqlite::Connection;
 use types::{
     AppHash, CloudObjectName, NodeId, PartIndex, PartRecord, ProviderObjectId, ProviderTimestamp,
@@ -134,4 +136,22 @@ pub(crate) fn load_all_parts(conn: &Connection) -> Result<Vec<PartRecord>, Error
     let rows = statement.query_map([], part_raw)?;
     let raw = rows.collect::<Result<Vec<_>, _>>()?;
     raw.into_iter().map(part_from_raw).collect()
+}
+
+pub(crate) fn stored_bytes_by_account(
+    conn: &Connection,
+) -> Result<BTreeMap<types::AccountId, u64>, Error> {
+    let mut statement = conn.prepare(
+        "SELECT account_id, COALESCE(SUM(byte_length), 0) FROM parts GROUP BY account_id",
+    )?;
+    let rows =
+        statement.query_map([], |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?)))?;
+    let raw = rows.collect::<Result<Vec<_>, _>>()?;
+    raw.into_iter()
+        .map(|(account_id, byte_length)| {
+            let account_id = types::AccountId::parse_str(&uuid_text(&account_id)?)
+                .map_err(|_| Error::decode())?;
+            Ok((account_id, codec::i64_to_u64(byte_length)?))
+        })
+        .collect()
 }

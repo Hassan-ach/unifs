@@ -49,7 +49,7 @@ After a vault exists, an account is stored as `AccountRecord` in the vault and m
 | `status` | `active` or `disconnected`. |
 | `role` | `master`, `secondary` or `backup`. |
 | `total_capacity_bytes` | Last reported total, optional. |
-| `used_capacity_bytes` | Last reported usage, optional. |
+| `used_capacity_bytes` | Last reported usage, optional. `storage stats` reports the bytes stored in the vault's parts instead. |
 | `provider_references` | Reserved string map, at most 16 entries; keys at most 64 bytes, values at most 256 bytes. Writers currently store an empty map. |
 
 `Debug` prints the account id, provider, role, status and capacity fields but redacts the display identifier.
@@ -242,7 +242,7 @@ flowchart TD
 - **The backup role is fixed at creation.** There is no command to promote an account to backup. Remove the backup and the vault keeps one copy of its metadata.
 - **A Master move can leave the vault without a backup.** The move sets only the source to secondary and the target to master. If the target held the backup role, no account is backup afterwards.
 - **The backup account still stores file parts.** The role does not reserve it for mirroring, so its free space is part of placement.
-- **Stored capacity is a snapshot.** Account records are refreshed at connect or reconnect; the storage panel can be stale while uploads still use live quota.
+- **Capacity is a snapshot; usage is computed.** Provider capacity is refreshed at connect or reconnect, while `storage stats` sums the bytes of the parts the vault stores, so uploads show up immediately.
 - **A Master move has no resume path.** An interrupted move leaves a pending `master_account_move` journal entry. The next attempt in the same process fails with `app.operation.in_progress`; the recovery pass at daemon startup abandons the entry instead of finishing it.
 - **The Master move target is not chosen by the user.** It is the smallest active account id.
 - **`provider_references` is unused.** The field is persisted and validated but every writer sets it empty.

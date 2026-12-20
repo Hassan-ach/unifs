@@ -526,3 +526,76 @@ fn cloned_handles_share_one_connection_across_threads() {
     assert_eq!(worker.join().unwrap(), 4);
     assert_eq!(database.schema_version().unwrap(), 4);
 }
+
+fn stored_part(account_id: AccountId, index: u32, byte_length: u64) -> types::PartRecord {
+    types::PartRecord {
+        file_id: types::NodeId::parse_str("55555555-5555-4555-8555-555555555555").unwrap(),
+        part_index: types::PartIndex(index),
+        byte_offset: u64::from(index) * byte_length,
+        byte_length,
+        account_id,
+        provider_object_id: types::ProviderObjectId::new(format!("object-{index}")).unwrap(),
+        cloud_object_name: types::CloudObjectName::parse_hex(&format!("{index:032x}")).unwrap(),
+        provider_hash: None,
+        app_hash: None,
+        provider_modified_at: types::ProviderTimestamp::from_provider_string(
+            "2023-11-14T22:13:20Z".to_owned(),
+        ),
+        status: types::PartStatus::Complete,
+    }
+}
+
+fn stored_node(id: &str, parent: Option<&str>, kind: types::NodeKind) -> types::NodeRecord {
+    let file = kind == types::NodeKind::File;
+    types::NodeRecord {
+        node_id: types::NodeId::parse_str(id).unwrap(),
+        parent_id: parent.map(|parent| types::NodeId::parse_str(parent).unwrap()),
+        kind,
+        name: if file { "file" } else { "Root" }.to_owned(),
+        created_at: types::Timestamp { unix_ms: 0 },
+        modified_at: types::Timestamp { unix_ms: 0 },
+        mime_type: file.then(|| "text/plain".to_owned()),
+        size_bytes: None,
+        stored_size_bytes: file.then_some(150),
+        encryption_mode: types::EncryptionMode::Plain,
+        key_version: types::KeyVersion(1),
+        provider_hash: None,
+        app_hash: None,
+        status: types::NodeStatus::Complete,
+        media_metadata: None,
+        inline_thumbnail: None,
+    }
+}
+
+#[test]
+fn stored_bytes_are_summed_per_account() {
+    let database = Database::open_in_memory().unwrap();
+    let first = bootstrap_account();
+    let second = AccountRecord {
+        account_id: AccountId::parse_str("33333333-3333-4333-8333-333333333333").unwrap(),
+        ..bootstrap_account()
+    };
+    let root = "66666666-6666-4666-8666-666666666666";
+    {
+        let conn = database.connection();
+        crate::records::insert_account(&conn, &first).unwrap();
+        crate::records::insert_account(&conn, &second).unwrap();
+        crate::records::insert_node(&conn, &stored_node(root, None, types::NodeKind::Folder), None)
+            .unwrap();
+        crate::records::insert_node(
+            &conn,
+            &stored_node("55555555-5555-4555-8555-555555555555", Some(root), types::NodeKind::File),
+            None,
+        )
+        .unwrap();
+        for (account, index, byte_length) in [(&first, 0, 100u64), (&first, 1, 50), (&second, 2, 7)]
+        {
+            let part = stored_part(account.account_id, index, byte_length);
+            crate::records::insert_part(&conn, &part).unwrap();
+        }
+    }
+    let totals = database.stored_bytes_by_account().unwrap();
+    assert_eq!(totals.len(), 2);
+    assert_eq!(totals.get(&first.account_id), Some(&150));
+    assert_eq!(totals.get(&second.account_id), Some(&7));
+}
