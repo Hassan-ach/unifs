@@ -82,8 +82,6 @@ The code shows the decision; it does not show the reason. Answer in one or two s
 - Commit verification is driven by the newest snapshot's key version (`crates/app/src/commit.rs:241-258`); with no snapshot the observed head equals the published head, so the check always passes (`crates/sync/src/envelope.rs:87-94`). A rotation that published an envelope but no snapshot is not caught there.
 - After a provider delete failure the files stay `Deleting` and the listing hides them (`crates/app/src/queries/mod.rs:108-116`), while the window shows only a banner and has no recovery entry point (`crates/app/src/builder/app.rs:29-37`); the daemon does run `recover_interrupted` at startup (`crates/daemon/src/main.rs:37-68`). A reload makes such a file unreachable from the UI until recovery runs outside the window.
 
-- `AccountRecord::display_identifier` is limited to 320 bytes (`crates/types/src/records/account.rs:73-78`), while the SQLite schema checks 1–320 characters (`crates/db/src/schema.rs:12`) and `provider-api::DisplayIdentifier` counts characters (`crates/provider-api/src/validate.rs:68-73`). A non-ASCII label can pass one layer and fail another.
-
 ## Unused or unwired code
 
 - `crates/storage/src/journal/mod.rs:66` and the recovery helpers `reconcile_reservations`, `stale_reservations`, `remaining_upload_parts`, `flag_reason_for_error` and `plan_consolidation` have no caller in `crates/app/src`. Is app recovery meant to consume them?

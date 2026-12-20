@@ -6,7 +6,7 @@ use crate::error::Error;
 use crate::secrets::{Credentials, UploadToken};
 use crate::values::{
     BrowserUrl, Capabilities, DisplayIdentifier, ListPage, MimeType, ObjectInfo, ObjectName,
-    PageRequest, BROWSER_URL_MAX_LEN, DISPLAY_IDENTIFIER_MAX_CHARS, MIME_TYPE_MAX_LEN,
+    PageRequest, BROWSER_URL_MAX_LEN, DISPLAY_IDENTIFIER_MAX_BYTES, MIME_TYPE_MAX_LEN,
     OBJECT_NAME_MAX_LEN, PAGE_SIZE_MAX, PAGE_TOKEN_MAX_LEN,
 };
 
@@ -66,8 +66,7 @@ fn loopback_http(bytes: &[u8]) -> bool {
 
 #[must_use = "parse errors must be handled"]
 pub fn validate_display_identifier(text: &str) -> Result<DisplayIdentifier, Error> {
-    let count = text.chars().count();
-    if count == 0 || count > DISPLAY_IDENTIFIER_MAX_CHARS {
+    if text.is_empty() || text.len() > DISPLAY_IDENTIFIER_MAX_BYTES {
         return Err(Error::display_identifier_invalid());
     }
     Ok(DisplayIdentifier::new(text.to_owned()))

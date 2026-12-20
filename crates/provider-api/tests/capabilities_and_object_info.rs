@@ -2,7 +2,7 @@
 
 use provider_api::{
     validate_capabilities, validate_display_identifier, validate_object_info, Capabilities, Error,
-    ObjectInfo, ProviderChecksumAlg, ProviderHash, ProviderTimestamp,
+    ObjectInfo, ProviderChecksumAlg, ProviderHash, ProviderTimestamp, DISPLAY_IDENTIFIER_MAX_BYTES,
 };
 
 fn info() -> ObjectInfo {
@@ -86,12 +86,13 @@ fn object_info_checks_fields_in_declared_order() {
 }
 
 #[test]
-fn display_identifiers_accept_non_empty_text_up_to_320_characters() {
+fn display_identifiers_accept_non_empty_text_up_to_320_bytes() {
     assert_eq!(validate_display_identifier("").unwrap_err(), Error::display_identifier_invalid());
-    let max = "é".repeat(320);
+    let max = "é".repeat(160);
+    assert_eq!(max.len(), DISPLAY_IDENTIFIER_MAX_BYTES);
     assert_eq!(validate_display_identifier(&max).unwrap().as_str(), max);
     assert_eq!(
-        validate_display_identifier(&"é".repeat(321)).unwrap_err(),
+        validate_display_identifier(&format!("{max}a")).unwrap_err(),
         Error::display_identifier_invalid()
     );
     let accepted = validate_display_identifier("user@example.com").unwrap();
