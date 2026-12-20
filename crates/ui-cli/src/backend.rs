@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use protocol::{
-    Command, CommandEnvelope, CommandHandle, CoreHandle, ErrorDto, ProtocolError, Query,
-    QueryHandle, QueryReply, QueryResult, RequestEvent, SecretString,
+    Command, CommandEnvelope, CommandHandle, CoreHandle, ErrorDto, JournalKind, JournalState,
+    ProtocolError, Query, QueryHandle, QueryReply, QueryResult, RequestEvent, SecretString,
 };
 
 pub const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
@@ -226,6 +226,15 @@ pub fn query_storage_stats(core: &CoreHandle) -> Result<QueryHandle, ProtocolErr
 
 pub fn query_operations(core: &CoreHandle) -> Result<QueryHandle, ProtocolError> {
     core.query(Query::GetOperations)
+}
+
+pub fn query_journal(
+    core: &CoreHandle,
+    limit: u32,
+    kind: Option<JournalKind>,
+    state: Option<JournalState>,
+) -> Result<QueryHandle, ProtocolError> {
+    core.query(Query::ListJournal { limit: Some(limit), kind, state })
 }
 
 pub fn query_file(core: &CoreHandle, file_id: NodeId) -> Result<QueryHandle, ProtocolError> {

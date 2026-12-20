@@ -1,4 +1,5 @@
 use clap::Parser;
+use protocol::{JournalKind, JournalState};
 
 pub(crate) fn default_socket() -> std::path::PathBuf {
     ipc::default_socket_path()
@@ -71,6 +72,23 @@ pub(crate) enum Commands {
     Operation {
         #[command(subcommand)]
         action: OperationAction,
+    },
+    #[command(about = "Inspect the operation journal")]
+    Journal {
+        #[arg(long, default_value_t = 10, help = "Maximum number of entries to list")]
+        limit: u32,
+        #[arg(
+            long,
+            value_parser = parse_journal_kind,
+            help = "Filter by journal kind (e.g. upload, delete, migration)"
+        )]
+        kind: Option<JournalKind>,
+        #[arg(
+            long,
+            value_parser = parse_journal_state,
+            help = "Filter by journal state: pending, applied, failed"
+        )]
+        state: Option<JournalState>,
     },
     #[command(about = "Generate shell completion scripts")]
     Completions {
@@ -229,6 +247,30 @@ pub(crate) enum OperationAction {
         #[arg(help = "Target request UUID")]
         target_request_id: String,
     },
+}
+
+fn parse_journal_kind(value: &str) -> Result<JournalKind, String> {
+    match value {
+        "vault_apply" => Ok(JournalKind::VaultApply),
+        "rebuild" => Ok(JournalKind::Rebuild),
+        "upload" => Ok(JournalKind::Upload),
+        "delete" => Ok(JournalKind::Delete),
+        "migration" => Ok(JournalKind::Migration),
+        "password_change" => Ok(JournalKind::PasswordChange),
+        "vault_key_rotation" => Ok(JournalKind::VaultKeyRotation),
+        "recovery_set_replacement" => Ok(JournalKind::RecoverySetReplacement),
+        "master_account_move" => Ok(JournalKind::MasterAccountMove),
+        other => Err(format!("unknown journal kind '{other}'")),
+    }
+}
+
+fn parse_journal_state(value: &str) -> Result<JournalState, String> {
+    match value {
+        "pending" => Ok(JournalState::Pending),
+        "applied" => Ok(JournalState::Applied),
+        "failed" => Ok(JournalState::Failed),
+        other => Err(format!("unknown journal state '{other}'")),
+    }
 }
 
 #[cfg(test)]

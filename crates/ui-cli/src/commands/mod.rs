@@ -24,6 +24,7 @@ mod disconnect_account;
 mod download_file;
 mod file;
 mod folder;
+mod journal;
 mod move_cmd;
 mod operations;
 mod recovery_status;
@@ -54,6 +55,7 @@ use disconnect_account::handle as handle_disconnect_account;
 use download_file::handle as handle_download_file;
 use file::handle as handle_file;
 use folder::handle as handle_folder;
+use journal::handle as handle_journal;
 use move_cmd::handle as handle_move;
 use operations::handle as handle_operations;
 use recovery_status::handle as handle_recovery_status;
@@ -191,6 +193,7 @@ fn run_subcommand(core: &CoreHandle, command: Commands) -> Result<(), String> {
                 handle_cancel_operation(core, &target_request_id)
             }
         },
+        Commands::Journal { limit, kind, state } => handle_journal(core, limit, kind, state),
         Commands::Completions { .. } => unreachable!("completions handled in main"),
     }
 }
