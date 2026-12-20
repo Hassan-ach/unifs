@@ -169,6 +169,34 @@ fn delete_is_idempotent_and_removes_remote_objects() {
     assert_eq!(commit.changes().len(), 4);
 }
 #[test]
+fn finish_upload_resumes_from_a_vault_committed_journal() {
+    let file = file_id("10000000-0000-0000-0000-000000000001");
+    let account = account_id("00000000-0000-0000-0000-000000000001");
+    let operation = OperationId::from_bytes([14u8; 16]);
+    let plan = PlacementPlan {
+        stored_size: 6,
+        parts: vec![PartPlan {
+            part_index: PartIndex(0),
+            byte_offset: 0,
+            byte_length: 6,
+            account_id: account,
+        }],
+    };
+    let store = MemoryJournal::new();
+    let reservations = MemoryReservations::new();
+    let mut journal = UploadJournal::start(operation, file, &plan, timestamp(0));
+    journal.state = UploadState::VaultCommitted;
+    store.save(&JournalRecord::Upload(journal.clone())).expect("save");
+    storage::reserve_plan(&reservations, &operation, &plan).expect("reserve");
+    storage::finish_upload(&mut journal, &store, &reservations, timestamp(10)).expect("finish");
+    assert_eq!(journal.state, UploadState::Complete);
+    assert!(reservations.rows().is_empty());
+    match store.records().first().expect("journal") {
+        JournalRecord::Upload(saved) => assert_eq!(saved.state, UploadState::Complete),
+        other => panic!("unexpected record: {other:?}"),
+    }
+}
+#[test]
 fn resume_delete_rolls_forward_from_a_persisted_state() {
     let file = file_id("10000000-0000-0000-0000-000000000001");
     let operation = OperationId::from_bytes([12u8; 16]);

@@ -779,4 +779,8 @@ async fn a_failing_journal_does_not_stop_a_later_journal() {
     assert_eq!(report.errors, 1);
     let database = db::Database::open(&path).unwrap();
     assert_eq!(database.node(pending).unwrap().unwrap().record.status, NodeStatus::Complete);
+    assert!(
+        database.journal_entry(recoverable_id).unwrap().is_none(),
+        "an applied vault-committed upload is finalized once its node is complete"
+    );
 }

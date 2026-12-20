@@ -35,6 +35,27 @@ fn database_journal_store_round_trips_and_marks_terminal_records() {
 }
 
 #[test]
+fn database_journal_store_finalizes_an_applied_complete_upload() {
+    let database = Database::open_in_memory().unwrap();
+    let clock: Arc<dyn Clock> = Arc::new(testkit::build_manual_clock(1_700_000_000_000).unwrap());
+    let ports = DbStoragePorts::new(database.clone(), clock);
+    let request = types::RequestId::from_uuid(uuid::Uuid::from_bytes(*operation().as_bytes()));
+    let at = types::Timestamp { unix_ms: 1 };
+    let plan = storage::PlacementPlan { stored_size: 0, parts: Vec::new() };
+    let mut journal = UploadJournal::start(operation(), file(), &plan, at);
+    journal.state = storage::UploadState::VaultCommitted;
+    {
+        let payload = journal_codec::encode(&JournalRecord::Upload(journal.clone())).unwrap();
+        let mut database = database.clone();
+        database.append_journal(request, JournalKind::Upload, &payload, at).unwrap();
+        database.mark_journal_applied(request, at).unwrap();
+    }
+    journal.state = storage::UploadState::Complete;
+    ports.save(&JournalRecord::Upload(journal)).unwrap();
+    assert!(database.journal_entry(request).unwrap().is_none());
+}
+
+#[test]
 fn upload_journal_codec_preserves_plan_and_offsets() {
     let plan = storage::PlacementPlan {
         stored_size: 40,
