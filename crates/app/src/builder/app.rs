@@ -122,15 +122,11 @@ impl UnifsApp {
         password: &protocol::SecretString,
     ) -> Result<protocol::CommandResult, AppError> {
         let mut state = self.state.lock().await;
-        let (request_id, _, _) = state
-            .pending_key_journal(db::JournalKind::VaultKeyRotation)?
+        let request_id = types::RequestId::from_uuid(crate::ids::new_uuid(&mut state.rng)?);
+        let resume = crate::vault_flow::rotation_resume(&mut state, request_id)?
             .ok_or(AppError::OperationNotFound)?;
-        crate::vault_flow::rotate_resume(
-            &mut state,
-            request_id,
-            password.expose_secret().as_bytes(),
-        )
-        .await
+        crate::vault_flow::rotate_resume(&mut state, resume, password.expose_secret().as_bytes())
+            .await
     }
 
     pub fn shutdown(&mut self) {

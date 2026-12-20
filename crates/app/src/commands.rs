@@ -132,6 +132,16 @@ pub(crate) async fn execute(
             vault_flow::acknowledge_recovery_keys(&mut guard, request_id).await
         }
         Command::RotateVaultKey { password } => {
+            let resume = {
+                let mut guard = state.lock().await;
+                vault_flow::rotation_resume(&mut guard, request_id)?
+            };
+            if let Some(resume) = &resume {
+                let mut guard = state.lock().await;
+                if vault_flow::rotation_resume_needs_unlock(&guard, resume) {
+                    vault_flow::unlock(&mut guard, password.expose_secret().as_bytes()).await?;
+                }
+            }
             let search = {
                 let mut guard = state.lock().await;
                 vault_flow::rotate_search(&mut guard).await?
@@ -140,7 +150,22 @@ pub(crate) async fn execute(
                 vault_flow::rotate_discover(search, password.expose_secret().as_bytes()).await?;
             let start = {
                 let mut guard = state.lock().await;
-                vault_flow::rotate_prepare(&mut guard, request_id, discovered, None, &[]).await?
+                let (journal_id, resume_state, resume_lookups) = match &resume {
+                    Some(resume) => (
+                        resume.request_id,
+                        Some(resume.persisted.as_str()),
+                        resume.lookups.as_slice(),
+                    ),
+                    None => (request_id, None, &[][..]),
+                };
+                vault_flow::rotate_prepare(
+                    &mut guard,
+                    journal_id,
+                    discovered,
+                    resume_state,
+                    resume_lookups,
+                )
+                .await?
             };
             let run =
                 match vault_flow::rotate_run(&start, password.expose_secret().as_bytes()).await {
