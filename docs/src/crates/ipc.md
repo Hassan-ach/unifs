@@ -37,7 +37,7 @@ flowchart LR
 - `Server::bind(handle, socket_path, max_connections)` attaches a `CoreHandle` to a Unix socket and accepts clients. The default path is `ipc::default_socket_path()`: `$XDG_RUNTIME_DIR/unifs.sock`, `~/Library/Application Support/Unifs/unifs.sock` on macOS, or the system temp directory when neither exists. `UNIFS_SOCKET` is read by the daemon and CLI, not by `ipc`.
 - `bind_listener` creates the parent directory, removes a stale socket file and sets the socket mode to `0600`.
 - `Client::connect(path)` opens that socket; `Client::connect_tcp(addr)` reaches a TCP listener. Both return a `Client`; `handle()` or `into_handle()` yields the `CoreHandle` the UI drives.
-- `TcpServer::bind(handle, addr, max_connections)` serves the same protocol on TCP. Each server counts its live connections and rejects new ones past the limit.
+- `TcpServer::bind(handle, addr, max_connections, allowed_origins)` serves the same protocol on TCP. Each server counts its live connections and rejects new ones past the limit. During the WebSocket handshake a request without an `Origin` header is accepted; a request with one is accepted only when it exactly matches an allowlist entry, and is otherwise rejected with HTTP 403.
 - `BrowserClient::connect(url)` is the wasm counterpart, bridging the browser's `WebSocket` to the same `CoreHandle`.
 
 Clients poll command and query handles (`try_next_event`, `try_receive`) rather than blocking the caller. The CLI loops with a short sleep until a terminal event, a reply, or a timeout. The NSH client awaits command events and applies a 120-second timeout to query replies.

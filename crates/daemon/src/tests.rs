@@ -33,6 +33,41 @@ fn args_defaults() {
     let args = Args::parse_from(["unifsd"]);
     assert_eq!(args.socket, None);
     assert_eq!(args.data_dir, None);
+    assert!(!args.ws_allow_remote);
+    assert!(args.ws_allow_origin.is_empty());
+}
+
+#[test]
+fn args_collects_repeated_ws_allow_origins() {
+    let args = Args::parse_from([
+        "unifsd",
+        "--ws-allow-origin",
+        "http://one.example",
+        "--ws-allow-origin",
+        "http://two.example",
+    ]);
+    assert_eq!(args.ws_allow_origin, ["http://one.example", "http://two.example"]);
+}
+
+#[test]
+fn ws_listen_accepts_loopback_addresses() {
+    for addr in ["127.0.0.1:9000", "[::1]:9000"] {
+        let addr = addr.parse().expect("socket address");
+        assert!(validate_ws_listen(addr, false).is_ok(), "{addr} should be accepted");
+    }
+}
+
+#[test]
+fn ws_listen_refuses_non_loopback_without_the_flag() {
+    let addr = "0.0.0.0:9000".parse().expect("socket address");
+    let error = validate_ws_listen(addr, false).expect_err("non-loopback bind must be refused");
+    assert!(error.contains("--ws-allow-remote"), "unexpected error: {error}");
+}
+
+#[test]
+fn ws_listen_accepts_non_loopback_with_the_flag() {
+    let addr = "0.0.0.0:9000".parse().expect("socket address");
+    assert!(validate_ws_listen(addr, true).is_ok());
 }
 
 #[test]

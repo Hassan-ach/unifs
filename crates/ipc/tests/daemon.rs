@@ -142,24 +142,6 @@ async fn list_accounts() {
 }
 
 #[tokio::test]
-async fn legacy_auth_envelope_still_returns_pong() {
-    let app = build_test_app().await;
-    let (socket, _app, server_handle) = spawn_server(app).await;
-    let mut ws = connect_ws(&socket).await;
-
-    let auth_json =
-        serde_json::to_string(&WireEnvelope::new(UiToCore::Auth { token: "ignored".to_owned() }))
-            .expect("serialize auth");
-    let response = send_recv_text(&mut ws, &auth_json).await;
-    let envelope: WireEnvelope<protocol::CoreToUi> =
-        serde_json::from_str(&response).expect("deserialize auth response");
-    assert!(matches!(envelope.body, protocol::CoreToUi::Pong));
-
-    server_handle.abort();
-    let _ = std::fs::remove_file(&socket);
-}
-
-#[tokio::test]
 async fn websocket_close_frame_closes_connection() {
     let app = build_test_app().await;
     let (socket, _app, server_handle) = spawn_server(app).await;

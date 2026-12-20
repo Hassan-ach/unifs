@@ -23,7 +23,6 @@ impl<T> WireEnvelope<T> {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "message", content = "payload")]
 pub enum UiToCore {
-    Auth { token: String },
     Submit { correlation: u64, envelope: CommandEnvelope },
     Query { correlation: u64, query: Query },
     Ping,

@@ -168,7 +168,7 @@ The per-request channel is unbounded, so progress cannot block the worker; backp
 
 `ipc` carries the protocol across a process boundary, so `protocol` also defines the serialized envelope. `WireEnvelope<T>` pairs a `version` with a `body`; `WireEnvelope::new` stamps `WIRE_VERSION` (`1`).
 
-- `UiToCore` is the UI-to-daemon set: `Auth { token }`, `Submit { correlation, envelope }`, `Query { correlation, query }` and `Ping`.
+- `UiToCore` is the UI-to-daemon set: `Submit { correlation, envelope }`, `Query { correlation, query }` and `Ping`.
 - `CoreToUi` is the daemon-to-UI set: `RequestEvent { request_id, event }`, `QueryReply { correlation, reply }`, `GlobalEvent(event)`, `OpenUrl { url }`, `Error { message }` and `Pong`.
 
 Both enums use the `message` tag with a `payload` content field. `ipc` serializes envelopes as JSON; the CBOR tests in this crate cover the bus types, not the wire envelope.
@@ -180,10 +180,9 @@ flowchart LR
     CORE -->|"WireEnvelope&lt;CoreToUi&gt; as JSON"| IPC
     IPC --> UI
     subgraph u2c["UiToCore"]
-        A1["Auth"]
-        A2["Submit"]
-        A3["Query"]
-        A4["Ping"]
+        A1["Submit"]
+        A2["Query"]
+        A3["Ping"]
     end
     subgraph c2u["CoreToUi"]
         B1["RequestEvent"]

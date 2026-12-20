@@ -204,10 +204,6 @@ async fn dispatch(
     correlation_id: Uuid,
 ) {
     match message {
-        UiToCore::Auth { .. } => {
-            tracing::trace!(correlation = %correlation_id, "legacy auth envelope ignored");
-            let _ = outbound.send(CoreToUi::Pong).await;
-        }
         UiToCore::Ping => {
             tracing::trace!(correlation = %correlation_id, "handling ping");
             let _ = outbound.send(CoreToUi::Pong).await;

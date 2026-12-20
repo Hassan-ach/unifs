@@ -20,11 +20,11 @@ flowchart LR
     SIGNAL -->|abort| TCP
 ```
 
-1. Parse `--socket` / `UNIFS_SOCKET`, `--data-dir` / `UNIFS_DATA_DIR`, and optional `--ws-listen` / `UNIFS_WS_LISTEN`. The socket defaults to `ipc::default_socket_path` and the data directory to `app::data_dir`.
+1. Parse `--socket` / `UNIFS_SOCKET`, `--data-dir` / `UNIFS_DATA_DIR`, and optional `--ws-listen` / `UNIFS_WS_LISTEN`. The socket defaults to `ipc::default_socket_path` and the data directory to `app::data_dir`. A non-loopback `--ws-listen` address is refused unless `--ws-allow-remote` is passed.
 2. `bootstrap_daemon` creates the data directory, loads `config.toml` (logging each warning), opens `unifs.sqlite` there, configures the `cache` directory, and constructs `UnifsApp`.
 3. `recover_interrupted` runs once on a separate current-thread runtime and logs the `RecoveryReport` when it is not empty. A failure is logged and does not stop startup.
 4. `ipc::Server::bind` listens on the Unix socket with a connection limit of 64.
-5. When `ws-listen` is set, `ipc::TcpServer` listens on that TCP address as well, also with a limit of 64.
+5. When `ws-listen` is set, `ipc::TcpServer` listens on that TCP address as well, also with a limit of 64. The repeatable `--ws-allow-origin` flag fills the browser-origin allowlist; without it any handshake carrying an `Origin` header is rejected.
 6. SIGINT or SIGTERM abort the servers, and the socket file is removed.
 
 Logging is `tracing` with `RUST_LOG` (`info` by default) written to stderr without ANSI colors.
