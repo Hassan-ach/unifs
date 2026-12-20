@@ -65,6 +65,23 @@ fn reports_a_missing_leaf_with_the_existing_wording() {
 
     let error = resolve_file_path(&core.core, "Docs/missing.txt").expect_err("missing leaf");
     assert_eq!(error, "file 'missing.txt' does not exist");
+
+    let error = resolve_folder_path(&core.core, "Docs/missing-dir").expect_err("missing folder");
+    assert_eq!(error, "folder 'missing-dir' does not exist");
+}
+
+#[test]
+fn explains_a_kind_mismatch_instead_of_a_missing_name() {
+    let (core, _, data_dir) = docs_tree();
+    let local_file = data_dir.join("random.bin");
+    std::fs::write(&local_file, b"random").expect("write random file");
+    upload_file(&core.core, NodeId::from_uuid(Uuid::nil()), &local_file);
+
+    let error = resolve_file_path(&core.core, "Docs").expect_err("folder used as file");
+    assert_eq!(error, "'Docs' is a folder, not a file");
+
+    let error = resolve_folder_path(&core.core, "random.bin").expect_err("file used as folder");
+    assert_eq!(error, "'random.bin' is a file, not a folder");
 }
 
 #[test]
