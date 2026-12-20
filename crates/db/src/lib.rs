@@ -15,7 +15,7 @@ pub use database::Database;
 pub use error::{Error, ErrorDetail};
 pub use model::{
     ApplyOutcome, JournalEntry, JournalKind, JournalState, NodeRow, Projection, RebuildOutcome,
-    Reservation, RotationMarker, SearchHit, SyncState, ThumbnailAsset,
+    Reservation, RotationMarker, SearchHit, SyncState, ThumbnailAsset, JOURNAL_RETAINED_ROWS,
 };
 
 #[cfg(test)]

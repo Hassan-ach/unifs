@@ -2,8 +2,8 @@
 
 mod fixtures;
 
-use db::{Database, JournalKind, JournalState};
-use types::{AccountRole, AccountStatus, ErrorKind, VaultOp, VaultRevision};
+use db::{Database, JournalKind, JournalState, JOURNAL_RETAINED_ROWS};
+use types::{AccountRole, AccountStatus, ErrorKind, Timestamp, VaultOp, VaultRevision};
 
 use fixtures::{
     account_id, account_record, device_id, folder_node, plain_storage_config, request,
@@ -153,4 +153,79 @@ fn two_master_accounts_are_rejected_by_apply_and_rebuild() {
     assert!(database.rebuild(&second_snapshot, &[], device_id(1), T0).is_err());
     second_snapshot.accounts[1].role = AccountRole::Secondary;
     database.rebuild(&second_snapshot, &[], device_id(1), T0).unwrap();
+}
+
+fn seed_applied_journal(database: &mut Database, count: u128) {
+    for index in 0..count {
+        let operation = request(index + 1);
+        let at = Timestamp { unix_ms: T0.unix_ms + i64::try_from(index).unwrap() };
+        database.append_journal(operation, JournalKind::Upload, b"", at).unwrap();
+        database.mark_journal_applied(operation, at).unwrap();
+    }
+}
+
+#[test]
+fn pruning_the_journal_keeps_the_newest_applied_rows_and_unfinished_work() {
+    let mut database = Database::open_in_memory().unwrap();
+    seed_applied_journal(&mut database, 1005);
+    database.append_journal(request(9001), JournalKind::Upload, b"", T0).unwrap();
+    database.append_journal(request(9002), JournalKind::Upload, b"", T2).unwrap();
+    database.mark_journal_failed(request(9002), T2).unwrap();
+
+    assert_eq!(database.prune_journal(JOURNAL_RETAINED_ROWS).unwrap(), 5);
+
+    let entries = database.journal_entries(None).unwrap();
+    let applied: Vec<_> =
+        entries.iter().filter(|entry| entry.state == JournalState::Applied).collect();
+    assert_eq!(applied.len(), JOURNAL_RETAINED_ROWS);
+    assert_eq!(
+        applied.iter().map(|entry| entry.operation_id).collect::<Vec<_>>(),
+        (6..=1005).map(request).collect::<Vec<_>>()
+    );
+    for index in 1..=5 {
+        assert!(database.journal_entry(request(index)).unwrap().is_none());
+    }
+    assert!(database.journal_entry(request(1005)).unwrap().is_some());
+    assert_eq!(
+        database.journal_entry(request(9001)).unwrap().unwrap().state,
+        JournalState::Pending
+    );
+    assert_eq!(database.journal_entry(request(9002)).unwrap().unwrap().state, JournalState::Failed);
+    assert_eq!(entries.len(), 1002);
+
+    assert_eq!(database.prune_journal(JOURNAL_RETAINED_ROWS).unwrap(), 0);
+}
+
+#[test]
+fn pruning_with_zero_retention_removes_only_applied_rows() {
+    let mut database = Database::open_in_memory().unwrap();
+    seed_applied_journal(&mut database, 2);
+    database.append_journal(request(10), JournalKind::Upload, b"", T1).unwrap();
+    database.append_journal(request(11), JournalKind::Upload, b"", T1).unwrap();
+    database.mark_journal_failed(request(11), T2).unwrap();
+
+    assert_eq!(database.prune_journal(0).unwrap(), 2);
+
+    let entries = database.journal_entries(None).unwrap();
+    assert_eq!(
+        entries.iter().map(|entry| entry.operation_id).collect::<Vec<_>>(),
+        vec![request(10), request(11)]
+    );
+    assert_eq!(entries[0].state, JournalState::Pending);
+    assert_eq!(entries[1].state, JournalState::Failed);
+}
+
+#[test]
+fn pruning_breaks_equal_timestamps_by_operation_identifier() {
+    let mut database = Database::open_in_memory().unwrap();
+    for operation in [1, 2, 3] {
+        database.append_journal(request(operation), JournalKind::Upload, b"", T0).unwrap();
+        database.mark_journal_applied(request(operation), T0).unwrap();
+    }
+
+    assert_eq!(database.prune_journal(2).unwrap(), 1);
+
+    assert!(database.journal_entry(request(1)).unwrap().is_none());
+    assert!(database.journal_entry(request(2)).unwrap().is_some());
+    assert!(database.journal_entry(request(3)).unwrap().is_some());
 }
