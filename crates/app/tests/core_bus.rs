@@ -161,6 +161,7 @@ fn inject_upload_journal(
     state: storage::UploadState,
     record: Option<&str>,
     now: Timestamp,
+    complete_part: bool,
 ) -> types::AccountId {
     let mut database = db::Database::open(path).unwrap();
     let plan = storage::PlacementPlan {
@@ -175,12 +176,15 @@ fn inject_upload_journal(
     let mut journal = storage::UploadJournal::start(operation, file_id, &plan, now);
     journal.state = state;
     journal.vault_commit_record = record.map(str::to_owned);
-    journal.parts[0].provider_object_id = Some(part.provider_object_id.clone());
     journal.parts[0].confirmed_offset = part.byte_length;
-    journal.parts[0].provider_hash = part.provider_hash.clone();
-    journal.parts[0].app_hash = part.app_hash.clone();
-    journal.parts[0].provider_modified_at = Some(part.provider_modified_at.clone());
-    journal.parts[0].status = types::PartStatus::Verified;
+    if complete_part {
+        journal.parts[0].provider_object_id = Some(part.provider_object_id.clone());
+        journal.parts[0].cloud_object_name = Some(part.cloud_object_name);
+        journal.parts[0].provider_hash = part.provider_hash.clone();
+        journal.parts[0].app_hash = part.app_hash.clone();
+        journal.parts[0].provider_modified_at = Some(part.provider_modified_at.clone());
+        journal.parts[0].status = types::PartStatus::Verified;
+    }
     let record = storage::JournalRecord::Upload(journal);
     let payload = app::encode_storage_journal(&record).unwrap();
     database.append_journal(request_id, db::JournalKind::Upload, &payload, now).unwrap();

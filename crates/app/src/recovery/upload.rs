@@ -165,7 +165,10 @@ pub(super) async fn roll_forward_upload(
         let (Some(provider_object_id), Some(cloud_object_name), Some(app_hash)) =
             (part.provider_object_id.clone(), part.cloud_object_name, part.app_hash.clone())
         else {
-            return Ok(());
+            return Err(AppError::Storage(storage::Error::UploadIncomplete {
+                confirmed: part.confirmed_offset,
+                total: part.plan.byte_length,
+            }));
         };
         parts.push(types::PartRecord {
             file_id: journal.file_id,
