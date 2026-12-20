@@ -18,7 +18,7 @@ fn detached_submission_returns_before_the_command_finishes_and_the_daemon_keeps_
     let handle = backend::submit_create_folder(&core.core, root_id, "Detached".to_owned())
         .expect("create folder submit");
     let started = Instant::now();
-    let event = runner::finish(handle, true, "create folder").expect("detached finish");
+    let event = runner::finish(&core.core, handle, true, "create folder").expect("detached finish");
     assert!(event.is_none(), "detached mode must not wait for a terminal event");
     assert!(started.elapsed() < Duration::from_secs(1), "detached mode must return promptly");
 
@@ -45,7 +45,8 @@ fn attached_submission_returns_the_terminal_event() {
 
     let handle = backend::submit_create_folder(&core.core, root_id, "Attached".to_owned())
         .expect("create folder submit");
-    let event = runner::finish(handle, false, "create folder").expect("attached finish");
+    let event =
+        runner::finish(&core.core, handle, false, "create folder").expect("attached finish");
     assert!(
         matches!(event, Some(RequestEvent::Completed(CommandResult::FolderCreated { .. }))),
         "unexpected event: {event:?}"
@@ -54,12 +55,14 @@ fn attached_submission_returns_the_terminal_event() {
 
 #[test]
 fn connection_loss_reports_the_request_id_and_the_cancel_hint() {
+    let core = build_daemon_core(next_test_dir());
     let request_id = RequestId::from_uuid(Uuid::new_v4());
     let (sender, receiver) = async_channel::unbounded::<RequestEvent>();
     drop(sender);
     let handle = CommandHandle::from_receiver(request_id, receiver);
 
-    let error = runner::finish(handle, false, "delete").expect_err("closed event stream");
+    let error =
+        runner::finish(&core.core, handle, false, "delete").expect_err("closed event stream");
 
     assert!(error.contains(&request_id.to_string()), "missing request id: {error}");
     assert!(error.contains("may still be running in the daemon"), "missing running hint: {error}");

@@ -11,7 +11,7 @@ pub fn handle(core: &CoreHandle, name: &str, new_parent: &str, detach: bool) -> 
     let node_id = resolve_node_path(core, name)?;
     let new_parent_id = resolve_folder_path(core, new_parent)?;
     let handle = backend::submit_move(core, node_id, new_parent_id).map_err(|e| e.to_string())?;
-    let Some(event) = runner::finish(handle, detach, "move")? else {
+    let Some(event) = runner::finish(core, handle, detach, "move")? else {
         return Ok(());
     };
     print_command_result(event, name, new_parent)?;

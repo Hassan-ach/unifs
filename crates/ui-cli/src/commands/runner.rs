@@ -1,8 +1,12 @@
 use crate::backend;
 use protocol::CommandHandle;
+use protocol::CoreHandle;
 use protocol::RequestEvent;
 
+use super::interrupt::InterruptGuard;
+
 pub(crate) fn finish(
+    core: &CoreHandle,
     handle: CommandHandle,
     detach: bool,
     label: &str,
@@ -15,6 +19,7 @@ pub(crate) fn finish(
         );
         return Ok(None);
     }
+    let _interrupt_guard = InterruptGuard::install(core, request_id);
     match backend::wait_for_command_terminal_until_done(&handle) {
         Some(event) => Ok(Some(event)),
         None => Err(format!(

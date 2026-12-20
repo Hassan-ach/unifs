@@ -39,7 +39,7 @@ pub fn handle(
     };
     let paths = paths.iter().map(|path| local_path(path)).collect::<Result<Vec<_>, _>>()?;
     let handle = backend::submit_upload_files(core, parent_id, paths).map_err(|e| e.to_string())?;
-    let Some(event) = runner::finish(handle, detach, "upload")? else {
+    let Some(event) = runner::finish(core, handle, detach, "upload")? else {
         return Ok(());
     };
     print_command_result(event)?;

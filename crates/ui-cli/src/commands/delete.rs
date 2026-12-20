@@ -10,7 +10,7 @@ pub fn handle(core: &CoreHandle, name: &str, detach: bool) -> Result<(), String>
     require_unlocked_vault(core)?;
     let node_id = resolve_node_path(core, name)?;
     let handle = backend::submit_delete(core, node_id).map_err(|e| e.to_string())?;
-    let Some(event) = runner::finish(handle, detach, "delete")? else {
+    let Some(event) = runner::finish(core, handle, detach, "delete")? else {
         return Ok(());
     };
     print_command_result(event, name)?;

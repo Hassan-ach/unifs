@@ -24,6 +24,7 @@ mod disconnect_account;
 mod download_file;
 mod file;
 mod folder;
+mod interrupt;
 mod journal;
 mod logs;
 mod move_cmd;
