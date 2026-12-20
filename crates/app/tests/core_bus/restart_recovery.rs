@@ -605,3 +605,61 @@ async fn startup_recovery_clears_an_unfinished_recovery_set() {
         "{regenerated:?}"
     );
 }
+
+fn seed_journals_beyond_the_retained_bound(path: &std::path::Path) -> RequestId {
+    let mut database = db::Database::open(path).unwrap();
+    let base = common::START_MS + 1_000;
+    for index in 0..=db::JOURNAL_RETAINED_ROWS as i64 {
+        let request_id = RequestId::from_uuid(Uuid::new_v4());
+        let at = Timestamp { unix_ms: base + index };
+        database.append_journal(request_id, db::JournalKind::VaultApply, b"applied", at).unwrap();
+        database.mark_journal_applied(request_id, at).unwrap();
+    }
+    let pending_id = RequestId::from_uuid(Uuid::new_v4());
+    database
+        .append_journal(
+            pending_id,
+            db::JournalKind::VaultApply,
+            b"pending",
+            Timestamp { unix_ms: base },
+        )
+        .unwrap();
+    pending_id
+}
+
+fn assert_journal_bounded_and_pending_kept(path: &std::path::Path, pending_id: RequestId) {
+    let database = db::Database::open(path).unwrap();
+    let entries = database.journal_entries(None).unwrap();
+    let applied = entries.iter().filter(|entry| entry.state == db::JournalState::Applied).count();
+    assert!(
+        applied <= db::JOURNAL_RETAINED_ROWS,
+        "applied journal rows stay bounded, got {applied}"
+    );
+    let pending = database.journal_entry(pending_id).unwrap().expect("the pending row survives");
+    assert_eq!(pending.state, db::JournalState::Pending);
+}
+
+#[tokio::test]
+async fn startup_prune_bounds_applied_journals_and_keeps_pending() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let pending_id = seed_journals_beyond_the_retained_bound(&path);
+    harness.app.recover_interrupted().await.unwrap();
+    assert_journal_bounded_and_pending_kept(&path, pending_id);
+}
+
+#[tokio::test]
+async fn post_command_maintenance_bounds_applied_journals_and_keeps_pending() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 0);
+    harness.submit_and_wait(connect_command()).await;
+    harness.submit_and_wait(create_command()).await;
+    let pending_id = seed_journals_beyond_the_retained_bound(&path);
+    let folder = harness
+        .submit_and_wait(Command::CreateFolder { parent_id: root_id(), name: "pruned".to_owned() })
+        .await;
+    assert!(matches!(common::completed(&folder), CommandResult::FolderCreated { .. }));
+    assert_journal_bounded_and_pending_kept(&path, pending_id);
+}
