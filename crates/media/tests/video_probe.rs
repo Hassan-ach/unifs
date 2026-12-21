@@ -53,9 +53,8 @@ fn fractional_track_dimensions_are_floored() {
 }
 
 #[test]
-fn content_sniffing_recognizes_mp4() {
-    let bytes = common::mp4_video(b"isom", 0, 1000, 1000, 320, 240);
-    assert_eq!(detect_mime(&bytes), Some("video/mp4"));
+fn file_name_extension_recognizes_mp4() {
+    assert_eq!(detect_mime("clip.mp4"), "video/mp4");
 }
 
 #[test]

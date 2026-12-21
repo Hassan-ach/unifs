@@ -13,13 +13,17 @@ proptest! {
     #![proptest_config(config(96))]
 
     #[test]
-    fn arbitrary_bytes_never_panic_in_detection_probing_or_thumbnail(
+    fn arbitrary_bytes_never_panic_in_probing_or_thumbnail(
         bytes in proptest::collection::vec(any::<u8>(), 0..4096)
     ) {
-        let _ = detect_mime(&bytes);
         let _ = probe_media(&bytes);
         let policy = ThumbnailPolicy::from_config(32).expect("edge is accepted");
         let _ = render_thumbnail(&bytes, &policy);
+    }
+
+    #[test]
+    fn arbitrary_paths_never_panic_in_mime_detection(path in ".*") {
+        let _ = detect_mime(&path);
     }
 }
 

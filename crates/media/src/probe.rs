@@ -45,15 +45,8 @@ impl MediaProbe {
 }
 
 #[must_use]
-pub fn detect_mime(bytes: &[u8]) -> Option<&'static str> {
-    if let Ok(format) = image::guess_format(bytes) {
-        if is_supported_image(format) {
-            return Some(format.to_mime_type());
-        }
-    }
-    infer::get(bytes)
-        .map(|kind| kind.mime_type())
-        .filter(|mime| mime.starts_with("image/") || mime.starts_with("video/"))
+pub fn detect_mime(path: &str) -> String {
+    mime_guess::from_path(path).first_or_octet_stream().essence_str().to_owned()
 }
 
 pub fn probe_media(bytes: &[u8]) -> Result<MediaProbe, Error> {
