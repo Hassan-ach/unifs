@@ -136,7 +136,7 @@ sequenceDiagram
 | The command bus is full or closed at submit | `protocol.bus.command.full`, `protocol.bus.command.closed` | The form alert shows the catalog message |
 | The request stream ends without a result | `protocol.bus.request_stream.closed` | `command event stream closed` |
 
-A device that starts with no local vault but connected accounts probes their `Unifs/Vault` and `Unifs/Recovery` locations when the client asks for the session state. If either location holds an object, the core reports `SessionState::Locked` and the client shows Unlock instead of Create, so the vault can be rebuilt from the cloud. Creation is still refused with `app.vault.exists` when objects exist, and that refusal records the remote vault so the next session query reports `Locked`.
+A device that starts with no local vault but connected accounts probes their `Unifs/Vault` and `Unifs/Recovery` locations when the client asks for the session state. If either location holds an object, the core reports `SessionState::Locked` and the client shows Unlock instead of Create, so the vault can be rebuilt from the cloud. Creation is still refused with `app.vault.exists` when objects exist, and that refusal records the remote vault so the next session query reports `Locked`. The desktop switches to Unlock when creation is refused with `app.vault.exists`.
 
 ```mermaid
 flowchart TD
