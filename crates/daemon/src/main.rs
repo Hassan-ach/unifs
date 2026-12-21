@@ -51,8 +51,8 @@ fn init_logging(data_dir: &Path) -> std::io::Result<tracing_appender::non_blocki
     use tracing_subscriber::util::SubscriberInitExt;
 
     let (file_layer, guard) = file_log_layer(&data_dir.join("logs"))?;
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let rust_log = std::env::var("RUST_LOG").ok();
+    let filter = logging::workspace_only(rust_log.as_deref());
     let stderr_layer =
         tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_ansi(false);
     let _ =
