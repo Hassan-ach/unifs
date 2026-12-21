@@ -9,6 +9,8 @@ use crate::ui::{
     button as ui_button, error_banner, password_input, theme, ButtonSize, ButtonVariant,
 };
 
+const VAULT_EXISTS_CODE: &str = "app.vault.exists";
+
 pub struct VaultCreateProps {
     pub state: AppState,
 }
@@ -121,7 +123,12 @@ pub fn vault_create(props: VaultCreateProps) -> View {
                         state.bump_session();
                         state.refresh_session();
                     }
-                    Ok(RequestEvent::Failed(dto)) => error.set(Some(user_facing_error(&dto))),
+                    Ok(RequestEvent::Failed(dto)) => {
+                        error.set(Some(user_facing_error(&dto)));
+                        if dto.code.as_str() == VAULT_EXISTS_CODE {
+                            state.bump_session();
+                        }
+                    }
                     Ok(_) => error.set(Some("Unexpected create-vault response".to_owned())),
                     Err(message) => error.set(Some(message)),
                 }
