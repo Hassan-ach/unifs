@@ -196,7 +196,7 @@ pub(crate) fn begin_rebind(
     let master = store_account_id(state, store)?;
     let snapshot_accounts: BTreeMap<_, _> =
         snapshot.accounts.iter().map(|record| (record.account_id, record.clone())).collect();
-    let mut rebinds = RebindSession::begin(state, vault_id, master)?;
+    let mut rebinds = RebindSession::begin(state, vault_id, master, Some(&snapshot_accounts))?;
     rebinds.restrict_to_snapshot(&snapshot_accounts);
     rebinds.commit(state)?;
     rebinds.snapshot_finalizations();

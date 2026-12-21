@@ -51,7 +51,7 @@ impl AuthHost for ConnectHost {
     }
 }
 
-fn same_display_identifier(left: &str, right: &str) -> bool {
+pub(crate) fn same_display_identifier(left: &str, right: &str) -> bool {
     let left = casefold_nfc(left);
     let right = casefold_nfc(right);
     left == right

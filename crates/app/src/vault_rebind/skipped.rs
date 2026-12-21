@@ -14,6 +14,7 @@ pub(crate) type SkippedRestore = (Option<Arc<dyn StorageProvider>>, CredentialRo
 
 pub(crate) struct PreparedRebind {
     account_id: AccountId,
+    pending_id: AccountId,
     record: AccountRecord,
     provider: Option<Arc<dyn StorageProvider>>,
     locations: LocationIds,
@@ -89,8 +90,10 @@ pub(crate) fn prepare_finished_rebind(
     record: Option<&AccountRecord>,
     skipped_rollbacks: &mut CredentialRollback,
 ) -> Result<PreparedRebind, AppError> {
-    let pending = state.pending.get(&account_id).ok_or(AppError::AccountNotFound)?;
-    let (mut record, provider) = match rebound.get(&account_id) {
+    let rebind = rebound.get(&account_id);
+    let pending_id = rebind.map_or(account_id, |rebind| rebind.pending_id);
+    let pending = state.pending.get(&pending_id).ok_or(AppError::AccountNotFound)?;
+    let (mut record, provider) = match rebind {
         Some(rebind) => (
             record.cloned().unwrap_or_else(|| rebind.record.clone()),
             Some(Arc::clone(&rebind.provider)),
@@ -117,12 +120,18 @@ pub(crate) fn prepare_finished_rebind(
         }
     };
     record.role = role;
-    Ok(PreparedRebind { account_id, record, provider, locations: pending.locations.clone() })
+    Ok(PreparedRebind {
+        account_id,
+        pending_id,
+        record,
+        provider,
+        locations: pending.locations.clone(),
+    })
 }
 
 pub(crate) fn install_finished_rebinds(state: &mut CoreState, prepared: Vec<PreparedRebind>) {
     for entry in prepared {
-        state.pending.remove(&entry.account_id);
+        state.pending.remove(&entry.pending_id);
         state.accounts.insert(
             entry.account_id,
             AccountRuntime {

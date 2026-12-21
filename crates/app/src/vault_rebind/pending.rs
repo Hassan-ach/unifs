@@ -8,9 +8,11 @@ use credstore::{CredentialSlot, SecretBytes};
 use provider_api::StorageProvider;
 use types::{AccountId, AccountRecord, AccountRole, VaultId};
 
+use crate::accounts::same_display_identifier;
 use crate::error::AppError;
 use crate::state::{credential_update_sink, switching_credential_sink, CoreState};
 pub(crate) struct ReboundCredential {
+    pub(crate) pending_id: AccountId,
     source: CredentialSlot,
     target: CredentialSlot,
     previous_target: Option<SecretBytes>,
@@ -21,24 +23,83 @@ pub(crate) struct ReboundCredential {
     pub(crate) record: AccountRecord,
 }
 
+fn reconcile_target(
+    pending_id: AccountId,
+    display: &str,
+    snapshot_accounts: &BTreeMap<AccountId, AccountRecord>,
+    claimed: &BTreeMap<AccountId, AccountId>,
+) -> AccountId {
+    if snapshot_accounts.contains_key(&pending_id) {
+        return pending_id;
+    }
+    let mut matches = snapshot_accounts
+        .values()
+        .filter(|record| same_display_identifier(&record.display_identifier, display));
+    let Some(candidate) = matches.next() else {
+        return pending_id;
+    };
+    if matches.next().is_some() {
+        tracing::warn!(
+            %pending_id,
+            "several vault accounts share a pending account's display identifier; the pending account was not rebound"
+        );
+        return pending_id;
+    }
+    if let Some(owner) = claimed.get(&candidate.account_id) {
+        tracing::warn!(
+            %pending_id,
+            %owner,
+            "another pending account already matched a vault account; the pending account was not rebound"
+        );
+        return pending_id;
+    }
+    candidate.account_id
+}
+
+fn reconcile_targets(
+    state: &CoreState,
+    snapshot_accounts: &BTreeMap<AccountId, AccountRecord>,
+) -> BTreeMap<AccountId, AccountId> {
+    let mut ids = ordered_pending_ids(state);
+    ids.sort_by_key(|account_id| !snapshot_accounts.contains_key(account_id));
+    let mut targets = BTreeMap::new();
+    let mut claimed = BTreeMap::new();
+    for pending_id in ids {
+        let display = state
+            .pending
+            .get(&pending_id)
+            .map_or_else(String::new, |pending| pending.display_identifier.clone());
+        let target = reconcile_target(pending_id, &display, snapshot_accounts, &claimed);
+        claimed.insert(target, pending_id);
+        targets.insert(pending_id, target);
+    }
+    targets
+}
+
 pub(crate) fn prepare_pending_rebind(
     state: &CoreState,
     vault_id: VaultId,
     master: AccountId,
+    snapshot_accounts: Option<&BTreeMap<AccountId, AccountRecord>>,
 ) -> Result<BTreeMap<AccountId, ReboundCredential>, AppError> {
     let mut rebound = BTreeMap::new();
     if state.pending.is_empty() {
         return Ok(rebound);
     }
     let factory = state.factory.as_ref().ok_or(AppError::GdriveNotConfigured)?;
-    for account_id in ordered_pending_ids(state) {
-        let bootstrap = CredentialSlot::oauth_account(state.bootstrap_vault_id, account_id);
+    let targets = snapshot_accounts.map(|accounts| reconcile_targets(state, accounts));
+    for pending_id in ordered_pending_ids(state) {
+        let account_id = targets
+            .as_ref()
+            .and_then(|targets| targets.get(&pending_id).copied())
+            .unwrap_or(pending_id);
+        let bootstrap = CredentialSlot::oauth_account(state.bootstrap_vault_id, pending_id);
         let actual = CredentialSlot::oauth_account(vault_id, account_id);
         let Some(bytes) = state.credstore.load(&bootstrap)? else {
-            if account_id == master {
+            if pending_id == master {
                 return Err(AppError::CredentialMissing);
             }
-            tracing::warn!(%account_id, "a secondary bootstrap credential is missing and was skipped");
+            tracing::warn!(%pending_id, "a secondary bootstrap credential is missing and was skipped");
             continue;
         };
         let active = Arc::new(AtomicBool::new(false));
@@ -60,12 +121,12 @@ pub(crate) fn prepare_pending_rebind(
         {
             Ok(provider) => provider,
             Err(error) => {
-                if account_id == master {
+                if pending_id == master {
                     return Err(AppError::Provider(error));
                 }
                 tracing::warn!(
                     code = error.code(),
-                    %account_id,
+                    %pending_id,
                     "a secondary bootstrap credential could not be restored and was skipped"
                 );
                 continue;
@@ -73,9 +134,9 @@ pub(crate) fn prepare_pending_rebind(
         };
         let display_identifier = state
             .pending
-            .get(&account_id)
+            .get(&pending_id)
             .map_or_else(String::new, |pending| pending.display_identifier.clone());
-        let record = match state.db.account(account_id)? {
+        let record = match state.db.account(pending_id)? {
             Some(record) => record,
             None => empty_account_record(
                 active_provider(state)?,
@@ -89,6 +150,7 @@ pub(crate) fn prepare_pending_rebind(
         rebound.insert(
             account_id,
             ReboundCredential {
+                pending_id,
                 source: bootstrap,
                 target: actual,
                 previous_target,

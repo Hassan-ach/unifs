@@ -22,7 +22,7 @@ pub(crate) async fn create(
     let context = prepare_create_context(state)?;
     let vault_id = context.vault_id;
     let mut rebinds =
-        RebindSession::begin(state, vault_id, context.master).inspect_err(|error| {
+        RebindSession::begin(state, vault_id, context.master, None).inspect_err(|error| {
             tracing::warn!(code = error.code(), "create_vault.rebind_begin_failed");
         })?;
     rebinds.commit(state)?;
