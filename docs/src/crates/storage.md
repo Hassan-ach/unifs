@@ -284,7 +284,7 @@ cargo nextest run -p storage
 
 - **An upload is not finished when it returns.** The state is `PartsVerified`. The caller must run `begin_vault_commit`, commit the vault, then `finish_upload`; reservations stay held until then. `crates/storage/src/upload/orchestration.rs:174` only commits `StorageChange::Upload`.
 - **`abort_upload` does not delete remote objects.** It applies `Rollback` and releases reservations (`crates/storage/src/upload/control.rs`). The internal failure path `rollback_upload` does: it calls `cleanup_upload` to abort sessions and delete journaled parts before releasing reservations (`crates/storage/src/upload/pieces.rs`, `crates/storage/src/upload/cleanup.rs`). `app` keeps orphan parts for its orphan scan.
-- **A failed rollback stays recoverable.** `rollback_upload` returns the first cleanup error instead of swallowing it; the pipeline logs it and leaves the journal before `RolledBack`, so recovery retries the abort and the deletes. A `RolledBack` journal does prove the cleanup succeeded.
+- **A failed rollback stays recoverable.** `rollback_upload` returns the first part-deletion error instead of swallowing it; the pipeline logs it and leaves the journal before `RolledBack`, so recovery retries the abort and the deletes. A `RolledBack` journal proves the recorded part objects were deleted; an unfinished upload session is aborted best effort and may still expire at the provider.
 - **Resume needs the stored bytes, not the plaintext.** `resume_part` takes `part_bytes`, computes the MD5 over all of them, and streams only from the confirmed offset. It does not write the part's app hash back into the journal.
 - **Parts run one at a time in plan order.** The journal's `BeginPart` rejects any part other than the next unfinished one, so the pipeline cannot upload parts concurrently.
 - **`piece_size` is a streaming granularity, not a part size.** Part sizes come from account free space. A piece size smaller than the provider alignment fails with `PieceRule` instead of being rounded up.
@@ -302,7 +302,7 @@ cargo nextest run -p storage
 ```mermaid
 flowchart LR
     A["upload returns at PartsVerified"] --> A1["caller must commit vault then finish"]
-    B["rollback cleanup can fail"] --> B1["journal stays recoverable; RolledBack proves cleanup"]
+    B["rollback cleanup can fail"] --> B1["journal stays recoverable; RolledBack proves parts deleted"]
     C["resume needs stored bytes"] --> C1["MD5 over all, stream from confirmed offset"]
     D["flagged download is Ok"] --> D1["check the flag before using bytes"]
     E["Unknown capacity"] --> E1["account unusable, not unbounded"]
