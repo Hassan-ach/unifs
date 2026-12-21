@@ -90,6 +90,15 @@ pub fn decide_retry(
     )?)
 }
 
+fn decision_label(decision: RetryAction) -> (&'static str, u64) {
+    match decision {
+        RetryAction::Retry { delay_ms } => ("retry", delay_ms),
+        RetryAction::Wait { delay_ms } => ("wait", delay_ms),
+        RetryAction::Fail => ("fail", 0),
+        RetryAction::UserActionRequired => ("user_action", 0),
+    }
+}
+
 pub async fn plan_retry(
     error: &Error,
     attempt: u32,
@@ -97,7 +106,19 @@ pub async fn plan_retry(
     rng: &mut dyn Rng,
     control: &dyn RetryControl,
 ) -> Result<bool, Error> {
-    match decide_retry(error, attempt, policy, rng)? {
+    let decision = decide_retry(error, attempt, policy, rng)?;
+    let (label, delay_ms) = decision_label(decision);
+    tracing::debug!(
+        attempt,
+        max_retries = policy.max_retries(),
+        error_code = %error.code(),
+        error_kind = ?error.stable_kind(),
+        retry_after_ms = error.retry_after_ms(),
+        decision = %label,
+        delay_ms,
+        "retry.decision"
+    );
+    match decision {
         RetryAction::Retry { delay_ms } | RetryAction::Wait { delay_ms } => {
             control.before_retry(delay_ms).await?;
             Ok(true)
