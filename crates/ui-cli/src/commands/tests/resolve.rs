@@ -6,11 +6,16 @@ use types::NodeId;
 use uuid::Uuid;
 
 use crate::backend;
-use crate::commands::resolve::{resolve_file_path, resolve_folder_path};
+use crate::commands::resolve::{
+    resolve_file, resolve_file_path, resolve_folder_path, resolve_node_path,
+};
 
 use super::harness::{
     build_daemon_core, connect_and_unlock, next_test_dir, wait_for_command_terminal, TestCore,
 };
+
+const VAULT_PATH_HINT: &str =
+    "Paths are relative to the vault root, not the current directory. Run 'unifs-cli folder list' to browse.";
 
 fn create_folder(core: &CoreHandle, parent_id: NodeId, name: &str) -> NodeId {
     let handle = backend::submit_create_folder(core, parent_id, name.to_owned())
@@ -60,14 +65,52 @@ fn resolves_file_and_folder_paths_inside_subfolders() {
 }
 
 #[test]
-fn reports_a_missing_leaf_with_the_existing_wording() {
-    let (core, ..) = docs_tree();
+fn reports_a_missing_leaf_with_the_full_path_and_vault_hint() {
+    let (core, docs_id, _) = docs_tree();
 
     let error = resolve_file_path(&core.core, "Docs/missing.txt").expect_err("missing leaf");
-    assert_eq!(error, "file 'missing.txt' does not exist");
+    assert_eq!(
+        error,
+        format!("file 'Docs/missing.txt' does not exist in the vault\n{VAULT_PATH_HINT}")
+    );
 
     let error = resolve_folder_path(&core.core, "Docs/missing-dir").expect_err("missing folder");
-    assert_eq!(error, "folder 'missing-dir' does not exist");
+    assert_eq!(
+        error,
+        format!("folder 'Docs/missing-dir' does not exist in the vault\n{VAULT_PATH_HINT}")
+    );
+
+    let error = resolve_node_path(&core.core, "Docs/missing.txt").expect_err("missing node");
+    assert_eq!(
+        error,
+        format!("node 'Docs/missing.txt' does not exist in the vault\n{VAULT_PATH_HINT}")
+    );
+
+    let error = resolve_file(&core.core, docs_id, "missing.txt").expect_err("direct missing file");
+    assert_eq!(error, format!("file 'missing.txt' does not exist in the vault\n{VAULT_PATH_HINT}"));
+}
+
+#[test]
+fn reports_a_nested_missing_leaf_with_the_full_path() {
+    let (core, docs_id, _) = docs_tree();
+    create_folder(&core.core, docs_id, "Sub");
+
+    let error =
+        resolve_file_path(&core.core, "Docs/Sub/missing.txt").expect_err("nested missing leaf");
+    assert!(error.contains("file 'Docs/Sub/missing.txt' does not exist in the vault"));
+    assert!(error.contains("Paths are relative to the vault root"));
+}
+
+#[test]
+fn explains_a_missing_parent_path() {
+    let (core, ..) = docs_tree();
+
+    let error =
+        resolve_file_path(&core.core, "Docs/missing-dir/file.txt").expect_err("missing parent");
+    assert!(error
+        .contains("cannot resolve parent path 'Docs/missing-dir' of 'Docs/missing-dir/file.txt'"));
+    assert!(error.contains("The path does not exist in the vault"));
+    assert!(error.contains("Paths are relative to the vault root"));
 }
 
 #[test]
