@@ -127,6 +127,7 @@ impl Auth {
         }
 
         let refreshed = self.refresh_after_unauthorized(token.as_str()).await?;
+        tracing::debug!("drive.request_retried_after_token_refresh");
         let retried = build(refreshed.as_str())
             .send()
             .await
