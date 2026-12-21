@@ -4,8 +4,29 @@ use std::time::Duration;
 use types::{AccountId, NodeId, NodeKind};
 use uuid::Uuid;
 
+const VAULT_PATH_HINT: &str =
+    "Paths are relative to the vault root, not the current directory. Run 'unifs-cli folder list' to browse.";
+
 pub(crate) fn root_node_id() -> NodeId {
     NodeId::from_uuid(Uuid::nil())
+}
+
+fn missing_path(kind: &str, path: &str) -> String {
+    format!("{kind} '{path}' does not exist in the vault\n{VAULT_PATH_HINT}")
+}
+
+fn kind_label(kind: NodeKind) -> &'static str {
+    match kind {
+        NodeKind::File => "file",
+        NodeKind::Folder => "folder",
+    }
+}
+
+fn mismatch_message(name: &str, kind: NodeKind) -> String {
+    match kind {
+        NodeKind::File => format!("'{name}' is a folder, not a file"),
+        NodeKind::Folder => format!("'{name}' is a file, not a folder"),
+    }
 }
 
 fn find_node_by_name(
@@ -35,43 +56,56 @@ fn find_node_by_name(
     }
 }
 
+fn leaf_name(path: &str) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, name)| name)
+}
+
+fn resolve_kind(
+    core: &CoreHandle,
+    parent_id: NodeId,
+    path: &str,
+    kind: NodeKind,
+) -> Result<NodeId, String> {
+    let name = leaf_name(path);
+    match find_node_by_name(core, parent_id, name, Some(kind))? {
+        Some(id) => Ok(id),
+        None => match find_node_by_name(core, parent_id, name, None)? {
+            Some(_) => Err(mismatch_message(name, kind)),
+            None => Err(missing_path(kind_label(kind), path)),
+        },
+    }
+}
+
+fn resolve_any(core: &CoreHandle, parent_id: NodeId, path: &str) -> Result<NodeId, String> {
+    let name = leaf_name(path);
+    match find_node_by_name(core, parent_id, name, None)? {
+        Some(id) => Ok(id),
+        None => Err(missing_path("node", path)),
+    }
+}
+
 pub(crate) fn resolve_folder(
     core: &CoreHandle,
     parent_id: NodeId,
-    name: &str,
+    path: &str,
 ) -> Result<NodeId, String> {
-    match find_node_by_name(core, parent_id, name, Some(NodeKind::Folder))? {
-        Some(id) => Ok(id),
-        None => match find_node_by_name(core, parent_id, name, None)? {
-            Some(_) => Err(format!("'{name}' is a file, not a folder")),
-            None => Err(format!("folder '{name}' does not exist")),
-        },
-    }
+    resolve_kind(core, parent_id, path, NodeKind::Folder)
 }
 
 pub(crate) fn resolve_file(
     core: &CoreHandle,
     parent_id: NodeId,
-    name: &str,
+    path: &str,
 ) -> Result<NodeId, String> {
-    match find_node_by_name(core, parent_id, name, Some(NodeKind::File))? {
-        Some(id) => Ok(id),
-        None => match find_node_by_name(core, parent_id, name, None)? {
-            Some(_) => Err(format!("'{name}' is a folder, not a file")),
-            None => Err(format!("file '{name}' does not exist")),
-        },
-    }
+    resolve_kind(core, parent_id, path, NodeKind::File)
 }
 
 pub(crate) fn resolve_node(
     core: &CoreHandle,
     parent_id: NodeId,
-    name: &str,
+    path: &str,
 ) -> Result<NodeId, String> {
-    match find_node_by_name(core, parent_id, name, None)? {
-        Some(id) => Ok(id),
-        None => Err(format!("node '{name}' does not exist")),
-    }
+    resolve_any(core, parent_id, path)
 }
 
 fn parse_path(input: &str) -> Result<Vec<&str>, String> {
@@ -85,29 +119,33 @@ fn parse_path(input: &str) -> Result<Vec<&str>, String> {
     Ok(input.split('/').collect())
 }
 
-fn resolve_parent<'a>(core: &CoreHandle, path: &'a str) -> Result<(NodeId, &'a str), String> {
+fn resolve_parent(core: &CoreHandle, path: &str) -> Result<NodeId, String> {
     let segments = parse_path(path)?;
-    let Some((leaf, parents)) = segments.split_last() else {
+    let Some((_, parents)) = segments.split_last() else {
         return Err(format!("invalid path '{path}'"));
     };
     let parent_path: Vec<String> = parents.iter().map(|segment| (*segment).to_owned()).collect();
-    let parent_id = resolve_path(core, &parent_path)?;
-    Ok((parent_id, *leaf))
+    resolve_path(core, &parent_path).map_err(|error| {
+        format!(
+            "cannot resolve parent path '{}' of '{path}': {error}\n{VAULT_PATH_HINT}",
+            parent_path.join("/")
+        )
+    })
 }
 
 pub(crate) fn resolve_file_path(core: &CoreHandle, path: &str) -> Result<NodeId, String> {
-    let (parent_id, leaf) = resolve_parent(core, path)?;
-    resolve_file(core, parent_id, leaf)
+    let parent_id = resolve_parent(core, path)?;
+    resolve_file(core, parent_id, path)
 }
 
 pub(crate) fn resolve_folder_path(core: &CoreHandle, path: &str) -> Result<NodeId, String> {
-    let (parent_id, leaf) = resolve_parent(core, path)?;
-    resolve_folder(core, parent_id, leaf)
+    let parent_id = resolve_parent(core, path)?;
+    resolve_folder(core, parent_id, path)
 }
 
 pub(crate) fn resolve_node_path(core: &CoreHandle, path: &str) -> Result<NodeId, String> {
-    let (parent_id, leaf) = resolve_parent(core, path)?;
-    resolve_node(core, parent_id, leaf)
+    let parent_id = resolve_parent(core, path)?;
+    resolve_node(core, parent_id, path)
 }
 
 pub(crate) fn resolve_account(core: &CoreHandle, identifier: &str) -> Result<AccountId, String> {
