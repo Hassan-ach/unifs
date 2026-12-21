@@ -202,9 +202,9 @@ Two paths exist:
 | Path | When | Reads | Locks |
 | --- | --- | --- | --- |
 | `QueryContext` | Builder was given a database path, i.e. the real app (`crates/app/src/builder/mod.rs:226-235`) | A clone of the shared `Database` handle (one `Arc<Mutex<Connection>>`), plus copied vault id, session state, flag reasons and the recovery-presence flag | `QueryContext`'s own `std` mutexes |
-| `CoreState` fallback | In-memory database, e.g. tests without a path | The live `CoreState` | `CoreState` async mutex (`crates/app/src/dispatch.rs:269-271`) |
+| `CoreState` fallback | In-memory database, e.g. tests without a path | The live `CoreState` | `CoreState` async mutex (`crates/app/src/dispatch.rs:282-288`) |
 
-The `QueryContext` path never takes the `CoreState` lock, so a list or search query answers while an upload holds the core. It still shares the one SQLite connection, so it can wait on the database mutex behind a write. The snapshot is updated in only two places: once during build (`crates/app/src/builder/mod.rs:255-257`) and after every mutating command (`crates/app/src/dispatch.rs:221-224`). A query therefore reports the session state and flag reasons as of the last mutating command, while node, part and search data come from the shared SQLite file and see committed changes immediately.
+The `QueryContext` path takes the `CoreState` lock only for `GetSessionState` while the snapshot reports `NoVault`: the handler then probes the connected accounts' Vault and Recovery locations to tell Unlock from Create, caches the outcome in `CoreState`, and refreshes the snapshot (`crates/app/src/dispatch.rs:266-281`). Every other query stays lock-free, so a list or search query answers while an upload holds the core. It still shares the one SQLite connection, so it can wait on the database mutex behind a write. The snapshot is updated in only two places: once during build (`crates/app/src/builder/mod.rs:255-257`) and after every mutating command (`crates/app/src/dispatch.rs:221-224`). A query therefore reports the session state and flag reasons as of the last mutating command, while node, part and search data come from the shared SQLite file and see committed changes immediately.
 
 `queries::execute` is synchronous (`crates/app/src/queries/mod.rs:67`), which is why it runs on a blocking thread: SQLite calls, thumbnail file reads through `LocalFiles` and the registry lock are all blocking. Queries have no cancellation path on the core; a dropped `QueryHandle` makes the reply `try_send` fail, which is ignored (`crates/app/src/dispatch.rs:277-288`). Clients poll `try_receive` with a timeout (`crates/ui-nsh/src/services/protocol_ui/`, `crates/ui-cli/src/backend.rs`); a panicking handler closes the channel and surfaces as `QueryStreamClosed`.
 
@@ -310,7 +310,7 @@ sequenceDiagram
 ## Rules and invariants
 
 - One `Accepted` and one terminal per request stream, in that order; a terminal comes from `OperationRegistry::finish` or, for a request id refused at registration, from the failure built in `prepare` (`crates/app/src/dispatch.rs:24-35`), sent by `run_cancel` (`:156`), `replay_command` (`:175`) or `run_command` (`:196,225`).
-- Commands are serialized by the single worker; queries never take the `CoreState` lock when a `QueryContext` exists.
+- Commands are serialized by the single worker; queries take the `CoreState` lock only for the cloud-vault probe behind `GetSessionState` when the `QueryContext` reports `NoVault`.
 - The `CoreState` mutex is the only thing that serializes vault mutations, sync polls, and the fallback query path; no code takes it twice on one thread.
 - The registry lock is always taken before its persistence lock, never the reverse (`crates/app/src/ops.rs:71-92,156-200`).
 - Channel sends from the UI are `try_send`; only the ingress loop awaits channel capacity, and only for the worker hand-off.

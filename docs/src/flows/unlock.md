@@ -4,7 +4,7 @@ Unlock opens the vault with the password. It reads the Key Envelope from the Mas
 
 ## Trigger
 
-The unlock screen appears when the core reports `SessionState::Locked`: a vault id is known but no session is open. A launch with no stored key blob, a credential store that cannot restore, or `password_at_launch` set produces this state.
+The unlock screen appears when the core reports `SessionState::Locked`: a vault id is known but no session is open. A launch with no stored key blob, a credential store that cannot restore, or `password_at_launch` set produces this state. A vault detected in a connected account's Vault or Recovery location also reports `Locked` when no local vault id exists, so a device that lost its local state offers Unlock instead of Create.
 
 The user types the password and clicks Unlock. An empty password stays in the form and sends no command (`crates/ui-nsh/src/components/vault_unlock.rs`).
 
