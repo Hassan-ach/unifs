@@ -370,7 +370,7 @@ Reconnect is allowed when the account is `Disconnected`, when its provider canno
 
 ```mermaid
 flowchart LR
-    A["UploadFiles"] --> B["prepare: prefix, MIME, media, thumbnail"]
+    A["UploadFiles"] --> B["prepare: file-name MIME, prefix media, thumbnail"]
     B --> C["commit Pending node"]
     C --> D["storage::upload_stream"]
     D -->|ok| E["commit PartsSet + NodeUpdated Complete + ThumbnailSet"]
@@ -384,13 +384,13 @@ flowchart LR
 
 Upload (`crates/app/src/files/upload.rs`) validates the parent folder and encryption mode. For each path it then:
 
-1. Reads a prefix of `transport.piece_size` bytes and detects the MIME type and media metadata.
+1. Guesses the MIME type from the file name and reads a prefix of `transport.piece_size` bytes for media metadata.
 2. Renders an image thumbnail, or asks the video decoder for a frame.
 3. Creates a `Pending` node and commits it.
 4. Derives the per-file key from the File Key when the mode is `Encrypted`.
 5. Runs `storage::upload_stream` with adapters for the journal, reservations, hashing, the container transform, progress and retry.
 
-On success it commits `PartsSet`, `NodeUpdated(Complete)` and an optional `ThumbnailSet` through `commit_ops_for_upload`, resolves the commit if that fails, and finishes the upload journal. A storage or provider failure rolls back the upload and commits a `NodeDeleted` for the `Pending` node. When the final commit fails, `resolve_upload_commit` checks the cloud: a committed record is accepted; an absent one keeps the parts for the orphan scan, aborts the journal and returns the error, leaving the `Pending` node in place.
+On success it commits `PartsSet`, `NodeUpdated(Complete)` and an optional `ThumbnailSet` through `commit_ops_for_upload`, resolves the commit if that fails, and finishes the upload journal. A storage, provider or cancellation failure rolls back the upload and commits a `NodeDeleted` for the `Pending` node. When the final commit fails, `resolve_upload_commit` checks the cloud: a committed record is accepted; an absent one keeps the parts for the orphan scan, aborts the journal and returns the error, leaving the `Pending` node in place.
 
 Download (`crates/app/src/files/download.rs`) rejects folders and `Pending` or `Deleting` nodes, loads the part list and derives the per-file key from the File Key, writes to `<destination>.unifs-part` through `storage::download_to` with a chunk size of `min(transport.piece_size, 16 MiB)`, and renames the file only after the sink finishes. A flagged part records the reason, removes the temp file, marks the node `Flagged`, commits that change and returns `app.file.flagged`.
 
