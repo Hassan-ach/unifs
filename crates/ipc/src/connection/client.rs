@@ -8,7 +8,9 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
-use protocol::{CoreHandle, CoreToUi, ProtocolError, UiToCore, WireEnvelope};
+use protocol::{
+    CoreHandle, CoreToUi, ProtocolError, Query, QueryReply, QueryResult, UiToCore, WireEnvelope,
+};
 use types::RequestId;
 use uuid::Uuid;
 
@@ -212,7 +214,7 @@ async fn dispatch(
             tracing::debug!(
                 correlation = %correlation_id,
                 query_correlation = correlation,
-                query = ?query,
+                query = %query_summary(&query),
                 "handling query"
             );
             match handle.query(query) {
@@ -223,7 +225,7 @@ async fn dispatch(
                             Ok(reply) => {
                                 tracing::debug!(
                                     query_correlation = correlation,
-                                    reply = ?reply,
+                                    reply = %reply_summary(&reply),
                                     "query completed"
                                 );
                                 CoreToUi::QueryReply { correlation, reply }
@@ -301,6 +303,69 @@ async fn dispatch(
     }
 }
 
+fn query_summary(query: &Query) -> String {
+    match query {
+        Query::ListFolder { .. } => "list_folder".to_owned(),
+        Query::GetFile { .. } => "get_file".to_owned(),
+        Query::ResolvePath { .. } => "resolve_path".to_owned(),
+        Query::Search { limit, .. } => format!("search limit={limit:?}"),
+        Query::ListAccounts => "list_accounts".to_owned(),
+        Query::GetStorageStats => "get_storage_stats".to_owned(),
+        Query::GetRecoveryStatus => "get_recovery_status".to_owned(),
+        Query::GetSettings => "get_settings".to_owned(),
+        Query::GetOperations => "get_operations".to_owned(),
+        Query::GetSessionState => "get_session_state".to_owned(),
+        Query::GetThumbnail { .. } => "get_thumbnail".to_owned(),
+        Query::ListOperationsDetailed => "list_operations_detailed".to_owned(),
+        Query::ListJournal { limit, kind, state } => {
+            format!(
+                "list_journal limit={limit:?} kind={} state={}",
+                kind.is_some(),
+                state.is_some()
+            )
+        }
+        Query::GetLogs { limit, level, contains } => {
+            format!(
+                "get_logs limit={limit:?} level={} contains={}",
+                level.is_some(),
+                contains.is_some()
+            )
+        }
+    }
+}
+
+fn reply_summary(reply: &QueryReply) -> String {
+    match reply {
+        QueryReply::Ok(result) => match result {
+            QueryResult::FolderListing(listing) => {
+                format!("folder_listing entries={}", listing.entries.len())
+            }
+            QueryResult::File(_) => "file".to_owned(),
+            QueryResult::ResolvedPath(_) => "resolved_path".to_owned(),
+            QueryResult::SearchResults(results) => {
+                format!("search matches={}", results.matches.len())
+            }
+            QueryResult::Accounts(accounts) => format!("accounts={}", accounts.accounts.len()),
+            QueryResult::StorageStats(_) => "storage_stats".to_owned(),
+            QueryResult::RecoveryStatus(_) => "recovery_status".to_owned(),
+            QueryResult::Settings(_) => "settings".to_owned(),
+            QueryResult::Operations(operations) => {
+                format!("operations={}", operations.operations.len())
+            }
+            QueryResult::OperationsDetailed(operations) => {
+                format!("operations_detailed operations={}", operations.operations.len())
+            }
+            QueryResult::SessionState(_) => "session_state".to_owned(),
+            QueryResult::Thumbnail(thumbnail) => {
+                format!("thumbnail image={}", thumbnail.image.is_some())
+            }
+            QueryResult::Journal(journal) => format!("journal entries={}", journal.entries.len()),
+            QueryResult::Logs(logs) => format!("logs lines={}", logs.lines.len()),
+        },
+        QueryReply::Failed(error) => format!("failed code={} kind={:?}", error.code, error.kind),
+    }
+}
+
 async fn forward_request_events(
     request_id: RequestId,
     command_handle: protocol::CommandHandle,
@@ -351,4 +416,125 @@ where
     let result = conn.run().await;
     poller.abort();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use protocol::{
+        ContextToken, ErrorCode, ErrorContext, ErrorDto, FolderListing, LogLevel, LogLine, LogList,
+        NodeSummary, Query, QueryReply, QueryResult, SearchResults,
+    };
+    use types::{ErrorKind, NodeId, NodeKind, NodeStatus};
+    use uuid::Uuid;
+
+    use super::{query_summary, reply_summary};
+
+    fn node_id() -> NodeId {
+        NodeId::from_uuid(Uuid::new_v4())
+    }
+
+    fn node_summary(name: &str) -> NodeSummary {
+        NodeSummary {
+            node_id: node_id(),
+            parent_id: None,
+            kind: NodeKind::File,
+            name: name.to_owned(),
+            size_bytes: None,
+            stored_size_bytes: None,
+            encryption_mode: None,
+            status: NodeStatus::Complete,
+            part_count: 0,
+            has_thumbnail: false,
+        }
+    }
+
+    fn log_line(message: &str) -> LogLine {
+        LogLine {
+            timestamp: "2026-12-20T20:05:07Z".to_owned(),
+            level: LogLevel::Info,
+            target: "unifsd".to_owned(),
+            message: message.to_owned(),
+            fields: BTreeMap::from([("secret_field".to_owned(), "secret_value".to_owned())]),
+        }
+    }
+
+    fn assert_single_line(summary: &str) {
+        assert!(!summary.contains('\n'), "summary spans multiple lines: {summary}");
+    }
+
+    #[test]
+    fn get_logs_query_summary_keeps_indicators_but_not_contains_text() {
+        let query = Query::GetLogs {
+            limit: Some(25),
+            level: Some(LogLevel::Warn),
+            contains: Some("needle-secret".to_owned()),
+        };
+
+        let summary = query_summary(&query);
+
+        assert!(summary.contains("limit=Some(25)"));
+        assert!(summary.contains("level=true"));
+        assert!(summary.contains("contains=true"));
+        assert!(!summary.contains("needle-secret"));
+        assert_single_line(&summary);
+    }
+
+    #[test]
+    fn logs_reply_summary_counts_lines_without_exposing_contents() {
+        let reply = QueryReply::Ok(QueryResult::Logs(LogList {
+            lines: vec![log_line("super-secret-log-message"), log_line("another line")],
+        }));
+
+        let summary = reply_summary(&reply);
+
+        assert_eq!(summary, "logs lines=2");
+        assert!(!summary.contains("super-secret-log-message"));
+        assert!(!summary.contains("secret_field"));
+        assert!(!summary.contains("secret_value"));
+        assert_single_line(&summary);
+    }
+
+    #[test]
+    fn failed_reply_summary_keeps_code_and_kind_but_not_context() {
+        let error = ErrorDto::new(
+            ErrorCode::new("storage.delete.failed").unwrap(),
+            ErrorKind::Transient,
+            ErrorContext::new()
+                .with_node_id(node_id())
+                .with_field(ContextToken::new("secret_context_field").unwrap()),
+        );
+
+        let summary = reply_summary(&QueryReply::Failed(error));
+
+        assert!(summary.contains("storage.delete.failed"));
+        assert!(summary.contains("Transient"));
+        assert!(!summary.contains("secret_context_field"));
+        assert_single_line(&summary);
+    }
+
+    #[test]
+    fn listing_reply_summaries_count_entries() {
+        let folder = QueryReply::Ok(QueryResult::FolderListing(FolderListing {
+            parent_id: node_id(),
+            entries: vec![node_summary("a.md"), node_summary("b.md")],
+        }));
+        let search = QueryReply::Ok(QueryResult::SearchResults(SearchResults {
+            text: "needle-secret".to_owned(),
+            matches: vec![node_summary("a.md")],
+        }));
+
+        assert_eq!(reply_summary(&folder), "folder_listing entries=2");
+        assert_eq!(reply_summary(&search), "search matches=1");
+        assert!(!reply_summary(&search).contains("needle-secret"));
+    }
+
+    #[test]
+    fn log_line_with_newline_still_summarizes_to_one_line() {
+        let reply =
+            QueryReply::Ok(QueryResult::Logs(LogList { lines: vec![log_line("line\nbreak")] }));
+
+        assert_single_line(&reply_summary(&reply));
+    }
 }
