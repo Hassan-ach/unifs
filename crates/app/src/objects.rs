@@ -117,34 +117,18 @@ impl VaultStore {
     pub(crate) async fn snapshots(
         &self,
     ) -> Result<Vec<(SnapshotObjectName, ObjectInfo)>, AppError> {
-        let mut snapshots = Vec::new();
-        for object in self.list_vault().await? {
-            let Ok(text) = std::str::from_utf8(&object.name) else {
-                continue;
-            };
-            if let Ok(name) = SnapshotObjectName::parse(text) {
-                snapshots.push((name, object));
-            }
-        }
-        snapshots.sort_by(|left, right| {
-            right
-                .0
-                .revision()
-                .cmp(&left.0.revision())
-                .then_with(|| left.1.created_at.cmp(&right.1.created_at))
-                .then_with(|| left.1.provider_object_id.cmp(&right.1.provider_object_id))
-        });
-        Ok(snapshots)
+        Ok(snapshots_from(&self.list_vault().await?))
     }
 
     pub(crate) async fn change_records(&self) -> Result<Vec<RevisionCandidate>, AppError> {
-        let mut candidates = Vec::new();
-        for object in self.list_vault().await? {
-            if let Ok(candidate) = change_record_candidate(&object) {
-                candidates.push(candidate);
-            }
-        }
-        Ok(candidates)
+        Ok(change_records_from(&self.list_vault().await?))
+    }
+
+    pub(crate) async fn sync_candidates(
+        &self,
+    ) -> Result<(Vec<RevisionCandidate>, Vec<(SnapshotObjectName, ObjectInfo)>), AppError> {
+        let objects = self.list_vault().await?;
+        Ok((change_records_from(&objects), snapshots_from(&objects)))
     }
 
     pub(crate) async fn latest_snapshot_key_version(&self) -> Result<Option<KeyVersion>, AppError> {
@@ -250,6 +234,29 @@ pub(crate) async fn list_all(
             return Err(AppError::Provider(provider_api::Error::internal()));
         }
     }
+}
+
+fn change_records_from(objects: &[ObjectInfo]) -> Vec<RevisionCandidate> {
+    objects.iter().filter_map(|object| change_record_candidate(object).ok()).collect()
+}
+
+fn snapshots_from(objects: &[ObjectInfo]) -> Vec<(SnapshotObjectName, ObjectInfo)> {
+    let mut snapshots: Vec<_> = objects
+        .iter()
+        .filter_map(|object| {
+            let text = std::str::from_utf8(&object.name).ok()?;
+            SnapshotObjectName::parse(text).ok().map(|name| (name, object.clone()))
+        })
+        .collect();
+    snapshots.sort_by(|left, right| {
+        right
+            .0
+            .revision()
+            .cmp(&left.0.revision())
+            .then_with(|| left.1.created_at.cmp(&right.1.created_at))
+            .then_with(|| left.1.provider_object_id.cmp(&right.1.provider_object_id))
+    });
+    snapshots
 }
 
 #[cfg(test)]

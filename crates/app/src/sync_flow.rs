@@ -101,9 +101,8 @@ pub(crate) async fn prepare(state: &mut CoreState) -> Result<Option<PollSnapshot
 }
 
 pub(crate) async fn plan(snapshot: &PollSnapshot) -> Result<Vec<PollWork>, AppError> {
-    let candidates = snapshot.store.change_records().await?;
-    let newest_snapshot =
-        snapshot.store.snapshots().await?.first().map(|(name, _)| name.revision());
+    let (candidates, snapshots) = snapshot.store.sync_candidates().await?;
+    let newest_snapshot = snapshots.first().map(|(name, _)| name.revision());
     let poll_state =
         PollState { applied: snapshot.applied.clone(), paused_for_rotation: snapshot.paused };
     let input = PollInput {

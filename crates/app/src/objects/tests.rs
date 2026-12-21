@@ -1,7 +1,9 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use provider_api::{
     AccountInfo, ByteRange, CancelFlag, Capabilities, DownloadBody, Error as ProviderError,
     ListPage, LocationKind, MimeType, ObjectInfo, ObjectName, ProviderChecksumAlg, ProviderFuture,
-    UploadSession, UploadToken,
+    ProviderTimestamp, UploadSession, UploadToken,
 };
 use types::ErrorKind;
 
@@ -81,6 +83,78 @@ impl StorageProvider for EndlessPages {
 
     fn revoke(&self) -> ProviderFuture<'_, ()> {
         Self::unreachable_provider()
+    }
+}
+
+struct CountingList {
+    objects: Vec<ObjectInfo>,
+    calls: Arc<AtomicUsize>,
+}
+
+impl StorageProvider for CountingList {
+    fn capabilities(&self) -> Result<Capabilities, ProviderError> {
+        EndlessPages.capabilities()
+    }
+
+    fn account_info(&self) -> ProviderFuture<'_, AccountInfo> {
+        EndlessPages::unreachable_provider()
+    }
+
+    fn ensure_location(&self, _kind: LocationKind) -> ProviderFuture<'_, ProviderObjectId> {
+        EndlessPages::unreachable_provider()
+    }
+
+    fn begin_upload<'a>(
+        &'a self,
+        _location_id: &'a ProviderObjectId,
+        _name: &'a ObjectName,
+        _total_size: u64,
+        _mime: &'a MimeType,
+    ) -> ProviderFuture<'a, Box<dyn UploadSession>> {
+        EndlessPages::unreachable_provider()
+    }
+
+    fn resume_upload(&self, _token: &UploadToken) -> ProviderFuture<'_, Box<dyn UploadSession>> {
+        EndlessPages::unreachable_provider()
+    }
+
+    fn open_download(
+        &self,
+        _object_id: &ProviderObjectId,
+        _range: Option<ByteRange>,
+    ) -> ProviderFuture<'_, Box<dyn provider_api::DownloadBody>> {
+        EndlessPages::unreachable_provider()
+    }
+
+    fn stat(&self, _object_id: &ProviderObjectId) -> ProviderFuture<'_, ObjectInfo> {
+        EndlessPages::unreachable_provider()
+    }
+
+    fn find_by_name(
+        &self,
+        _location_id: &ProviderObjectId,
+        _name: &ObjectName,
+    ) -> ProviderFuture<'_, Vec<ObjectInfo>> {
+        EndlessPages::unreachable_provider()
+    }
+
+    fn list_page<'a>(
+        &'a self,
+        _location_id: &'a ProviderObjectId,
+        _request: &'a PageRequest,
+        _cancel: &'a CancelFlag,
+    ) -> ProviderFuture<'a, ListPage> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let items = self.objects.clone();
+        Box::pin(async move { Ok(ListPage { items, next_token: None }) })
+    }
+
+    fn delete_object(&self, _object_id: &ProviderObjectId) -> ProviderFuture<'_, ()> {
+        EndlessPages::unreachable_provider()
+    }
+
+    fn revoke(&self) -> ProviderFuture<'_, ()> {
+        EndlessPages::unreachable_provider()
     }
 }
 
@@ -209,4 +283,66 @@ async fn an_endless_listing_stops_at_the_page_cap_with_a_bug_error() {
     let error = list_all(&EndlessPages, &location).await.expect_err("the cap must stop the loop");
     assert_eq!(error.code(), "provider.internal");
     assert_eq!(error.kind(), ErrorKind::Bug);
+}
+
+fn object(name: &str, id: &str, created_at: &str) -> ObjectInfo {
+    let stamp = ProviderTimestamp::from_provider_string(created_at.to_owned());
+    ObjectInfo {
+        provider_object_id: id.as_bytes().to_vec(),
+        name: name.as_bytes().to_vec(),
+        size: 1,
+        created_at: stamp.clone(),
+        modified_at: stamp,
+        checksum: None,
+    }
+}
+
+fn fixture_objects() -> Vec<ObjectInfo> {
+    vec![
+        object("change-00000000000000000005-0a0b0c0d", "change-object", "2026-01-01T00:00:05Z"),
+        object("snapshot-00000000000000000003", "snapshot-three", "2026-01-01T00:00:03Z"),
+        object("snapshot-00000000000000000004", "snapshot-four-late", "2026-01-01T00:00:09Z"),
+        object("snapshot-00000000000000000004", "snapshot-four-early", "2026-01-01T00:00:04Z"),
+        object("envelope-00000000000000000002", "envelope-object", "2026-01-01T00:00:02Z"),
+    ]
+}
+
+fn counting_store(objects: &[ObjectInfo]) -> (VaultStore, Arc<AtomicUsize>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let provider = CountingList { objects: objects.to_vec(), calls: Arc::clone(&calls) };
+    let store = VaultStore {
+        provider: Arc::new(provider),
+        vault_location: ProviderObjectId::parse_bytes(b"vault").expect("vault id"),
+        recovery_location: ProviderObjectId::parse_bytes(b"recovery").expect("recovery id"),
+        max_object_bytes: 1024,
+    };
+    (store, calls)
+}
+
+#[tokio::test]
+async fn sync_candidates_lists_the_vault_once_and_matches_separate_listings() {
+    let objects = fixture_objects();
+    let (store, calls) = counting_store(&objects);
+    let (records, snapshots) = store.sync_candidates().await.expect("combined candidates");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    let (record_store, _) = counting_store(&objects);
+    assert_eq!(records, record_store.change_records().await.expect("change records"));
+
+    let (snapshot_store, _) = counting_store(&objects);
+    assert_eq!(snapshots, snapshot_store.snapshots().await.expect("snapshots"));
+
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].object.provider_object_id.as_slice(), b"change-object".as_slice());
+
+    let snapshot_order: Vec<&[u8]> =
+        snapshots.iter().map(|(_, object)| object.provider_object_id.as_slice()).collect();
+    assert_eq!(
+        snapshot_order,
+        vec![
+            b"snapshot-four-early".as_slice(),
+            b"snapshot-four-late".as_slice(),
+            b"snapshot-three".as_slice()
+        ]
+    );
 }
