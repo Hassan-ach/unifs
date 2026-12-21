@@ -21,8 +21,6 @@ use crate::storage_adapters::{
     account_spaces, committed_part, CancelRetry, CapturedCommit, CleanupRetry, DbStoragePorts,
 };
 
-const OCTET_STREAM: &str = "application/octet-stream";
-
 use super::local_io::LocalSource;
 use super::{encryption_default, mime_of, providers, tree, video_thumbnail};
 
@@ -85,7 +83,7 @@ async fn prepare_upload(
         buffer.truncate(filled);
         (buffer, handle)
     };
-    let mime = mime_of(&prefix)?;
+    let (mime_type, mime) = mime_of(&name)?;
     let mut media = None;
     let mut thumbnail = None;
     if let Ok(probe) = probe_media(&prefix) {
@@ -114,7 +112,7 @@ async fn prepare_upload(
         name,
         created_at,
         modified_at: created_at,
-        mime_type: media::detect_mime(&prefix).unwrap_or(OCTET_STREAM).to_owned(),
+        mime_type,
         size_bytes: Some(size),
         stored_size_bytes: None,
         encryption_mode: mode,
