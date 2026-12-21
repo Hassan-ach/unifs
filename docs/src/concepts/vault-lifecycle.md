@@ -249,9 +249,10 @@ OAuth credentials are stored per vault and account: `CredentialSlot::oauth_accou
 `RebindSession` moves pending accounts into the vault namespace:
 
 1. `begin` reads each pending account's bootstrap credential and restores a provider with a credential-update sink. A missing or unrestorable Master credential fails the flow. A missing or unrestorable secondary is skipped with a warning.
-2. `commit` copies each bootstrap credential to the vault-scoped slot.
-3. `finish` installs the prepared account runtimes, deletes the bootstrap slots, and clears the bootstrap vault id when no pending account, deferred account or bootstrap credential remains.
-4. `rollback` restores the previous target credentials and key state.
+2. When a snapshot is being rebuilt, a pending account whose id is not in the snapshot is matched to a snapshot account by display identifier (case-folded after NFC). An unambiguous match is rebound under the snapshot account's id: the source stays the pending account's bootstrap slot, while the target slot and the installed runtime use the snapshot account's id, and the pending entry is cleared. An ambiguous match among several snapshot accounts, or one already claimed by another pending account, is left pending and dropped from the rebind with a warning.
+3. `commit` copies each bootstrap credential to the vault-scoped slot.
+4. `finish` installs the prepared account runtimes, deletes the bootstrap slots, and clears the bootstrap vault id when no pending account, deferred account or bootstrap credential remains.
+5. `rollback` restores the previous target credentials and key state.
 
 ```mermaid
 flowchart LR
