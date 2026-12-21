@@ -66,6 +66,51 @@ async fn a_cloud_vault_in_a_connected_account_reports_locked_after_local_state_l
     }
 }
 #[tokio::test]
+async fn a_refused_create_upgrades_the_cached_probe_to_locked() {
+    let path = common::temp_database_path();
+    let harness = common::build_harness_at(path.clone(), 1);
+    harness.submit_and_wait(connect_command()).await;
+
+    match harness.query(Query::GetSessionState).await {
+        QueryReply::Ok(QueryResult::SessionState(report)) => {
+            assert_eq!(report.state, SessionState::NoVault)
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+
+    let account_id = match harness.query(Query::ListAccounts).await {
+        QueryReply::Ok(QueryResult::Accounts(list)) => list.accounts[0].account_id,
+        other => panic!("unexpected reply {other:?}"),
+    };
+    let bootstrap = db::Database::open(&path)
+        .unwrap()
+        .bootstrap_vault_id()
+        .unwrap()
+        .expect("bootstrap vault id");
+    let credentials = harness
+        .credstore
+        .load(&CredentialSlot::oauth_account(bootstrap, account_id))
+        .expect("credential store load")
+        .expect("oauth credentials present");
+    let provider = harness.factory.restore(credentials.as_bytes()).expect("provider restore");
+    let vault = provider.ensure_location(LocationKind::Vault).await.expect("vault location");
+    let name = ObjectName::from_bytes(b"envelope-00000000000000000001").expect("object name");
+    harness
+        .factory
+        .insert_folder(credentials.as_bytes(), Some(&vault), &name, "2026-01-01T00:00:00Z")
+        .expect("seed remote vault object");
+
+    let failed = harness.submit_and_wait(create_command()).await;
+    assert_eq!(common::failed(&failed).code.as_str(), "app.vault.exists");
+
+    match harness.query(Query::GetSessionState).await {
+        QueryReply::Ok(QueryResult::SessionState(report)) => {
+            assert_eq!(report.state, SessionState::Locked)
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+}
+#[tokio::test]
 async fn relaunch_restores_the_unlocked_session_without_a_password() {
     let path = common::temp_database_path();
     let harness = common::build_harness_at(path.clone(), 1);
