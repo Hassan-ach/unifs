@@ -117,7 +117,7 @@ sequenceDiagram
 | Failure | Where it stops | Result and durable state | What the user sees |
 | --- | --- | --- | --- |
 | Vault is locked | `session_state` before step 0 | `app.vault.locked`; nothing written | Form failure: `Unlock the vault to continue.` |
-| Current password is wrong | `open_envelope` | `app.vault.invalid_password`; no journal row and the recovery acknowledgment flag is unchanged | Inline error: `That password is not correct.` |
+| Current password is wrong | `open_envelope` | `app.vault.invalid_password`; no journal row and the recovery acknowledgment flag is unchanged | Inline error: `A vault was found, but that password is not correct.` |
 | Another device's pending vault op is visible | `rotation_guard` at step 0 | `sync.rotation.other_device_pending`; no journal row | `Conflict with another change (sync.rotation.other_device_pending)` |
 | The local vault state already has an open rotation | applying `RotationStarted` | `vault.replay.rotation_open`; the journal row stays pending at `started` | `Data integrity problem (vault.replay.rotation_open)` |
 | Sync is paused | `commit_ops` | `app.sync.paused`; the journal row stays pending at `started` | `Sync is paused.` |

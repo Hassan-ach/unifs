@@ -104,9 +104,9 @@ sequenceDiagram
 | --- | --- | --- |
 | Empty password | No request sent | Inline "Password cannot be empty" |
 | Bus full twice or closed | No request sent | Alert with the bus message |
-| No `envelope-*` object on any reachable account | `app.vault.not_found` | Alert: no vault was found |
+| No `envelope-*` object on any reachable account | `app.vault.not_found` | Alert: no vault was found for the connected account |
 | Vault id is known but no Master account record exists | `app.account.master_missing` | Alert |
-| Every envelope fails authentication | `app.vault.invalid_password` | "That password is not correct." under the password field; the field keeps its text |
+| Every envelope fails authentication | `app.vault.invalid_password` | "A vault was found, but that password is not correct." under the password field; the field keeps its text |
 | Envelope header, version, KDF or body size is wrong | `crypto.integrity.*` | Alert; discovery stops at that object and does not try later envelopes |
 | Vault folder list or envelope download fails | `provider.*` | Alert; discovery aborts instead of trying the next account |
 | An account has no usable credential | `app.account.credential_missing` or `app.account.not_found` | Alert only when no envelope was seen on any other account |

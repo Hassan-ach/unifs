@@ -274,6 +274,12 @@ pub fn format_command_error(error: &ErrorDto) -> String {
         "app.vault.exists" => {
             message.push_str("\nA vault already exists. Run: unifs-cli session state");
         }
+        "app.vault.invalid_password" => {
+            message.push_str("\nA vault was found, but the password did not match.");
+        }
+        "app.vault.not_found" => {
+            message.push_str("\nNo vault was found for the connected account.");
+        }
         _ => {}
     }
     message
