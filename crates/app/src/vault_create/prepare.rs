@@ -31,7 +31,12 @@ pub(crate) async fn prepare_fresh_vault(
     rebinds: &mut RebindSession,
 ) -> Result<PreparedCreate, AppError> {
     let store = open_fresh_vault_store(state, master).await?;
-    ensure_empty_vault_location(&store).await?;
+    if let Err(error) = ensure_empty_vault_location(&store).await {
+        if matches!(&error, AppError::VaultExists) {
+            state.remote_vault_present = Some(true);
+        }
+        return Err(error);
+    }
     let created_at = now(state)?;
     let (keys, envelope) = generate_envelope(state, password)?;
     let envelope_name = EnvelopeObjectName::new(EnvelopeRevision(1)).to_string();

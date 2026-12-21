@@ -241,6 +241,7 @@ async fn connect_new(
             return Err(error);
         }
     };
+    state.reset_remote_vault_probe();
     Ok(CommandResult::AccountConnected { account: account_summary(&record) })
 }
 
@@ -381,5 +382,6 @@ async fn reconnect(
             return Err(error);
         }
     };
+    state.reset_remote_vault_probe();
     Ok(CommandResult::AccountConnected { account: account_summary(&record) })
 }

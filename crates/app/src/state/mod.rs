@@ -99,6 +99,7 @@ pub(crate) struct CoreState {
     pub operations: Arc<OperationRegistry>,
     pub device_id: DeviceId,
     pub vault_id: Option<VaultId>,
+    pub remote_vault_present: Option<bool>,
     pub bootstrap_vault_id: VaultId,
     pub accounts: BTreeMap<AccountId, AccountRuntime>,
     pub pending: BTreeMap<AccountId, PendingAccount>,

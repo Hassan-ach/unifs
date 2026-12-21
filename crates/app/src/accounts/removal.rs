@@ -44,6 +44,7 @@ pub(crate) async fn disconnect(
         runtime.locations = LocationIds::default();
     }
     emit_status(state, &updated);
+    state.reset_remote_vault_probe();
     Ok(CommandResult::AccountDisconnected { account_id })
 }
 
@@ -76,6 +77,7 @@ async fn remove_bootstrap(
     state.pending.remove(&account_id);
     state.deferred.remove(&account_id);
     state.pending_order.retain(|pending| *pending != account_id);
+    state.reset_remote_vault_probe();
     Ok(CommandResult::AccountRemoved { account_id })
 }
 

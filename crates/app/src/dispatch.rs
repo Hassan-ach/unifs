@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use async_channel::Receiver;
 use protocol::{
-    Command, CommandRequest, CommandResult, GlobalEvent, OperationKind, QueryEnvelope, QueryReply,
-    RequestEvent, RequestEventSender, SyncState, SyncStateChanged,
+    Command, CommandRequest, CommandResult, GlobalEvent, OperationKind, Query, QueryEnvelope,
+    QueryReply, RequestEvent, RequestEventSender, SessionState, SyncState, SyncStateChanged,
 };
 use tokio::runtime::Handle;
 use tokio::sync::watch;
@@ -13,7 +13,7 @@ use types::RequestId;
 use crate::commands;
 use crate::error::AppError;
 use crate::ops::{self, NewOperation, OperationRegistry, Registration};
-use crate::queries;
+use crate::queries::{self, QuerySource};
 use crate::state::CoreState;
 
 enum Prepared {
@@ -263,6 +263,22 @@ async fn handle_query(
     query_context: Option<Arc<queries::QueryContext>>,
 ) {
     let (query, reply) = envelope.into_parts();
+    if matches!(&query, Query::GetSessionState) {
+        let stale = match &query_context {
+            Some(context) => match context.session_state() {
+                Ok(state) => state == SessionState::NoVault,
+                Err(_) => true,
+            },
+            None => true,
+        };
+        if stale {
+            let mut guard = state.lock().await;
+            guard.probe_remote_vault().await;
+            if let Some(context) = &query_context {
+                context.sync(&guard);
+            }
+        }
+    }
     let (result, vault_id) = match &query_context {
         Some(context) => (queries::execute(context.as_ref(), &query), context.vault_id()),
         None => {

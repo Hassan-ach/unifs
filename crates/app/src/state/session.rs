@@ -8,6 +8,8 @@ use types::{AccountId, VaultId};
 use vault::VaultState;
 
 use crate::error::AppError;
+use crate::vault_common::store_for;
+use crate::vault_rebuild::vault_account_candidates;
 
 use super::credentials::credential_update_sink;
 use super::{CoreState, LocationIds, PendingAccount};
@@ -16,11 +18,49 @@ impl CoreState {
     pub(crate) fn bus_session_state(&self) -> SessionState {
         if self.session.is_some() {
             SessionState::Unlocked
-        } else if self.vault_id.is_some() {
+        } else if self.vault_id.is_some() || self.remote_vault_present == Some(true) {
             SessionState::Locked
         } else {
             SessionState::NoVault
         }
+    }
+
+    pub(crate) fn reset_remote_vault_probe(&mut self) {
+        if self.vault_id.is_none() {
+            self.remote_vault_present = None;
+        }
+    }
+
+    pub(crate) async fn probe_remote_vault(&mut self) -> bool {
+        if self.session.is_some() || self.vault_id.is_some() {
+            return false;
+        }
+        if let Some(present) = self.remote_vault_present {
+            return present;
+        }
+        let candidates = vault_account_candidates(self).unwrap_or_else(|error| {
+            tracing::warn!(code = error.code(), "the cloud vault probe has no candidate account");
+            Vec::new()
+        });
+        let mut answered = false;
+        for account_id in candidates {
+            match has_remote_objects(self, account_id).await {
+                Ok(true) => {
+                    self.remote_vault_present = Some(true);
+                    return true;
+                }
+                Ok(false) => answered = true,
+                Err(error) => tracing::warn!(
+                    code = error.code(),
+                    %account_id,
+                    "the cloud vault probe failed for an account"
+                ),
+            }
+        }
+        if answered {
+            self.remote_vault_present = Some(false);
+        }
+        false
     }
 
     pub(crate) fn restore_launch_session(&mut self) {
@@ -206,4 +246,12 @@ impl CoreState {
         let vault_id = self.session.as_ref().map(|session| session.state.vault_id());
         CredentialSlot::vault_keys(vault_id.or(self.vault_id).unwrap_or(self.bootstrap_vault_id))
     }
+}
+
+async fn has_remote_objects(
+    state: &mut CoreState,
+    account_id: AccountId,
+) -> Result<bool, AppError> {
+    let store = store_for(state, account_id).await?;
+    Ok(!store.list_vault().await?.is_empty() || !store.list_recovery().await?.is_empty())
 }
