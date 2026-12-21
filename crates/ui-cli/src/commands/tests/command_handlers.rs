@@ -37,6 +37,20 @@ fn format_command_error_includes_hints_for_known_codes() {
     ));
     assert!(vault_exists.contains("A vault already exists"));
 
+    let invalid_password = backend::format_command_error(&ErrorDto::new(
+        ErrorCode::new("app.vault.invalid_password").expect("valid code"),
+        ErrorKind::UserActionRequired,
+        ErrorContext::default(),
+    ));
+    assert!(invalid_password.contains("A vault was found, but the password did not match"));
+
+    let vault_not_found = backend::format_command_error(&ErrorDto::new(
+        ErrorCode::new("app.vault.not_found").expect("valid code"),
+        ErrorKind::NotFound,
+        ErrorContext::default(),
+    ));
+    assert!(vault_not_found.contains("No vault was found for the connected account"));
+
     let other = backend::format_command_error(&ErrorDto::new(
         ErrorCode::new("app.other").expect("valid code"),
         ErrorKind::NotFound,
