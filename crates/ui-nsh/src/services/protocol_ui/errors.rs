@@ -38,9 +38,9 @@ fn app_error_copy(code: &str) -> Option<&'static str> {
         "app.account.master_move_unavailable" => "The master account cannot be moved right now.",
         "app.account.master_missing" => "This vault has no master account.",
         "app.vault.exists" => "A vault already exists on this device. Unlock it to continue.",
-        "app.vault.not_found" => "No vault was found on this device.",
+        "app.vault.not_found" => "No vault was found for the connected account.",
         "app.vault.locked" => "Unlock the vault to continue.",
-        "app.vault.invalid_password" => "That password is not correct.",
+        "app.vault.invalid_password" => "A vault was found, but that password is not correct.",
         "app.vault.password_required" => "Enter a vault password. It cannot be empty.",
         "app.vault.corrupt" => "The vault data on this device looks damaged.",
         "app.vault.too_large" => "That file is too large for this vault.",
@@ -123,7 +123,12 @@ mod tests {
 
     #[test]
     fn user_facing_error_maps_vault_and_auth_failures() {
-        assert!(user_facing_error(&dto("app.vault.invalid_password")).contains("password"));
+        let invalid_password = user_facing_error(&dto("app.vault.invalid_password"));
+        assert!(invalid_password.contains("vault was found"));
+        assert!(invalid_password.contains("password"));
+        let not_found = user_facing_error(&dto("app.vault.not_found"));
+        assert!(not_found.contains("connected account"));
+        assert!(!not_found.contains("on this device"));
         assert!(user_facing_error(&dto("app.vault.locked")).contains("Unlock"));
         assert!(user_facing_error(&dto("app.account.exists")).contains("already connected"));
         assert!(user_facing_error(&dto("app.recovery.invalid_key")).contains("recovery key"));
@@ -182,6 +187,12 @@ mod tests {
             assert!(!message.is_empty(), "{code}");
             assert!(!message.contains("Temporary problem"), "{code}: {message}");
         }
+        let not_found = user_facing_error(&dto("app.vault.not_found"));
+        let invalid_password = user_facing_error(&dto("app.vault.invalid_password"));
+        assert_ne!(not_found, invalid_password);
+        assert!(invalid_password.contains("vault was found"), "{invalid_password}");
+        assert!(not_found.contains("connected account"), "{not_found}");
+        assert!(!not_found.contains("on this device"), "{not_found}");
     }
 
     #[test]
