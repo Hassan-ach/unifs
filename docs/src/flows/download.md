@@ -137,7 +137,7 @@ sequenceDiagram
 | App hash mismatch while reading | Same flag path with `AppHashMismatch`, reported to the UI as `AppChecksumMismatch`. | Same flagged outcome. |
 | A part ends early | Same flag path with `DownloadShort`, reported as `ProviderSizeMismatch`. | Same flagged outcome. |
 | Decryption, binding or segment failure | Same flag path with `DecodeFailed`, reported as `AuthenticationFailed`. | Same flagged outcome. |
-| Cancel (`app.operation.cancelled`) | `CancelOperation` sets the operation flag and state. Provider reads are not interrupted, because each `read_chunk` receives a fresh flag; the operation flag is read only at command start and before a retry. A download already inside a read may finish, write and rename its file. | Notice `The operation was cancelled.`; operation `Cancelled`. |
+| Cancel (`app.operation.cancelled`) | `CancelOperation` sets the operation flag and state. `read_chunk` receives that flag, and it is checked before each part, before each chunk and during retry waits. The download stops at the next check, the temporary file is removed, and the node is unchanged. | Notice `The operation was cancelled.`; operation `Cancelled`. |
 | Committing `NodeStatus::Flagged` fails | The temporary file is already removed. The command fails with the database or sync error, and the projection may still show the old status. | Notice with the database or sync message; operation `Failed`. |
 
 A flagged file keeps its parts and its provider objects. Only the node status changes, and the flag reason is kept in memory for the session. The catalog reports the file as flagged until it is repaired, and re-uploading it is the repair.
@@ -149,7 +149,7 @@ flowchart TD
     B -->|"local write or rename"| D["Temporary file removed"]
     B -->|"provider stat, open or read"| E["Retries; temp removed; node unchanged, not flagged"]
     B -->|"metadata, app hash, short part or decode"| F["Flag path: temp removed; node Flagged; parts kept"]
-    B -->|"cancel"| G["Flag read at start and before retry; a read may finish"]
+    B -->|"cancel"| G["Checked per part, chunk and retry; temp removed; node unchanged"]
     B -->|"Flagged commit"| H["Temp gone; projection may show the old status"]
 ```
 

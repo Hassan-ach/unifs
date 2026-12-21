@@ -65,7 +65,7 @@ flowchart LR
 | `ProviderFactory` | [trait.ProviderFactory.html](../api/provider_api/trait.ProviderFactory.html) | Creates a provider from interactive sign-in or from stored credentials. |
 | `StorageProvider` | [trait.StorageProvider.html](../api/provider_api/trait.StorageProvider.html) | All object operations for one authorized account. |
 | `AuthHost` | [trait.AuthHost.html](../api/provider_api/trait.AuthHost.html) | What the core offers during sign-in: open a URL, a cancel flag, a clock. |
-| `UploadSession` | [trait.UploadSession.html](../api/provider_api/trait.UploadSession.html) | One resumable upload: token, confirmed offset, send a piece, finish. |
+| `UploadSession` | [trait.UploadSession.html](../api/provider_api/trait.UploadSession.html) | One resumable upload: token, confirmed offset, send a piece, finish or abort. |
 | `DownloadBody` | [trait.DownloadBody.html](../api/provider_api/trait.DownloadBody.html) | Sequential reads of one download plan. |
 | `CancelFlag` | [struct.CancelFlag.html](../api/provider_api/struct.CancelFlag.html) | Cloneable shared flag that asks an operation to stop. |
 | `CredentialUpdate` | [trait.CredentialUpdate.html](../api/provider_api/trait.CredentialUpdate.html) | Callback that receives refreshed credential bytes during restore. |
@@ -138,6 +138,7 @@ classDiagram
         +confirmed_offset()
         +send_piece()
         +finish()
+        +abort()
     }
     class DownloadBody {
         +read_chunk()
@@ -203,6 +204,7 @@ The crate does not run a browser or a listener. Its trait-surface test pins the 
 3. `send_piece(offset, piece, cancel)` requires `offset` to equal the confirmed offset and the piece to satisfy `piece_accepted`. It returns the new confirmed offset.
 4. `resume_upload(token)` rebuilds a session from a stored token.
 5. `finish()` consumes the boxed session, requires the confirmed offset to equal `total_size`, and returns the finished `ObjectInfo`.
+6. `abort()` consumes the boxed session and asks the provider to discard an unfinished upload: GDrive deletes the resumable session URI, and the local provider removes the session and its staging blob.
 
 `piece_accepted` checks in a fixed order: alignment must be non-zero; the piece must not be empty; `offset + length` must not overflow; the piece must not pass the declared size; every piece except the last must be a multiple of the alignment. A last piece may be short, but it must end exactly at the declared size. The rule returns `provider.upload.piece_rule` with one of the details `empty_piece`, `overflow`, `past_end` or `misaligned`; a zero alignment is reported as `provider.capabilities.alignment` instead.
 
@@ -338,7 +340,7 @@ The crate has 11 integration test files under `crates/provider-api/tests`. They 
 ## Gotchas
 
 - `ProviderFuture` borrows its arguments. The lifetime is part of the type, so a session, a flag or a name must outlive the future that uses it.
-- `UploadSession::finish` takes `self: Box<Self>`. It consumes the session and cannot be called through `&mut`; a caller that needs to retry must resume from the token instead.
+- `UploadSession::finish` and `UploadSession::abort` take `self: Box<Self>`. They consume the session and cannot be called through `&mut`; a caller that needs to retry must resume from the token instead.
 - `confirmed_offset_accepted` always accepts an offset equal to `total_size`, even when the total is not aligned. Only the short final piece gets that exemption in `piece_accepted`.
 - `piece_accepted` does not check the offset against the confirmed offset. That is `provider.upload.offset_mismatch`, and the provider produces it.
 - A zero-length object is valid. `download_plan` with no range returns a window of length `0`, and the body then returns an empty vector on the first read.
@@ -355,7 +357,7 @@ The crate has 11 integration test files under `crates/provider-api/tests`. They 
 ```mermaid
 flowchart LR
     A["ProviderFuture borrows its arguments"] --> A1["session, flag and name must outlive the future"]
-    B["finish takes Box Self"] --> B1["retry means resume from the token"]
+    B["finish and abort take Box Self"] --> B1["retry means resume from the token"]
     C["confirmed_offset_accepted accepts total_size"] --> C1["an unaligned final total is fine there only"]
     D["download_plan checks max_len == 0 first"] --> D1["past end + zero length is range_empty, not Empty"]
     E["DisplayIdentifier counts bytes"] --> E1["320 non-ASCII bytes are fewer than 320 characters"]

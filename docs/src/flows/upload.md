@@ -25,7 +25,7 @@ flowchart TD
 
 2. **protocol → app.** `dispatch::run_command` registers the operation and calls `commands::execute`, which routes to `files::upload_files`. That function requires an unlocked session and an existing parent folder.
 
-3. **app → ports and media.** The app reads the file size and up to `transport.piece_size` bytes as a prefix. The `media` probe, MIME detection and thumbnail rendering use that prefix. A MIME probe that finds no type falls back to `application/octet-stream`; a failed media probe or thumbnail render just leaves that data absent.
+3. **app → ports and media.** The app reads the file size and up to `transport.piece_size` bytes as a prefix. The MIME type comes from the file name (extension only) and is `application/octet-stream` when unknown; the `media` probe and thumbnail rendering use the prefix. A failed media probe or thumbnail render just leaves that data absent.
 
 4. **app → vfs.** `Tree::create_file` builds a `NodeRecord` with `NodeStatus::Pending`, the plaintext size, the chosen mode, the File Key version and the parent, and returns `VaultOp::NodeCreated`. Name validation, a non-folder parent and a duplicate sibling name fail in this command before or at this call.
 
@@ -39,7 +39,7 @@ flowchart TD
 
 9. **storage → db.** `UploadJournal::start` saves the journal as `Planned`. The `Reserve` event moves it to `Reserved`, and `reserve_plan` writes one reservation per account. No file bytes have moved yet.
 
-10. **storage → provider-api (provider-gdrive).** For each part in plan order: `ensure_location(Data)`, a random 16-byte object name, and `begin_upload`. The `BeginPart` event records the token and moves the journal to `Uploading`. `send_piece` sends aligned pieces; each confirmed piece is saved as `PieceSent` with its `confirmed_offset`. `finish` returns `ObjectInfo`. `verify_uploaded_part` checks size and provider checksum. `PartFinished` records the provider object id, provider checksum, app hash and modification time, and marks the part `Verified`.
+10. **storage → provider-api (provider-gdrive).** For each part in plan order: check cancellation, `ensure_location(Data)`, a random 16-byte object name, and `begin_upload`. The `BeginPart` event records the token and moves the journal to `Uploading`. `send_piece` sends aligned pieces; each confirmed piece is saved as `PieceSent` with its `confirmed_offset`, and the cancel flag is checked before every piece. `finish` returns `ObjectInfo`, and `PartFinished` journals the provider object id, provider checksum, app hash and modification time before `verify_uploaded_part` checks size and provider checksum. A part that fails verification is therefore already journaled and can be rolled back.
 
 11. **storage → app.** After the last part the object-wide BLAKE3 hash is finalised, the journal reaches `PartsVerified`, and the commit sink receives `StorageChange::Upload`. In the app this sink only captures the change; storage returns an `UploadOutcome` with the parts, stored size and app hash.
 
@@ -114,8 +114,8 @@ sequenceDiagram
             Storage->>Provider: begin_upload, send_piece, finish
             Provider-->>Storage: ObjectInfo with size and MD5
             Storage->>Storage: verify_uploaded_part
-            alt provider error or checksum mismatch
-                Storage->>DB: journal RolledBack, release reservations
+            alt provider error, checksum mismatch or cancel
+                Storage->>DB: abort session, delete parts, release reservations, journal RolledBack
                 Storage-->>Core: storage error
                 Core-->>UI: Failed (pending node deleted)
             end
@@ -135,16 +135,16 @@ sequenceDiagram
 | Parent missing, parent not a folder, invalid or duplicate name (`app.node.not_found`, `vfs.parent.not_folder`, `vfs.name.invalid`, `vfs.name.duplicate`) | No node is created. | Notice; operation `Failed`; the picked paths are gone, so choose Upload again to retry. |
 | First vault commit fails (sync, vault, provider or database code) | No node is in the projection and no file part object exists. | Notice; operation `Failed`. |
 | Placement fails (`storage.placement.insufficient_space`) | No part and no journal at that point. The Pending node is deleted by a second vault commit. No reservation is written. | Notice with the storage message; operation `Failed`. |
-| Provider fails after retries (`provider.quota_exceeded`, `provider.daily_limit`, `provider.rate_limited`, `provider.auth.expired`, `provider.transient`) | Recorded parts are deleted from their providers, the reservations are released, and the journal moves to `RolledBack`. The app then deletes the Pending node. A part without a recorded object id is not deleted, because rollback has no provider object id to use. | Notice with the provider code's message; operation `Failed`. |
-| Size or provider checksum mismatch (`storage.verify.provider_size`, `storage.verify.checksum`) | Same rollback as a provider failure. The object that just failed verification is not yet in the journal, so rollback does not delete it. | Notice with the storage message; operation `Failed`. The file is not marked `Flagged`; flagging belongs to download. |
+| Provider fails after retries (`provider.quota_exceeded`, `provider.daily_limit`, `provider.rate_limited`, `provider.auth.expired`, `provider.transient`) | Unfinished upload sessions are aborted, every journaled part is deleted from its provider with retries (a not-found answer counts as success), the reservations are released, and only then the journal moves to `RolledBack`. The app then deletes the Pending node. If cleanup fails after retries, the journal stays recoverable and the cleanup error is logged. | Notice with the provider code's message; operation `Failed`. |
+| Size or provider checksum mismatch (`storage.verify.provider_size`, `storage.verify.checksum`) | Same rollback as a provider failure. The object is journaled before verification, so rollback deletes it too. | Notice with the storage message; operation `Failed`. The file is not marked `Flagged`; flagging belongs to download. |
 | Vault commit is absent (`resolve_upload_commit` returns `Absent`) | The uploaded parts stay on their providers for the orphan scan, which collects them after `orphan.safety_window`; the journal is rolled back and the reservations are released. A record that becomes visible after the failure therefore still has its parts. The Pending node is **not** deleted in this branch. Only recovery for a pending journal deletes it, and this journal is already applied. | Notice with the original sync or provider error; operation `Failed`. |
 | Commit resolution itself fails | `resolve_upload_commit` returns the provider or database error. The journal stays in `VaultCommitInFlight`, the parts and the Pending node stay, and the command fails. Startup recovery later asks again whether the named change record won. | Notice with the resolution error; operation `Failed`. |
 | Journal or reservation write fails (`storage.journal.store`, `storage.reservation.store`) | A failure before the pipeline starts aborts with no work to undo. Later failures attempt rollback with the journal state held in memory; the database row may be missing or stale. | Notice with the storage message; operation `Failed`. |
-| Cancel (`app.operation.cancelled`) | The flag is checked before each file and before each retry. A file already inside a provider call continues and may commit. Earlier files stay complete. | Operation `Cancelled`; the Drive notice shows the cancellation message. |
+| Cancel (`app.operation.cancelled`) | The flag is checked before each file, part and piece and during retry waits. A cancelled file aborts its session, deletes its journaled parts, releases reservations and rolls the journal back; the Pending node is deleted. Earlier files stay complete. | Operation `Cancelled`; the Drive notice shows the cancellation message. |
 
 Provider retries come from `transport.max_retries`. Transient and rate-limited errors are retried; a quota error with a retry-after waits; a quota error without one fails; an expired sign-in fails without retry. On Drive, three consecutive rate-limited uploads spanning 30 minutes escalate to `provider.daily_limit` with a one-hour retry-after.
 
-Rollback errors are logged, not surfaced. Storage ignores a failed object delete during rollback, and the app only warns when the commit that removes the Pending node fails.
+Rollback cleanup errors are logged, not surfaced as the command result: part deletes are retried, and a failure leaves the journal before `RolledBack` so recovery tries again. The app also warns when the commit that removes the Pending node fails.
 
 A failed command shows the error in the Drive notice and the operation row; there is no upload form to dismiss. Successive files are independent: a failure on file N leaves files 1 to N-1 complete.
 
@@ -155,11 +155,11 @@ flowchart TD
     B -->|"parent or name"| D["No node created"]
     B -->|"first vault commit"| E["No node in projection; no part object"]
     B -->|"placement"| F["No journal or reservation; Pending node deleted by second commit"]
-    B -->|"provider or checksum"| G["Delete recorded parts; release reservations; journal RolledBack; delete Pending node"]
+    B -->|"provider or checksum"| G["Abort sessions; delete journaled parts with retries; release; journal RolledBack; delete Pending node"]
     B -->|"commit absent"| H["Keep parts for the orphan scan; roll back; Pending node kept"]
     B -->|"commit resolution"| I["Journal stays VaultCommitInFlight; recovery resolves later"]
     B -->|"journal or reservation write"| J["Attempt rollback from memory; row may be stale"]
-    B -->|"cancel"| K["Checked per file and retry; current file may commit"]
+    B -->|"cancel"| K["Checked per file, part, piece and retry; current file rolls back"]
 ```
 
 ## Links

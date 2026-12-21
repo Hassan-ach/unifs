@@ -204,7 +204,7 @@ sequenceDiagram
 
 `dispatch::serve` spawns one command worker thread. It drains a worker queue whose capacity equals the command channel capacity and runs commands one at a time. Queries are dispatched to blocking tasks, and global events are broadcast directly by the code that produces them.
 
-`CancelOperation` bypasses the worker. It registers like any command, cancels the target id in the registry, and returns `Completed(OperationCancelled)` or `Failed`. Cancellation is cooperative: `commands::execute` checks the flag before dispatch, and upload and download pass the same `CancelFlag` into storage.
+`CancelOperation` bypasses the worker. It registers like any command, cancels the target id in the registry, and returns `Completed(OperationCancelled)` or `Failed`. Cancellation is cooperative: `commands::execute` checks the flag before dispatch, and upload, download and delete pass the same `CancelFlag` into storage.
 
 Mutating commands also emit `SyncStateChanged` with the applied revision and the count of running mutations. A command that reaches the worker emits it when execution starts and again when it finishes; one cancelled before starting emits it once.
 

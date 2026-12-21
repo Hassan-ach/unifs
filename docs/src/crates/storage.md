@@ -90,11 +90,11 @@ The crate also re-exports the `types`, `provider-api` and `support` items its si
 3. `UploadJournal::start` records the plan in state `Planned` and the journal is saved.
 4. `Reserve` moves it to `Reserved`, `reserve_plan` writes one reservation per account (the sum of that account's parts), and the journal is saved again.
 5. For each part in plan order: resolve the provider, call `ensure_location(Data)`, begin an upload session, record name and token with `BeginPart`, then stream the part's stored bytes.
-6. Streaming reads one aligned buffer (`min(remaining, aligned_piece_size)`), feeds it to the part hasher, the MD5 hasher and the object hasher, and sends it as pieces. Each confirmed piece updates `confirmed_offset` and saves the journal.
-7. `session.finish()` returns `ObjectInfo`. `verify_uploaded_part` checks the size and, when the provider reports a checksum, compares it with the MD5 of the bytes sent. `PartFinished` records the object id, hashes and provider timestamp.
+6. Streaming reads one aligned buffer (`min(remaining, aligned_piece_size)`), feeds it to the part hasher, the MD5 hasher and the object hasher, and sends it as pieces. Each confirmed piece updates `confirmed_offset` and saves the journal. The operation's cancel flag is checked before each piece, before `finish` and in retry waits; a cancelled transfer returns `storage.transfer.cancelled`.
+7. `session.finish()` returns `ObjectInfo`, and `PartFinished` records the object id, hashes and provider timestamp before `verify_uploaded_part` checks the size and, when the provider reports a checksum, compares it with the MD5 of the bytes sent.
 8. After the last part the feed must be exhausted, the object app hash is finalised over all stored bytes, `PartsVerified` is applied, and `CommitSink::commit(StorageChange::Upload { .. })` hands the result to the caller.
 9. The pipeline returns at `PartsVerified`. The caller calls `begin_vault_commit` with the commit record, applies its own vault commit, then calls `finish_upload`, which applies `VaultCommitted`, releases the reservations and applies `Finish` (`Complete`).
-10. If anything fails inside the pipeline while the state is `Planned`..`PartsVerified`, `rollback_upload` deletes the objects recorded so far, releases the reservations, applies `Rollback` and saves `RolledBack`.
+10. If anything fails inside the pipeline while the state is `Planned`..`PartsVerified`, `rollback_upload` aborts unfinished sessions, deletes every journaled part with retries (not-found counts as success), releases the reservations, applies `Rollback` and saves `RolledBack`. A cleanup failure is returned, logged by the pipeline, and leaves the journal before `RolledBack` so recovery retries it.
 
 The diagram shows the upload success path and the journal state written at each step.
 
@@ -213,6 +213,7 @@ Kinds decide handling ([error model](../concepts/error-model.md)):
 | `Integrity` | `InvalidLayout`, `ProviderSizeMismatch`, `ChecksumMismatch`, `AppHashMismatch`, `MetadataMismatch`, `DownloadShort` | Treat the data as suspect; whole-object downloads flag mismatches, while a range short read returns `DownloadShort`. |
 | `Bug` | `PlacementOverflow`, `InvalidTransition`, `JournalStore`, `ReservationStore`, `ReservationOverflow`, `MissingProvider`, `CommitFailed`, `MissingKey`, `StoredSizeMismatch`, `PieceRule`, `OffsetMismatch`, `UploadIncomplete` | An invariant, wiring or store problem; do not retry blindly. |
 | `NotFound` | `JournalMissing` | The resume target is gone. |
+| `UserActionRequired` | `Cancelled` | The operation was cancelled; stop and report it to the caller. |
 | `Transient` | `SourceFailed`, `SinkFailed` | Local I/O failed; retry is possible. |
 | inherited | `Provider`, `Crypto`, `Support` | Delegated kind; `retry_after_ms` is forwarded from provider errors only. |
 
@@ -282,8 +283,8 @@ cargo nextest run -p storage
 ## Gotchas
 
 - **An upload is not finished when it returns.** The state is `PartsVerified`. The caller must run `begin_vault_commit`, commit the vault, then `finish_upload`; reservations stay held until then. `crates/storage/src/upload/orchestration.rs:174` only commits `StorageChange::Upload`.
-- **`abort_upload` does not delete remote objects.** It applies `Rollback` and releases reservations (`crates/storage/src/upload/control.rs:50`). The internal failure path `rollback_upload` does delete them (`crates/storage/src/upload/pieces.rs:169`). `app` keeps orphan parts for its orphan scan.
-- **Rollback swallows its own failures.** Deletion, release and save errors in `rollback_upload` are discarded, so a `RolledBack` journal does not prove the objects are gone.
+- **`abort_upload` does not delete remote objects.** It applies `Rollback` and releases reservations (`crates/storage/src/upload/control.rs`). The internal failure path `rollback_upload` does: it calls `cleanup_upload` to abort sessions and delete journaled parts before releasing reservations (`crates/storage/src/upload/pieces.rs`, `crates/storage/src/upload/cleanup.rs`). `app` keeps orphan parts for its orphan scan.
+- **A failed rollback stays recoverable.** `rollback_upload` returns the first cleanup error instead of swallowing it; the pipeline logs it and leaves the journal before `RolledBack`, so recovery retries the abort and the deletes. A `RolledBack` journal does prove the cleanup succeeded.
 - **Resume needs the stored bytes, not the plaintext.** `resume_part` takes `part_bytes`, computes the MD5 over all of them, and streams only from the confirmed offset. It does not write the part's app hash back into the journal.
 - **Parts run one at a time in plan order.** The journal's `BeginPart` rejects any part other than the next unfinished one, so the pipeline cannot upload parts concurrently.
 - **`piece_size` is a streaming granularity, not a part size.** Part sizes come from account free space. A piece size smaller than the provider alignment fails with `PieceRule` instead of being rounded up.
@@ -301,7 +302,7 @@ cargo nextest run -p storage
 ```mermaid
 flowchart LR
     A["upload returns at PartsVerified"] --> A1["caller must commit vault then finish"]
-    B["rollback swallows failures"] --> B1["RolledBack does not prove objects are gone"]
+    B["rollback cleanup can fail"] --> B1["journal stays recoverable; RolledBack proves cleanup"]
     C["resume needs stored bytes"] --> C1["MD5 over all, stream from confirmed offset"]
     D["flagged download is Ok"] --> D1["check the flag before using bytes"]
     E["Unknown capacity"] --> E1["account unusable, not unbounded"]

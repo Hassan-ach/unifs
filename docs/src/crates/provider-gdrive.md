@@ -169,6 +169,7 @@ flowchart TD
 7. A 401 during `send_piece` refreshes the access token and returns transient without advancing the offset, so the caller resends the same piece (`crates/provider-gdrive/src/upload.rs:243`).
 8. `finish` returns the cached completion, or finalizes with an empty PUT carrying `Content-Range: bytes */<total>` when the local offset equals the total size. A zero-length upload finalizes with `Content-Length: 0` and no `Content-Range`. If Drive confirms an offset below the total size, `finish` returns `provider.upload.incomplete` (`crates/provider-gdrive/src/upload.rs:271`).
 9. `resume_upload` decodes the token, repeats the origin check, and queries the confirmed offset with `Content-Range: bytes */*` before returning the session.
+10. `abort` leaves a cached completion alone. Otherwise it sends `DELETE` to the session URI with the current token and treats 2xx, 404 and 410 as success; other responses map through `DriveOperation::Session`. Upload cleanup logs an abort failure and continues with part deletion, because an unfinalized session is not a visible Drive file and expires on its own.
 
 ### Download
 
