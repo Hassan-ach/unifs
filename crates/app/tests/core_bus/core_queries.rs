@@ -1,5 +1,7 @@
 use super::*;
 
+use std::sync::Arc;
+
 #[test]
 fn builds_a_core_handle_with_the_frozen_protocol_version() {
     let harness = common::build_harness();
@@ -33,6 +35,32 @@ async fn session_state_reports_unlocked_after_vault_creation() {
     match harness.query(Query::GetSessionState).await {
         QueryReply::Ok(QueryResult::SessionState(report)) => {
             assert_eq!(report.state, SessionState::Unlocked)
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+}
+#[tokio::test]
+async fn a_cloud_vault_in_a_connected_account_reports_locked_after_local_state_loss() {
+    let stable = Arc::new(common::StableIdentityFactory::default());
+    let credstore = Arc::new(credstore::MemoryCredStore::new());
+    let first = common::build_harness_at_with_factory(
+        common::temp_database_path(),
+        &stable,
+        Arc::clone(&credstore),
+    );
+    let connected = first.submit_and_wait(connect_command()).await;
+    assert!(matches!(common::completed(&connected), CommandResult::AccountConnected { .. }));
+    let created = first.submit_and_wait(create_command()).await;
+    assert!(matches!(common::completed(&created), CommandResult::VaultCreated { .. }));
+    drop(first);
+
+    let second =
+        common::build_harness_at_with_factory(common::temp_database_path(), &stable, credstore);
+    let reconnected = second.submit_and_wait(connect_command()).await;
+    assert!(matches!(common::completed(&reconnected), CommandResult::AccountConnected { .. }));
+    match second.query(Query::GetSessionState).await {
+        QueryReply::Ok(QueryResult::SessionState(report)) => {
+            assert_eq!(report.state, SessionState::Locked)
         }
         other => panic!("unexpected reply {other:?}"),
     }

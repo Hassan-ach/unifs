@@ -10,7 +10,10 @@ use credstore::MemoryCredStore;
 use protocol::{
     Command, CommandEnvelope, CommandHandle, CoreHandle, Query, QueryHandle, QueryReply,
 };
-use provider_api::QuotaState;
+use provider_api::{
+    AuthHost, ConnectedAccount, Credentials, DisplayIdentifier, ProviderFactory, ProviderFuture,
+    QuotaState,
+};
 use provider_local::{build_factory, MockFactory};
 use support::{build_config, AppConfig, Clock, ConfigValue};
 use testkit::{build_fixed_rng, build_manual_clock, ManualClock};
@@ -200,6 +203,46 @@ impl Browser for RecordingBrowser {
     }
 }
 
+pub struct StableIdentityFactory {
+    pub inner: Arc<MockFactory>,
+    identity: Mutex<Option<(DisplayIdentifier, Credentials)>>,
+}
+
+impl Default for StableIdentityFactory {
+    fn default() -> Self {
+        Self { inner: default_factory(&default_clock(), DEFAULT_QUOTA), identity: Mutex::new(None) }
+    }
+}
+
+impl ProviderFactory for StableIdentityFactory {
+    fn identify(&self) -> provider_api::ProviderId {
+        self.inner.identify()
+    }
+
+    fn authorize<'a>(&'a self, host: &'a dyn AuthHost) -> ProviderFuture<'a, ConnectedAccount> {
+        Box::pin(async move {
+            let initial = self.inner.authorize(host).await?;
+            let mut identity = self.identity.lock().map_err(|_| provider_api::Error::internal())?;
+            if let Some((display, credentials)) = identity.as_ref() {
+                return Ok(ConnectedAccount {
+                    display_identifier: display.clone(),
+                    credentials: credentials.clone(),
+                    provider: self.inner.restore(credentials.bytes())?,
+                });
+            }
+            *identity = Some((initial.display_identifier.clone(), initial.credentials.clone()));
+            Ok(initial)
+        })
+    }
+
+    fn restore(
+        &self,
+        credentials: &[u8],
+    ) -> Result<Box<dyn provider_api::StorageProvider>, provider_api::Error> {
+        self.inner.restore(credentials)
+    }
+}
+
 pub struct Harness {
     pub app: UnifsApp,
     pub handle: CoreHandle,
@@ -292,6 +335,7 @@ pub fn build_harness_with_quota(quota: QuotaState) -> Harness {
         false,
         clock,
         factory,
+        None,
         Arc::new(MemoryCredStore::new()),
         Arc::new(MemoryFiles::new()),
         Arc::new(RecordingBrowser::new()),
@@ -309,6 +353,7 @@ pub fn build_harness_with_decoder(decoder: Arc<dyn app::VideoFrameDecoder>) -> H
         false,
         clock,
         factory,
+        None,
         Arc::new(MemoryCredStore::new()),
         Arc::new(MemoryFiles::new()),
         Arc::new(RecordingBrowser::new()),
@@ -329,6 +374,7 @@ pub fn build_harness_with_files_and_capacity(
         false,
         clock,
         factory,
+        None,
         Arc::new(MemoryCredStore::new()),
         files,
         Arc::new(RecordingBrowser::new()),
@@ -358,6 +404,7 @@ pub fn build_harness_with_policy(config: AppConfig, password_at_launch: bool) ->
         password_at_launch,
         clock,
         factory,
+        None,
         Arc::new(MemoryCredStore::new()),
         Arc::new(MemoryFiles::new()),
         Arc::new(RecordingBrowser::new()),
@@ -379,6 +426,7 @@ pub fn build_harness_at_with_config(path: PathBuf, config: AppConfig) -> Harness
         false,
         clock,
         factory,
+        None,
         Arc::new(MemoryCredStore::new()),
         Arc::new(MemoryFiles::new()),
         Arc::new(RecordingBrowser::new()),
@@ -396,6 +444,7 @@ pub fn build_harness_at_quiet(path: PathBuf) -> Harness {
         false,
         clock,
         factory,
+        None,
         Arc::new(MemoryCredStore::new()),
         Arc::new(MemoryFiles::new()),
         Arc::new(RecordingBrowser::new()),
@@ -417,12 +466,33 @@ pub fn build_harness_at_with_policy(
         password_at_launch,
         clock,
         factory,
+        None,
         Arc::new(MemoryCredStore::new()),
         Arc::new(MemoryFiles::new()),
         Arc::new(RecordingBrowser::new()),
         None,
         128,
         test_config_with_retries(retries),
+    )
+}
+
+pub fn build_harness_at_with_factory(
+    path: PathBuf,
+    factory: &Arc<StableIdentityFactory>,
+    credstore: Arc<MemoryCredStore>,
+) -> Harness {
+    assemble_harness(
+        Some(path),
+        false,
+        default_clock(),
+        Arc::clone(&factory.inner),
+        Some(Arc::clone(factory) as Arc<dyn ProviderFactory>),
+        credstore,
+        Arc::new(MemoryFiles::new()),
+        Arc::new(RecordingBrowser::new()),
+        None,
+        128,
+        test_config_with_retries(1),
     )
 }
 
@@ -440,6 +510,7 @@ fn assemble_harness(
     password_at_launch: bool,
     clock: Arc<ManualClock>,
     factory: Arc<MockFactory>,
+    provider_factory: Option<Arc<dyn ProviderFactory>>,
     credstore: Arc<MemoryCredStore>,
     files: Arc<MemoryFiles>,
     browser: Arc<RecordingBrowser>,
@@ -448,10 +519,12 @@ fn assemble_harness(
     config: AppConfig,
 ) -> Harness {
     let log_dir = std::env::temp_dir().join(format!("unifs-logs-{}", Uuid::new_v4()));
+    let provider_factory =
+        provider_factory.unwrap_or_else(|| Arc::clone(&factory) as Arc<dyn ProviderFactory>);
     let mut builder = UnifsAppBuilder::in_memory()
         .with_config(config)
         .with_database_path(path)
-        .with_provider_factory(factory.clone())
+        .with_provider_factory(provider_factory)
         .with_clock(Arc::clone(&clock) as Arc<dyn Clock>)
         .with_rng(Box::new(build_fixed_rng(42)))
         .with_credstore(credstore.clone())
@@ -479,6 +552,7 @@ impl Harness {
             self.password_at_launch,
             Arc::clone(&self.clock),
             Arc::clone(&self.factory),
+            None,
             Arc::clone(&self.credstore),
             Arc::clone(&self.files),
             Arc::clone(&self.browser),
