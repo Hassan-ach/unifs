@@ -36,7 +36,7 @@ flowchart TD
 
 5. **app → vault → provider-api → db.** When the list is not empty, `commit_ops` seals it into one change record at the next vault revision, uploads it to the Master account's vault location, resolves the revision race and applies it. The projection then holds the files as `Deleting`, and queries hide `Deleting` rows.
 
-6. **app → storage.** For each affected file that has part rows, the flow calls `delete_objects` with a `DeleteRequest`: the file id, one `DeletePartLocation` per part, and the configured retry policy. The operation id is `operation_id(request_id, node_id, 3)`, which XORs the request-id bytes with the node-id bytes and a tag, so every file in one command gets its own journal id.
+6. **app → storage.** For each affected file that has part rows, the flow calls `delete_objects` with a `DeleteRequest`: the file id, one `DeletePartLocation` per part, the configured retry policy, and the operation's cancel flag. The operation id is `operation_id(request_id, node_id, 3)`, which XORs the request-id bytes with the node-id bytes and a tag, so every file in one command gets its own journal id.
 
 7. **storage → provider-api (provider-gdrive).** `DeleteJournal` starts at `Planned`, moves to `MarkedDeleting`, then deletes every part object on the account that holds it. A `provider.delete.not_found` answer counts as success, so repeating a delete is safe. Other errors are retried by kind (`Transient`, `RateLimited`, and a quota error with a known delay) and then returned.
 
@@ -52,7 +52,7 @@ Both commits end with `after_commit`. It mirrors vault objects to the Backup acc
 
 A file with no parts, for example a node whose upload never finished, is skipped in steps 6 to 8 and removed by step 9 alone.
 
-The flow creates its own `CancelFlag` for storage retries and never cancels it. The Operations page offers Cancel for any running operation, but delete does not watch the command flag; only upload and download pass it into their transfer loops.
+The flow passes the operation's `CancelFlag` into the delete loop. The loop checks it before each part and during retry waits, so the Operations page's Cancel stops it at the next boundary.
 
 ```mermaid
 flowchart TD
@@ -132,7 +132,7 @@ sequenceDiagram
 | Removal commit fails after the provider objects are gone | The objects stay deleted; the nodes stay `Deleting`; the journals stay at `NodeRemoved`. | The error notice. A repeat of the delete finds the nodes still in the tree and deletes again. The pending journals are finished by `UnifsApp::recover_interrupted`, which runs at daemon startup. |
 | `finish_delete` fails (`db.*`, `storage.journal.store`) | The removal record is already applied, so the node is gone from the projection, and the journal stays pending at `NodeRemoved`. | The database or storage message. A repeat with the same node id fails with `vfs.node.not_found`; the journal stays pending unless `UnifsApp::recover_interrupted` is run. |
 | Backup mirror or compaction fails after a commit | The commit stands. Compaction failure is logged; mirror failure only sets `backup_behind`. | Nothing; the command succeeds. |
-| Cancel while running | The command-level flag is checked before execution only, and the delete retry loop uses its own flag. | A `CancelOperation` sent before the command starts fails it with `app.operation.cancelled` and nothing changes. One sent while it runs does not stop the delete, but the registry rewrites the terminal event to `app.operation.cancelled` because the operation is marked cancelled. |
+| Cancel while running | The flag is checked before the command and between parts, and during retry waits. The journal stays pending in its resumable state and the file stays `Deleting`, so recovery finishes the delete later. Parts already deleted stay deleted. | Operation `Cancelled`; the row disappears from listings because queries hide `Deleting` nodes. |
 
 The Drive notice shows the last error and stays until the next action.
 
@@ -145,7 +145,7 @@ flowchart TD
     B -->|"removal commit after objects are gone"| F["Nodes stay Deleting; journals at NodeRemoved"]
     B -->|"finish_delete"| G["Node gone; journal pending at NodeRemoved"]
     B -->|"backup mirror or compaction"| H["Commit stands; command succeeds"]
-    B -->|"cancel"| I["Checked before execution only; a running delete continues"]
+    B -->|"cancel"| I["Checked between parts and in retries; journal and Deleting node stay for recovery"]
 ```
 
 ## Links

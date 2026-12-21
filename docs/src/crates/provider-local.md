@@ -139,6 +139,7 @@ flowchart TD
 2. `send_piece` checks the cancel flag, the revoked flag, the piece rules, then `offset == confirmed`, then the armed fault, then the quota, then the fail-after limit.
 3. On success it appends the piece to the session buffer, rewrites the staging blob, and returns the new confirmed offset.
 4. `finish` requires `confirmed == total_size`, computes the MD5 of the buffered bytes, creates the file object with a clock stamp, promotes the staging blob to the object path, and removes the session.
+5. `abort` removes the session from the account and deletes its staging blob.
 
 A quota check adds the declared total to the reported used bytes and compares the sum with a finite total. A quota lowered after `begin_upload` therefore rejects `send_piece` and leaves the offset unchanged.
 

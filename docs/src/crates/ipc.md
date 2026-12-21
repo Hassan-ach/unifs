@@ -40,7 +40,7 @@ flowchart LR
 - `TcpServer::bind(handle, addr, max_connections, allowed_origins)` serves the same protocol on TCP. Each server counts its live connections and rejects new ones past the limit. During the WebSocket handshake a request without an `Origin` header is accepted; a request with one is accepted only when it exactly matches an allowlist entry, and is otherwise rejected with HTTP 403.
 - `BrowserClient::connect(url)` is the wasm counterpart, bridging the browser's `WebSocket` to the same `CoreHandle`.
 
-Clients poll command and query handles (`try_next_event`, `try_receive`) rather than blocking the caller. The CLI loops with a short sleep until a terminal event, a reply, or a timeout. The NSH client awaits command events and applies a 120-second timeout to query replies.
+Clients poll command and query handles (`try_next_event`, `try_receive`) rather than blocking the caller. The CLI polls with a short sleep until a terminal event, a reply, or a timeout for ordinary commands, and waits without a timeout for long-running file and node commands. The NSH client awaits command events and applies a 120-second timeout to query replies.
 
 Both client bridges keep pending maps keyed by request id for commands and by correlation id for queries, and forward `GlobalEvent` values into an overflow-enabled broadcast.
 

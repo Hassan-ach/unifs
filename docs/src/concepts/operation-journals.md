@@ -126,13 +126,14 @@ sequenceDiagram
 
 1. Delete reservations whose journal row is missing or not pending.
 2. Read all journal rows in `created_at` order.
-3. For an upload row in `VaultCommitted` or `Complete`, applied or pending: roll forward - rebuild the part list from the journal, set the node to `Complete`, release whatever reservations remain and finalize the row (a `Complete` upload row is deleted).
+3. For an upload row in `VaultCommitted` or `Complete`, applied or pending: roll forward - rebuild the part list from the journal, set the node to `Complete`, then run `finish_upload` to release reservations and close the row (a `Complete` upload row is deleted). An incomplete part list is an error.
 4. For a pending `master_account_move` or `recovery_set_replacement`: release its reservations, mark it `failed`, and log a warning. The operation is abandoned, not completed: a Master move leaves the old account in place, and a recovery replacement keeps the previous copies.
 5. For a pending entry that cannot be decoded: release its reservations and mark it `failed`.
 6. For a pending upload in `VaultCommitInFlight`: look for the change record named in the journal. If it is the revision winner, apply it and finish the upload, finalizing the row. If it lost, delete that object and roll back. If it is absent, roll back.
-7. For any other pending upload: roll back. Delete every part object that the projection does not reference, release the reservations, mark the journal applied, and delete the node if it is still `Pending`.
-8. For a pending delete: resume the delete from its saved state, then remove the node and finish.
-9. For a pending migration: if any destination object name is already referenced by the projection, the commit landed, so release reservations and mark it applied. Otherwise delete the copied objects and release.
+7. For any other pending upload: roll back. Abort unfinished sessions and delete every journaled part object that the projection does not reference, with retries; only after cleanup succeeds release the reservations, mark the journal applied, and delete the node if it is still `Pending`. A cleanup failure leaves the row pending and is counted in `errors`.
+8. For an applied upload row in `RolledBack`: sweep it. When it has no vault commit record, its leftover parts are cleaned up first; parts referenced by the projection are never deleted. A still-`Pending` node is then deleted.
+9. For a pending delete: resume the delete from its saved state, then remove the node and finish.
+10. For a pending migration: if any destination object name is already referenced by the projection, the commit landed, so release reservations and mark it applied. Otherwise delete the copied objects and release.
 
 The sequence is idempotent: a second pass finds no pending work and returns zero counts. A `RecoveryReport` reports how many reservations, uploads, deletes and relocations were handled, and how many journal entries failed (`errors`). A failing entry is logged with its error code and does not stop the remaining entries.
 
@@ -262,7 +263,7 @@ flowchart TD
 - **Recovery at startup is host-driven.** `recover_interrupted` is a public method on `UnifsApp` (`crates/app/src/builder/app.rs:30`); the daemon runs it at startup, while `ui-nsh` does not. After a crash the pending rows and orphan objects stay until a host runs the pass. Reservations are the exception: `CoreState::new` releases orphaned ones at startup.
 - **Downloads are not durable.** A download journal drives the in-memory state machine but is dropped by the store, so an interrupted download is retried from the beginning by the next command.
 - **Interrupted uploads are rolled back, not resumed.** The token and confirmed offset are persisted and `resume_part` exists, but recovery deletes the partial objects and the caller re-uploads the file. No production path calls `resume_part` or `remaining_upload_parts`. A `VaultCommitted` upload is the exception: recovery finishes it from the journal parts.
-- **Rollback errors are swallowed.** The storage rollback uses `let _ =` for deletion, release and save; `app` logs failed cleanups with `tracing::warn!`. A `RolledBack` or applied journal therefore does not prove the provider objects are gone.
+- **Rollback cleanup is retried, and a failure stays recoverable.** The storage rollback aborts unfinished sessions and deletes journaled parts with retries, treating not-found as success, and only then releases reservations and saves `RolledBack`. If deleting a part still fails, the error is logged and the journal stays before `RolledBack`, so the next recovery tries again; a `RolledBack` journal therefore proves that the recorded part objects were deleted, while an unfinished upload session may still expire at the provider.
 - **The migration journal is written in bursts.** Copies are made first; `Reserved`, `Copied` and `Verified` are applied and saved together afterwards. A crash during copying is handled by probing destination object names, not by the journal state.
 - **`after_crash` and `resume` are unused by the app.** Every journal exposes them and tests pin them, but recovery matches the concrete states itself.
 - **A journal row is rewritten per piece.** Piece-level durability costs one SQLite update per confirmed piece, which is a lot of writes for a large file.
@@ -273,7 +274,7 @@ flowchart TD
 flowchart LR
     subgraph WEAK["durability gaps"]
         W1["download journal is dropped"]
-        W2["rollback errors swallowed"]
+        W2["rollback cleanup failure stays recoverable"]
         W3["migration journal written in bursts"]
     end
     subgraph UNUSED["present but unused"]
@@ -288,7 +289,7 @@ flowchart LR
     subgraph HOST["host-driven"]
         H1["recover_interrupted runs at startup"]
     end
-    WEAK --> CONSEQ["a terminal state does not prove cleanup; interrupted work restarts"]
+    WEAK --> CONSEQ["cleanup failure stays recoverable; interrupted work restarts"]
     UNUSED --> CONSEQ
     COST --> CONSEQ
     HOST --> CONSEQ

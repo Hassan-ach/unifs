@@ -301,7 +301,7 @@ A vault normally contains one envelope, one or more snapshots, zero or more chan
 
 The Master account is the only producer of new vault objects. After every commit, the backup maintenance in `app::backup` copies missing vault and recovery objects from the Master to the Backup account and deletes objects that the Master no longer has; a failure sets `backup_behind` but does not roll back the commit. A Master move copies the vault and recovery folders to the target account before roles change.
 
-No journals are stored in the cloud. A `Data` part is uploaded with the detected media MIME type and the name is random; a vault object is uploaded as `application/octet-stream`.
+No journals are stored in the cloud. A `Data` part is uploaded with the file's MIME type, guessed from the file name, and the name is random; a vault object is uploaded as `application/octet-stream`.
 
 ## Object formats
 
@@ -457,7 +457,7 @@ flowchart TB
 - Thumbnail files are never deleted when a node is deleted, a thumbnail is cleared or a rebuild no longer contains it; stale files accumulate under `cache/thumbs`.
 - Download journals are not persisted, so an interrupted download restarts from the beginning; there is no resume token for reads.
 - Compaction deletes change records and older snapshots according to `compaction.max_records` (100), `compaction.max_age` (7 days) and `compaction.keep_snapshots` (3). Cloud history is bounded, and a rebuild can start only from a retained snapshot.
-- Normal uploads store every part with the detected MIME type, so the provider learns the media type even for encrypted files; names and contents stay opaque in encrypted mode. Migration segments use `application/octet-stream`.
+- Normal uploads store every part with the MIME type guessed from the file name, so the provider learns the type even for encrypted files; names and contents stay opaque in encrypted mode. Migration segments use `application/octet-stream`.
 - The provider can observe object sizes, upload timing and traffic, and the number of recovery copies. An encrypted file reveals an exact stored size of 57 bytes plus the plaintext plus 16 bytes per segment.
 - A plain file exposes its contents to the provider; a split file cannot be opened directly from the provider in either mode because each part is only a byte range.
 - The provider stores no user-visible file or folder names and no directory hierarchy: `Data` is a flat set of random-named objects, and the names and tree exist only in vault metadata.

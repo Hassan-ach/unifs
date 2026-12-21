@@ -370,7 +370,7 @@ Reconnect is allowed when the account is `Disconnected`, when its provider canno
 
 ```mermaid
 flowchart LR
-    A["UploadFiles"] --> B["prepare: prefix, MIME, media, thumbnail"]
+    A["UploadFiles"] --> B["prepare: file-name MIME, prefix media, thumbnail"]
     B --> C["commit Pending node"]
     C --> D["storage::upload_stream"]
     D -->|ok| E["commit PartsSet + NodeUpdated Complete + ThumbnailSet"]
@@ -384,13 +384,13 @@ flowchart LR
 
 Upload (`crates/app/src/files/upload.rs`) validates the parent folder and encryption mode. For each path it then:
 
-1. Reads a prefix of `transport.piece_size` bytes and detects the MIME type and media metadata.
+1. Guesses the MIME type from the file name and reads a prefix of `transport.piece_size` bytes for media metadata.
 2. Renders an image thumbnail, or asks the video decoder for a frame.
 3. Creates a `Pending` node and commits it.
 4. Derives the per-file key from the File Key when the mode is `Encrypted`.
 5. Runs `storage::upload_stream` with adapters for the journal, reservations, hashing, the container transform, progress and retry.
 
-On success it commits `PartsSet`, `NodeUpdated(Complete)` and an optional `ThumbnailSet` through `commit_ops_for_upload`, resolves the commit if that fails, and finishes the upload journal. A storage or provider failure rolls back the upload and commits a `NodeDeleted` for the `Pending` node. When the final commit fails, `resolve_upload_commit` checks the cloud: a committed record is accepted; an absent one keeps the parts for the orphan scan, aborts the journal and returns the error, leaving the `Pending` node in place.
+On success it commits `PartsSet`, `NodeUpdated(Complete)` and an optional `ThumbnailSet` through `commit_ops_for_upload`, resolves the commit if that fails, and finishes the upload journal. A storage, provider or cancellation failure rolls back the upload and commits a `NodeDeleted` for the `Pending` node. When the final commit fails, `resolve_upload_commit` checks the cloud: a committed record is accepted; an absent one keeps the parts for the orphan scan, aborts the journal and returns the error, leaving the `Pending` node in place.
 
 Download (`crates/app/src/files/download.rs`) rejects folders and `Pending` or `Deleting` nodes, loads the part list and derives the per-file key from the File Key, writes to `<destination>.unifs-part` through `storage::download_to` with a chunk size of `min(transport.piece_size, 16 MiB)`, and renames the file only after the sink finishes. A flagged part records the reason, removes the temp file, marks the node `Flagged`, commits that change and returns `app.file.flagged`.
 
@@ -436,6 +436,7 @@ flowchart TB
     D --> U1["applied upload at VaultCommitted or Complete: roll forward"]
     D --> U2["pending upload VaultCommitInFlight: resolve against cloud"]
     D --> U3["other pending upload: roll back"]
+    D --> U4["applied upload at RolledBack: sweep leftover parts"]
     D --> D1["pending delete: resume"]
     D --> R1["pending relocation: recover"]
     D --> K1["pending Master move or recovery replacement: abandon"]
@@ -443,19 +444,21 @@ flowchart TB
     U1 --> Z["RecoveryReport"]
     U2 --> Z
     U3 --> Z
+    U4 --> Z
     D1 --> Z
     R1 --> Z
     K1 --> Z
     X1 --> Z
 ```
 
-- An applied upload journal at `VaultCommitted` or `Complete` is rolled forward: the node is completed from the journal parts.
+- An applied upload journal at `VaultCommitted` or `Complete` is rolled forward: the node is completed from the journal parts and `finish_upload` releases reservations and closes the row.
 - A pending upload in `VaultCommitInFlight` is resolved against the cloud. If its record exists and won, the record is applied and the upload finished; otherwise the upload is rolled back.
-- Other pending uploads are rolled back: unreferenced provider objects are deleted, reservations released, the journal marked applied, and a still-`Pending` node deleted.
+- Other pending uploads are rolled back: sessions are aborted and unreferenced provider objects deleted with retries, then reservations are released, the journal marked applied, and a still-`Pending` node deleted. A cleanup failure is logged, counted in `errors`, and leaves the row pending.
+- An applied upload journal at `RolledBack` is swept: without a vault commit record its leftover parts are cleaned up first, then a still-`Pending` node is deleted. Parts referenced by the projection are never deleted.
 - A pending delete is resumed through `storage::resume_delete` and the node removed.
 - A pending relocation is recovered: if no segment is referenced by the projection, its uploaded segments are deleted, then reservations are released and the journal closed.
 - A pending `MasterAccountMove` or `RecoverySetReplacement` journal is abandoned with a warning: the transaction is released and the journal marked failed. Other pending key journals are skipped.
-- An undecodable pending entry releases its transaction and is marked failed; an undecodable applied entry fails the whole call.
+- An undecodable pending entry releases its transaction and is marked failed. Any other entry error is logged and counted in `errors` without stopping the remaining entries.
 
 Recovery is a public entry point on `UnifsApp` (`recover_interrupted`, followed by a maintenance pass). `unifsd` calls it once at startup; the UI never does.
 

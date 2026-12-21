@@ -59,7 +59,7 @@ flowchart TD
 | `delete_object(object)` | Deletes one object. |
 | `revoke()` | Revokes the account's credentials at the provider. |
 
-`UploadSession` exposes `token`, `confirmed_offset`, `send_piece` and `finish`. `DownloadBody` exposes `read_chunk`.
+`UploadSession` exposes `token`, `confirmed_offset`, `send_piece`, `finish` and `abort`. `DownloadBody` exposes `read_chunk`.
 
 This diagram shows the boundary: `app` asks a `ProviderFactory` for a `StorageProvider`, then calls it with provider value types against one of three locations under the managed root.
 

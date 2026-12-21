@@ -2,15 +2,15 @@
 
 ## Purpose
 
-`media` reads file bytes and returns media facts: a MIME type detected from content, image or video dimensions and duration, and a JPEG thumbnail. It accepts either encoded image bytes or a decoded RGB frame.
+`media` returns media facts: a MIME type guessed from a file name or path, image or video dimensions and duration, and a JPEG thumbnail. It accepts encoded image bytes, a decoded RGB frame, or a path for MIME detection.
 
 It does not open files, fetch from a provider, decode video frames, store results, or read configuration. `app` supplies the bytes, a frame decoder and the thumbnail edge.
 
 ## Position in the workspace
 
-The only workspace dependency is [`types`](types.md), for `MediaMetadata`, `ErrorKind` and `THUMBNAIL_MAX_BYTES`. External dependencies are `image` 0.25 with default features off and `png`, `jpeg`, `gif`, `webp`, `bmp`, `tiff` enabled, plus `infer`, `kamadak-exif` and `thiserror` (`crates/media/Cargo.toml`).
+The only workspace dependency is [`types`](types.md), for `MediaMetadata`, `ErrorKind` and `THUMBNAIL_MAX_BYTES`. External dependencies are `image` 0.25 with default features off and `png`, `jpeg`, `gif`, `webp`, `bmp`, `tiff` enabled, plus `infer`, `kamadak-exif`, `mime_guess` and `thiserror` (`crates/media/Cargo.toml`).
 
-[`app`](app.md) is the only dependent. `crates/app/src/files/upload.rs` reads the first `transport.piece_size` bytes, then calls `detect_mime`, `probe_media` and `render_thumbnail`, and stores the resulting `MediaMetadata` and thumbnail. For video, `app` decodes a frame through the `VideoFrameDecoder` port and renders it with `RgbFrame` and `render_frame_thumbnail` (`crates/app/src/files/mod.rs::video_thumbnail`). [`ui-nsh`](ui-nsh.md) never links `media`; it receives thumbnail bytes in protocol messages.
+[`app`](app.md) is the only dependent. `crates/app/src/files/upload.rs` calls `detect_mime` with the file name, reads the first `transport.piece_size` bytes for `probe_media` and `render_thumbnail`, and stores the resulting MIME type, `MediaMetadata` and thumbnail. For video, `app` decodes a frame through the `VideoFrameDecoder` port and renders it with `RgbFrame` and `render_frame_thumbnail` (`crates/app/src/files/mod.rs::video_thumbnail`). [`ui-nsh`](ui-nsh.md) never links `media`; it receives thumbnail bytes in protocol messages.
 
 ## Main types and traits
 
@@ -23,7 +23,7 @@ The only workspace dependency is [`types`](types.md), for `MediaMetadata`, `Erro
 | `MediaKind` | [`MediaKind`](../api/media/enum.MediaKind.html) | `Image` or `Video`. |
 | `Error` | [`Error`](../api/media/struct.Error.html) | Copy error value with a stable code, an `ErrorKind` and an `ErrorDetail`. |
 | `ErrorDetail` | [`ErrorDetail`](../api/media/enum.ErrorDetail.html) | Per-constructor diagnostic tag inside `Error`. |
-| `detect_mime` | [`detect_mime`](../api/media/fn.detect_mime.html) | Content-sniffed MIME type, or `None`. |
+| `detect_mime` | [`detect_mime`](../api/media/fn.detect_mime.html) | MIME type guessed from the file name or path; `application/octet-stream` when unknown. |
 | `probe_media` | [`probe_media`](../api/media/fn.probe_media.html) | Validates media bytes and returns a `MediaProbe`. |
 | `render_thumbnail` | [`render_thumbnail`](../api/media/fn.render_thumbnail.html) | Decodes image bytes and encodes a bounded JPEG thumbnail. |
 | `render_frame_thumbnail` | [`render_frame_thumbnail`](../api/media/fn.render_frame_thumbnail.html) | Encodes a bounded JPEG thumbnail from an `RgbFrame`. |
@@ -32,7 +32,7 @@ The only workspace dependency is [`types`](types.md), for `MediaMetadata`, `Erro
 
 ### MIME detection
 
-`detect_mime` first calls `image::guess_format` and accepts only the six supported image formats, returning the format's MIME type. Otherwise it asks `infer` and accepts the result only when it starts with `image/` or `video/`. It returns `None` for everything else.
+`detect_mime(path)` maps the file name to a MIME type with `mime_guess` and returns `application/octet-stream` when the extension is missing or unknown. It reads only the path and never the bytes, so a PNG named `notes.txt` is `text/plain`. `probe_media` still sniffs content with `image` and `infer`, but its MIME type describes the media format it recognized and is not the stored node MIME type.
 
 ### Image probing
 
@@ -112,7 +112,7 @@ flowchart TD
 
 ## Key design decisions
 
-- **MIME by content.** `detect_mime` ignores file extensions and declared types, so the stored MIME type describes the bytes.
+- **MIME by file name.** `detect_mime` uses the extension through `mime_guess`, so a misnamed file gets the type of its name, not of its bytes.
 - **JPEG only.** Every thumbnail is `image/jpeg` at one of six qualities. The UI and the vault store one format and do not negotiate image codecs.
 - **Quality before resolution.** The encoder lowers quality first, then resolution. A thumbnail therefore keeps its configured long edge whenever the byte budget allows.
 - **No enlargement.** A small source is re-encoded at its own size, so thumbnails never upscale and never waste bytes.
@@ -126,7 +126,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    D1["MIME by content"] --> P1["stored type describes the bytes"]
+    D1["MIME by file name"] --> P1["stored type follows the extension, not the bytes"]
     D3["quality before resolution"] --> P3["long edge kept when budget allows"]
     D4["no enlargement"] --> P4["no wasted bytes"]
     D5["orientation applied twice"] --> P5["metadata and thumbnail agree"]
@@ -157,7 +157,7 @@ flowchart TD
     E --> B["Bug<br/>thumbnail.encode_failed,<br/>thumbnail.budget_unreachable"]
 ```
 
-`app` treats probe and thumbnail failures during upload as non-fatal: it keeps the file, stores whatever metadata was obtained, and falls back to `application/octet-stream` when `detect_mime` returns `None` (`crates/app/src/files/upload.rs`). If a caller propagates the error, `AppError::Media` forwards `code()` and `kind()` into `ErrorDto`, and `ui-nsh` shows the kind hint plus the code. `ErrorDetail` is read only by this crate's tests. See [Error model](../concepts/error-model.md).
+`app` treats probe and thumbnail failures during upload as non-fatal: it keeps the file and stores whatever metadata was obtained. MIME detection itself cannot fail; an unknown extension yields `application/octet-stream` (`crates/app/src/files/upload.rs`). If a caller propagates the error, `AppError::Media` forwards `code()` and `kind()` into `ErrorDto`, and `ui-nsh` shows the kind hint plus the code. `ErrorDetail` is read only by this crate's tests. See [Error model](../concepts/error-model.md).
 
 ## Configuration and features
 
@@ -187,7 +187,7 @@ Run `cargo nextest run -p media`.
 - `tests/image_probe.rs` and `tests/video_probe.rs` cover every supported image format, all eight EXIF orientations, MP4 and QuickTime brands, version 0 and 1 headers, unknown duration, and the error codes.
 - `tests/image_thumbnail.rs` and `tests/frame_thumbnail.rs` check the long edge, no enlargement, orientation, determinism, byte budgets, alpha compositing, and frame validation.
 - `tests/corrupt_inputs.rs` covers empty, truncated and malformed inputs in both the probe and thumbnail paths.
-- `tests/property.rs` feeds arbitrary bytes to all three entry points without panicking, and checks that thumbnails never exceed the long edge or byte budget and that policy construction is total.
+- `tests/property.rs` feeds arbitrary paths to `detect_mime` and arbitrary bytes to probing and thumbnails without panicking, and checks that thumbnails never exceed the long edge or byte budget and that policy construction is total.
 - Fixtures: `tests/fixtures/landscape.png`, `orientation_6.jpg`, `oversized.png`.
 
 ```mermaid
@@ -204,9 +204,9 @@ See [Testing approach](../concepts/testing.md).
 
 ## Gotchas
 
-- `detect_mime` and `probe_media` can disagree. `detect_mime` accepts any `image/*` or `video/*` signature known to `infer`, while `probe_media` accepts six image formats and two video MIME types. A file can receive a MIME type and still fail probing.
+- `detect_mime` and `probe_media` can disagree. `detect_mime` trusts the extension, while `probe_media` accepts six image formats and two video MIME types by content. A file can receive a MIME type and still fail probing.
 - `app` probes only the first `transport.piece_size` bytes. An MP4 whose `moov` sits after that prefix fails with `media.video.corrupt`, and an image whose pixels extend past the prefix may probe but fail thumbnail rendering. Both failures are ignored on upload.
-- Containers other than MP4 and QuickTime are rejected by `probe_media` even when `detect_mime` labels them as video. WebM is one example.
+- Containers other than MP4 and QuickTime are rejected by `probe_media` even when the file name maps to a video type. WebM is one example.
 - A fragmented or streaming MP4 without a `moov` box is rejected; the probe requires the movie header up front.
 - `duration_ms` is floored, and it is `None` for a zero duration or the all-ones sentinel. A valid video can therefore have no duration.
 - `tkhd` dimensions have 16 fractional bits and are truncated, so 640.5 reports 640.
@@ -219,7 +219,7 @@ See [Testing approach](../concepts/testing.md).
 
 ```mermaid
 flowchart LR
-    A["detect_mime vs probe_media"] --> A1["MIME can exist and probing still fail"]
+    A["name MIME vs content probe"] --> A1["MIME can exist and probing still fail"]
     B["app probes only piece_size bytes"] --> B1["late moov fails, ignored on upload"]
     C["tkhd 16.16 fixed point"] --> C1["640.5 reports 640"]
     D["duration floored"] --> D1["valid video can have no duration"]
