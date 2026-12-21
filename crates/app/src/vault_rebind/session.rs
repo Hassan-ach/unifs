@@ -21,9 +21,10 @@ impl RebindSession {
         state: &CoreState,
         vault_id: VaultId,
         master: AccountId,
+        snapshot_accounts: Option<&BTreeMap<AccountId, AccountRecord>>,
     ) -> Result<Self, AppError> {
         Ok(Self {
-            rebound: prepare_pending_rebind(state, vault_id, master)?,
+            rebound: prepare_pending_rebind(state, vault_id, master, snapshot_accounts)?,
             committed: Vec::new(),
             finalizations: Vec::new(),
             skipped_rollbacks: Vec::new(),
@@ -46,8 +47,8 @@ impl RebindSession {
     }
 
     pub(crate) fn update_pending_providers(&self, state: &mut CoreState) {
-        for (account_id, rebind) in &self.rebound {
-            if let Some(pending) = state.pending.get_mut(account_id) {
+        for rebind in self.rebound.values() {
+            if let Some(pending) = state.pending.get_mut(&rebind.pending_id) {
                 pending.provider = Arc::clone(&rebind.provider);
             }
         }

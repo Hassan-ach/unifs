@@ -3,6 +3,15 @@ pub(crate) fn build_app(
     factory: impl Into<Option<Arc<dyn ProviderFactory>>>,
     credstore: impl Into<Arc<dyn CredStore>>,
 ) -> (app::UnifsApp, CoreHandle) {
+    build_app_with_seed(path, factory, credstore, 42)
+}
+
+pub(crate) fn build_app_with_seed(
+    path: PathBuf,
+    factory: impl Into<Option<Arc<dyn ProviderFactory>>>,
+    credstore: impl Into<Arc<dyn CredStore>>,
+    seed: u64,
+) -> (app::UnifsApp, CoreHandle) {
     let factory = factory.into();
     let credstore = credstore.into();
     let clock = Arc::new(build_manual_clock(crate::common::START_MS).expect("clock"));
@@ -12,7 +21,7 @@ pub(crate) fn build_app(
         .with_config(crate::common::test_config())
         .with_database_path(Some(path))
         .with_clock(Arc::clone(&clock) as Arc<dyn Clock>)
-        .with_rng(Box::new(build_fixed_rng(42)))
+        .with_rng(Box::new(build_fixed_rng(seed)))
         .with_credstore(credstore)
         .with_files(files)
         .with_browser(browser)
