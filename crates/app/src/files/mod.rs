@@ -8,8 +8,6 @@ use vfs::Tree;
 use crate::error::AppError;
 use crate::state::CoreState;
 
-const OCTET_STREAM: &str = "application/octet-stream";
-
 type AccountProvider = (AccountId, Arc<dyn StorageProvider>);
 
 mod download;
@@ -60,11 +58,10 @@ fn video_thumbnail(
     media::render_frame_thumbnail(frame, policy).ok().map(|thumbnail| thumbnail.bytes().to_vec())
 }
 
-fn mime_of(bytes: &[u8]) -> Result<MimeType, AppError> {
-    let text = media::detect_mime(bytes).unwrap_or(OCTET_STREAM);
-    MimeType::from_bytes(text.as_bytes())
-        .or_else(|_| MimeType::from_bytes(OCTET_STREAM.as_bytes()))
-        .map_err(AppError::Provider)
+fn mime_of(path: &str) -> Result<(String, MimeType), AppError> {
+    let essence = media::detect_mime(path);
+    let mime = MimeType::from_bytes(essence.as_bytes()).map_err(AppError::Provider)?;
+    Ok((essence, mime))
 }
 
 #[cfg(test)]

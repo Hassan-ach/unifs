@@ -40,11 +40,20 @@ fn every_exif_orientation_reports_the_displayed_dimensions() {
 }
 
 #[test]
-fn content_sniffing_recognizes_supported_images_and_ignores_other_bytes() {
-    assert_eq!(detect_mime(&common::landscape_png()), Some("image/png"));
-    assert_eq!(detect_mime(&common::jpeg_bytes(8, 8)), Some("image/jpeg"));
-    assert_eq!(detect_mime(b"not media at all"), None);
-    assert_eq!(detect_mime(&[]), None);
+fn file_names_map_to_their_mime_type_by_extension() {
+    assert_eq!(detect_mime("README.md"), "text/markdown");
+    assert_eq!(detect_mime("notes.txt"), "text/plain");
+    assert_eq!(detect_mime("photo.png"), "image/png");
+    assert_eq!(detect_mime("data.json"), "application/json");
+    assert_eq!(detect_mime("archive"), "application/octet-stream");
+    assert_eq!(detect_mime("archive.unknown-extension"), "application/octet-stream");
+}
+
+#[test]
+fn a_png_payload_named_txt_is_typed_from_the_extension() {
+    let png = common::landscape_png();
+    assert_eq!(detect_mime("notes.txt"), "text/plain");
+    assert_eq!(probe_media(&png).expect("png is supported").mime_type(), "image/png");
 }
 
 #[test]
@@ -82,7 +91,8 @@ fn every_supported_image_container_reports_its_mime_and_dimensions() {
     ];
     for (format, mime) in cases {
         let bytes = common::image_bytes(9, 5, format);
-        assert_eq!(detect_mime(&bytes), Some(mime), "{format:?}");
+        let extension = format.extensions_str()[0];
+        assert_eq!(detect_mime(&format!("image.{extension}")), mime, "{format:?}");
         let probe = probe_media(&bytes).expect("format is supported");
         assert_eq!(probe.kind(), MediaKind::Image);
         assert_eq!(probe.mime_type(), mime);

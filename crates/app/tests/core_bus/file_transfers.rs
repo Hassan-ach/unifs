@@ -231,6 +231,32 @@ async fn plain_upload_download_and_delete_round_trip_bytes() {
     }
 }
 #[tokio::test]
+async fn stored_mime_comes_from_the_file_name_not_the_content() {
+    let harness = ready_harness().await;
+    harness.files.put("/in/README.md", b"# notes");
+    harness.files.put("/in/notes.txt", include_bytes!("../fixtures/pixel.png"));
+    let events = harness
+        .submit_and_wait(Command::UploadFiles {
+            parent_id: root_id(),
+            paths: vec![PathBuf::from("/in/README.md"), PathBuf::from("/in/notes.txt")],
+            encryption: None,
+        })
+        .await;
+    let uploaded = match common::completed(&events) {
+        CommandResult::UploadCompleted { files } => files.clone(),
+        other => panic!("unexpected result {other:?}"),
+    };
+    let expected = ["text/markdown", "text/plain"];
+    for (file, mime) in uploaded.iter().zip(expected) {
+        match harness.query(Query::GetFile { file_id: file.node_id }).await {
+            QueryReply::Ok(QueryResult::File(detail)) => {
+                assert_eq!(detail.mime_type.as_deref(), Some(mime));
+            }
+            other => panic!("unexpected reply {other:?}"),
+        }
+    }
+}
+#[tokio::test]
 async fn a_streamed_upload_and_download_leave_no_partial_file() {
     let harness = ready_harness().await;
     let content: Vec<u8> = (0..32u8).collect();
