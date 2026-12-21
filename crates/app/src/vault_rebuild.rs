@@ -25,18 +25,21 @@ pub(crate) struct DiscoveredEnvelope {
     pub(crate) revision: EnvelopeRevision,
 }
 
+pub(crate) fn vault_account_candidates(state: &CoreState) -> Result<Vec<AccountId>, AppError> {
+    if state.vault_id.is_some() {
+        return Ok(vec![state.master_account_id()?]);
+    }
+    let mut ids: Vec<_> = state.pending.keys().copied().collect();
+    ids.extend(state.accounts.keys().copied());
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
+
 pub(crate) async fn prepare_envelope_search(
     state: &mut CoreState,
 ) -> Result<EnvelopeSearch, AppError> {
-    let candidates: Vec<AccountId> = if state.vault_id.is_some() {
-        vec![state.master_account_id()?]
-    } else {
-        let mut ids: Vec<_> = state.pending.keys().copied().collect();
-        ids.extend(state.accounts.keys().copied());
-        ids.sort();
-        ids.dedup();
-        ids
-    };
+    let candidates = vault_account_candidates(state)?;
     let limits = argon2_limits(state);
     let mut entries = Vec::new();
     let mut last_error = None;

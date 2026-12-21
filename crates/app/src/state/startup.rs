@@ -175,6 +175,7 @@ impl CoreState {
             operations,
             device_id,
             vault_id,
+            remote_vault_present: None,
             bootstrap_vault_id,
             accounts,
             pending,
