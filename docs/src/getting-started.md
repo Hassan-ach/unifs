@@ -52,7 +52,7 @@ This starts `unifsd`, which reads `config.toml` for the OS and owns the core. Wi
 cargo run -p ui-cli
 ```
 
-The CLI (`unifs-cli`) connects to a running daemon over IPC. It accepts a global `--socket` (`UNIFS_SOCKET`) for a non-default daemon socket, and supports 30 subcommands, including `connect-account`, `upload-files`, `download-file`, `create-vault`, `unlock-vault`, `search`, `storage-stats` and `operations`. For development against the local provider, `provider-local` is a dev-dependency of `ui-cli`; its command tests build an in-process daemon with it, and there is no Cargo feature to enable.
+The CLI (`unifs-cli`) connects to a running daemon over IPC. It accepts a global `--socket` (`UNIFS_SOCKET`) for a non-default daemon socket, and supports 30 subcommands, including `connect-account`, `upload-files`, `download-file`, `create-vault`, `unlock-vault`, `search`, `storage-stats` and `operations`. Long-running file and node commands accept `-d/--detach` to return after printing the request id, and Ctrl+C in attached mode cancels the operation and waits for its cleanup. For development against the local provider, `provider-local` is a dev-dependency of `ui-cli`; its command tests build an in-process daemon with it, and there is no Cargo feature to enable.
 
 ### Run the desktop client
 

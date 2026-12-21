@@ -84,7 +84,7 @@ Clients do not embed the core: they connect to a running `unifsd` over a Unix so
 - `--socket <PATH>` — socket file (default `$XDG_RUNTIME_DIR/unifs.sock`, or `UNIFS_SOCKET`)
 - `--data-dir <PATH>` — data directory (default OS data dir, or `UNIFS_DATA_DIR`)
 
-Configuration and data directories belong to `unifsd`. Clients only talk to the daemon socket.
+Configuration and data directories belong to `unifsd`. Clients only talk to the daemon socket. Long-running file and node commands accept `-d/--detach`; Ctrl+C in attached mode cancels the operation and waits for daemon cleanup.
 
 ### Run with the development provider
 

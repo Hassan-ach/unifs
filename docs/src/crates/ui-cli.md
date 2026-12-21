@@ -30,7 +30,7 @@ Dev-dependencies include [`app`](app.md), `provider-api`, `provider-local` and `
 
 Each command handler lives in its own file under `crates/ui-cli/src/commands/`: `accounts.rs`, `acknowledge_recovery_keys.rs`, `cancel_operation.rs`, `change_password.rs`, `confirm_recovery_keys.rs`, `connect_account.rs`, `create_folder.rs`, `create_vault.rs`, `delete.rs`, `disconnect_account.rs`, `download_file.rs`, `file.rs`, `folder.rs`, `journal.rs`, `logs.rs`, `move_cmd.rs`, `operations.rs`, `recovery_status.rs`, `regenerate_recovery_keys.rs`, `remove_account.rs`, `rename.rs`, `resolve.rs`, `rotate_vault_key.rs`, `search.rs`, `session_state.rs`, `set_encryption_default.rs`, `settings.rs`, `storage_stats.rs`, `unlock_vault.rs`, `unlock_with_recovery_key.rs`, `upload_files.rs`.
 
-Shared backend helpers live in `crates/ui-cli/src/backend.rs` (command submission and query wrappers) and `crates/ui-cli/src/completions.rs` (shell completion generation). `backend.rs` defines the waits: 60 seconds for ordinary commands, 320 seconds for `ConnectAccount` and 300 seconds for `CreateVault`; `commands::require_unlocked_vault` checks session state with a 10-second limit before vault commands.
+Shared backend helpers live in `crates/ui-cli/src/backend.rs` (command submission and query wrappers) and `crates/ui-cli/src/completions.rs` (shell completion generation). `backend.rs` defines the timed waits: 60 seconds for ordinary commands, 320 seconds for `ConnectAccount` and 300 seconds for `CreateVault`; `commands::require_unlocked_vault` checks session state with a 10-second limit before vault commands. The long-running file and node commands go through `commands::runner`, which waits without a client timeout, and `commands::interrupt` handles Ctrl+C.
 
 ## How it works
 
@@ -54,8 +54,16 @@ flowchart TB
 
 1. `main` parses `Cli` with clap. `Completions` is handled before connecting; running with no subcommand prints usage and exits with code 2.
 2. `commands::run_cli` starts a tokio runtime, connects to the daemon socket with `ipc::Client::connect`, takes its `CoreHandle`, and matches on the subcommand.
-3. Each handler submits a `CommandEnvelope` (a fresh `RequestId` per invocation) through `CoreHandle::submit`, receives a `CommandHandle`, polls `RequestEvent` values on its unbounded stream, and prints progress and the terminal `Completed`/`Failed`. Query handlers use `QueryHandle::try_receive` in a loop.
+3. Each handler submits a `CommandEnvelope` (a fresh `RequestId` per invocation) through `CoreHandle::submit`, receives a `CommandHandle`, polls `RequestEvent` values on its unbounded stream (the long-running runner blocks instead), and prints progress and the terminal `Completed`/`Failed`. Query handlers use `QueryHandle::try_receive` in a loop.
 4. Failures arrive as `ErrorDto` with a stable code and kind; the CLI prints them as `unifs: {error}` and exits 1.
+
+### Long-running commands
+
+`file upload`, `file download`, `node rename`, `node move` and `node delete` accept `-d/--detach` and share one runner (`crates/ui-cli/src/commands/runner.rs`):
+
+- **Detached** prints `request_id: <uuid>` and returns. The command keeps running in the daemon, and the client flushes the queued submission before it closes. The id is the target for `operation cancel` and can be checked with `operation list`.
+- **Attached** waits for the terminal event with no client timeout, so a large upload or download is not cut off by a fixed deadline. If the connection is lost, the error reports the request id and points to `operation list` and `operation cancel <request_id>`, because the operation may still be running in the daemon.
+- **Ctrl+C** in attached mode submits `CancelOperation` for the active request id and keeps waiting, so the daemon finishes its rollback and cleanup before the client reports the cancelled result. A second Ctrl+C exits immediately with code 130; the daemon still finishes cleanup. Detached mode installs no handler.
 
 Two commands are read-only queries over `protocol::Query`:
 
