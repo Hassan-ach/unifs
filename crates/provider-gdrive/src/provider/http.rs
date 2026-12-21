@@ -222,11 +222,20 @@ pub(super) async fn checked_body(
     let body = read_text(response).await?;
     if !(200..300).contains(&status) {
         let error = map_drive_error_with_retry(status, retry_after, &body, operation);
+        let reason = drive_reason(&body);
+        tracing::debug!(
+            status,
+            operation = ?operation,
+            reason = %reason.as_deref().unwrap_or(""),
+            error_code = %error.code(),
+            retry_after_ms = retry_after,
+            "drive.response_failed"
+        );
         if error.code() == "provider.internal" {
             tracing::warn!(
                 status,
                 operation = ?operation,
-                reason = drive_reason(&body).as_deref().unwrap_or(""),
+                reason = reason.as_deref().unwrap_or(""),
                 "drive.response_failed"
             );
         }
