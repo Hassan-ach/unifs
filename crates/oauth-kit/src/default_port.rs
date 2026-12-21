@@ -14,6 +14,8 @@ use crate::port::{Accepted, LoopbackPort, ReadOutcome, ResponseWritten};
 use crate::secret::SecretValue;
 use crate::session::validate_cancel_poll_interval;
 
+const FIRST_BYTE_GRACE: Duration = Duration::from_secs(2);
+
 pub fn default_loopback_port(
     cancel_poll_ms: u64,
     clock: &dyn Clock,
@@ -146,6 +148,8 @@ impl LoopbackPort for TokioLoopbackPort {
                 poll
             };
             poll.tick().await;
+            let first_byte_deadline = Instant::now() + FIRST_BYTE_GRACE;
+            let mut first_byte_received = false;
             let mut buffer: Vec<u8> = Vec::with_capacity(1024);
             let mut chunk = [0_u8; 1024];
             loop {
@@ -159,12 +163,16 @@ impl LoopbackPort for TokioLoopbackPort {
 
                             Ok(0) => return ReadOutcome::Dropped,
                             Ok(n) => {
+                                first_byte_received = true;
                                 let room = REQUEST_MAX - buffer.len();
                                 let take = n.min(room);
                                 buffer.extend_from_slice(chunk.get(..take).unwrap_or(&[]));
                             }
                             Err(_) => return ReadOutcome::Dropped,
                         }
+                    }
+                    _ = tokio::time::sleep_until(first_byte_deadline), if !first_byte_received => {
+                        return ReadOutcome::Dropped;
                     }
                     _ = poll.tick() => {
                         if cancel() || Instant::now() >= deadline_instant {

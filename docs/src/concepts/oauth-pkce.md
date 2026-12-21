@@ -101,6 +101,7 @@ stateDiagram-v2
 | Bind address | `127.0.0.1`, port `0`; the OS assigns the port. |
 | Consent timeout | Default 300,000 ms; allowed 1,000 to 3,600,000 ms. |
 | Cancel poll | Default 250 ms; allowed 10 to 5,000 ms. |
+| First-byte grace | 2,000 ms; a connection that sends no byte is dropped and the listener accepts the next one. |
 | Request size cap | 8,192 bytes. |
 | Request line cap | 4,096 bytes. |
 | Accepted method | `GET` only. |
@@ -108,7 +109,7 @@ stateDiagram-v2
 
 `classify_request` parses the request line and query. It rejects invalid UTF-8, a missing blank line, bare line feeds, a bad HTTP version, a non-GET method, a wrong path, a repeated `code`, `state` or `error` parameter, and malformed percent escapes.
 
-A wrong path, non-GET method or malformed request receives a response and the listener keeps waiting. Any actual callback outcome ends the wait: success, provider denial, state mismatch or malformed callback. A connection that drops without a complete request is ignored.
+A wrong path, non-GET method or malformed request receives a response and the listener keeps waiting. Any actual callback outcome ends the wait: success, provider denial, state mismatch or malformed callback. A connection that drops without a complete request is ignored. A connection that stays silent before its first byte for the grace period is dropped, so an idle browser preconnect cannot starve the real callback; once a byte has arrived, the request is read until the consent deadline.
 
 | Outcome | Page or status |
 | --- | --- |

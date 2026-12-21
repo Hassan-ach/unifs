@@ -159,6 +159,40 @@ fn silent_client_is_dropped_at_the_deadline() {
 }
 
 #[test]
+fn idle_connection_does_not_starve_the_real_callback() {
+    let rt = runtime();
+    let adapter = rt.block_on(async { default_loopback_port(POLL_MS, &SystemClock).unwrap() });
+    let session = begin_loopback(REDIRECT_PATH, &mut no_cancel, Box::new(adapter)).unwrap();
+    let port_number = session.port_number();
+
+    let client = std::thread::spawn(move || {
+        let mut idle = std::net::TcpStream::connect(("127.0.0.1", port_number)).unwrap();
+        let mut sink = Vec::new();
+        let _ = idle.read_to_end(&mut sink);
+        std::thread::sleep(Duration::from_millis(200));
+
+        let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port_number)) else {
+            return Vec::new();
+        };
+        let request =
+            format!("GET /oauth/callback?code=abc&state={STATE} HTTP/1.1\r\nHost: x\r\n\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut response = Vec::new();
+        let _ = stream.read_to_end(&mut response);
+        response
+    });
+
+    let code =
+        await_callback(session, &expected_state(), 5_000, &mut no_cancel, &SystemClock).unwrap();
+    assert_eq!(code.bytes(), b"abc");
+
+    let response = client.join().unwrap();
+    let text = String::from_utf8(response).unwrap();
+    assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "response: {text:?}");
+    assert!(text.contains("You can close this tab"), "response: {text:?}");
+}
+
+#[test]
 fn partial_request_at_eof_is_dropped_without_response() {
     let rt = runtime();
     let adapter = rt.block_on(async { default_loopback_port(POLL_MS, &SystemClock).unwrap() });
