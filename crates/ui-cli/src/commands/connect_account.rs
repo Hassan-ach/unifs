@@ -4,9 +4,12 @@ use protocol::CoreHandle;
 use protocol::RequestEvent;
 use types::ProviderId;
 
+use super::interrupt::InterruptGuard;
+
 pub fn handle(core: &CoreHandle, provider: &str) -> Result<(), String> {
     let provider = parse_provider(provider)?;
     let handle = backend::submit_connect_account(core, provider).map_err(|e| e.to_string())?;
+    let _interrupt_guard = InterruptGuard::install(core, handle.request_id());
     let Some(event) = backend::wait_for_command_terminal(&handle, backend::CONNECT_ACCOUNT_TIMEOUT)
     else {
         return Err(
