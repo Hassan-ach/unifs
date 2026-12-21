@@ -76,8 +76,10 @@ fn run_subcommand_exercises_account_vault_recovery_and_node_commands() {
     assert!(invalid_provider.is_err());
 
     let no_vault_err =
-        run_subcommand(&core.core, Commands::Folder { action: FolderAction::List { name: None } });
-    assert!(no_vault_err.expect_err("requires vault").contains("no vault exists"));
+        run_subcommand(&core.core, Commands::Folder { action: FolderAction::List { name: None } })
+            .expect_err("requires vault");
+    assert!(no_vault_err.contains("no local vault state"));
+    assert!(no_vault_err.contains("unifs-cli vault unlock"));
 
     run_subcommand(
         &core.core,

@@ -226,10 +226,14 @@ pub(crate) fn require_unlocked_vault(core: &CoreHandle) -> Result<(), String> {
                 Err("the vault is locked. Unlock it first:\n  unifs-cli vault unlock <password>"
                     .to_owned())
             }
-            SessionState::NoVault => Err("no vault exists. Create and unlock one first:\n\
-                  unifs-cli vault create <password> encrypted\n\
-                  unifs-cli vault unlock <password>"
-                .to_owned()),
+            SessionState::NoVault => Err(
+                "no local vault state. If your vault already exists in the cloud, unlock it first:\n  \
+                 unifs-cli vault unlock <password>\n\
+                 Otherwise connect an account and create one:\n  \
+                 unifs-cli account connect <provider>\n  \
+                 unifs-cli vault create <password> encrypted"
+                    .to_owned(),
+            ),
         },
         _ => Err("unexpected result while checking vault state".to_owned()),
     }
